@@ -65,6 +65,18 @@ def test_terminal_status_and_result_survive_reopen(tmp_path):
     reopened.close()
 
 
+def test_terminal_content_is_bounded_to_canonical_limit(tmp_path):
+    registry = RunRegistry(str(tmp_path / "runs.db"))
+    admit(registry)
+    registry.claim(REQUEST)
+    registry.finish(REQUEST, status="completed", content="x" * 250_000)
+    record = registry.get(REQUEST)
+
+    assert record is not None
+    assert len(record.content) == 200_000
+    registry.close()
+
+
 def test_active_run_becomes_interrupted_after_restart_and_keeps_partial(tmp_path):
     path = str(tmp_path / "runs.db")
     registry = RunRegistry(path)

@@ -1,8 +1,9 @@
 # P8.3 ADK Control Contract (v1)
 
-**Status:** implemented for P8.3-B. The Go backend owns the durable recovery
-authority; this contract describes the Python ADK control surface. Points not
-fully fixed by the approved design are marked **provisional** below.
+**Status:** reconciled against the committed Go implementation on
+`feat/p8.3a-durable-run-recovery` (implementation `6fd418b`, report `d4eb301`).
+Canonical schema:
+`packages/contracts/events/agent-runtime.control.v1.schema.json`.
 
 All endpoints require `Authorization: Bearer <AGENT_INTERNAL_TOKEN>` and use the
 shared error envelope:
@@ -41,9 +42,11 @@ shared error envelope:
 Statuses: `accepted`, `running`, `cancelling`, `completed`, `failed`,
 `cancelled`, `timed_out`, `interrupted`.
 
-`terminal_result` is **omitted** for non-terminal records and present for every
-terminal record. The runtime `run_id` and `session_id` are returned even if Go
-missed the original `run.started` event.
+`terminal_result` is **omitted** for non-terminal records and required for every
+terminal record; this matches the canonical schema's `allOf` conditions. The
+runtime `run_id` and `session_id` are returned even if Go missed the original
+`run.started` event. Content is capped at the canonical 200,000 characters;
+evidence metadata at 256 characters each; `error_code` at 80 characters.
 
 ## Cancel / abandon
 
@@ -77,6 +80,10 @@ Admission atomically reserves the Go `request_id` before provider work.
   with the shared error envelope and `details = <status snapshot>`. No second
   engine invocation and no second stream.
 
+The Go recovery worker never re-POSTs an agent request; it uses status and
+cancel only. The `details` field on duplicate admission is therefore a Python
+admission aid, not a field Go recovery depends on.
+
 The stream is not resumed for a duplicate. Go recovery uses
 `GET /internal/v1/runs/{request_id}` and the terminal result.
 
@@ -91,8 +98,12 @@ The stream is not resumed for a duplicate. Go recovery uses
   partial content/evidence/usage. Terminal records are untouched.
 - Terminal results are retained for `AGENT_RUN_RETENTION_SECONDS` (default 7
   days) and then return `RUN_NOT_FOUND`.
-- Graceful shutdown cancels in-process tasks; remaining active records for the
-  instance become `interrupted`.
+- The Go recovery path never replays a run POST; its control calls are bounded
+  by the configured HTTP timeout (60 s in the Go client). The 7-day tombstone
+  retention is therefore longer than the Go request-delivery/retry window. If
+  Go later introduces delayed POST replay, tombstone retention must be revisited.
+- Graceful shutdown marks in-process active runs `interrupted` with
+  `RUNTIME_INTERRUPTED`, matching the Go worker's interrupted mapping.
 
 ## Error codes
 
@@ -100,14 +111,23 @@ The stream is not resumed for a duplicate. Go recovery uses
 `ADK_UNAVAILABLE`, `INTERNAL_ERROR`, plus the run-event codes `TIMEOUT`,
 `CANCELLED`, `PROVIDER_ERROR`, `ABANDONED_BEFORE_START`, `RUNTIME_INTERRUPTED`.
 
-## Provisional decisions awaiting Agent 2 confirmation
+## Go reconciliation
 
-1. Duplicate admission returns `409` with `details` containing the snapshot
-   (design says "stable conflict response" without a body).
-2. Unknown cancel returns `200` with the tombstone snapshot.
-3. Terminal cancellation uses `error_code="CANCELLED"`; restart interruption
-   uses `RUNTIME_INTERRUPTED`; cancellation-before-start uses
-   `ABANDONED_BEFORE_START`.
-4. Non-terminal status omits `terminal_result` rather than returning `null`.
+The committed Go control client and schema confirm:
+
+| Detail | Resolution |
+|---|---|
+| Non-terminal snapshot | `terminal_result` omitted; active statuses must not contain it |
+| Terminal snapshot | `terminal_result` required with `content`, `evidence`, `usage`, `error_code` |
+| Unknown cancel | `200` tombstone with `status="cancelled"`, `error_code="ABANDONED_BEFORE_START"` |
+| Active cancel | `202` with `status="cancelling"`; Go polls until terminal |
+| Terminal codes | `CANCELLED`, `RUNTIME_INTERRUPTED`, `TIMEOUT`, `ABANDONED_BEFORE_START` |
+| Content bound | 200,000 characters (was 100,000; fixed) |
+| Error envelope | exact `request_id` echo required by the Go client |
+| Duplicate admission | Go never re-POSTs; `409 RUN_CONFLICT` + details is Python-only UX |
+
+Remaining limitation: the registry is SQLite and single-replica; Go recovery
+assumes one ADK instance. A shared registry and runtime lease/fencing semantics
+are required before multiple ADK replicas.
 
 No live provider or exactly-once claim is made.

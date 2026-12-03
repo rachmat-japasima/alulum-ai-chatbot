@@ -46,6 +46,8 @@ class RunSupervisor:
         self._queues: dict[str, asyncio.Queue] = {}
         self._aborts: dict[str, asyncio.Event] = {}
         self._done: dict[str, asyncio.Event] = {}
+        self._detached: set[str] = set()
+        self._shutting_down = False
 
     def admit(self, request: Any) -> Admission:
         run_id = uuid.uuid4().hex
@@ -66,7 +68,7 @@ class RunSupervisor:
         self._done[request.request_id] = done
         task = asyncio.create_task(self._execute(request, run_id, queue, abort))
         self._tasks[request.request_id] = task
-        task.add_done_callback(lambda _: done.set())
+        task.add_done_callback(lambda _: self._cleanup(request.request_id))
         return Admission(record=record, created=True, queue=queue)
 
     def cancel(self, request_id: str) -> tuple[RunRecord, int]:
@@ -86,6 +88,8 @@ class RunSupervisor:
         done = self._done.get(request_id)
         if done is not None:
             await done.wait()
+        elif request_id not in self._tasks:
+            return
 
     async def stream(
         self,
@@ -101,6 +105,7 @@ class RunSupervisor:
                     item = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
                 except TimeoutError:
                     if await http_request.is_disconnected():
+                        self._detach(request.request_id)
                         self._log_disconnect(request)
                         break
                     if not terminal_seen:
@@ -127,6 +132,7 @@ class RunSupervisor:
                     break
 
                 if await http_request.is_disconnected():
+                    self._detach(request.request_id)
                     self._log_disconnect(request)
                     break
                 yield self._sse(item)
@@ -139,6 +145,7 @@ class RunSupervisor:
             pass
 
     async def shutdown(self) -> None:
+        self._shutting_down = True
         tasks = [task for task in self._tasks.values() if not task.done()]
         for task in tasks:
             task.cancel()
@@ -160,22 +167,34 @@ class RunSupervisor:
         try:
             record = self._registry.claim(request.request_id)
             if record is None:
-                queue.put_nowait(STREAM_END)
+                self._put(request.request_id, queue, STREAM_END)
                 return
             if record.status != "running":
+                self._put(
+                    request.request_id,
+                    queue,
+                    envelope(
+                        "run.started",
+                        record.run_id,
+                        "running",
+                        session_id=record.session_id,
+                    ),
+                )
                 if record.status == "cancelling":
                     self._registry.finish(
                         request.request_id, status="cancelled", error_code="CANCELLED"
                     )
-                    queue.put_nowait(
+                    self._put(
+                        request.request_id,
+                        queue,
                         envelope(
                             "run.cancelled",
                             record.run_id,
                             "cancelled",
                             error_code="CANCELLED",
-                        )
+                        ),
                     )
-                queue.put_nowait(STREAM_END)
+                self._put(request.request_id, queue, STREAM_END)
                 return
 
             terminal = False
@@ -203,9 +222,13 @@ class RunSupervisor:
                         evidence=evidence,
                         usage=usage,
                     )
-                    queue.put_nowait(_final_event(event, final, run_id))
+                    self._put(
+                        request.request_id,
+                        queue,
+                        _final_event(event, final, run_id),
+                    )
                     break
-                queue.put_nowait(event)
+                self._put(request.request_id, queue, event)
 
             if terminal:
                 return
@@ -220,13 +243,15 @@ class RunSupervisor:
                     evidence=evidence,
                     usage=usage,
                 )
-                queue.put_nowait(
+                self._put(
+                    request.request_id,
+                    queue,
                     envelope(
                         "run.cancelled",
                         run_id,
                         "cancelled",
                         error_code=(final.error_code if final else "CANCELLED") or "CANCELLED",
-                    )
+                    ),
                 )
             else:
                 self._registry.finish(
@@ -237,19 +262,46 @@ class RunSupervisor:
                     evidence=evidence,
                     usage=usage,
                 )
-                queue.put_nowait(
-                    envelope("run.failed", run_id, "failed", error_code="INTERNAL_ERROR")
+                self._put(
+                    request.request_id,
+                    queue,
+                    envelope("run.failed", run_id, "failed", error_code="INTERNAL_ERROR"),
                 )
         except asyncio.CancelledError:
-            self._registry.finish(
-                request.request_id,
-                status="cancelled",
-                error_code="CANCELLED",
-                content="".join(content_parts),
-                evidence=evidence,
-                usage=usage,
-            )
-            queue.put_nowait(envelope("run.cancelled", run_id, "cancelled", error_code="CANCELLED"))
+            if self._shutting_down:
+                self._registry.finish(
+                    request.request_id,
+                    status="interrupted",
+                    error_code="RUNTIME_INTERRUPTED",
+                    content="".join(content_parts),
+                    evidence=evidence,
+                    usage=usage,
+                    force=True,
+                )
+                self._put(
+                    request.request_id,
+                    queue,
+                    envelope(
+                        "run.failed",
+                        run_id,
+                        "failed",
+                        error_code="RUNTIME_INTERRUPTED",
+                    ),
+                )
+            else:
+                self._registry.finish(
+                    request.request_id,
+                    status="cancelled",
+                    error_code="CANCELLED",
+                    content="".join(content_parts),
+                    evidence=evidence,
+                    usage=usage,
+                )
+                self._put(
+                    request.request_id,
+                    queue,
+                    envelope("run.cancelled", run_id, "cancelled", error_code="CANCELLED"),
+                )
             raise
         except Exception as exc:  # noqa: BLE001 - provider/session failure, sanitized
             log(
@@ -266,9 +318,37 @@ class RunSupervisor:
                 evidence=evidence,
                 usage=usage,
             )
-            queue.put_nowait(envelope("run.failed", run_id, "failed", error_code="PROVIDER_ERROR"))
+            self._put(
+                request.request_id,
+                queue,
+                envelope("run.failed", run_id, "failed", error_code="PROVIDER_ERROR"),
+            )
         finally:
-            queue.put_nowait(STREAM_END)
+            self._put(request.request_id, queue, STREAM_END)
+
+    def _put(self, request_id: str, queue: asyncio.Queue, item: Any) -> None:
+        if request_id in self._detached:
+            return
+        queue.put_nowait(item)
+
+    def _detach(self, request_id: str) -> None:
+        self._detached.add(request_id)
+        queue = self._queues.pop(request_id, None)
+        if queue is not None:
+            while True:
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+    def _cleanup(self, request_id: str) -> None:
+        done = self._done.pop(request_id, None)
+        if done is not None:
+            done.set()
+        self._tasks.pop(request_id, None)
+        self._queues.pop(request_id, None)
+        self._aborts.pop(request_id, None)
+        self._detached.discard(request_id)
 
     async def _force_cancel(self, task: asyncio.Task, request_id: str) -> None:
         await asyncio.sleep(self._config.cancel_grace_seconds)

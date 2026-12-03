@@ -147,6 +147,12 @@ def test_malformed_requests_are_rejected_by_runtime_and_schema(overrides):
         assert schema_accepts(instance, schema) is False
 
 
+def test_non_canonical_uuid_text_is_rejected():
+    instance = payload(conversation_id=CONVERSATION_ID.replace("-", ""))
+
+    assert runtime_accepts(instance) is False
+
+
 def test_non_ascii_message_at_character_limit_is_accepted():
     instance = payload(user_message="é" * 20000)
 

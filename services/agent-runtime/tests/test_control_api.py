@@ -1,6 +1,10 @@
 import asyncio
+import json
+import os
+from pathlib import Path
 
 import httpx
+import pytest
 from google.adk.events import Event
 from google.genai import types
 
@@ -201,3 +205,124 @@ async def test_go_disconnect_does_not_cancel_execution(config):
     assert record is not None
     assert record.status == "completed"
     assert record.content == "partial answer"
+
+
+class ConnectedRequest:
+    async def is_disconnected(self) -> bool:
+        return False
+
+
+class AlwaysDisconnected:
+    async def is_disconnected(self) -> bool:
+        return True
+
+
+class ManyEventRunner:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run_async(self, **kwargs):
+        self.started.set()
+        await self.release.wait()
+        for index in range(102):
+            yield Event(
+                author="customer_service_agent",
+                content=types.Content(role="model", parts=[types.Part(text=f"d{index} ")]),
+                partial=True,
+            )
+        yield Event(
+            author="customer_service_agent",
+            content=types.Content(role="model", parts=[types.Part(text="")]),
+            turn_complete=True,
+        )
+
+
+def parsed_sse(text):
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+async def test_cancel_before_supervisor_claim_still_starts_with_run_started(config):
+    runner = BarrierRunner()
+    app = make_app(config, runner)
+    supervisor = app.state.supervisor
+    request = RunRequest.model_validate(payload("req-preclaim"))
+    admission = supervisor.admit(request)
+    assert admission.queue is not None
+
+    supervisor.cancel("req-preclaim")
+    chunks = []
+    async for chunk in supervisor.stream(admission.queue, request, ConnectedRequest(), 0.05):
+        chunks.append(chunk)
+
+    events = parsed_sse("".join(chunks))
+    assert events[0]["event_type"] == "run.started"
+    assert events[0]["session_id"] == CONVERSATION
+    assert events[-1]["event_type"] == "run.cancelled"
+
+
+async def test_graceful_shutdown_marks_active_run_interrupted(config):
+    runner = BarrierRunner()
+    app = make_app(config, runner)
+    supervisor = app.state.supervisor
+    request = RunRequest.model_validate(payload("req-shutdown"))
+    supervisor.admit(request)
+    await asyncio.wait_for(runner.started.wait(), timeout=2)
+
+    await supervisor.shutdown()
+    record = app.state.registry.get("req-shutdown")
+
+    assert record is not None
+    assert record.status == "interrupted"
+    assert record.error_code == "RUNTIME_INTERRUPTED"
+
+
+async def test_disconnect_releases_detached_stream_bookkeeping(config):
+    runner = ManyEventRunner()
+    app = make_app(config, runner)
+    supervisor = app.state.supervisor
+    request = RunRequest.model_validate(payload("req-detach"))
+    admission = supervisor.admit(request)
+    assert admission.queue is not None
+    await asyncio.wait_for(runner.started.wait(), timeout=2)
+
+    async for _chunk in supervisor.stream(admission.queue, request, AlwaysDisconnected(), 0.01):
+        pass
+
+    runner.release.set()
+    await asyncio.wait_for(supervisor.wait("req-detach"), timeout=2)
+    record = app.state.registry.get("req-detach")
+
+    assert record is not None
+    assert record.status == "completed"
+    assert supervisor._queues == {}
+    assert supervisor._tasks == {}
+    assert supervisor._aborts == {}
+    assert supervisor._done == {}
+    assert supervisor._detached == set()
+
+
+async def test_control_snapshots_match_go_schema_when_available(config):
+    schema_path = os.environ.get("AGENT_CONTROL_SCHEMA")
+    if not schema_path or not Path(schema_path).exists():
+        pytest.skip("AGENT_CONTROL_SCHEMA is not set")
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads(Path(schema_path).read_text())
+
+    runner = BarrierRunner()
+    runner.release.set()
+    app = make_app(config, runner)
+    async with client_for(app) as client:
+        completed = await client.post(
+            "/internal/v1/runs", json=payload("req-schema-complete"), headers=AUTH
+        )
+        completed_status = await client.get("/internal/v1/runs/req-schema-complete", headers=AUTH)
+        tombstone = await client.post("/internal/v1/runs/req-schema-tombstone/cancel", headers=AUTH)
+
+    assert completed.status_code == 200
+    jsonschema.validate(completed_status.json(), schema)
+    jsonschema.validate(tombstone.json(), schema)

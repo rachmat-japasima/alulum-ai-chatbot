@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 CONTROL_VERSION = "1"
-MAX_RESULT_CHARS = 100_000
+MAX_RESULT_CHARS = 200_000
 
 ACTIVE_STATUSES = ("accepted", "running", "cancelling")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "timed_out", "interrupted")
@@ -215,6 +215,7 @@ class RunRegistry:
         content: str | None = None,
         evidence: list[dict[str, Any]] | None = None,
         usage: dict[str, Any] | None = None,
+        force: bool = False,
     ) -> RunRecord | None:
         """Commit one terminal state. A cancellation request wins over success."""
         with self._lock:
@@ -225,7 +226,7 @@ class RunRegistry:
                 return row
             final_status = status
             final_error = error_code
-            if row.cancel_requested and final_status != "cancelled":
+            if row.cancel_requested and not force and final_status != "cancelled":
                 final_status, final_error = "cancelled", "CANCELLED"
             if final_status == "interrupted" and not final_error:
                 final_error = "RUNTIME_INTERRUPTED"

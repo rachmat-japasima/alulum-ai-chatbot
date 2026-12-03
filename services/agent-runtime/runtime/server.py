@@ -31,6 +31,7 @@ from runtime.registry import RunRegistry
 from runtime.supervisor import RunSupervisor
 
 TOOL_NAME = r"^[a-z][a-z0-9_]*$"
+UUID_TEXT = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 IDENTIFIER = r"\S(?:[^\r\n  ]*\S)?"
 MAX_MESSAGE_CHARS = 20000
 MAX_CONTEXT_BYTES = 32768
@@ -64,10 +65,8 @@ class ValidatedScope(BaseModel):
     def _unit_ids(cls, values: list[str]) -> list[str]:
         seen: set[str] = set()
         for value in values:
-            try:
-                uuid.UUID(value)
-            except (AttributeError, ValueError) as exc:
-                raise ValueError("education_unit_ids must be UUIDs") from exc
+            if not isinstance(value, str) or not re.fullmatch(UUID_TEXT, value):
+                raise ValueError("education_unit_ids must be UUIDs")
             if value in seen:
                 raise ValueError("education_unit_ids must be unique")
             seen.add(value)
@@ -111,10 +110,8 @@ class RunRequest(BaseModel):
     @field_validator("conversation_id")
     @classmethod
     def _conversation_is_uuid(cls, value: str) -> str:
-        try:
-            uuid.UUID(value)
-        except (AttributeError, ValueError) as exc:
-            raise ValueError("conversation_id must be a UUID") from exc
+        if not re.fullmatch(UUID_TEXT, value):
+            raise ValueError("conversation_id must be a UUID")
         return value
 
     @field_validator("user_message")

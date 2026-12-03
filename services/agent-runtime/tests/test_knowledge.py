@@ -68,6 +68,35 @@ async def test_search_sends_request_id_only_and_normalizes_results():
     assert "private" not in result["results"][0]
 
 
+async def test_result_missing_canonical_metadata_is_dropped():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"content": "missing identifiers"},
+                    {
+                        "chunk_id": "chunk-1",
+                        "document_id": "doc-1",
+                        "title": "PPDB",
+                        "content": "complete",
+                        "education_unit_id": "unit-1",
+                    },
+                ]
+            },
+        )
+
+    client, http = make_client(handler)
+    try:
+        result = await client.search(query="ppdb", request_id="request-1")
+    finally:
+        await http.aclose()
+
+    assert result["status"] == "ok"
+    assert len(result["results"]) == 1
+    assert result["results"][0]["chunk_id"] == "chunk-1"
+
+
 async def test_upstream_failure_is_sanitized():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="upstream secret detail")
