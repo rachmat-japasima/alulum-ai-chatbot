@@ -25,6 +25,10 @@ Go applies `AGENT_RUNTIME_TIMEOUT` to the complete run, cancels the HTTP request
 
 Cancellation is signaled by canceling the HTTP request context. ADK must stop model/tool work and release its run resources. If ADK can emit a final event before cancellation completes, it uses `run.cancelled`. Go persists `cancelled` when the browser disconnects and `timed_out` when the execution budget expires. Non-2xx ADK responses use the error schema. During an accepted stream, failures use `run.failed` or `run.cancelled` with `error_code`. No event may follow the terminal event.
 
+## Known validation parity gap
+
+The valid v1.1 request and event fixtures pass against Python ADK commit `4d5f851`. The canonical request schema is stricter for malformed input than that implementation. Python currently accepts and normalizes surrounding whitespace in `request_id`, and it does not enforce that unit scopes have exactly one unit or that system/all-unit scopes have none. Go never emits those malformed shapes. Python must add the corresponding relational scope and identifier validation before a strict malformed-request conformance gate can pass.
+
 ## Frontend streaming
 
 Go translates normalized ADK events to an SSE AI SDK UI Message Stream using `X-Vercel-AI-UI-Message-Stream: v1`. Safe progress updates use transient `data-status`, and validated evidence references use `data-sources`. Internal reasoning, raw tool output, prompts, credentials, and unrestricted runtime payloads are never forwarded. ADK tool events map to fixed safe progress text. The stream ends with `finish` or a user-safe `error` event.
