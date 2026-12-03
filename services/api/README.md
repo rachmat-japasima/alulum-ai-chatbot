@@ -41,6 +41,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `CORS_ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated exact origins |
 | `AGENT_RUNTIME_URL` | no | empty | Internal ADK base URL |
 | `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
+| `AGENT_GO_INTERNAL_TOKEN` | with runtime URL | none | Bearer token Python presents to the Go knowledge endpoint |
 | `AGENT_RUNTIME_TIMEOUT` | no | `60s` | Whole agent-run timeout |
 | `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
 | `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
@@ -56,7 +57,7 @@ go run ./cmd/api
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment.
 
-Current migration version is 2. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation.
+Current migration version is 3. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution.
 
 ## Development identity and RBAC seed
 
@@ -71,7 +72,8 @@ VALUES
   ('00000000-0000-0000-0000-000000000010', 'education_units.read', 'education_units', 'read'),
   ('00000000-0000-0000-0000-000000000011', 'conversations.create', 'conversations', 'create'),
   ('00000000-0000-0000-0000-000000000012', 'conversations.read', 'conversations', 'read'),
-  ('00000000-0000-0000-0000-000000000013', 'conversations.reply', 'conversations', 'reply');
+  ('00000000-0000-0000-0000-000000000013', 'conversations.reply', 'conversations', 'reply'),
+  ('00000000-0000-0000-0000-000000000014', 'knowledge.read', 'knowledge', 'read');
 
 INSERT INTO roles (id, key, name, is_system)
 VALUES ('00000000-0000-0000-0000-000000000020', 'unit-admin', 'Unit Admin', true);
@@ -81,7 +83,8 @@ VALUES
   ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000010'),
   ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000011'),
   ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000012'),
-  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000013');
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000013'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000014');
 
 INSERT INTO user_role_assignments (id, user_id, role_id, scope_type)
 VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020', 'all_units');
@@ -96,8 +99,11 @@ Set `AUTH_DEV_BEARER_TOKEN` to a local random value and `AUTH_DEV_USER_ID=000000
 - `GET /api/v1/conversations/{id}/messages` returns PostgreSQL message history.
 - `POST /api/v1/conversations/{id}/messages` requires `conversations.reply` and returns AI SDK UI Message Stream v1 over SSE.
 - `GET /api/v1/ai/runs/{id}` returns durable execution state after a stream or disconnect.
+- `POST /internal/v1/knowledge/search` is the authenticated Python-to-Go knowledge retrieval boundary.
 
 The inbound message and queued run are committed before ADK is called. The assistant message and terminal state are committed before `finish` is sent. Browser disconnect, runtime timeout, runtime failure, and runtime cancellation all produce persisted terminal execution states.
+
+The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. It uses PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. It does not perform vector retrieval. Results require both document and version to be published, a non-null publication time, non-archived status, and a currently valid date range.
 
 ## Verification
 
@@ -116,6 +122,7 @@ docker build --tag alulum-api:dev .
 
 - The web app calls only Go at `/api/v1` and must use server authorization results.
 - ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
+- Python calls the internal knowledge endpoint with `AGENT_GO_INTERNAL_TOKEN`. The proxy must not route `/internal/*` from the public internet.
 - Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
 - Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
 - Durable idempotency remains a documented target, not a completed feature. See [idempotency.md](docs/idempotency.md).

@@ -6,6 +6,8 @@ This is an infrastructure plan for coordination. No root Compose or shared infra
 
 Compose should define separate services for `web`, `api`, `agent-runtime`, `postgres`, `redis`, `proxy`, and later `worker` and `waha`. PostgreSQL, Redis, API, and ADK remain on a private network. Only the proxy publishes ports 80 and 443. The browser never routes directly to `agent-runtime`.
 
+The proxy must not expose `/internal/*`. The API requires `AGENT_GO_INTERNAL_TOKEN` for Python-to-Go knowledge calls and `AGENT_RUNTIME_SERVICE_TOKEN` for Go-to-Python execution calls.
+
 The API image uses `services/api/Dockerfile` and includes both `/app/api` and `/app/migrate`. A one-shot migration service should use the same image with `entrypoint: /app/migrate`, `DATABASE_URL`, and no restart policy.
 
 ## PostgreSQL and pgvector

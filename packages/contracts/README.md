@@ -7,7 +7,7 @@ Contract version: **v1 schema / contract_version 1.1**. Version 1.1 makes `timeo
 - `events/agent-runtime.event.v1.schema.json` is the ADK-to-Go normalized event contract.
 - `events/agent-runtime.error.v1.schema.json` is the canonical ADK HTTP error contract and delegates to the shared error envelope.
 - `events/frontend-ui-stream.v1.schema.json` is the translated Go-to-web UI stream event contract.
-- `events/knowledge-search.request.v1.schema.json`, `events/knowledge-search.response.v1.schema.json`, and `events/knowledge-search.error.v1.schema.json` define the proposed ADK-to-Go knowledge lookup contract.
+- `events/knowledge-search.request.v1.schema.json`, `events/knowledge-search.response.v1.schema.json`, and `events/knowledge-search.error.v1.schema.json` define the canonical ADK-to-Go knowledge lookup contract.
 
 ## Public API conventions
 
@@ -37,9 +37,9 @@ The web calls `POST /api/v1/conversations/{id}/messages`. Go persists the inboun
 
 ## Knowledge search contract
 
-`POST /internal/v1/knowledge/search` uses bearer service authentication. The Python runtime sends only `request_id`, trimmed `query`, and `limit`. It never sends caller identity, permission, role, or education-unit scope. Go resolves the request to the persisted `agent_runs` record, verifies that the run belongs to the authorized conversation and unit, and searches only published, valid knowledge in that scope.
+`POST /internal/v1/knowledge/search` uses bearer service authentication. The Python runtime sends only `request_id`, trimmed `query`, and `limit`. It never sends caller identity, permission, role, or education-unit scope. Go resolves the request to the persisted `agent_runs` record, verifies that the run belongs to the authorized conversation and unit, and searches only published, valid knowledge in that scope. The endpoint uses PostgreSQL full-text search, not vector retrieval.
 
-The response contains at most five approved chunks. Each result includes stable source metadata (`chunk_id`, `document_id`, `title`, `education_unit_id`) and at most 1,200 characters of untrusted content. `score` is a ranking signal and must not be presented as confidence. Go must not return raw provider payloads, cross-unit results, draft or superseded chunks, prompts, or credentials. Errors use the shared envelope. The endpoint is proposed in contract files and is not implemented by this backend task.
+The response contains at most five approved chunks. Each result includes stable source metadata (`chunk_id`, `document_id`, `title`, `education_unit_id`) and at most 1,200 characters of untrusted content. `score` is a ranking signal and must not be presented as confidence. Go must not return raw provider payloads, cross-unit results, draft or superseded chunks, prompts, or credentials. Errors use the shared envelope. The endpoint is implemented in Go and exercised with the Python `KnowledgeClient`. pgvector storage exists, but embedding creation and vector retrieval are not implemented.
 
 ## Idempotency
 

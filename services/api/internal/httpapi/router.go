@@ -9,6 +9,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"log/slog"
 )
 
@@ -17,14 +18,16 @@ type PingChecker interface {
 }
 
 type Dependencies struct {
-	Logger         *slog.Logger
-	Environment    string
-	AllowedOrigins []string
-	Authenticator  auth.Authenticator
-	Education      *education.Service
-	Conversations  *conversations.Service
-	Database       PingChecker
-	Redis          PingChecker
+	Logger                *slog.Logger
+	Environment           string
+	AllowedOrigins        []string
+	Authenticator         auth.Authenticator
+	Education             *education.Service
+	Conversations         *conversations.Service
+	Knowledge             knowledge.Searcher
+	KnowledgeServiceToken string
+	Database              PingChecker
+	Redis                 PingChecker
 }
 
 func NewRouter(deps Dependencies) *gin.Engine {
@@ -43,7 +46,8 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Database, deps.Redis))
 
-	handlers := handlers{education: deps.Education, conversations: deps.Conversations}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge}
+	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
 	v1 := router.Group("/api/v1")
 	v1.Use(requireAuthentication(deps.Authenticator, deps.Logger))
 	{

@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -168,11 +169,15 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			return fmt.Errorf("persist inbound message: %w", err)
 		}
 
+		policy, err := json.Marshal(map[string]any{"allowed_tools": allowedTools})
+		if err != nil {
+			return fmt.Errorf("encode run tool policy: %w", err)
+		}
 		runID := uuid.New()
 		if err := tx.Exec(`
-			INSERT INTO agent_runs (id, conversation_id, trigger_message_id, request_id, trace_id, status)
-			VALUES (?, ?, ?, ?, ?, 'queued')`,
-			runID, params.ConversationID, messageID, runID.String(), params.TraceID,
+			INSERT INTO agent_runs (id, conversation_id, trigger_message_id, request_id, trace_id, status, tool_policy)
+			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb)`,
+			runID, params.ConversationID, messageID, runID.String(), params.TraceID, string(policy),
 		).Error; err != nil {
 			return fmt.Errorf("persist queued execution: %w", err)
 		}

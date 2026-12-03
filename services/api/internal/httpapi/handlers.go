@@ -16,11 +16,13 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	conversationapp "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 )
 
 type handlers struct {
 	education     *education.Service
 	conversations *conversationapp.Service
+	knowledge     knowledge.Searcher
 }
 
 func (h handlers) me(c *gin.Context) {
@@ -264,6 +266,42 @@ func (h handlers) getExecution(c *gin.Context) {
 		return
 	}
 	writeData(c, http.StatusOK, execution, nil)
+}
+
+func (h handlers) searchKnowledge(c *gin.Context) {
+	if h.knowledge == nil {
+		writeError(c, http.StatusServiceUnavailable, "KNOWLEDGE_UNAVAILABLE", "Knowledge search is unavailable.", nil)
+		return
+	}
+	var request knowledge.SearchRequest
+	if err := decodeJSON(c, &request); err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), nil)
+		return
+	}
+	if validRequestID.MatchString(request.RequestID) {
+		c.Set(requestIDKey, request.RequestID)
+		c.Header("X-Request-ID", request.RequestID)
+	}
+	response, err := h.knowledge.Search(c.Request.Context(), request)
+	if err != nil {
+		switch {
+		case errors.Is(err, knowledge.ErrInvalidRequest):
+			writeError(c, http.StatusBadRequest, "INVALID_REQUEST", strings.TrimPrefix(err.Error(), knowledge.ErrInvalidRequest.Error()+": "), nil)
+		case errors.Is(err, knowledge.ErrRunNotFound):
+			writeError(c, http.StatusNotFound, "RUN_NOT_FOUND", "The execution could not be resolved.", nil)
+		case errors.Is(err, knowledge.ErrRunNotActive):
+			writeError(c, http.StatusConflict, "RUN_NOT_ACTIVE", "Knowledge search requires an active execution.", nil)
+		case errors.Is(err, knowledge.ErrScopeForbidden):
+			writeError(c, http.StatusForbidden, "SCOPE_FORBIDDEN", "The execution is not authorized for this knowledge scope.", nil)
+		case errors.Is(err, knowledge.ErrToolNotAllowed):
+			writeError(c, http.StatusForbidden, "TOOL_NOT_ALLOWED", "The knowledge tool is not allowed for this execution.", nil)
+		default:
+			_ = c.Error(err)
+			writeError(c, http.StatusServiceUnavailable, "KNOWLEDGE_UNAVAILABLE", "Knowledge search is temporarily unavailable.", nil)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (h handlers) writeConversationError(c *gin.Context, err error) bool {

@@ -15,6 +15,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	redisplatform "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
 )
@@ -62,14 +63,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Logger:         logger,
-		Environment:    cfg.Environment,
-		AllowedOrigins: cfg.CORSAllowedOrigins,
-		Authenticator:  authenticator,
-		Education:      education.NewService(education.NewPostgresRepository(db.DB)),
-		Conversations:  conversations.NewService(conversations.NewPostgresStore(db.DB), agentRuntime, cfg.AgentTimeout),
-		Database:       db,
-		Redis:          redisClient,
+		Logger:                logger,
+		Environment:           cfg.Environment,
+		AllowedOrigins:        cfg.CORSAllowedOrigins,
+		Authenticator:         authenticator,
+		Education:             education.NewService(education.NewPostgresRepository(db.DB)),
+		Conversations:         conversations.NewService(conversations.NewPostgresStore(db.DB), agentRuntime, cfg.AgentTimeout),
+		Knowledge:             knowledge.NewService(knowledge.NewPostgresStore(db.DB), accessService),
+		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
+		Database:              db,
+		Redis:                 redisClient,
 	})
 	return &App{config: cfg, logger: logger, database: db, redis: redisClient, agentClient: agentClient, handler: router}, nil
 }

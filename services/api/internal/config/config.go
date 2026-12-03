@@ -15,32 +15,34 @@ const defaultAgentTimeout = 60 * time.Second
 // Config is loaded once at process startup. Environment-specific secrets are
 // intentionally absent from this value's string representation.
 type Config struct {
-	Environment        string
-	HTTPAddr           string
-	DatabaseURL        string
-	RedisURL           string
-	LogLevel           string
-	CORSAllowedOrigins []string
-	AgentTimeout       time.Duration
-	ShutdownTimeout    time.Duration
-	AgentRuntimeURL    string
-	AgentRuntimeToken  string
-	DevAuthBearerToken string
-	DevAuthUserID      string
+	Environment           string
+	HTTPAddr              string
+	DatabaseURL           string
+	RedisURL              string
+	LogLevel              string
+	CORSAllowedOrigins    []string
+	AgentTimeout          time.Duration
+	ShutdownTimeout       time.Duration
+	AgentRuntimeURL       string
+	AgentRuntimeToken     string
+	KnowledgeServiceToken string
+	DevAuthBearerToken    string
+	DevAuthUserID         string
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Environment:        env("APP_ENV", "development"),
-		HTTPAddr:           env("HTTP_ADDR", ":8080"),
-		DatabaseURL:        strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		RedisURL:           env("REDIS_URL", "redis://localhost:6379/0"),
-		LogLevel:           strings.ToLower(env("LOG_LEVEL", "info")),
-		CORSAllowedOrigins: splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
-		AgentRuntimeURL:    strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
-		AgentRuntimeToken:  strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
-		DevAuthBearerToken: strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
-		DevAuthUserID:      strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
+		Environment:           env("APP_ENV", "development"),
+		HTTPAddr:              env("HTTP_ADDR", ":8080"),
+		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		RedisURL:              env("REDIS_URL", "redis://localhost:6379/0"),
+		LogLevel:              strings.ToLower(env("LOG_LEVEL", "info")),
+		CORSAllowedOrigins:    splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
+		AgentRuntimeURL:       strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
+		AgentRuntimeToken:     strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
+		KnowledgeServiceToken: strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
+		DevAuthBearerToken:    strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
+		DevAuthUserID:         strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
 	}
 
 	var err error
@@ -70,6 +72,9 @@ func Load() (Config, error) {
 		}
 		if cfg.AgentRuntimeToken == "" {
 			return Config{}, errors.New("AGENT_RUNTIME_SERVICE_TOKEN is required when AGENT_RUNTIME_URL is set")
+		}
+		if cfg.KnowledgeServiceToken == "" {
+			return Config{}, errors.New("AGENT_GO_INTERNAL_TOKEN is required when AGENT_RUNTIME_URL is set")
 		}
 	}
 	if cfg.DevAuthBearerToken != "" {

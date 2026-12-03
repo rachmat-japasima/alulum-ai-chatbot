@@ -70,6 +70,13 @@ func TestPostgresConversationAndExecutionPersistence(t *testing.T) {
 	if err := service.Run(ctx, pending, func(agent_gateway.FrontendEvent) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	var toolPolicy string
+	if err := client.DB.Raw("SELECT tool_policy FROM agent_runs WHERE id = ?", pending.RunID).Scan(&toolPolicy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(toolPolicy, "search_knowledge") {
+		t.Fatalf("run tool policy was not persisted: %s", toolPolicy)
+	}
 
 	messages, total, err := service.Messages(ctx, principal, conversation.ID, 20, 0)
 	if err != nil {

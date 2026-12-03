@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -150,6 +151,24 @@ func requireAuthentication(authenticator auth.Authenticator, logger *slog.Logger
 			return
 		}
 		c.Set(principalKey, principal)
+		c.Next()
+	}
+}
+
+func requireServiceAuthentication(expectedToken string, logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if expectedToken == "" {
+			writeError(c, http.StatusServiceUnavailable, "INTERNAL_AUTH_UNAVAILABLE", "Internal service authentication is not configured.", nil)
+			c.Abort()
+			return
+		}
+		token, err := bearerToken(c.GetHeader("Authorization"))
+		if err != nil || subtle.ConstantTimeCompare([]byte(token), []byte(expectedToken)) != 1 {
+			writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "A valid internal service credential is required.", nil)
+			c.Abort()
+			return
+		}
+		logger.DebugContext(c.Request.Context(), "internal_service_authenticated", "request_id", c.GetString(requestIDKey))
 		c.Next()
 	}
 }
