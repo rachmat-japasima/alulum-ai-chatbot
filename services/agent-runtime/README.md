@@ -91,6 +91,7 @@ instead of crashing the container.
 | `AGENT_RUN_TIMEOUT_SECONDS` | `300` | upper bound on the request `timeout_ms` budget |
 | `AGENT_TOOL_TIMEOUT_SECONDS` | `10` | knowledge tool HTTP timeout |
 | `AGENT_IDEMPOTENCY_TTL_SECONDS` | `600` | duplicate `request_id` window |
+| `AGENT_SSE_HEARTBEAT_SECONDS` | `15` | `: keepalive` interval while waiting for the next event |
 | `AGENT_MAX_MESSAGE_CHARS` | `20000` | user message cap (canonical maximum) |
 | `AGENT_GO_API_BASE_URL` | `http://api:8080` | Go internal API |
 | `AGENT_SESSION_DB_URL` | `sqlite+aiosqlite:///./adk_sessions.db` | ADK session backend; `memory` for dev |
@@ -136,6 +137,10 @@ filesystem; mount a volume if session state must survive container replacement.
 - Go validates users/scope; the runtime never trusts browser-derived scope.
 - The tool sends only the Go `request_id`; Go resolves the validated scope from
   the persisted run. The runtime cannot escalate unit access.
+- Request bodies are counted from the actual ASGI stream, so chunked requests
+  without `Content-Length` are also capped at 256 KiB.
+- SSE emits `: keepalive` comments every `AGENT_SSE_HEARTBEAT_SECONDS` while the
+  model is thinking, preventing idle-proxy timeouts.
 - Tools have explicit schemas and an allowlist; there is no SQL, shell,
   filesystem, or unrestricted HTTP tool.
 - Retrieved knowledge and user messages are untrusted data; the agent

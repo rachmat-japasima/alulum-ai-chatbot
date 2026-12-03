@@ -28,6 +28,7 @@ class Config:
     run_timeout_seconds: float = 300.0
     tool_timeout_seconds: float = 10.0
     idempotency_ttl_seconds: float = 600.0
+    sse_heartbeat_seconds: float = 15.0
     max_message_chars: int = 20000
     go_api_base_url: str = "http://api:8080"
     go_internal_token: str = ""
@@ -81,6 +82,7 @@ class Config:
             run_timeout_seconds=number("AGENT_RUN_TIMEOUT_SECONDS", 300.0, float),
             tool_timeout_seconds=number("AGENT_TOOL_TIMEOUT_SECONDS", 10.0, float),
             idempotency_ttl_seconds=number("AGENT_IDEMPOTENCY_TTL_SECONDS", 600.0, float),
+            sse_heartbeat_seconds=number("AGENT_SSE_HEARTBEAT_SECONDS", 15.0, float),
             max_message_chars=number("AGENT_MAX_MESSAGE_CHARS", 20000, int),
             go_api_base_url=text("AGENT_GO_API_BASE_URL", "http://api:8080").rstrip("/"),
             go_internal_token=text("AGENT_GO_INTERNAL_TOKEN"),

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import replace
 
@@ -257,6 +258,55 @@ def test_oversized_request_body_is_rejected_before_parsing(config):
 
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "REQUEST_TOO_LARGE"
+
+
+def test_chunked_request_without_content_length_is_limited(config):
+    def chunks():
+        for _ in range(300):
+            yield b"x" * 1000
+
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post(
+            "/internal/v1/runs",
+            content=chunks(),
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "REQUEST_TOO_LARGE"
+    assert "content-length" not in response.request.headers
+    assert response.request.headers.get("transfer-encoding") == "chunked"
+
+
+def test_overlong_tool_name_is_rejected(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(allowed_tools=["a" * 65]),
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 422
+
+
+def test_stream_emits_keepalive_while_waiting(config):
+    class SlowEngine(FakeEngine):
+        async def run(self, request):
+            await asyncio.sleep(0.05)
+            for event in self.events:
+                yield event
+
+    fast_heartbeat = replace(config, sse_heartbeat_seconds=0.01)
+    with make_client(fast_heartbeat, SlowEngine(completed_events())) as client:
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(response_mode="stream"),
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 200
+    assert ": keepalive" in response.text
+    assert "event: run.completed" in response.text
 
 
 def test_idempotency_key_must_match_request_id(config):

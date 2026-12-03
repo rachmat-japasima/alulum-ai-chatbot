@@ -27,6 +27,7 @@ def test_valid_environment_is_ready():
             "AGENT_RUN_TIMEOUT_SECONDS": "45",
             "AGENT_LLM_STREAMING": "false",
             "AGENT_IDEMPOTENCY_TTL_SECONDS": "120",
+            "AGENT_SSE_HEARTBEAT_SECONDS": "3",
         }
     )
 
@@ -35,6 +36,7 @@ def test_valid_environment_is_ready():
     assert config.llm_api_base == "https://api.deepseek.com"
     assert config.run_timeout_seconds == 45.0
     assert config.idempotency_ttl_seconds == 120.0
+    assert config.sse_heartbeat_seconds == 3.0
     assert config.llm_streaming is False
 
 
@@ -65,6 +67,7 @@ def test_defaults_match_canonical_message_limit():
     assert config.max_message_chars == 20000
     assert config.run_timeout_seconds == 300.0
     assert config.idempotency_ttl_seconds == 600.0
+    assert config.sse_heartbeat_seconds == 15.0
 
 
 def test_deepseek_api_key_fallback():

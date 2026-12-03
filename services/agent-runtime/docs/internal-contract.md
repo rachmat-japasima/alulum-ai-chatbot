@@ -54,9 +54,11 @@ treat this file as canonical.
 
 Unknown fields are rejected with `422 INVALID_REQUEST`.
 
-**Runtime-only constraint:** the serialized `context` cap (32 KiB) is enforced
-by Python because JSON Schema cannot express serialized-byte semantics. All
-other request validation mirrors the canonical schema.
+**Runtime-only constraints:** the serialized `context` cap (32 KiB), the
+actual-body 256 KiB request cap (chunked bodies included), and a 64-character
+cap per `allowed_tools` entry are enforced by Python where JSON Schema cannot
+express equivalent byte/stream semantics. SSE `: keepalive` comments may appear
+between events; they are not events and are ignored by the Go reader.
 
 
 ## Response stream

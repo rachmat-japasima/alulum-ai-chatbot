@@ -46,6 +46,17 @@ the private Docker network.
 - Rotate the Go-side knowledge token separately when that endpoint lands.
 - The browser must never receive either token.
 
+## Streaming and request limits
+
+- The 256 KiB request-body cap is enforced by ASGI middleware that counts the
+  actual body stream, not only `Content-Length`. Chunked/streamed bodies without
+  that header are rejected with `413 REQUEST_TOO_LARGE`.
+- SSE emits `: keepalive` comment lines every `AGENT_SSE_HEARTBEAT_SECONDS`
+  (default 15) while waiting for the next runtime event. Go's event reader
+  ignores comment lines, so this does not change the event contract.
+- `allowed_tools` entries are capped at 64 characters each in addition to the
+  canonical 64-entry count and name pattern.
+
 ## Cancellation
 
 - Go cancels the HTTP request context when the caller disconnects or the

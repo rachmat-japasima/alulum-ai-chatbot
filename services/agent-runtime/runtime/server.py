@@ -125,7 +125,7 @@ class RunRequest(BaseModel):
     def _tool_names(cls, values: list[str]) -> list[str]:
         seen: set[str] = set()
         for value in values:
-            if not re.fullmatch(TOOL_NAME, value):
+            if len(value) > 64 or not re.fullmatch(TOOL_NAME, value):
                 raise ValueError("invalid tool name")
             if value in seen:
                 raise ValueError("allowed_tools must be unique")
@@ -187,13 +187,69 @@ def error_response(
     return JSONResponse(status_code=status_code, content={"error": error})
 
 
-def request_id_from(request: Request) -> str:
+def request_id_from_headers(headers: Any) -> str:
     """Canonical error envelopes require request_id; use Go's headers or a UUID."""
-    for header in ("Idempotency-Key", "X-Request-ID"):
-        value = request.headers.get(header)
+    normalized = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in headers}
+    for header in ("idempotency-key", "x-request-id"):
+        value = normalized.get(header)
         if value:
             return value
     return uuid.uuid4().hex
+
+
+def request_id_from(request: Request) -> str:
+    return request_id_from_headers(request.scope.get("headers", []))
+
+
+class BodySizeLimitMiddleware:
+    """Count the actual ASGI body, not just Content-Length.
+
+    Chunked/streamed requests have no Content-Length; reading up to the limit
+    before handing a replayable body to the app closes that bypass.
+    """
+
+    def __init__(self, app, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method") in {"GET", "HEAD"}:
+            await self.app(scope, receive, send)
+            return
+
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body = message.get("body", b"")
+            total += len(body)
+            if total > self.max_bytes:
+                response = error_response(
+                    413,
+                    "REQUEST_TOO_LARGE",
+                    "Request body is too large.",
+                    request_id_from_headers(scope.get("headers", [])),
+                )
+                await response(scope, receive, send)
+                return
+            chunks.append(body)
+            if not message.get("more_body", False):
+                break
+
+        body = b"".join(chunks)
+        body_sent = False
+
+        async def replay():
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            # Preserve disconnect awareness after the buffered body is consumed.
+            return await receive()
+
+        await self.app(scope, replay, send)
 
 
 def require_service_token(config: Config):
@@ -218,37 +274,86 @@ def _sse(event: dict[str, Any]) -> str:
     return f"event: {event['event_type']}\ndata: {payload}\n\n"
 
 
-async def _stream(
-    engine: AgentEngine, run_request: RunRequest, http_request: Request
-) -> AsyncIterator[str]:
-    terminal_seen = False
+STREAM_END = object()
+
+
+async def _produce(engine: AgentEngine, run_request: RunRequest, queue: asyncio.Queue) -> None:
     try:
         async for event in engine.run(run_request):
+            await queue.put(event)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - last-resort guard; engine normalizes errors
+        await queue.put(exc)
+    finally:
+        await queue.put(STREAM_END)
+
+
+async def _stream(
+    engine: AgentEngine,
+    run_request: RunRequest,
+    http_request: Request,
+    heartbeat_seconds: float,
+) -> AsyncIterator[str]:
+    terminal_seen = False
+    queue: asyncio.Queue = asyncio.Queue()
+    producer = asyncio.create_task(_produce(engine, run_request, queue))
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
+            except TimeoutError:
+                if await http_request.is_disconnected():
+                    log(
+                        "run.client_disconnected",
+                        request_id=run_request.request_id,
+                        trace_id=run_request.trace_id,
+                        conversation_id=run_request.conversation_id,
+                    )
+                    break
+                if not terminal_seen:
+                    yield ": keepalive\n\n"
+                continue
+
+            if item is STREAM_END:
+                break
+            if isinstance(item, Exception):
+                log(
+                    "stream.error",
+                    exception=type(item).__name__,
+                    request_id=run_request.request_id,
+                )
+                if not terminal_seen:
+                    yield _sse(
+                        envelope(
+                            "run.failed",
+                            uuid.uuid4().hex,
+                            "failed",
+                            error_code="INTERNAL_ERROR",
+                        )
+                    )
+                break
+
             if await http_request.is_disconnected():
                 log(
                     "run.client_disconnected",
-                    run_id=event.get("run_id"),
+                    run_id=item.get("run_id"),
                     request_id=run_request.request_id,
                     trace_id=run_request.trace_id,
                     conversation_id=run_request.conversation_id,
                 )
                 break
-            yield _sse(event)
-            if event["event_type"] in TERMINAL_EVENTS:
+            yield _sse(item)
+            if item["event_type"] in TERMINAL_EVENTS:
                 terminal_seen = True
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 - last-resort guard; engine normalizes errors
-        log("stream.error", exception=type(exc).__name__, request_id=run_request.request_id)
-        if not terminal_seen:
-            yield _sse(
-                envelope(
-                    "run.failed",
-                    uuid.uuid4().hex,
-                    "failed",
-                    error_code="INTERNAL_ERROR",
-                )
-            )
+    finally:
+        producer.cancel()
+        try:
+            await producer
+        except asyncio.CancelledError:
+            pass
 
 
 def create_app(config: Config | None = None, engine: AgentEngine | None = None) -> FastAPI:
@@ -282,6 +387,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     app.state.config = config
     app.state.engine = engine
     app.state.request_guard = request_guard
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
@@ -297,23 +403,6 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
         log("http.error", level=logging.ERROR, exception=type(exc).__name__)
         return error_response(500, "INTERNAL_ERROR", "Internal error.", request_id_from(request))
-
-    @app.middleware("http")
-    async def request_size_limit(request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length:
-            try:
-                too_large = int(length) > MAX_REQUEST_BYTES
-            except ValueError:
-                too_large = True
-            if too_large:
-                return error_response(
-                    413,
-                    "REQUEST_TOO_LARGE",
-                    "Request body is too large.",
-                    request_id_from(request),
-                )
-        return await call_next(request)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:
@@ -362,7 +451,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
             )
 
         return StreamingResponse(
-            _stream(engine, run_request, http_request),
+            _stream(engine, run_request, http_request, config.sse_heartbeat_seconds),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
