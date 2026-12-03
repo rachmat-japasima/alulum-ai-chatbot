@@ -1,0 +1,13 @@
+contract_version: 1.1 in Go request/event schemas and Python constants.
+OpenAPI: 3.1.0, info.version 0.3.0; Redocly validation PASS.
+Request timeout_ms: required integer, 1..300000; Go sends runtime timeout; Python requires it.
+Validated scope: canonical type/cardinality/UUID rules; FastAPI model uses extra=forbid.
+Service auth: Authorization: Bearer service token on Go -> Python and Python -> Go.
+Event names/fields: canonical schema validation PASS in pytest.
+Status enum: pending,running,streaming,completed,failed,cancelled,timed_out.
+Terminal events: run.completed, run.failed, run.cancelled; one terminal event observed.
+run.cancelled: observed on client disconnect with error_code CLIENT_DISCONNECTED.
+Error envelope: shared error object with code/message/request_id; runtime error_code preserved.
+Usage: provider, model, input_tokens, output_tokens produced by real ADK/LiteLLM path.
+Session mapping: ADK session_id equals conversation_id; request_id equals persisted Go run ID.
+Outcome: no canonical v1.1 mismatch found between committed Go schemas and committed Python implementation.

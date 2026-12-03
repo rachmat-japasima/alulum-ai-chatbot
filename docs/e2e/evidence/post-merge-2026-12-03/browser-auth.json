@@ -1,0 +1,18 @@
+{
+  "cross_unit": {
+    "body": "Lewati ke konten\nAU\n\nAl-Ulum\n\nLayanan Pendidikan\n\nMENU\n\nRingkasan\nPercakapan\nBasis Pengetahuan\nTinjauan Pengetahuan\nPengguna & Peran\nKonfigurasi AI\nLog Audit\nPemantauan Sistem\n\nMVP · Customer Service\n\nMode pengembangan\n\nAdmin Pengembangan\n\nuser-a@example.test\n\nAP\nKeluar\nKembali\nPercakapan tersimpan\n\nID aa000000-0000-4000-8000-000000000002\n\nBelum ada pesan. Mulai percakapan dengan menulis pertanyaan di bawah.\n\nRiwayat percakapan tidak dapat dimuat.\nMuat ulang\nTulis pesan\nKirim\n\nJawaban AI dapat keliru. Sumber ditampilkan bila tersedia. Jangan bagikan data pribadi yang tidak diperlukan.",
+    "alerts": [
+      "Riwayat percakapan tidak dapat dimuat.\nMuat ulang"
+    ],
+    "articles": [],
+    "processing": false
+  },
+  "cross_user": {
+    "body": "Lewati ke konten\nAU\n\nAl-Ulum\n\nLayanan Pendidikan\n\nMENU\n\nRingkasan\nPercakapan\nBasis Pengetahuan\nTinjauan Pengetahuan\nPengguna & Peran\nKonfigurasi AI\nLog Audit\nPemantauan Sistem\n\nMVP · Customer Service\n\nMode pengembangan\n\nAdmin Pengembangan\n\nuser-a@example.test\n\nAP\nKeluar\nKembali\nPercakapan tersimpan\n\nID bb000000-0000-4000-8000-000000000001\n\nBelum ada pesan. Mulai percakapan dengan menulis pertanyaan di bawah.\n\nRiwayat percakapan tidak dapat dimuat.\nMuat ulang\nTulis pesan\nKirim\n\nJawaban AI dapat keliru. Sumber ditampilkan bila tersedia. Jangan bagikan data pribadi yang tidak diperlukan.",
+    "alerts": [
+      "Riwayat percakapan tidak dapat dimuat.\nMuat ulang"
+    ],
+    "articles": [],
+    "processing": false
+  }
+}

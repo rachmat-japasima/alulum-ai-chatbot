@@ -1,0 +1,35 @@
+{
+  "conversation_id": "ca44361a-19b0-4c46-9f73-69be86d65e8a",
+  "first_run": "95ce1643-f9c4-4f63-9546-10ec6d400c1a",
+  "second_run": "8d7507fb-45b1-4af1-897c-8d89ce9b0086",
+  "second_status": 200,
+  "second_request": {
+    "idempotency_key": "msg-f41e9340-037b-4975-a6c8-f92017dca3cb",
+    "body": "{\"message\":\"partial fail browser retry\",\"retry_of_run_id\":\"95ce1643-f9c4-4f63-9546-10ec6d400c1a\"}"
+  },
+  "live_ui": {
+    "articles": [
+      "partial fail browser retry",
+      "Jawaban sebagian tersimp",
+      "Jawaban sebagian tersimp"
+    ],
+    "alerts": [
+      "Asisten tidak dapat menyelesaikan permintaan. Kirim ulang sebagai percobaan baru.\nKirim ulang"
+    ],
+    "processing": false
+  },
+  "refreshed_ui": {
+    "articles": [
+      "partial fail browser retry",
+      "Jawaban sebagian tersimp",
+      "Jawaban sebagian tersimp"
+    ],
+    "alerts": []
+  },
+  "database": {
+    "runs": 2,
+    "inbound_messages": 1,
+    "outbound_attempt_messages": 2,
+    "distinct_trigger_messages": 1
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "history": {
+    "conversation_id": "fb2de05a-7612-4730-b81f-2ceef4f093c9",
+    "before_requests": 0,
+    "after_requests": 0,
+    "state": {
+      "articles": [
+        "browser normal smoke",
+        "Jawaban deterministic untuk: browser normal smoke"
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false,
+      "inputDisabled": false
+    }
+  },
+  "knowledge": {
+    "conversation_id": "23d81989-b617-4537-9f81-f05bd63c18f2",
+    "status": 200,
+    "headers": {
+      "x-vercel-ai-ui-message-stream": "v1",
+      "access-control-max-age": "600",
+      "x-request-id": "640af5fa27f91c8070265a21d5cb11f0",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "x-accel-buffering": "no",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "date": "Thu, 03 Dec 2026 09:46:18 GMT",
+      "content-type": "text/event-stream",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "transfer-encoding": "chunked",
+      "x-run-id": "ccae60d0-0a17-437e-81c4-4421d7ffd479",
+      "cache-control": "no-cache, no-transform",
+      "connection": "keep-alive",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "1b4bab191f7ff36c8ced5d33499f2984",
+      "x-conversation-id": "23d81989-b617-4537-9f81-f05bd63c18f2",
+      "access-control-allow-origin": "http://127.0.0.1:3000"
+    },
+    "state": {
+      "articles": [
+        "Apa syarat PPDB SD?",
+        "Berdasarkan sumber resmi, Syarat PPDB SD adalah akta kelahiran dan kartu keluarga. Dokumen harus dipublikasikan dan masih berlaku.\n\nSyarat PPDB SD Unit A"
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false,
+      "inputDisabled": false
+    }
+  },
+  "cancel": {
+    "conversation_id": "4e42156f-7a90-4558-8763-75f631fa3398",
+    "run_id": "1bdd492d-8e93-4715-9394-a98aa3f3ff64",
+    "state": {
+      "articles": [
+        "slow UI cancellation",
+        "Jawaban setelah jeda pan"
+      ],
+      "alerts": [
+        "Eksekusi dibatalkan. Muat ulang percakapan atau kirim ulang pesan sebagai percobaan baru.\nMuat ulang"
+      ],
+      "processing": false,
+      "recovering": false,
+      "inputDisabled": false
+    }
+  },
+  "failure": {
+    "conversation_id": "6d89eec7-84b5-4fcc-9326-defa4e48e974",
+    "run_id": "024d8845-4302-4ca9-937e-7f449f5a08b3",
+    "state": {
+      "articles": [
+        "partial fail browser",
+        "Jawaban sebagian tersimp"
+      ],
+      "alerts": [
+        "Asisten tidak dapat menyelesaikan permintaan. Kirim ulang sebagai percobaan baru.\nKirim ulang"
+      ],
+      "processing": false,
+      "recovering": false,
+      "inputDisabled": false
+    }
+  }
+}

@@ -1,0 +1,12 @@
+API image: alulum-api:p81
+ADK image: alulum-agent-runtime:p81-fixed
+PostgreSQL: pgvector/pgvector:pg16
+Redis: redis:7-alpine
+Docker network: alulum-p81-net
+API health: healthy
+ADK health: healthy
+Published API port: 127.0.0.1:18084 -> 8080/tcp
+Published ADK ports: none
+Normal chat through container network: HTTP 200, finish
+Knowledge chat through container network: HTTP 200, data-sources, finish
+Secret scan of API and ADK container logs: no configured test tokens found

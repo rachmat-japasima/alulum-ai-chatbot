@@ -1,0 +1,12 @@
+data: {"type":"start"}
+
+data: {"type":"data-status","id":"status-2de066c9-6d68-478d-80de-20d601d0503e","data":{"message":"Asisten sedang memproses pertanyaan."},"transient":true}
+
+data: {"type":"text-start","id":"2de066c9-6d68-478d-80de-20d601d0503e"}
+
+data: {"type":"text-delta","id":"2de066c9-6d68-478d-80de-20d601d0503e","delta":"Jawaban setelah jeda pan"}
+
+data: {"type":"text-end","id":"2de066c9-6d68-478d-80de-20d601d0503e"}
+
+data: {"type":"error","errorText":"The assistant could not complete this request."}
+

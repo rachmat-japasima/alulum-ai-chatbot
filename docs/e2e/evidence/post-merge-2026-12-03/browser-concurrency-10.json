@@ -1,0 +1,562 @@
+[
+  {
+    "round": 1,
+    "conversation_id": "701865ad-0eea-4944-9c24-257feda37280",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "ae12a96b736d0a431f2c2f4e6846345b",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:44:51 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "4c80a3d6-29ab-46dc-9013-dc46b8832778",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "5aecdba000427dff1cc8e1a5860e5150",
+      "x-conversation-id": "701865ad-0eea-4944-9c24-257feda37280",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "ae12a96b736d0a431f2c2f4e6846345b",
+        "details": {
+          "conversation_id": "701865ad-0eea-4944-9c24-257feda37280",
+          "run_id": "4c80a3d6-29ab-46dc-9013-dc46b8832778",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 1",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 1",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 2,
+    "conversation_id": "200741b3-23ef-42da-90fa-7242840c66b4",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "3b715ff78976917a63cf4b6f8868595f",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:44:56 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "ea3748b3-ae26-4c5a-8b95-9f55c1606cb7",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "28335743c1487d7ad142f5cdea3f2006",
+      "x-conversation-id": "200741b3-23ef-42da-90fa-7242840c66b4",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "3b715ff78976917a63cf4b6f8868595f",
+        "details": {
+          "conversation_id": "200741b3-23ef-42da-90fa-7242840c66b4",
+          "run_id": "ea3748b3-ae26-4c5a-8b95-9f55c1606cb7",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 2",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 2",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 3,
+    "conversation_id": "3161e2f0-2558-4a90-bcab-6535b2456851",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "a4031d3511559a6210940e9bd5987bfc",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:01 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "5feffeba-aada-4c20-9af2-e40608689cea",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "38599b500ff08d895fbd7527a8890ea4",
+      "x-conversation-id": "3161e2f0-2558-4a90-bcab-6535b2456851",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "a4031d3511559a6210940e9bd5987bfc",
+        "details": {
+          "conversation_id": "3161e2f0-2558-4a90-bcab-6535b2456851",
+          "run_id": "5feffeba-aada-4c20-9af2-e40608689cea",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 3",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 3",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 4,
+    "conversation_id": "f3ef8c7c-110d-4a53-a668-2a1a768686c0",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "12f726d794d9e6136d9f5f67385b5e17",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:06 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "5ab3a3f9-3ac1-4a7b-887b-fdc1d48816b2",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "c4a374ffc869b901ba9b302b3c45bc71",
+      "x-conversation-id": "f3ef8c7c-110d-4a53-a668-2a1a768686c0",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "12f726d794d9e6136d9f5f67385b5e17",
+        "details": {
+          "conversation_id": "f3ef8c7c-110d-4a53-a668-2a1a768686c0",
+          "run_id": "5ab3a3f9-3ac1-4a7b-887b-fdc1d48816b2",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 4",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 4",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 5,
+    "conversation_id": "3037412a-114b-48c9-925d-438515cf937a",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "96954213388bdd24576e3a9470ea89cc",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:10 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "a1f49af7-932d-4523-a952-0694ec67e97d",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "fc7466c581048b14d906fe514561db9a",
+      "x-conversation-id": "3037412a-114b-48c9-925d-438515cf937a",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "96954213388bdd24576e3a9470ea89cc",
+        "details": {
+          "conversation_id": "3037412a-114b-48c9-925d-438515cf937a",
+          "run_id": "a1f49af7-932d-4523-a952-0694ec67e97d",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 5",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 5",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 6,
+    "conversation_id": "d8eff009-d923-448a-9007-ba3bb3ae3f17",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "79f07bfca5aea4a4556af2d80222a64d",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:15 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "84a056c5-47d4-490b-89de-fc28922e1844",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "1cb1f0741347b2f9d3c807c2297d6128",
+      "x-conversation-id": "d8eff009-d923-448a-9007-ba3bb3ae3f17",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "79f07bfca5aea4a4556af2d80222a64d",
+        "details": {
+          "conversation_id": "d8eff009-d923-448a-9007-ba3bb3ae3f17",
+          "run_id": "84a056c5-47d4-490b-89de-fc28922e1844",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 6",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 6",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 7,
+    "conversation_id": "00853f10-282d-4765-9629-749a91be5906",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "200b86f6713b2ff7bae8cae12cf3b51f",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:20 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "3a0d08ae-25da-446a-a97b-751bbcf1fbae",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "68748ecc5a432e8f9bf6b85023b5d218",
+      "x-conversation-id": "00853f10-282d-4765-9629-749a91be5906",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "200b86f6713b2ff7bae8cae12cf3b51f",
+        "details": {
+          "conversation_id": "00853f10-282d-4765-9629-749a91be5906",
+          "run_id": "3a0d08ae-25da-446a-a97b-751bbcf1fbae",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 7",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 7",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 8,
+    "conversation_id": "5b70debb-1482-40d0-a48c-263490e85554",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "afab14c6ba95a1c3430f2361e802b195",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:24 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "ef8d4046-9fd3-4dbd-a8da-ed12ccccd837",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "9e02d3ac439f1b31687eb527af4debe7",
+      "x-conversation-id": "5b70debb-1482-40d0-a48c-263490e85554",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "afab14c6ba95a1c3430f2361e802b195",
+        "details": {
+          "conversation_id": "5b70debb-1482-40d0-a48c-263490e85554",
+          "run_id": "ef8d4046-9fd3-4dbd-a8da-ed12ccccd837",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 8",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 8",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 9,
+    "conversation_id": "32bc569f-8b54-4ec3-a6bc-fd521c86ce76",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "879cd79d211d89543a57d9652c58235f",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:30 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "9e4af59d-8f9b-412b-94b7-c95041ed6ca9",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "18981d14a70f0c32e0b4546c2703d82c",
+      "x-conversation-id": "32bc569f-8b54-4ec3-a6bc-fd521c86ce76",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "879cd79d211d89543a57d9652c58235f",
+        "details": {
+          "conversation_id": "32bc569f-8b54-4ec3-a6bc-fd521c86ce76",
+          "run_id": "9e4af59d-8f9b-412b-94b7-c95041ed6ca9",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 9",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 9",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  },
+  {
+    "round": 10,
+    "conversation_id": "348a6a19-5256-445a-964c-7ff4495925c0",
+    "status": 409,
+    "headers": {
+      "access-control-max-age": "600",
+      "x-request-id": "3ea83183338325701aa90b616ef93333",
+      "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+      "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "x-content-type-options": "nosniff",
+      "x-run-status": "running",
+      "date": "Thu, 03 Dec 2026 09:45:34 GMT",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "Origin",
+      "x-frame-options": "DENY",
+      "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+      "x-run-id": "23136527-74ba-40d9-8570-6db26d8f668c",
+      "x-idempotency-replay": "true",
+      "referrer-policy": "no-referrer",
+      "x-trace-id": "b32b0f2379d96856fdcff89ba627f4ee",
+      "x-conversation-id": "348a6a19-5256-445a-964c-7ff4495925c0",
+      "access-control-allow-origin": "http://127.0.0.1:3000",
+      "content-length": "284"
+    },
+    "body": {
+      "error": {
+        "code": "ACTIVE_EXECUTION",
+        "message": "This conversation already has an active execution.",
+        "request_id": "3ea83183338325701aa90b616ef93333",
+        "details": {
+          "conversation_id": "348a6a19-5256-445a-964c-7ff4495925c0",
+          "run_id": "23136527-74ba-40d9-8570-6db26d8f668c",
+          "status": "running"
+        }
+      }
+    },
+    "provider_delta": 1,
+    "tab_a": {
+      "articles": [
+        "concurrent A round 10",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    },
+    "tab_b": {
+      "articles": [
+        "concurrent A round 10",
+        "Jawaban concurrent deterministic."
+      ],
+      "alerts": [],
+      "processing": false,
+      "recovering": false
+    }
+  }
+]

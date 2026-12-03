@@ -1,0 +1,592 @@
+[
+  {
+    "round": 1,
+    "conversation_id": "3ce8ab6c-ecc7-4b2a-829a-4d859fa6ecee",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "3ce8ab6c-ecc7-4b2a-829a-4d859fa6ecee",
+          "x-frame-options": "DENY",
+          "x-request-id": "80f9d4d5cdca9a00ead90ab6e304cfe6",
+          "x-run-id": "00752c69-80c5-44e0-b5d9-ced3631775e6",
+          "x-trace-id": "1cefd6f1bd6339b5a83ca369459965af",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:44 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-00752c69-80c5-44e0-b5d9-ced3631775e6\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"00752c69-80c5-44e0-b5d9-ced3631775e6\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"00752c69-80c5-44e0-b5d9-ced3631775e6\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"00752c69-80c5-44e0-b5d9-ced3631775e6\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"00752c69-80c5-44e0-b5d9-ced3631775e6\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-1-a",
+        "text": "concurrent A round 1"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "3ce8ab6c-ecc7-4b2a-829a-4d859fa6ecee",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "932aca97acb5591de10203f741f2594d",
+          "x-run-id": "00752c69-80c5-44e0-b5d9-ced3631775e6",
+          "x-run-status": "running",
+          "x-trace-id": "daf00c004233a0e54ae7a6038274408b",
+          "date": "Thu, 03 Dec 2026 09:33:44 GMT",
+          "content-length": "284"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"932aca97acb5591de10203f741f2594d\",\"details\":{\"conversation_id\":\"3ce8ab6c-ecc7-4b2a-829a-4d859fa6ecee\",\"run_id\":\"00752c69-80c5-44e0-b5d9-ced3631775e6\",\"status\":\"running\"}}}",
+        "key": "p81-race-1-b",
+        "text": "concurrent B round 1"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "00752c69-80c5-44e0-b5d9-ced3631775e6",
+      "conversation_id": "3ce8ab6c-ecc7-4b2a-829a-4d859fa6ecee",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "d80a6d2d92804668aa1d3fca7d865b69",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:44.339822Z",
+      "completed_at": "2026-12-03T09:33:46.392241Z",
+      "created_at": "2026-12-03T09:33:44.330936Z"
+    }
+  },
+  {
+    "round": 2,
+    "conversation_id": "5337df1f-3c37-435a-85c9-c8bb2d9fd6af",
+    "requests": [
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "5337df1f-3c37-435a-85c9-c8bb2d9fd6af",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "c7f63ce39612b5a261c99a24c08934b2",
+          "x-run-id": "261b2e88-45e8-441e-95d6-d19620a05f81",
+          "x-run-status": "queued",
+          "x-trace-id": "2e2e7692955ce66387003ecd829235aa",
+          "date": "Thu, 03 Dec 2026 09:33:46 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"c7f63ce39612b5a261c99a24c08934b2\",\"details\":{\"conversation_id\":\"5337df1f-3c37-435a-85c9-c8bb2d9fd6af\",\"run_id\":\"261b2e88-45e8-441e-95d6-d19620a05f81\",\"status\":\"queued\"}}}",
+        "key": "p81-race-2-a",
+        "text": "concurrent A round 2"
+      },
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "5337df1f-3c37-435a-85c9-c8bb2d9fd6af",
+          "x-frame-options": "DENY",
+          "x-request-id": "cceb5bcb112ce158ff23092f4bc1e797",
+          "x-run-id": "261b2e88-45e8-441e-95d6-d19620a05f81",
+          "x-trace-id": "312d20799b3e879f76d90e2f974712c3",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:46 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-261b2e88-45e8-441e-95d6-d19620a05f81\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"261b2e88-45e8-441e-95d6-d19620a05f81\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"261b2e88-45e8-441e-95d6-d19620a05f81\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"261b2e88-45e8-441e-95d6-d19620a05f81\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"261b2e88-45e8-441e-95d6-d19620a05f81\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-2-b",
+        "text": "concurrent B round 2"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "261b2e88-45e8-441e-95d6-d19620a05f81",
+      "conversation_id": "5337df1f-3c37-435a-85c9-c8bb2d9fd6af",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "a986eb2eec264e42b5cd449b73a4296b",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:46.427833Z",
+      "completed_at": "2026-12-03T09:33:48.476781Z",
+      "created_at": "2026-12-03T09:33:46.419335Z"
+    }
+  },
+  {
+    "round": 3,
+    "conversation_id": "b27680c6-e047-4eec-b6d7-9245e78280ca",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "b27680c6-e047-4eec-b6d7-9245e78280ca",
+          "x-frame-options": "DENY",
+          "x-request-id": "94983e80b1426a0eb9124fc1370a315d",
+          "x-run-id": "9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf",
+          "x-trace-id": "aba2b482da1e66df4bc8e8d1a6885d7e",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:48 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-3-a",
+        "text": "concurrent A round 3"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "b27680c6-e047-4eec-b6d7-9245e78280ca",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "faa77c7aa23c15de55a5f75f4620e675",
+          "x-run-id": "9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf",
+          "x-run-status": "queued",
+          "x-trace-id": "c50f6f5ae431543d8e33cbbb8c69b6b5",
+          "date": "Thu, 03 Dec 2026 09:33:48 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"faa77c7aa23c15de55a5f75f4620e675\",\"details\":{\"conversation_id\":\"b27680c6-e047-4eec-b6d7-9245e78280ca\",\"run_id\":\"9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf\",\"status\":\"queued\"}}}",
+        "key": "p81-race-3-b",
+        "text": "concurrent B round 3"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "9c0eb54d-ecb2-48a2-82a7-2e374c1b75bf",
+      "conversation_id": "b27680c6-e047-4eec-b6d7-9245e78280ca",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "16de5850d04245d39b4c7f424a624d8e",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:48.511066Z",
+      "completed_at": "2026-12-03T09:33:50.560481Z",
+      "created_at": "2026-12-03T09:33:48.501924Z"
+    }
+  },
+  {
+    "round": 4,
+    "conversation_id": "ef73d2a6-ecfb-4e0c-8184-e0e350cec977",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "ef73d2a6-ecfb-4e0c-8184-e0e350cec977",
+          "x-frame-options": "DENY",
+          "x-request-id": "17a4cc3dce211c0109594e2142c9cd8d",
+          "x-run-id": "0110561a-0741-4209-9383-029cecae5784",
+          "x-trace-id": "c9fad2d622b7d3d90a240dfc1c69dbf0",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:50 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-0110561a-0741-4209-9383-029cecae5784\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"0110561a-0741-4209-9383-029cecae5784\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"0110561a-0741-4209-9383-029cecae5784\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"0110561a-0741-4209-9383-029cecae5784\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"0110561a-0741-4209-9383-029cecae5784\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-4-a",
+        "text": "concurrent A round 4"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "ef73d2a6-ecfb-4e0c-8184-e0e350cec977",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "c1bf40916bf3d87f29ccd0cb0bf099d5",
+          "x-run-id": "0110561a-0741-4209-9383-029cecae5784",
+          "x-run-status": "queued",
+          "x-trace-id": "b5e440b19cb2e60b2d4721eae0c77575",
+          "date": "Thu, 03 Dec 2026 09:33:50 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"c1bf40916bf3d87f29ccd0cb0bf099d5\",\"details\":{\"conversation_id\":\"ef73d2a6-ecfb-4e0c-8184-e0e350cec977\",\"run_id\":\"0110561a-0741-4209-9383-029cecae5784\",\"status\":\"queued\"}}}",
+        "key": "p81-race-4-b",
+        "text": "concurrent B round 4"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "0110561a-0741-4209-9383-029cecae5784",
+      "conversation_id": "ef73d2a6-ecfb-4e0c-8184-e0e350cec977",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "8ab5689e9166405785b471195cc50afb",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:50.596938Z",
+      "completed_at": "2026-12-03T09:33:52.64236Z",
+      "created_at": "2026-12-03T09:33:50.5885Z"
+    }
+  },
+  {
+    "round": 5,
+    "conversation_id": "420ec4b5-467a-441a-9d60-796074667fc8",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "420ec4b5-467a-441a-9d60-796074667fc8",
+          "x-frame-options": "DENY",
+          "x-request-id": "dade199adfde07ba325ba5149b2a524d",
+          "x-run-id": "c370af73-87d6-415f-9363-dfc1918e802d",
+          "x-trace-id": "df1d8bfb9f4967fee57ed28c73d65646",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:52 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-c370af73-87d6-415f-9363-dfc1918e802d\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"c370af73-87d6-415f-9363-dfc1918e802d\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"c370af73-87d6-415f-9363-dfc1918e802d\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"c370af73-87d6-415f-9363-dfc1918e802d\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"c370af73-87d6-415f-9363-dfc1918e802d\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-5-a",
+        "text": "concurrent A round 5"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "420ec4b5-467a-441a-9d60-796074667fc8",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "d0b8a79faf8870c32c05feb08a0417a7",
+          "x-run-id": "c370af73-87d6-415f-9363-dfc1918e802d",
+          "x-run-status": "queued",
+          "x-trace-id": "5ff6f5eb6e0e0acd1cc80c409e31b7fe",
+          "date": "Thu, 03 Dec 2026 09:33:52 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"d0b8a79faf8870c32c05feb08a0417a7\",\"details\":{\"conversation_id\":\"420ec4b5-467a-441a-9d60-796074667fc8\",\"run_id\":\"c370af73-87d6-415f-9363-dfc1918e802d\",\"status\":\"queued\"}}}",
+        "key": "p81-race-5-b",
+        "text": "concurrent B round 5"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "c370af73-87d6-415f-9363-dfc1918e802d",
+      "conversation_id": "420ec4b5-467a-441a-9d60-796074667fc8",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "0677cd807db14b5d9d05179a78739b39",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:52.674792Z",
+      "completed_at": "2026-12-03T09:33:54.716542Z",
+      "created_at": "2026-12-03T09:33:52.666028Z"
+    }
+  },
+  {
+    "round": 6,
+    "conversation_id": "415ff99e-c0cc-493e-ad4e-d1bdefe82621",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "415ff99e-c0cc-493e-ad4e-d1bdefe82621",
+          "x-frame-options": "DENY",
+          "x-request-id": "c0911450cbfcf6b95ea0f296ac71672d",
+          "x-run-id": "c7c3166c-289a-445a-b5d0-dfd9e235089a",
+          "x-trace-id": "eb1095194e4b0035fd00c461c1610592",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:54 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-c7c3166c-289a-445a-b5d0-dfd9e235089a\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"c7c3166c-289a-445a-b5d0-dfd9e235089a\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"c7c3166c-289a-445a-b5d0-dfd9e235089a\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"c7c3166c-289a-445a-b5d0-dfd9e235089a\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"c7c3166c-289a-445a-b5d0-dfd9e235089a\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-6-a",
+        "text": "concurrent A round 6"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "415ff99e-c0cc-493e-ad4e-d1bdefe82621",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "d87efeef9664a222878b24fbaf695315",
+          "x-run-id": "c7c3166c-289a-445a-b5d0-dfd9e235089a",
+          "x-run-status": "queued",
+          "x-trace-id": "2b0bb0bbe600d32d1320efd29c7b7be7",
+          "date": "Thu, 03 Dec 2026 09:33:54 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"d87efeef9664a222878b24fbaf695315\",\"details\":{\"conversation_id\":\"415ff99e-c0cc-493e-ad4e-d1bdefe82621\",\"run_id\":\"c7c3166c-289a-445a-b5d0-dfd9e235089a\",\"status\":\"queued\"}}}",
+        "key": "p81-race-6-b",
+        "text": "concurrent B round 6"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "c7c3166c-289a-445a-b5d0-dfd9e235089a",
+      "conversation_id": "415ff99e-c0cc-493e-ad4e-d1bdefe82621",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "70cbade21c2a45789144d6a9085d1680",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:54.745719Z",
+      "completed_at": "2026-12-03T09:33:56.795336Z",
+      "created_at": "2026-12-03T09:33:54.738332Z"
+    }
+  },
+  {
+    "round": 7,
+    "conversation_id": "584ffaa7-4d3e-49f3-97a9-e0b462a6b12c",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "584ffaa7-4d3e-49f3-97a9-e0b462a6b12c",
+          "x-frame-options": "DENY",
+          "x-request-id": "cdeafe72d8792b2e684998d4996bbb66",
+          "x-run-id": "7dddf05a-d544-4c97-9c28-ea3085738408",
+          "x-trace-id": "62d39be957f2c21221e732d4a9421e25",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:56 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-7dddf05a-d544-4c97-9c28-ea3085738408\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"7dddf05a-d544-4c97-9c28-ea3085738408\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"7dddf05a-d544-4c97-9c28-ea3085738408\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"7dddf05a-d544-4c97-9c28-ea3085738408\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"7dddf05a-d544-4c97-9c28-ea3085738408\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-7-a",
+        "text": "concurrent A round 7"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "584ffaa7-4d3e-49f3-97a9-e0b462a6b12c",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "9f049997bff056859e6b9a7c2ebc2bb9",
+          "x-run-id": "7dddf05a-d544-4c97-9c28-ea3085738408",
+          "x-run-status": "queued",
+          "x-trace-id": "3323ca6870511563035a7dcbf413bb31",
+          "date": "Thu, 03 Dec 2026 09:33:56 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"9f049997bff056859e6b9a7c2ebc2bb9\",\"details\":{\"conversation_id\":\"584ffaa7-4d3e-49f3-97a9-e0b462a6b12c\",\"run_id\":\"7dddf05a-d544-4c97-9c28-ea3085738408\",\"status\":\"queued\"}}}",
+        "key": "p81-race-7-b",
+        "text": "concurrent B round 7"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "7dddf05a-d544-4c97-9c28-ea3085738408",
+      "conversation_id": "584ffaa7-4d3e-49f3-97a9-e0b462a6b12c",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "d3812ca86579405ba90b652ff95be653",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:56.8363Z",
+      "completed_at": "2026-12-03T09:33:58.883196Z",
+      "created_at": "2026-12-03T09:33:56.826499Z"
+    }
+  },
+  {
+    "round": 8,
+    "conversation_id": "027e6be6-8f1e-4e12-acb0-685b6f088ffa",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "027e6be6-8f1e-4e12-acb0-685b6f088ffa",
+          "x-frame-options": "DENY",
+          "x-request-id": "d8355043912f9fd9a802de304081267a",
+          "x-run-id": "f552724f-c5fd-486e-842f-4cf15461c8a8",
+          "x-trace-id": "bad694de0c3984e68817c63444043588",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:33:58 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-f552724f-c5fd-486e-842f-4cf15461c8a8\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"f552724f-c5fd-486e-842f-4cf15461c8a8\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"f552724f-c5fd-486e-842f-4cf15461c8a8\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"f552724f-c5fd-486e-842f-4cf15461c8a8\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"f552724f-c5fd-486e-842f-4cf15461c8a8\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-8-a",
+        "text": "concurrent A round 8"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "027e6be6-8f1e-4e12-acb0-685b6f088ffa",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "65642873ee0e1192a42387a3d0d6cc41",
+          "x-run-id": "f552724f-c5fd-486e-842f-4cf15461c8a8",
+          "x-run-status": "queued",
+          "x-trace-id": "9c65bc9eaa939b4efeffbcc89aeb20e4",
+          "date": "Thu, 03 Dec 2026 09:33:58 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"65642873ee0e1192a42387a3d0d6cc41\",\"details\":{\"conversation_id\":\"027e6be6-8f1e-4e12-acb0-685b6f088ffa\",\"run_id\":\"f552724f-c5fd-486e-842f-4cf15461c8a8\",\"status\":\"queued\"}}}",
+        "key": "p81-race-8-b",
+        "text": "concurrent B round 8"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "f552724f-c5fd-486e-842f-4cf15461c8a8",
+      "conversation_id": "027e6be6-8f1e-4e12-acb0-685b6f088ffa",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "454c9e63a8054cc5a36f3b875d3defe3",
+      "status": "completed",
+      "started_at": "2026-12-03T09:33:58.918385Z",
+      "completed_at": "2026-12-03T09:34:00.970748Z",
+      "created_at": "2026-12-03T09:33:58.909728Z"
+    }
+  },
+  {
+    "round": 9,
+    "conversation_id": "493d4c55-e0bc-4b60-9780-35a603eda4f7",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "493d4c55-e0bc-4b60-9780-35a603eda4f7",
+          "x-frame-options": "DENY",
+          "x-request-id": "d4d4ef3439df7b6ee67bb5594adaf787",
+          "x-run-id": "177e22b4-5ef2-42e8-97dd-69a3c3158879",
+          "x-trace-id": "7f5e90b44bafa74f8e467f2c7c4065a8",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:34:01 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-177e22b4-5ef2-42e8-97dd-69a3c3158879\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"177e22b4-5ef2-42e8-97dd-69a3c3158879\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"177e22b4-5ef2-42e8-97dd-69a3c3158879\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"177e22b4-5ef2-42e8-97dd-69a3c3158879\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"177e22b4-5ef2-42e8-97dd-69a3c3158879\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-9-a",
+        "text": "concurrent A round 9"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "493d4c55-e0bc-4b60-9780-35a603eda4f7",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "8d017e5d4a48a18882cdee6a74dbcd29",
+          "x-run-id": "177e22b4-5ef2-42e8-97dd-69a3c3158879",
+          "x-run-status": "queued",
+          "x-trace-id": "b01b0d40f3e24afbc7e24033911c2c5e",
+          "date": "Thu, 03 Dec 2026 09:34:01 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"8d017e5d4a48a18882cdee6a74dbcd29\",\"details\":{\"conversation_id\":\"493d4c55-e0bc-4b60-9780-35a603eda4f7\",\"run_id\":\"177e22b4-5ef2-42e8-97dd-69a3c3158879\",\"status\":\"queued\"}}}",
+        "key": "p81-race-9-b",
+        "text": "concurrent B round 9"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "177e22b4-5ef2-42e8-97dd-69a3c3158879",
+      "conversation_id": "493d4c55-e0bc-4b60-9780-35a603eda4f7",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "292f257bfd1641b6902a2a1174f80f56",
+      "status": "completed",
+      "started_at": "2026-12-03T09:34:01.009067Z",
+      "completed_at": "2026-12-03T09:34:03.062165Z",
+      "created_at": "2026-12-03T09:34:00.999359Z"
+    }
+  },
+  {
+    "round": 10,
+    "conversation_id": "9a6a3918-084c-4ea6-b57a-d42b6f172cac",
+    "requests": [
+      {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-transform",
+          "connection": "keep-alive",
+          "content-type": "text/event-stream",
+          "referrer-policy": "no-referrer",
+          "x-accel-buffering": "no",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "9a6a3918-084c-4ea6-b57a-d42b6f172cac",
+          "x-frame-options": "DENY",
+          "x-request-id": "126e81a4b61cc3f59f7e5a99010d03bb",
+          "x-run-id": "4986b5d3-394b-4573-9c9b-7f1b3b566434",
+          "x-trace-id": "b8a768f182347c71c0968c8545563520",
+          "x-vercel-ai-ui-message-stream": "v1",
+          "date": "Thu, 03 Dec 2026 09:34:03 GMT",
+          "transfer-encoding": "chunked"
+        },
+        "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-4986b5d3-394b-4573-9c9b-7f1b3b566434\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"4986b5d3-394b-4573-9c9b-7f1b3b566434\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"4986b5d3-394b-4573-9c9b-7f1b3b566434\",\"delta\":\"Jawaban concurrent deter\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"4986b5d3-394b-4573-9c9b-7f1b3b566434\",\"delta\":\"ministic.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"4986b5d3-394b-4573-9c9b-7f1b3b566434\"}\n\ndata: {\"type\":\"finish\"}\n\n",
+        "key": "p81-race-10-a",
+        "text": "concurrent A round 10"
+      },
+      {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-conversation-id": "9a6a3918-084c-4ea6-b57a-d42b6f172cac",
+          "x-frame-options": "DENY",
+          "x-idempotency-replay": "true",
+          "x-request-id": "2d38d2b1bcf5a3e17e6fc2f155f59f2e",
+          "x-run-id": "4986b5d3-394b-4573-9c9b-7f1b3b566434",
+          "x-run-status": "queued",
+          "x-trace-id": "6d74dde163abee73ed9418113d1f054c",
+          "date": "Thu, 03 Dec 2026 09:34:03 GMT",
+          "content-length": "283"
+        },
+        "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"This conversation already has an active execution.\",\"request_id\":\"2d38d2b1bcf5a3e17e6fc2f155f59f2e\",\"details\":{\"conversation_id\":\"9a6a3918-084c-4ea6-b57a-d42b6f172cac\",\"run_id\":\"4986b5d3-394b-4573-9c9b-7f1b3b566434\",\"status\":\"queued\"}}}",
+        "key": "p81-race-10-b",
+        "text": "concurrent B round 10"
+      }
+    ],
+    "provider_requests_delta": 1,
+    "resolved_execution": {
+      "id": "4986b5d3-394b-4573-9c9b-7f1b3b566434",
+      "conversation_id": "9a6a3918-084c-4ea6-b57a-d42b6f172cac",
+      "education_unit_id": "11000000-0000-4000-8000-000000000001",
+      "external_run_id": "a089f40a21374e6cb3834c6e8ecf1148",
+      "status": "completed",
+      "started_at": "2026-12-03T09:34:03.095332Z",
+      "completed_at": "2026-12-03T09:34:05.140449Z",
+      "created_at": "2026-12-03T09:34:03.087932Z"
+    }
+  }
+]

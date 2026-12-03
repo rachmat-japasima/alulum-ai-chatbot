@@ -1,0 +1,66 @@
+{
+  "conversation_id": "c4389b8e-6dce-4df5-9f26-229a32b01270",
+  "initial_status": 200,
+  "seen_before_disconnect": [
+    "{\"type\":\"start\"}",
+    "{\"type\":\"data-status\",\"id\":\"status-92a4a892-c22b-44ba-9bcd-997e79d7a9d4\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}",
+    "{\"type\":\"text-start\",\"id\":\"92a4a892-c22b-44ba-9bcd-997e79d7a9d4\"}",
+    "{\"type\":\"text-delta\",\"id\":\"92a4a892-c22b-44ba-9bcd-997e79d7a9d4\",\"delta\":\"Jawaban setelah jeda pan\"}"
+  ],
+  "run": {
+    "id": "92a4a892-c22b-44ba-9bcd-997e79d7a9d4",
+    "conversation_id": "c4389b8e-6dce-4df5-9f26-229a32b01270",
+    "education_unit_id": "11000000-0000-4000-8000-000000000001",
+    "external_run_id": "ce7597df7ae74ac58503444a958891bd",
+    "status": "cancelled",
+    "error_code": "CLIENT_DISCONNECTED",
+    "started_at": "2026-12-03T09:34:46.989431Z",
+    "completed_at": "2026-12-03T09:34:47.021353Z",
+    "created_at": "2026-12-03T09:34:46.981347Z"
+  },
+  "replay_status": 200,
+  "replay_headers": {
+    "cache-control": "no-cache, no-transform",
+    "connection": "keep-alive",
+    "content-type": "text/event-stream",
+    "referrer-policy": "no-referrer",
+    "x-accel-buffering": "no",
+    "x-content-type-options": "nosniff",
+    "x-conversation-id": "c4389b8e-6dce-4df5-9f26-229a32b01270",
+    "x-frame-options": "DENY",
+    "x-idempotency-replay": "true",
+    "x-request-id": "eb514cd8d130f0dd6a6401d702f5f40f",
+    "x-run-error-code": "CLIENT_DISCONNECTED",
+    "x-run-id": "92a4a892-c22b-44ba-9bcd-997e79d7a9d4",
+    "x-run-status": "cancelled",
+    "x-trace-id": "1174b68a539dbc7a34f3d55022af830e",
+    "x-vercel-ai-ui-message-stream": "v1",
+    "date": "Thu, 03 Dec 2026 09:34:48 GMT",
+    "transfer-encoding": "chunked"
+  },
+  "replay_body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"text-start\",\"id\":\"92a4a892-c22b-44ba-9bcd-997e79d7a9d4\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"92a4a892-c22b-44ba-9bcd-997e79d7a9d4\",\"delta\":\"Jawaban setelah jeda pan\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"92a4a892-c22b-44ba-9bcd-997e79d7a9d4\"}\n\ndata: {\"type\":\"error\",\"errorText\":\"The assistant request was cancelled. Retry with a new idempotency key.\"}\n\n",
+  "history": [
+    {
+      "id": "aa73ac78-d900-4244-9f66-4c5816b1c83e",
+      "conversation_id": "c4389b8e-6dce-4df5-9f26-229a32b01270",
+      "direction": "inbound",
+      "sender_type": "contact",
+      "content_type": "text",
+      "content": "slow network interruption",
+      "status": "failed",
+      "metadata": {},
+      "created_at": "2026-12-03T09:34:46.981347Z"
+    },
+    {
+      "id": "5362a99e-9d74-46ca-a033-5d2347b3c88a",
+      "conversation_id": "c4389b8e-6dce-4df5-9f26-229a32b01270",
+      "direction": "outbound",
+      "sender_type": "agent",
+      "content_type": "text",
+      "content": "Jawaban setelah jeda pan",
+      "status": "failed",
+      "metadata": {},
+      "created_at": "2026-12-03T09:34:47.021353Z"
+    }
+  ]
+}

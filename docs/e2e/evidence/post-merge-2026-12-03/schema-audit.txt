@@ -1,0 +1,20 @@
+4|f
+1
+failure_code|character varying|YES
+idempotency_key|character varying|YES
+request_fingerprint|character|YES
+retry_of_run_id|uuid|YES
+tool_policy|jsonb|NO
+agent_runs_conversation_idempotency_uidx|CREATE UNIQUE INDEX agent_runs_conversation_idempotency_uidx ON public.agent_runs USING btree (conversation_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)
+agent_runs_one_active_per_conversation_uidx|CREATE UNIQUE INDEX agent_runs_one_active_per_conversation_uidx ON public.agent_runs USING btree (conversation_id) WHERE ((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))
+agent_runs_conversation_id_fkey|FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+agent_runs_external_run_id_key|UNIQUE (external_run_id)
+agent_runs_idempotency_key_format|CHECK (((idempotency_key IS NULL) OR ((idempotency_key)::text ~ '^[A-Za-z0-9._:-]{1,128}$'::text)))
+agent_runs_idempotency_pair|CHECK ((((idempotency_key IS NULL) AND (request_fingerprint IS NULL)) OR ((idempotency_key IS NOT NULL) AND (request_fingerprint IS NOT NULL))))
+agent_runs_pkey|PRIMARY KEY (id)
+agent_runs_request_fingerprint_format|CHECK (((request_fingerprint IS NULL) OR (request_fingerprint ~ '^[0-9a-f]{64}$'::text)))
+agent_runs_request_id_key|UNIQUE (request_id)
+agent_runs_retry_not_self|CHECK (((retry_of_run_id IS NULL) OR (retry_of_run_id <> id)))
+agent_runs_retry_of_run_id_fkey|FOREIGN KEY (retry_of_run_id) REFERENCES agent_runs(id) ON DELETE SET NULL
+agent_runs_status_check|CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying, 'timed_out'::character varying])::text[])))
+agent_runs_trigger_message_id_fkey|FOREIGN KEY (trigger_message_id) REFERENCES messages(id) ON DELETE SET NULL

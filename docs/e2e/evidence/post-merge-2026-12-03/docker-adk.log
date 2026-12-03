@@ -1,0 +1,19 @@
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8081 (Press CTRL+C to quit)
+INFO:     127.0.0.1:48812 - "GET /health/live HTTP/1.1" 200 OK
+INFO:     172.21.0.5:47902 - "POST /internal/v1/runs HTTP/1.1" 200 OK
+09:56:19 - LiteLLM:INFO: utils.py:4706 - 
+LiteLLM completion() model= alulum-test; provider = openai
+{"timestamp":"2026-12-03T09:56:19.287191+00:00","level":"INFO","service":"agent-runtime","environment":"e2e","event":"\nLiteLLM completion() model= alulum-test; provider = openai"}
+{"timestamp":"2026-12-03T09:56:19.795528+00:00","level":"INFO","service":"agent-runtime","environment":"e2e","event":"run.finished","run_id":"cea6b6cc481c4cfdb0d37e7af5295687","status":"completed","error_code":null,"duration_ms":4114,"tool_names":[],"events":6,"request_id":"948fadf2-98c9-495b-b61a-1d2fc4f602c0","trace_id":"6d1e7c4f144950e0c2290fccadc44e75","conversation_id":"35f6c422-2b3b-4da2-b6cf-c4deb664e7d7"}
+INFO:     172.21.0.5:47902 - "POST /internal/v1/runs HTTP/1.1" 200 OK
+{"timestamp":"2026-12-03T09:56:19.864624+00:00","level":"INFO","service":"agent-runtime","environment":"e2e","event":"\nLiteLLM completion() model= alulum-test; provider = openai"}
+09:56:19 - LiteLLM:INFO: utils.py:4706 - 
+LiteLLM completion() model= alulum-test; provider = openai
+{"timestamp":"2026-12-03T09:56:19.909496+00:00","level":"INFO","service":"agent-runtime","environment":"e2e","event":"\nLiteLLM completion() model= alulum-test; provider = openai"}
+09:56:19 - LiteLLM:INFO: utils.py:4706 - 
+LiteLLM completion() model= alulum-test; provider = openai
+{"timestamp":"2026-12-03T09:56:19.933331+00:00","level":"INFO","service":"agent-runtime","environment":"e2e","event":"run.finished","run_id":"d075849ca55e4e6eb2e21eed16d4dd33","status":"completed","error_code":null,"duration_ms":90,"tool_names":["search_knowledge","search_knowledge"],"events":9,"request_id":"613db82e-361e-4308-b8a1-a66e6c5d0f2e","trace_id":"fa34f18b1c0ffc023e00b4ad4d1bd8d4","conversation_id":"bcf8d3f9-b774-46ea-bee5-2057a3446455"}
+INFO:     127.0.0.1:34878 - "GET /health/live HTTP/1.1" 200 OK

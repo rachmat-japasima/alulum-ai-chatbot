@@ -1,0 +1,7 @@
+Frontend production build: PASS
+API Docker image: PASS
+Agent Runtime Docker image: PASS
+API + PostgreSQL + Redis + Agent Runtime Docker network: PASS
+Frontend Dockerfile: absent
+Docker Compose configuration: absent in master (infrastructure/docker contains .gitkeep only)
+Caddy/reverse-proxy configuration: absent (infrastructure/caddy contains .gitkeep only)

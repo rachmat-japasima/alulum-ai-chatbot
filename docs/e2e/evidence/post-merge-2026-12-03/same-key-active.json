@@ -1,0 +1,41 @@
+{
+  "conversation_id": "d40389ee-64e2-4d28-9622-3ff74d1415f5",
+  "first": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-cache, no-transform",
+      "connection": "keep-alive",
+      "content-type": "text/event-stream",
+      "referrer-policy": "no-referrer",
+      "x-accel-buffering": "no",
+      "x-content-type-options": "nosniff",
+      "x-conversation-id": "d40389ee-64e2-4d28-9622-3ff74d1415f5",
+      "x-frame-options": "DENY",
+      "x-request-id": "b164e016ac46c97b22ed4e7d265436c1",
+      "x-run-id": "79c81b65-ce96-4349-a497-a4a34c3848a0",
+      "x-trace-id": "58f6fb3c232f307440dc92f3c2fe04c1",
+      "x-vercel-ai-ui-message-stream": "v1",
+      "date": "Thu, 03 Dec 2026 09:34:25 GMT",
+      "transfer-encoding": "chunked"
+    },
+    "body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"data-status\",\"id\":\"status-79c81b65-ce96-4349-a497-a4a34c3848a0\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}\n\ndata: {\"type\":\"text-start\",\"id\":\"79c81b65-ce96-4349-a497-a4a34c3848a0\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"79c81b65-ce96-4349-a497-a4a34c3848a0\",\"delta\":\"Jawaban setelah jeda pan\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"79c81b65-ce96-4349-a497-a4a34c3848a0\",\"delta\":\"jang.\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"79c81b65-ce96-4349-a497-a4a34c3848a0\"}\n\ndata: {\"type\":\"finish\"}\n\n"
+  },
+  "second": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-conversation-id": "d40389ee-64e2-4d28-9622-3ff74d1415f5",
+      "x-frame-options": "DENY",
+      "x-idempotency-replay": "true",
+      "x-request-id": "4d5fd4c255cd445a986bdbdbda3be090",
+      "x-run-id": "79c81b65-ce96-4349-a497-a4a34c3848a0",
+      "x-run-status": "running",
+      "x-trace-id": "b8bacc18760143529a4a870152fd8bbc",
+      "date": "Thu, 03 Dec 2026 09:34:25 GMT",
+      "content-length": "316"
+    },
+    "body": "{\"error\":{\"code\":\"ACTIVE_EXECUTION\",\"message\":\"The original execution is still in progress. Use X-Run-ID to poll execution state.\",\"request_id\":\"4d5fd4c255cd445a986bdbdbda3be090\",\"details\":{\"conversation_id\":\"d40389ee-64e2-4d28-9622-3ff74d1415f5\",\"run_id\":\"79c81b65-ce96-4349-a497-a4a34c3848a0\",\"status\":\"running\"}}}"
+  }
+}

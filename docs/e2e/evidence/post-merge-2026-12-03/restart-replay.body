@@ -1,0 +1,10 @@
+data: {"type":"start"}
+
+data: {"type":"text-start","id":"113f5c6c-87ef-4609-a216-8a2c016b831e"}
+
+data: {"type":"text-delta","id":"113f5c6c-87ef-4609-a216-8a2c016b831e","delta":"Jawaban deterministic untuk: Halo, tolong bantu saya"}
+
+data: {"type":"text-end","id":"113f5c6c-87ef-4609-a216-8a2c016b831e"}
+
+data: {"type":"finish"}
+

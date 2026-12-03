@@ -1,0 +1,16 @@
+HTTP/1.1 200 OK
+Cache-Control: no-cache, no-transform
+Connection: keep-alive
+Content-Type: text/event-stream
+Referrer-Policy: no-referrer
+X-Accel-Buffering: no
+X-Content-Type-Options: nosniff
+X-Conversation-Id: 6300203c-e622-4f06-8b06-21a28726acb8
+X-Frame-Options: DENY
+X-Request-Id: 7253204410460691a90fd0f9555a9660
+X-Run-Id: e69a195d-7911-4d86-abdc-97627fea2bff
+X-Trace-Id: 21ea2132f99a2d219b6677e7353642aa
+X-Vercel-Ai-Ui-Message-Stream: v1
+Date: Thu, 03 Dec 2026 09:34:33 GMT
+Transfer-Encoding: chunked
+

@@ -1,0 +1,19 @@
+HTTP/1.1 200 OK
+Cache-Control: no-cache, no-transform
+Connection: keep-alive
+Content-Type: text/event-stream
+Referrer-Policy: no-referrer
+X-Accel-Buffering: no
+X-Content-Type-Options: nosniff
+X-Conversation-Id: 6300203c-e622-4f06-8b06-21a28726acb8
+X-Frame-Options: DENY
+X-Idempotency-Replay: true
+X-Request-Id: 77a99b632ea5478a1f621d29f6362e01
+X-Run-Error-Code: PROVIDER_ERROR
+X-Run-Id: e69a195d-7911-4d86-abdc-97627fea2bff
+X-Run-Status: failed
+X-Trace-Id: 0a91af2a3fff7c0ef08378bd99f7fe4a
+X-Vercel-Ai-Ui-Message-Stream: v1
+Date: Thu, 03 Dec 2026 09:34:38 GMT
+Transfer-Encoding: chunked
+
