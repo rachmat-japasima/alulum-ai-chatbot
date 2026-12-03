@@ -1,0 +1,299 @@
+﻿2026-12-03T11:05:00.3929234Z Current runner version: '2.338.2'
+2026-12-03T11:05:00.3954713Z ##[group]Runner Image Provisioner
+2026-12-03T11:05:00.3955715Z Hosted Compute Agent
+2026-12-03T11:05:00.3956457Z Version: 20261111.635
+2026-12-03T11:05:00.3957105Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-03T11:05:00.3957913Z Build Date: 2026-11-11T01:49:01Z
+2026-12-03T11:05:00.3958590Z Worker ID: {5e6e15ef-586d-45f9-ab0a-f36b27c08073}
+2026-12-03T11:05:00.3959329Z Region: eastus
+2026-12-03T11:05:00.3959881Z Cloud: Azure
+2026-12-03T11:05:00.3960460Z ##[endgroup]
+2026-12-03T11:05:00.3963111Z ##[group]Operating System
+2026-12-03T11:05:00.3963768Z Ubuntu
+2026-12-03T11:05:00.3964356Z 26.04.1
+2026-12-03T11:05:00.3964882Z LTS
+2026-12-03T11:05:00.3965430Z ##[endgroup]
+2026-12-03T11:05:00.3966033Z ##[group]Runner Image
+2026-12-03T11:05:00.3966635Z Image: ubuntu-26.04
+2026-12-03T11:05:00.3967466Z Version: 20261129.15.1
+2026-12-03T11:05:00.3968912Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-03T11:05:00.3970573Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-03T11:05:00.3971539Z ##[endgroup]
+2026-12-03T11:05:00.3972998Z ##[group]GITHUB_TOKEN Permissions
+2026-12-03T11:05:00.3975826Z Contents: read
+2026-12-03T11:05:00.3976556Z Metadata: read
+2026-12-03T11:05:00.3977126Z ##[endgroup]
+2026-12-03T11:05:00.3979201Z Secret source: Actions
+2026-12-03T11:05:00.3980235Z Cache mode: write
+2026-12-03T11:05:00.3981217Z Prepare workflow directory
+2026-12-03T11:05:00.4378524Z Prepare all required actions
+2026-12-03T11:05:00.4448064Z Getting action download info
+2026-12-03T11:05:00.6645732Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-03T11:05:00.7559873Z Download action repository 'actions/setup-node@v7' (SHA:8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+2026-12-03T11:05:01.0146090Z Complete job name: frontend
+2026-12-03T11:05:01.1079435Z ##[group]Run actions/checkout@v7
+2026-12-03T11:05:01.1080338Z with:
+2026-12-03T11:05:01.1080840Z   repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.1085285Z   token: ***
+2026-12-03T11:05:01.1085733Z   ssh-strict: true
+2026-12-03T11:05:01.1086181Z   ssh-user: git
+2026-12-03T11:05:01.1086629Z   persist-credentials: true
+2026-12-03T11:05:01.1087131Z   clean: true
+2026-12-03T11:05:01.1087581Z   sparse-checkout-cone-mode: true
+2026-12-03T11:05:01.1088114Z   fetch-depth: 1
+2026-12-03T11:05:01.1088547Z   fetch-tags: false
+2026-12-03T11:05:01.1088998Z   show-progress: true
+2026-12-03T11:05:01.1089448Z   lfs: false
+2026-12-03T11:05:01.1089859Z   submodules: false
+2026-12-03T11:05:01.1090310Z   set-safe-directory: true
+2026-12-03T11:05:01.1090819Z   allow-unsafe-pr-checkout: false
+2026-12-03T11:05:01.1091673Z ##[endgroup]
+2026-12-03T11:05:01.3841647Z Syncing repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.3844485Z ##[group]Getting Git version info
+2026-12-03T11:05:01.3846034Z Working directory is '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:01.3847365Z [command]/usr/bin/git version
+2026-12-03T11:05:01.3859133Z git version 2.56.1
+2026-12-03T11:05:01.3893535Z ##[endgroup]
+2026-12-03T11:05:01.3912656Z Temporarily overriding HOME='/home/runner/work/_temp/397dbd90-64e6-44a9-8dd2-0da10a15a11c' before making global git config changes
+2026-12-03T11:05:01.3933473Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:01.3963561Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:01.4006066Z Deleting the contents of '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:01.4009044Z ##[group]Determining repository object format
+2026-12-03T11:05:01.4011376Z ##[endgroup]
+2026-12-03T11:05:01.4014898Z ##[group]Initializing the repository
+2026-12-03T11:05:01.4017038Z [command]/usr/bin/git init /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:01.4127312Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T11:05:01.4128948Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-03T11:05:01.4130559Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-03T11:05:01.4132431Z hint: call:
+2026-12-03T11:05:01.4133884Z hint:
+2026-12-03T11:05:01.4136373Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T11:05:01.4144531Z hint:
+2026-12-03T11:05:01.4146547Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T11:05:01.4149203Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T11:05:01.4153551Z hint:
+2026-12-03T11:05:01.4155332Z hint: 	git branch -m <name>
+2026-12-03T11:05:01.4156831Z hint:
+2026-12-03T11:05:01.4158633Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-03T11:05:01.4161309Z Initialized empty Git repository in /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/
+2026-12-03T11:05:01.4169096Z [command]/usr/bin/git remote add origin https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.4215601Z ##[endgroup]
+2026-12-03T11:05:01.4217900Z ##[group]Disabling automatic garbage collection
+2026-12-03T11:05:01.4219627Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-03T11:05:01.4255707Z ##[endgroup]
+2026-12-03T11:05:01.4258103Z ##[group]Setting up auth
+2026-12-03T11:05:01.4259957Z Removing SSH command configuration
+2026-12-03T11:05:01.4262953Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:01.4306591Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:01.4913667Z Removing HTTP extra header
+2026-12-03T11:05:01.4930209Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:01.5001761Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:01.5293438Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:01.5298961Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:01.5334296Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:01.5602951Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-03T11:05:01.5644199Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path /home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:01.5679041Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:01.5717882Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:01.5750867Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:01.5781221Z ##[endgroup]
+2026-12-03T11:05:01.5782725Z ##[group]Fetching the repository
+2026-12-03T11:05:01.5788021Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e4d6ff8b4999fd99525ff7295de300fc1244f25d:refs/remotes/pull/4/merge
+2026-12-03T11:05:01.8017796Z From https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.8021375Z  * [new ref]         e4d6ff8b4999fd99525ff7295de300fc1244f25d -> pull/4/merge
+2026-12-03T11:05:01.8028176Z ##[endgroup]
+2026-12-03T11:05:01.8031277Z ##[group]Determining the checkout info
+2026-12-03T11:05:01.8034556Z ##[endgroup]
+2026-12-03T11:05:01.8036457Z [command]/usr/bin/git sparse-checkout disable
+2026-12-03T11:05:01.8087689Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-03T11:05:01.8117770Z ##[group]Checking out the ref
+2026-12-03T11:05:01.8123742Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/4/merge
+2026-12-03T11:05:01.8297764Z Note: switching to 'refs/remotes/pull/4/merge'.
+2026-12-03T11:05:01.8298942Z
+2026-12-03T11:05:01.8300191Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-03T11:05:01.8303087Z changes and commit them, and you can discard any commits you make in this
+2026-12-03T11:05:01.8305693Z state without impacting any branches by switching back to a branch.
+2026-12-03T11:05:01.8307509Z
+2026-12-03T11:05:01.8308643Z If you want to create a new branch to retain commits you create, you may
+2026-12-03T11:05:01.8311175Z do so (now or later) by using -c with the switch command. Example:
+2026-12-03T11:05:01.8312757Z
+2026-12-03T11:05:01.8313735Z   git switch -c <new-branch-name>
+2026-12-03T11:05:01.8314839Z
+2026-12-03T11:05:01.8315696Z Or undo this operation with:
+2026-12-03T11:05:01.8316817Z
+2026-12-03T11:05:01.8317776Z   git switch -
+2026-12-03T11:05:01.8318791Z
+2026-12-03T11:05:01.8320525Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-03T11:05:01.8322682Z
+2026-12-03T11:05:01.8324915Z HEAD is now at e4d6ff8 Merge db9fa75e2155a20f6e7624b85bac9b25ab3f68c8 into f23ff4051d6e5ae0ffe2065a7573251389c601bf
+2026-12-03T11:05:01.8332733Z ##[endgroup]
+2026-12-03T11:05:01.8360626Z [command]/usr/bin/git log -1 --format=%H
+2026-12-03T11:05:01.8388183Z e4d6ff8b4999fd99525ff7295de300fc1244f25d
+2026-12-03T11:05:01.8866167Z ##[group]Run actions/setup-node@v7
+2026-12-03T11:05:01.8867420Z with:
+2026-12-03T11:05:01.8868314Z   node-version: 22
+2026-12-03T11:05:01.8869282Z   cache: npm
+2026-12-03T11:05:01.8870426Z   cache-dependency-path: apps/web/package-lock.json
+2026-12-03T11:05:01.8871899Z   check-latest: false
+2026-12-03T11:05:01.8873092Z   allow-alpha: false
+2026-12-03T11:05:01.8884000Z   token: ***
+2026-12-03T11:05:01.8884993Z   package-manager-cache: true
+2026-12-03T11:05:01.8886131Z ##[endgroup]
+2026-12-03T11:05:02.0260002Z Found in cache @ /opt/hostedtoolcache/node/22.23.5/x64
+2026-12-03T11:05:02.1202704Z ##[group]Environment details
+2026-12-03T11:05:02.4540078Z node: v22.23.5
+2026-12-03T11:05:02.4542292Z npm: 10.9.9
+2026-12-03T11:05:02.4543794Z yarn: 1.22.22
+2026-12-03T11:05:02.4546436Z ##[endgroup]
+2026-12-03T11:05:02.4559681Z [command]/opt/hostedtoolcache/node/22.23.5/x64/bin/npm config get cache
+2026-12-03T11:05:02.5671371Z /home/runner/.npm
+2026-12-03T11:05:02.6577644Z npm cache is not found
+2026-12-03T11:05:02.6750423Z ##[group]Run npm ci
+2026-12-03T11:05:02.6750817Z npm ci
+2026-12-03T11:05:02.6796199Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:02.6796527Z ##[endgroup]
+2026-12-03T11:05:03.6060895Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T11:05:03.6063021Z npm warn While resolving: eslint-plugin-import@2.32.0
+2026-12-03T11:05:03.6064562Z npm warn Found: eslint@10.16.0
+2026-12-03T11:05:03.6065562Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6066755Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T11:05:03.6067953Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T11:05:03.6069063Z npm warn
+2026-12-03T11:05:03.6069985Z npm warn Could not resolve dependency:
+2026-12-03T11:05:03.6070835Z npm warn peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+2026-12-03T11:05:03.6071534Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-import
+2026-12-03T11:05:03.6072617Z npm warn   eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6073433Z npm warn   node_modules/eslint-config-next
+2026-12-03T11:05:03.6073867Z npm warn   1 more (eslint-import-resolver-typescript)
+2026-12-03T11:05:03.6074207Z npm warn
+2026-12-03T11:05:03.6074525Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T11:05:03.6074880Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6075423Z npm warn   peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+2026-12-03T11:05:03.6076079Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-import
+2026-12-03T11:05:03.6076708Z npm warn     eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6077218Z npm warn     node_modules/eslint-config-next
+2026-12-03T11:05:03.6077667Z npm warn     1 more (eslint-import-resolver-typescript)
+2026-12-03T11:05:03.6486096Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T11:05:03.6487061Z npm warn While resolving: eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T11:05:03.6487814Z npm warn Found: eslint@10.16.0
+2026-12-03T11:05:03.6488305Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6488918Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T11:05:03.6489732Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T11:05:03.6490294Z npm warn
+2026-12-03T11:05:03.6490781Z npm warn Could not resolve dependency:
+2026-12-03T11:05:03.6491746Z npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T11:05:03.6492937Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+2026-12-03T11:05:03.6493603Z npm warn   eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6494087Z npm warn   node_modules/eslint-config-next
+2026-12-03T11:05:03.6494374Z npm warn
+2026-12-03T11:05:03.6494704Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T11:05:03.6495053Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6495569Z npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T11:05:03.6496213Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+2026-12-03T11:05:03.6496830Z npm warn     eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6497315Z npm warn     node_modules/eslint-config-next
+2026-12-03T11:05:03.6872357Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T11:05:03.6873492Z npm warn While resolving: eslint-plugin-react@7.37.5
+2026-12-03T11:05:03.6874378Z npm warn Found: eslint@10.16.0
+2026-12-03T11:05:03.6875066Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6875871Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T11:05:03.6876806Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T11:05:03.6877501Z npm warn
+2026-12-03T11:05:03.6878016Z npm warn Could not resolve dependency:
+2026-12-03T11:05:03.6879473Z npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+2026-12-03T11:05:03.6880562Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-react
+2026-12-03T11:05:03.6881266Z npm warn   eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6881817Z npm warn   node_modules/eslint-config-next
+2026-12-03T11:05:03.6882801Z npm warn
+2026-12-03T11:05:03.6883488Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T11:05:03.6883999Z npm warn node_modules/eslint
+2026-12-03T11:05:03.6884510Z npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+2026-12-03T11:05:03.6885134Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-react
+2026-12-03T11:05:03.6885722Z npm warn     eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+2026-12-03T11:05:03.6886184Z npm warn     node_modules/eslint-config-next
+2026-12-03T11:05:14.3505590Z
+2026-12-03T11:05:14.3506429Z added 375 packages, and audited 382 packages in 12s
+2026-12-03T11:05:14.3507092Z
+2026-12-03T11:05:14.3507315Z 141 packages are looking for funding
+2026-12-03T11:05:14.3525557Z   run `npm fund` for details
+2026-12-03T11:05:14.3525847Z
+2026-12-03T11:05:14.3526036Z found 0 vulnerabilities
+2026-12-03T11:05:14.4192569Z ##[group]Run npm test
+2026-12-03T11:05:14.4192864Z npm test
+2026-12-03T11:05:14.4226639Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:14.4226892Z ##[endgroup]
+2026-12-03T11:05:14.5279387Z
+2026-12-03T11:05:14.5280098Z > alulum-web@0.1.0 test
+2026-12-03T11:05:14.5280860Z > node --experimental-strip-types --test lib/
+2026-12-03T11:05:14.5281303Z
+2026-12-03T11:05:14.5714999Z TAP version 13
+2026-12-03T11:05:14.5934015Z # node:internal/modules/cjs/loader:1433
+2026-12-03T11:05:14.5935011Z #   throw err;
+2026-12-03T11:05:14.5942654Z #   ^
+2026-12-03T11:05:14.5943668Z # Error: Cannot find module '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/apps/web/lib'
+2026-12-03T11:05:14.5945044Z #     at Function._resolveFilename (node:internal/modules/cjs/loader:1430:15)
+2026-12-03T11:05:14.5946220Z #     at defaultResolveImpl (node:internal/modules/cjs/loader:1040:19)
+2026-12-03T11:05:14.5956356Z #     at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1045:22)
+2026-12-03T11:05:14.5965642Z #     at Function._load (node:internal/modules/cjs/loader:1216:25)
+2026-12-03T11:05:14.5966663Z #     at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+2026-12-03T11:05:14.5967893Z #     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+2026-12-03T11:05:14.5968992Z #     at node:internal/main/run_main_module:36:49 {
+2026-12-03T11:05:14.5969643Z #   code: 'MODULE_NOT_FOUND',
+2026-12-03T11:05:14.5970160Z #   requireStack: []
+2026-12-03T11:05:14.5970554Z # }
+2026-12-03T11:05:14.5970913Z # Node.js v22.23.5
+2026-12-03T11:05:14.5995812Z # Subtest: lib
+2026-12-03T11:05:14.6003199Z not ok 1 - lib
+2026-12-03T11:05:14.6004072Z   ---
+2026-12-03T11:05:14.6004721Z   duration_ms: 32.091556
+2026-12-03T11:05:14.6005000Z   type: 'test'
+2026-12-03T11:05:14.6005606Z   location: '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/apps/web/lib:1:1'
+2026-12-03T11:05:14.6006214Z   failureType: 'testCodeFailure'
+2026-12-03T11:05:14.6006690Z   exitCode: 1
+2026-12-03T11:05:14.6006904Z   signal: ~
+2026-12-03T11:05:14.6007227Z   error: 'test failed'
+2026-12-03T11:05:14.6007464Z   code: 'ERR_TEST_FAILURE'
+2026-12-03T11:05:14.6007800Z   ...
+2026-12-03T11:05:14.6007990Z 1..1
+2026-12-03T11:05:14.6008244Z # tests 1
+2026-12-03T11:05:14.6008465Z # suites 0
+2026-12-03T11:05:14.6008649Z # pass 0
+2026-12-03T11:05:14.6008829Z # fail 1
+2026-12-03T11:05:14.6009008Z # cancelled 0
+2026-12-03T11:05:14.6009204Z # skipped 0
+2026-12-03T11:05:14.6009392Z # todo 0
+2026-12-03T11:05:14.6009603Z # duration_ms 39.607427
+2026-12-03T11:05:14.6143573Z ##[error]Process completed with exit code 1.
+2026-12-03T11:05:14.6313304Z Post job cleanup.
+2026-12-03T11:05:14.7212467Z [command]/usr/bin/git version
+2026-12-03T11:05:14.7258919Z git version 2.56.1
+2026-12-03T11:05:14.7296459Z Temporarily overriding HOME='/home/runner/work/_temp/85e8d5de-a3c1-4d0f-b0ca-0f51a38a379b' before making global git config changes
+2026-12-03T11:05:14.7298493Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:14.7301385Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:14.7337640Z Removing SSH command configuration
+2026-12-03T11:05:14.7344649Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:14.7382766Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:14.7714169Z Removing HTTP extra header
+2026-12-03T11:05:14.7716977Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:14.7766044Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:14.8076567Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:14.8082193Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:14.8112120Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:14.8113653Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:14.8114891Z includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:14.8115951Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:14.8122373Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:14.8147626Z /home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:14.8159603Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-41ad4b62\-e6f6\-4d97\-9657\-25c31d509b83\.config
+2026-12-03T11:05:14.8200814Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:14.8237171Z /home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:14.8245273Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-41ad4b62\-e6f6\-4d97\-9657\-25c31d509b83\.config
+2026-12-03T11:05:14.8280869Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:14.8307881Z /github/runner_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:14.8317198Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-41ad4b62\-e6f6\-4d97\-9657\-25c31d509b83\.config
+2026-12-03T11:05:14.8352849Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:14.8377416Z /github/runner_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config
+2026-12-03T11:05:14.8385720Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-41ad4b62\-e6f6\-4d97\-9657\-25c31d509b83\.config
+2026-12-03T11:05:14.8422413Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:14.8707903Z Removing credentials config '/home/runner/work/_temp/git-credentials-41ad4b62-e6f6-4d97-9657-25c31d509b83.config'
+2026-12-03T11:05:14.8890136Z Cleaning up orphan processes

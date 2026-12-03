@@ -1,0 +1,14 @@
+PR4 scope:
+M	services/agent-runtime/pyproject.toml
+M	services/agent-runtime/requirements-dev.lock
+M	services/agent-runtime/requirements.lock
+M	services/agent-runtime/requirements.txt
+A	services/agent-runtime/tests/test_dependencies.py
+
+PR5 scope:
+M	services/api/docs/idempotency.md
+M	services/api/internal/conversations/idempotency_integration_test.go
+M	services/api/internal/conversations/postgres.go
+
+Frontend files changed by PR4:
+Frontend files changed by PR5:

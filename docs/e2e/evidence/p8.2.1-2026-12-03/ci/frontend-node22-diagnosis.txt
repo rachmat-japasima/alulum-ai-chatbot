@@ -1,0 +1,27 @@
+Baseline package script:
+
+node --experimental-strip-types --test lib/
+
+GitHub Actions uses Node.js 22.23.5.
+
+Exact baseline reproduction with Node.js 22.23.5:
+
+original_exit=1
+Error: Cannot find module '.../apps/web/lib'
+1 test, 0 pass, 1 fail
+
+Experiment with an explicit test glob on the same baseline source and
+dependency tree:
+
+node --experimental-strip-types --test "lib/**/*.test.ts"
+
+glob_exit=0
+46 tests, 46 pass, 0 fail
+
+The frontend script was not changed by either remediation branch.
+The same frontend failure occurred on the master push run for f23ff40.
+
+Required corrective action:
+
+Create a separate test-harness or CI-boundary change that updates the frontend
+test command to an explicit supported glob, then rerun both PR workflows.

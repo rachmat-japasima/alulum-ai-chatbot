@@ -1,0 +1,659 @@
+﻿2026-12-03T11:05:00.6594371Z Current runner version: '2.338.2'
+2026-12-03T11:05:00.6614576Z ##[group]Runner Image Provisioner
+2026-12-03T11:05:00.6615413Z Hosted Compute Agent
+2026-12-03T11:05:00.6615985Z Version: 20261111.635
+2026-12-03T11:05:00.6616504Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-03T11:05:00.6617194Z Build Date: 2026-11-11T01:49:01Z
+2026-12-03T11:05:00.6617756Z Worker ID: {9454750f-c7bf-48c6-918b-68b21679d863}
+2026-12-03T11:05:00.6618326Z Region: centralus
+2026-12-03T11:05:00.6618820Z Cloud: Azure
+2026-12-03T11:05:00.6619269Z ##[endgroup]
+2026-12-03T11:05:00.6620361Z ##[group]Operating System
+2026-12-03T11:05:00.6620938Z Ubuntu
+2026-12-03T11:05:00.6621374Z 26.04.1
+2026-12-03T11:05:00.6621824Z LTS
+2026-12-03T11:05:00.6622261Z ##[endgroup]
+2026-12-03T11:05:00.6622738Z ##[group]Runner Image
+2026-12-03T11:05:00.6623301Z Image: ubuntu-26.04
+2026-12-03T11:05:00.6623764Z Version: 20261129.15.1
+2026-12-03T11:05:00.6624803Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-03T11:05:00.6626151Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-03T11:05:00.6626985Z ##[endgroup]
+2026-12-03T11:05:00.6627849Z ##[group]GITHUB_TOKEN Permissions
+2026-12-03T11:05:00.6629397Z Contents: read
+2026-12-03T11:05:00.6629922Z Metadata: read
+2026-12-03T11:05:00.6630441Z ##[endgroup]
+2026-12-03T11:05:00.6632092Z Secret source: Actions
+2026-12-03T11:05:00.6632925Z Cache mode: write
+2026-12-03T11:05:00.6633522Z Prepare workflow directory
+2026-12-03T11:05:00.7109885Z Prepare all required actions
+2026-12-03T11:05:00.7188373Z Getting action download info
+2026-12-03T11:05:01.0172177Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-03T11:05:01.1096980Z Download action repository 'actions/setup-python@v7' (SHA:6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)
+2026-12-03T11:05:01.2771101Z Complete job name: agent-runtime
+2026-12-03T11:05:01.3426850Z ##[group]Run actions/checkout@v7
+2026-12-03T11:05:01.3427598Z with:
+2026-12-03T11:05:01.3428057Z   repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.3431684Z   token: ***
+2026-12-03T11:05:01.3432074Z   ssh-strict: true
+2026-12-03T11:05:01.3432467Z   ssh-user: git
+2026-12-03T11:05:01.3432867Z   persist-credentials: true
+2026-12-03T11:05:01.3433300Z   clean: true
+2026-12-03T11:05:01.3433696Z   sparse-checkout-cone-mode: true
+2026-12-03T11:05:01.3434161Z   fetch-depth: 1
+2026-12-03T11:05:01.3434545Z   fetch-tags: false
+2026-12-03T11:05:01.3434941Z   show-progress: true
+2026-12-03T11:05:01.3435472Z   lfs: false
+2026-12-03T11:05:01.3435850Z   submodules: false
+2026-12-03T11:05:01.3436246Z   set-safe-directory: true
+2026-12-03T11:05:01.3436700Z   allow-unsafe-pr-checkout: false
+2026-12-03T11:05:01.3437323Z env:
+2026-12-03T11:05:01.3437955Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:01.3438733Z ##[endgroup]
+2026-12-03T11:05:01.5386029Z Syncing repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.5388384Z ##[group]Getting Git version info
+2026-12-03T11:05:01.5389460Z Working directory is '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:01.5390913Z [command]/usr/bin/git version
+2026-12-03T11:05:01.5398781Z git version 2.56.1
+2026-12-03T11:05:01.5416618Z ##[endgroup]
+2026-12-03T11:05:01.5432461Z Temporarily overriding HOME='/home/runner/work/_temp/ce0f271b-f8ec-4533-b0ed-53a6a203b300' before making global git config changes
+2026-12-03T11:05:01.5434882Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:01.5437392Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:01.5489331Z Deleting the contents of '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:01.5493209Z ##[group]Determining repository object format
+2026-12-03T11:05:01.5494516Z ##[endgroup]
+2026-12-03T11:05:01.5495961Z ##[group]Initializing the repository
+2026-12-03T11:05:01.5498062Z [command]/usr/bin/git init /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:01.5573741Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T11:05:01.5575089Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-03T11:05:01.5576153Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-03T11:05:01.5577030Z hint: call:
+2026-12-03T11:05:01.5577441Z hint:
+2026-12-03T11:05:01.5578020Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T11:05:01.5578699Z hint:
+2026-12-03T11:05:01.5579374Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T11:05:01.5580765Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T11:05:01.5581911Z hint:
+2026-12-03T11:05:01.5582571Z hint: 	git branch -m <name>
+2026-12-03T11:05:01.5583174Z hint:
+2026-12-03T11:05:01.5583849Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-03T11:05:01.5585643Z Initialized empty Git repository in /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/
+2026-12-03T11:05:01.5596673Z [command]/usr/bin/git remote add origin https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.5638077Z ##[endgroup]
+2026-12-03T11:05:01.5639316Z ##[group]Disabling automatic garbage collection
+2026-12-03T11:05:01.5640413Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-03T11:05:01.5677485Z ##[endgroup]
+2026-12-03T11:05:01.5678458Z ##[group]Setting up auth
+2026-12-03T11:05:01.5678989Z Removing SSH command configuration
+2026-12-03T11:05:01.5682293Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:01.5718198Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:01.6116332Z Removing HTTP extra header
+2026-12-03T11:05:01.6117720Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:01.6128912Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:01.6361460Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:01.6365100Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:01.6416071Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:01.6647924Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-03T11:05:01.6681209Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path /home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:01.6709697Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:01.6742193Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:01.6770453Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:01.6796456Z ##[endgroup]
+2026-12-03T11:05:01.6797532Z ##[group]Fetching the repository
+2026-12-03T11:05:01.6802311Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e4d6ff8b4999fd99525ff7295de300fc1244f25d:refs/remotes/pull/4/merge
+2026-12-03T11:05:02.2067753Z From https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:02.2070093Z  * [new ref]         e4d6ff8b4999fd99525ff7295de300fc1244f25d -> pull/4/merge
+2026-12-03T11:05:02.2074007Z ##[endgroup]
+2026-12-03T11:05:02.2075539Z ##[group]Determining the checkout info
+2026-12-03T11:05:02.2076965Z ##[endgroup]
+2026-12-03T11:05:02.2079159Z [command]/usr/bin/git sparse-checkout disable
+2026-12-03T11:05:02.2124156Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-03T11:05:02.2153705Z ##[group]Checking out the ref
+2026-12-03T11:05:02.2155056Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/4/merge
+2026-12-03T11:05:02.2273973Z Note: switching to 'refs/remotes/pull/4/merge'.
+2026-12-03T11:05:02.2274890Z
+2026-12-03T11:05:02.2275935Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-03T11:05:02.2277740Z changes and commit them, and you can discard any commits you make in this
+2026-12-03T11:05:02.2279290Z state without impacting any branches by switching back to a branch.
+2026-12-03T11:05:02.2280465Z
+2026-12-03T11:05:02.2281364Z If you want to create a new branch to retain commits you create, you may
+2026-12-03T11:05:02.2283286Z do so (now or later) by using -c with the switch command. Example:
+2026-12-03T11:05:02.2284367Z
+2026-12-03T11:05:02.2284951Z   git switch -c <new-branch-name>
+2026-12-03T11:05:02.2285889Z
+2026-12-03T11:05:02.2286565Z Or undo this operation with:
+2026-12-03T11:05:02.2287536Z
+2026-12-03T11:05:02.2288325Z   git switch -
+2026-12-03T11:05:02.2289129Z
+2026-12-03T11:05:02.2290286Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-03T11:05:02.2291716Z
+2026-12-03T11:05:02.2293718Z HEAD is now at e4d6ff8 Merge db9fa75e2155a20f6e7624b85bac9b25ab3f68c8 into f23ff4051d6e5ae0ffe2065a7573251389c601bf
+2026-12-03T11:05:02.2298489Z ##[endgroup]
+2026-12-03T11:05:02.2326025Z [command]/usr/bin/git log -1 --format=%H
+2026-12-03T11:05:02.2348663Z e4d6ff8b4999fd99525ff7295de300fc1244f25d
+2026-12-03T11:05:02.2742952Z ##[group]Run actions/setup-python@v7
+2026-12-03T11:05:02.2743934Z with:
+2026-12-03T11:05:02.2744667Z   python-version: 3.11
+2026-12-03T11:05:02.2745600Z   cache: pip
+2026-12-03T11:05:02.2746636Z   cache-dependency-path: services/agent-runtime/pyproject.toml
+2026-12-03T11:05:02.2747893Z   check-latest: false
+2026-12-03T11:05:02.2756340Z   token: ***
+2026-12-03T11:05:02.2757437Z   mirror: https://raw.githubusercontent.com/actions/python-versions/main
+2026-12-03T11:05:02.2758796Z   update-environment: true
+2026-12-03T11:05:02.2759687Z   allow-prereleases: false
+2026-12-03T11:05:02.2760546Z   freethreaded: false
+2026-12-03T11:05:02.2761312Z env:
+2026-12-03T11:05:02.2762605Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:02.2764185Z ##[endgroup]
+2026-12-03T11:05:02.3702386Z ##[group]Installed versions
+2026-12-03T11:05:02.3777371Z Successfully set up CPython (3.11.18)
+2026-12-03T11:05:02.3779709Z ##[endgroup]
+2026-12-03T11:05:02.4119862Z [command]/opt/hostedtoolcache/Python/3.11.18/x64/bin/pip cache dir
+2026-12-03T11:05:02.6140827Z /home/runner/.cache/pip
+2026-12-03T11:05:02.7642524Z Cache hit for restore-key: setup-python-Linux-x64-26.04-Ubuntu-python-3.11.18-pip-e921eae1505f5075b6bccbc34bf1ebf78ec3a656ab2e1953af68c474b08c87ac
+2026-12-03T11:05:03.9098793Z Received 100663296 of 138233530 (72.8%), 96.0 MBs/sec
+2026-12-03T11:05:04.2282467Z Received 138233530 of 138233530 (100.0%), 99.9 MBs/sec
+2026-12-03T11:05:04.2283328Z Cache Size: ~132 MB (138233530 B)
+2026-12-03T11:05:04.2310605Z [command]/usr/bin/tar -xf /home/runner/work/_temp/22faac51-fa5b-4285-aa2a-1c6a154919db/cache.tzst -P -C /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot --use-compress-program unzstd
+2026-12-03T11:05:04.4553014Z Cache restored successfully
+2026-12-03T11:05:04.4610587Z Cache restored from key: setup-python-Linux-x64-26.04-Ubuntu-python-3.11.18-pip-e921eae1505f5075b6bccbc34bf1ebf78ec3a656ab2e1953af68c474b08c87ac
+2026-12-03T11:05:04.4857231Z ##[group]Run python -m pip install --upgrade pip
+2026-12-03T11:05:04.4857605Z python -m pip install --upgrade pip
+2026-12-03T11:05:04.4894386Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:04.4894638Z env:
+2026-12-03T11:05:04.4894982Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:04.4895635Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:04.4896012Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-12-03T11:05:04.4896365Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:04.4896683Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:04.4897027Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:04.4897338Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-12-03T11:05:04.4897640Z ##[endgroup]
+2026-12-03T11:05:05.2590826Z Requirement already satisfied: pip in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (26.3)
+2026-12-03T11:05:05.4569757Z ##[group]Run python -m pip install -e ".[dev]"
+2026-12-03T11:05:05.4570098Z python -m pip install -e ".[dev]"
+2026-12-03T11:05:05.4599355Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:05.4599600Z env:
+2026-12-03T11:05:05.4599936Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:05.4600370Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:05.4600726Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-12-03T11:05:05.4601076Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:05.4601390Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:05.4601719Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:05.4602082Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-12-03T11:05:05.4602380Z ##[endgroup]
+2026-12-03T11:05:05.9983196Z Obtaining file:///home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/services/agent-runtime
+2026-12-03T11:05:05.9994734Z   Installing build dependencies: started
+2026-12-03T11:05:06.4271738Z   Installing build dependencies: finished with status 'done'
+2026-12-03T11:05:06.4276443Z   Checking if build backend supports build_editable: started
+2026-12-03T11:05:06.6690047Z   Checking if build backend supports build_editable: finished with status 'done'
+2026-12-03T11:05:06.6696211Z   Getting requirements to build editable: started
+2026-12-03T11:05:06.9050881Z   Getting requirements to build editable: finished with status 'done'
+2026-12-03T11:05:06.9059199Z   Preparing editable metadata (pyproject.toml): started
+2026-12-03T11:05:07.0390320Z   Preparing editable metadata (pyproject.toml): finished with status 'done'
+2026-12-03T11:05:07.1102099Z Collecting google-adk==2.15.1 (from google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.1113764Z   Using cached google_adk-2.15.1-py3-none-any.whl.metadata (27 kB)
+2026-12-03T11:05:07.2302846Z Collecting litellm==1.106.2 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.2315137Z   Using cached litellm-1.106.2-cp310-abi3-manylinux_2_28_x86_64.whl.metadata (45 kB)
+2026-12-03T11:05:07.2640600Z Collecting mcp==2.2.0 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.3116488Z   Downloading mcp-2.2.0-py3-none-any.whl.metadata (7.8 kB)
+2026-12-03T11:05:07.3496073Z Collecting fastapi==0.165.0 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.3507635Z   Using cached fastapi-0.165.0-py3-none-any.whl.metadata (27 kB)
+2026-12-03T11:05:07.3775383Z Collecting uvicorn==0.55.0 (from uvicorn[standard]==0.55.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.3786173Z   Using cached uvicorn-0.55.0-py3-none-any.whl.metadata (6.8 kB)
+2026-12-03T11:05:07.4073661Z Collecting httpx==0.29.0 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.4084265Z   Using cached httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+2026-12-03T11:05:07.4362720Z Collecting pytest==8.4.2 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.4373351Z   Using cached pytest-8.4.2-py3-none-any.whl.metadata (7.7 kB)
+2026-12-03T11:05:07.4599838Z Collecting pytest-asyncio==0.26.0 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.4612160Z   Using cached pytest_asyncio-0.26.0-py3-none-any.whl.metadata (4.0 kB)
+2026-12-03T11:05:07.6922930Z Collecting ruff==0.17.6 (from alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.6935367Z   Using cached ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (20 kB)
+2026-12-03T11:05:07.7202116Z Collecting starlette>=1.6.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.7214653Z   Using cached starlette-1.10.0-py3-none-any.whl.metadata (6.6 kB)
+2026-12-03T11:05:07.7440000Z Collecting anyio>=4.1.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.7450228Z   Using cached anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+2026-12-03T11:05:07.8160789Z Collecting pydantic>=2.9.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.8172225Z   Using cached pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+2026-12-03T11:05:07.8416831Z Collecting typing-extensions>=4.8.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.8430994Z   Using cached typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+2026-12-03T11:05:07.8622246Z Collecting typing-inspection>=0.4.2 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.8632451Z   Using cached typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+2026-12-03T11:05:07.8813215Z Collecting annotated-doc>=0.0.2 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.8823186Z   Using cached annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+2026-12-03T11:05:07.9046481Z Collecting opentelemetry-api>=1.44.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.9056653Z   Using cached opentelemetry_api-1.45.3-py3-none-any.whl.metadata (1.4 kB)
+2026-12-03T11:05:07.9251351Z Collecting aiosqlite>=0.21 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.9261394Z   Using cached aiosqlite-0.22.1-py3-none-any.whl.metadata (4.3 kB)
+2026-12-03T11:05:07.9481754Z Collecting authlib<2,>=1.9.1 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.9492506Z   Using cached authlib-1.9.11-py2.py3-none-any.whl.metadata (10 kB)
+2026-12-03T11:05:07.9712912Z Collecting click<9,>=8.1.8 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:07.9723225Z   Using cached click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+2026-12-03T11:05:08.1149147Z Collecting cryptography>=42 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.1160987Z   Using cached cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+2026-12-03T11:05:08.1463778Z Collecting google-auth>=2.47 (from google-auth[pyopenssl]>=2.47->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.1473924Z   Using cached google_auth-2.63.2-py3-none-any.whl.metadata (6.0 kB)
+2026-12-03T11:05:08.1761413Z Collecting google-genai<3,>=2.34 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.1771762Z   Using cached google_genai-2.34.0-py3-none-any.whl.metadata (59 kB)
+2026-12-03T11:05:08.2015885Z Collecting graphviz<1,>=0.20.2 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.2026050Z   Using cached graphviz-0.21-py3-none-any.whl.metadata (12 kB)
+2026-12-03T11:05:08.2273164Z Collecting jsonschema<5,>=4.23 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.2283398Z   Using cached jsonschema-4.26.0-py3-none-any.whl.metadata (7.6 kB)
+2026-12-03T11:05:08.2309082Z Collecting opentelemetry-api>=1.44.0 (from fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.2319271Z   Using cached opentelemetry_api-1.45.2-py3-none-any.whl.metadata (1.4 kB)
+2026-12-03T11:05:08.2549834Z Collecting opentelemetry-sdk<=1.45.2,>=1.39 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.2560177Z   Using cached opentelemetry_sdk-1.45.2-py3-none-any.whl.metadata (1.6 kB)
+2026-12-03T11:05:08.2764276Z Collecting packaging>=21 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.2774203Z   Using cached packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+2026-12-03T11:05:08.2992491Z Collecting python-dotenv<2,>=1 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.3002755Z   Using cached python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+2026-12-03T11:05:08.3217156Z Collecting python-multipart<1,>=0.0.9 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.3227487Z   Using cached python_multipart-0.0.34-py3-none-any.whl.metadata (6.3 kB)
+2026-12-03T11:05:08.3581160Z Collecting pyyaml<7,>=6.0.2 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.3591607Z   Using cached pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+2026-12-03T11:05:08.3827301Z Collecting requests<3,>=2.32.4 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.3837396Z   Using cached requests-2.34.2-py3-none-any.whl.metadata (4.8 kB)
+2026-12-03T11:05:08.4056919Z Collecting tenacity<10,>=9 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.4067114Z   Using cached tenacity-9.2.1-py3-none-any.whl.metadata (1.4 kB)
+2026-12-03T11:05:08.4486090Z Collecting watchdog<8,>=7 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.4496674Z   Using cached watchdog-7.1.1-py3-none-manylinux_2_17_x86_64.whl.metadata (69 kB)
+2026-12-03T11:05:08.5397825Z Collecting websockets<16,>=15.0.1 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.5409498Z   Using cached websockets-15.0.1-cp311-cp311-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (6.8 kB)
+2026-12-03T11:05:08.5912572Z Collecting certifi (from httpx==0.29.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.5923743Z   Using cached certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+2026-12-03T11:05:08.6135676Z Collecting httpcore==1.* (from httpx==0.29.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.6146175Z   Using cached httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+2026-12-03T11:05:08.6368330Z Collecting idna (from httpx==0.29.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.6378686Z   Using cached idna-3.20-py3-none-any.whl.metadata (7.2 kB)
+2026-12-03T11:05:08.6577505Z Collecting h11>=0.8 (from uvicorn==0.55.0->uvicorn[standard]==0.55.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.6588232Z   Using cached h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+2026-12-03T11:05:08.8702988Z Collecting sqlalchemy<3,>=2 (from sqlalchemy[asyncio]<3,>=2; extra == "db"->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.8716927Z   Using cached sqlalchemy-2.1.9-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (9.7 kB)
+2026-12-03T11:05:08.8945550Z Collecting sqlalchemy-spanner>=1.14 (from google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.8955414Z   Using cached sqlalchemy_spanner-1.21.0-py3-none-any.whl.metadata (19 kB)
+2026-12-03T11:05:08.9266984Z Collecting fastuuid<1.0,>=0.14.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.9277602Z   Using cached fastuuid-0.14.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (1.1 kB)
+2026-12-03T11:05:08.9533827Z Collecting filelock<4.0,>=3.16.1 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:08.9544166Z   Using cached filelock-3.32.7-py3-none-any.whl.metadata (2.0 kB)
+2026-12-03T11:05:09.0250210Z Collecting openai<3.0.0,>=2.20.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.0261435Z   Using cached openai-2.54.0-py3-none-any.whl.metadata (40 kB)
+2026-12-03T11:05:09.0541998Z Collecting importlib-metadata<9.0,>=8.0.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.0552670Z   Using cached importlib_metadata-8.9.0-py3-none-any.whl.metadata (4.5 kB)
+2026-12-03T11:05:09.0908274Z Collecting tiktoken<1.0,>=0.8.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.0918720Z   Using cached tiktoken-0.14.0-cp311-cp311-manylinux_2_28_x86_64.whl.metadata (6.7 kB)
+2026-12-03T11:05:09.1924636Z Collecting tokenizers<1.0,>=0.21.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.1937176Z   Using cached tokenizers-0.23.3-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (9.8 kB)
+2026-12-03T11:05:09.2320370Z Collecting huggingface-hub<2.0,>=0.34.0 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.2330960Z   Using cached huggingface_hub-1.33.0-py3-none-any.whl.metadata (16 kB)
+2026-12-03T11:05:09.2588807Z Collecting jinja2<4.0,>=3.1.6 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.2599011Z   Using cached jinja2-3.1.6-py3-none-any.whl.metadata (2.9 kB)
+2026-12-03T11:05:09.6258664Z Collecting aiohttp<4.0,>=3.14.2 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.6271013Z   Using cached aiohttp-3.14.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (8.3 kB)
+2026-12-03T11:05:09.6554624Z Collecting pydantic-settings<3.0,>=2.14.1 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.6680581Z   Downloading pydantic_settings-2.16.4-py3-none-any.whl.metadata (4.0 kB)
+2026-12-03T11:05:09.8366590Z Collecting boto3<2.0,>=1.43.1 (from litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.8378743Z   Using cached boto3-1.44.18-py3-none-any.whl.metadata (7.6 kB)
+2026-12-03T11:05:09.8616476Z Collecting httpx2>=2.5.0 (from mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.8740734Z   Downloading httpx2-2.17.0-py3-none-any.whl.metadata (12 kB)
+2026-12-03T11:05:09.8983672Z Collecting mcp-types==2.2.0 (from mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.9109905Z   Downloading mcp_types-2.2.0-py3-none-any.whl.metadata (1.9 kB)
+2026-12-03T11:05:09.9379278Z Collecting pyjwt>=2.10.1 (from pyjwt[crypto]>=2.10.1->mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.9505592Z   Downloading pyjwt-2.15.1-py3-none-any.whl.metadata (3.5 kB)
+2026-12-03T11:05:09.9782965Z Collecting sse-starlette>=3.0.0 (from mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:09.9909397Z   Downloading sse_starlette-3.7.1-py3-none-any.whl.metadata (15 kB)
+2026-12-03T11:05:10.0176520Z Collecting iniconfig>=1 (from pytest==8.4.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.0186638Z   Using cached iniconfig-2.3.1-py3-none-any.whl.metadata (2.8 kB)
+2026-12-03T11:05:10.0383072Z Collecting pluggy<2,>=1.5 (from pytest==8.4.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.0393135Z   Using cached pluggy-1.7.0-py3-none-any.whl.metadata (5.0 kB)
+2026-12-03T11:05:10.0906234Z Collecting pygments>=2.7.2 (from pytest==8.4.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.0917082Z   Using cached pygments-2.21.0-py3-none-any.whl.metadata (2.5 kB)
+2026-12-03T11:05:10.1278072Z Collecting httptools>=0.8.0 (from uvicorn[standard]==0.55.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.1288855Z   Using cached httptools-0.9.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (3.5 kB)
+2026-12-03T11:05:10.1645398Z Collecting uvloop>=0.15.1 (from uvicorn[standard]==0.55.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.1656967Z   Using cached uvloop-0.23.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (5.1 kB)
+2026-12-03T11:05:10.2223345Z Collecting watchfiles>=0.20 (from uvicorn[standard]==0.55.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.2234357Z   Using cached watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.9 kB)
+2026-12-03T11:05:10.2451139Z Collecting aiohappyeyeballs>=2.5.0 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.2461017Z   Using cached aiohappyeyeballs-2.7.1-py3-none-any.whl.metadata (5.9 kB)
+2026-12-03T11:05:10.2642008Z Collecting aiosignal>=1.4.0 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.2652715Z   Using cached aiosignal-1.4.0-py3-none-any.whl.metadata (3.7 kB)
+2026-12-03T11:05:10.2852531Z Collecting attrs>=17.3.0 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.2862418Z   Using cached attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+2026-12-03T11:05:10.3380480Z Collecting frozenlist>=1.1.1 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.3392254Z   Using cached frozenlist-1.8.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (20 kB)
+2026-12-03T11:05:10.5787680Z Collecting multidict<8.0,>=4.5 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.5800170Z   Using cached multidict-7.2.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (6.1 kB)
+2026-12-03T11:05:10.6331021Z Collecting propcache>=0.2.0 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.6342422Z   Using cached propcache-0.5.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (25 kB)
+2026-12-03T11:05:10.7987160Z Collecting yarl<2.0,>=1.25.1 (from aiohttp<4.0,>=3.14.2->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.7999377Z   Using cached yarl-1.25.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (111 kB)
+2026-12-03T11:05:10.8296111Z Collecting joserfc>=1.6.8 (from authlib<2,>=1.9.1->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:10.8305920Z   Using cached joserfc-1.8.0-py3-none-any.whl.metadata (3.1 kB)
+2026-12-03T11:05:11.0366134Z Collecting botocore<1.45.0,>=1.44.18 (from boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.0378476Z   Using cached botocore-1.44.18-py3-none-any.whl.metadata (5.6 kB)
+2026-12-03T11:05:11.0579607Z Collecting jmespath<2.0.0,>=0.7.1 (from boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.0589697Z   Using cached jmespath-1.1.0-py3-none-any.whl.metadata (7.6 kB)
+2026-12-03T11:05:11.0805817Z Collecting s3transfer<0.20.0,>=0.19.0 (from boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.0815847Z   Using cached s3transfer-0.19.3-py3-none-any.whl.metadata (1.7 kB)
+2026-12-03T11:05:11.1021958Z Collecting python-dateutil<3.0.0,>=2.1 (from botocore<1.45.0,>=1.44.18->boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.1032049Z   Using cached python_dateutil-2.9.0.post0-py2.py3-none-any.whl.metadata (8.4 kB)
+2026-12-03T11:05:11.1276155Z Collecting urllib3!=2.2.0,<3,>=1.25.4 (from botocore<1.45.0,>=1.44.18->boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.1286250Z   Using cached urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+2026-12-03T11:05:11.1370942Z Collecting tenacity<10,>=9 (from google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.1380828Z   Using cached tenacity-9.1.4-py3-none-any.whl.metadata (1.2 kB)
+2026-12-03T11:05:11.1575107Z Collecting distro<2,>=1.7.0 (from google-genai<3,>=2.34->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.1585042Z   Using cached distro-1.9.0-py3-none-any.whl.metadata (6.8 kB)
+2026-12-03T11:05:11.1763388Z Collecting sniffio (from google-genai<3,>=2.34->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.1773490Z   Using cached sniffio-1.3.1-py3-none-any.whl.metadata (3.9 kB)
+2026-12-03T11:05:11.2049658Z Collecting pyasn1-modules>=0.2.1 (from google-auth>=2.47->google-auth[pyopenssl]>=2.47->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.2059653Z   Using cached pyasn1_modules-0.4.2-py3-none-any.whl.metadata (3.5 kB)
+2026-12-03T11:05:11.2360181Z Collecting h2<5,>=3 (from httpx[http2]<1.0,>=0.28.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.2370469Z   Using cached h2-4.4.1-py3-none-any.whl.metadata (3.8 kB)
+2026-12-03T11:05:11.2568065Z Collecting hyperframe<7,>=6.1 (from h2<5,>=3->httpx[http2]<1.0,>=0.28.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.2578388Z   Using cached hyperframe-6.1.0-py3-none-any.whl.metadata (4.3 kB)
+2026-12-03T11:05:11.2763416Z Collecting hpack<5,>=4.2 (from h2<5,>=3->httpx[http2]<1.0,>=0.28.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.2773237Z   Using cached hpack-4.2.0-py3-none-any.whl.metadata (3.3 kB)
+2026-12-03T11:05:11.3034461Z Collecting fsspec>=2023.5.0 (from huggingface-hub<2.0,>=0.34.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.3044627Z   Using cached fsspec-2026.9.0-py3-none-any.whl.metadata (10 kB)
+2026-12-03T11:05:11.3497567Z Collecting hf-xet<2.0.0,>=1.6.0 (from huggingface-hub<2.0,>=0.34.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.3508159Z   Using cached hf_xet-1.8.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (4.9 kB)
+2026-12-03T11:05:11.3793706Z Collecting tqdm>=4.42.1 (from huggingface-hub<2.0,>=0.34.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.3804021Z   Using cached tqdm-4.70.1-py3-none-any.whl.metadata (57 kB)
+2026-12-03T11:05:11.4069824Z Collecting zipp>=3.20 (from importlib-metadata<9.0,>=8.0.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.4079960Z   Using cached zipp-4.1.2-py3-none-any.whl.metadata (3.6 kB)
+2026-12-03T11:05:11.4543664Z Collecting MarkupSafe>=2.0 (from jinja2<4.0,>=3.1.6->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.4554675Z   Using cached markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.7 kB)
+2026-12-03T11:05:11.4765493Z Collecting jsonschema-specifications>=2023.03.6 (from jsonschema<5,>=4.23->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.4775661Z   Using cached jsonschema_specifications-2025.9.1-py3-none-any.whl.metadata (2.9 kB)
+2026-12-03T11:05:11.5013516Z Collecting referencing>=0.28.4 (from jsonschema<5,>=4.23->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.5023648Z   Using cached referencing-0.37.0-py3-none-any.whl.metadata (2.8 kB)
+2026-12-03T11:05:11.7614631Z Collecting rpds-py>=0.25.0 (from jsonschema<5,>=4.23->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.7627175Z   Using cached rpds_py-2026.9.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.1 kB)
+2026-12-03T11:05:11.8356646Z Collecting jiter<1,>=0.10.0 (from openai<3.0.0,>=2.20.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.8368071Z   Using cached jiter-0.19.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (5.2 kB)
+2026-12-03T11:05:11.8655882Z Collecting opentelemetry-semantic-conventions==0.66b2 (from opentelemetry-sdk<=1.45.2,>=1.39->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.8666099Z   Using cached opentelemetry_semantic_conventions-0.66b2-py3-none-any.whl.metadata (2.4 kB)
+2026-12-03T11:05:11.8901139Z Collecting annotated-types>=0.6.0 (from pydantic>=2.9.0->fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:11.8911031Z   Using cached annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+2026-12-03T11:05:12.4334363Z Collecting pydantic-core==2.50.5 (from pydantic>=2.9.0->fastapi==0.165.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:12.4347112Z   Using cached pydantic_core-2.50.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+2026-12-03T11:05:12.4609961Z Collecting six>=1.5 (from python-dateutil<3.0.0,>=2.1->botocore<1.45.0,>=1.44.18->boto3<2.0,>=1.43.1->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:12.4619981Z   Using cached six-1.17.0-py2.py3-none-any.whl.metadata (1.7 kB)
+2026-12-03T11:05:12.5528780Z Collecting charset_normalizer<4,>=2 (from requests<3,>=2.32.4->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:12.5540731Z   Using cached charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+2026-12-03T11:05:12.6652096Z Collecting greenlet>=1 (from sqlalchemy[asyncio]<3,>=2; extra == "db"->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:12.6666028Z   Using cached greenlet-3.5.6-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl.metadata (3.8 kB)
+2026-12-03T11:05:13.0708172Z Collecting regex (from tiktoken<1.0,>=0.8.0->litellm==1.106.2->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.0720664Z   Using cached regex-2026.12.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (40 kB)
+2026-12-03T11:05:13.1652068Z Collecting cffi>=2.0.0 (from cryptography>=42->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.1663797Z   Using cached cffi-2.1.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+2026-12-03T11:05:13.1867410Z Collecting pycparser (from cffi>=2.0.0->cryptography>=42->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.1877253Z   Using cached pycparser-3.12-py3-none-any.whl.metadata (9.7 kB)
+2026-12-03T11:05:13.2146200Z Collecting httpcore2==2.17.0 (from httpx2>=2.5.0->mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.2272000Z   Downloading httpcore2-2.17.0-py3-none-any.whl.metadata (29 kB)
+2026-12-03T11:05:13.2568204Z Collecting truststore>=0.10 (from httpx2>=2.5.0->mcp==2.2.0->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.2695455Z   Downloading truststore-0.10.5-py3-none-any.whl.metadata (4.5 kB)
+2026-12-03T11:05:13.3020358Z Collecting pyasn1<0.7.0,>=0.6.1 (from pyasn1-modules>=0.2.1->google-auth>=2.47->google-auth[pyopenssl]>=2.47->google-adk==2.15.1->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.3030339Z   Using cached pyasn1-0.6.5-py3-none-any.whl.metadata (8.4 kB)
+2026-12-03T11:05:13.3382766Z Collecting google-cloud-spanner>=3.55.0 (from sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.3392777Z   Using cached google_cloud_spanner-3.72.1-py3-none-any.whl.metadata (16 kB)
+2026-12-03T11:05:13.3653266Z Collecting alembic<2.0.0,>=1.0.0 (from sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.3663661Z   Using cached alembic-1.20.1-py3-none-any.whl.metadata (7.3 kB)
+2026-12-03T11:05:13.3888996Z Collecting Mako (from alembic<2.0.0,>=1.0.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.3900046Z   Using cached mako-1.4.3-py3-none-any.whl.metadata (2.9 kB)
+2026-12-03T11:05:13.4205683Z Collecting google-api-core<3.0.0,>=2.28.0 (from google-api-core[grpc]<3.0.0,>=2.28.0->google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.4215896Z   Using cached google_api_core-2.45.0-py3-none-any.whl.metadata (3.2 kB)
+2026-12-03T11:05:13.4438785Z Collecting google-cloud-core<3.0.0,>=2.0.0 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.4448867Z   Using cached google_cloud_core-2.8.0-py3-none-any.whl.metadata (2.9 kB)
+2026-12-03T11:05:13.7810661Z Collecting grpcio<2.0.0,>=1.59.0 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.7822672Z   Using cached grpcio-1.86.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (3.8 kB)
+2026-12-03T11:05:13.8018046Z Collecting grpc-google-iam-v1<1.0.0,>=0.14.2 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.8027882Z   Using cached grpc_google_iam_v1-0.14.6-py3-none-any.whl.metadata (8.9 kB)
+2026-12-03T11:05:13.8244237Z Collecting proto-plus<2.0.0,>=1.26.1 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:13.8253975Z   Using cached proto_plus-1.29.0-py3-none-any.whl.metadata (2.2 kB)
+2026-12-03T11:05:14.0361523Z Collecting protobuf<8.0.0,>=6.33.5 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.0374981Z   Using cached protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl.metadata (595 bytes)
+2026-12-03T11:05:14.0563602Z Collecting grpc-interceptor>=0.15.4 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.0573293Z   Using cached grpc_interceptor-0.15.4-py3-none-any.whl.metadata (8.4 kB)
+2026-12-03T11:05:14.0767223Z Collecting sqlparse>=0.4.4 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.0776896Z   Using cached sqlparse-0.6.1-py3-none-any.whl.metadata (6.9 kB)
+2026-12-03T11:05:14.0983045Z Collecting opentelemetry-resourcedetector-gcp>=1.8.0a0 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.0993076Z   Using cached opentelemetry_resourcedetector_gcp-1.14.0-py3-none-any.whl.metadata (2.1 kB)
+2026-12-03T11:05:14.1213757Z Collecting google-cloud-monitoring>=2.28.0 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.1224019Z   Using cached google_cloud_monitoring-2.32.0-py3-none-any.whl.metadata (9.5 kB)
+2026-12-03T11:05:14.1699799Z Collecting mmh3>=4.1.0 (from google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.1710980Z   Using cached mmh3-5.3.1-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (13 kB)
+2026-12-03T11:05:14.1967977Z Collecting googleapis-common-protos<2.0.0,>=1.69.2 (from google-api-core<3.0.0,>=2.28.0->google-api-core[grpc]<3.0.0,>=2.28.0->google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.1978566Z   Using cached googleapis_common_protos-1.76.0-py3-none-any.whl.metadata (8.5 kB)
+2026-12-03T11:05:14.2306760Z Collecting grpcio-status<2.0.0,>=1.59.0 (from google-api-core[grpc]<3.0.0,>=2.28.0->google-cloud-spanner>=3.55.0->sqlalchemy-spanner>=1.14->google-adk[db]==2.15.1->alulum-agent-runtime==0.1.0)
+2026-12-03T11:05:14.2316925Z   Using cached grpcio_status-1.86.0-py3-none-any.whl.metadata (1.3 kB)
+2026-12-03T11:05:14.2605901Z Using cached fastapi-0.165.0-py3-none-any.whl (159 kB)
+2026-12-03T11:05:14.2616397Z Using cached google_adk-2.15.1-py3-none-any.whl (5.3 MB)
+2026-12-03T11:05:14.2640031Z Using cached httpx-0.29.0-py3-none-any.whl (73 kB)
+2026-12-03T11:05:14.2650015Z Using cached uvicorn-0.55.0-py3-none-any.whl (87 kB)
+2026-12-03T11:05:14.2660047Z Using cached litellm-1.106.2-cp310-abi3-manylinux_2_28_x86_64.whl (36.8 MB)
+2026-12-03T11:05:14.2881391Z Downloading mcp-2.2.0-py3-none-any.whl (365 kB)
+2026-12-03T11:05:14.3433264Z Downloading mcp_types-2.2.0-py3-none-any.whl (69 kB)
+2026-12-03T11:05:14.3463916Z Using cached pytest-8.4.2-py3-none-any.whl (365 kB)
+2026-12-03T11:05:14.3474791Z Using cached pytest_asyncio-0.26.0-py3-none-any.whl (19 kB)
+2026-12-03T11:05:14.3484741Z Using cached ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (10.6 MB)
+2026-12-03T11:05:14.3522420Z Using cached aiohttp-3.14.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (1.9 MB)
+2026-12-03T11:05:14.3537456Z Using cached authlib-1.9.11-py2.py3-none-any.whl (267 kB)
+2026-12-03T11:05:14.3547969Z Using cached boto3-1.44.18-py3-none-any.whl (140 kB)
+2026-12-03T11:05:14.3558093Z Using cached botocore-1.44.18-py3-none-any.whl (17.5 MB)
+2026-12-03T11:05:14.3613566Z Using cached click-8.5.1-py3-none-any.whl (126 kB)
+2026-12-03T11:05:14.3623996Z Using cached fastuuid-0.14.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (279 kB)
+2026-12-03T11:05:14.3634366Z Using cached filelock-3.32.7-py3-none-any.whl (100 kB)
+2026-12-03T11:05:14.3644334Z Using cached google_genai-2.34.0-py3-none-any.whl (1.3 MB)
+2026-12-03T11:05:14.3657653Z Using cached anyio-4.16.0-py3-none-any.whl (134 kB)
+2026-12-03T11:05:14.3668078Z Using cached distro-1.9.0-py3-none-any.whl (20 kB)
+2026-12-03T11:05:14.3677501Z Using cached google_auth-2.63.2-py3-none-any.whl (273 kB)
+2026-12-03T11:05:14.3687945Z Using cached graphviz-0.21-py3-none-any.whl (47 kB)
+2026-12-03T11:05:14.3705023Z Using cached httpcore-1.0.9-py3-none-any.whl (78 kB)
+2026-12-03T11:05:14.3707991Z Using cached h2-4.4.1-py3-none-any.whl (62 kB)
+2026-12-03T11:05:14.3717887Z Using cached hpack-4.2.0-py3-none-any.whl (34 kB)
+2026-12-03T11:05:14.3727486Z Using cached huggingface_hub-1.33.0-py3-none-any.whl (846 kB)
+2026-12-03T11:05:14.3739647Z Using cached hf_xet-1.8.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (4.3 MB)
+2026-12-03T11:05:14.3760676Z Using cached hyperframe-6.1.0-py3-none-any.whl (13 kB)
+2026-12-03T11:05:14.3770585Z Using cached importlib_metadata-8.9.0-py3-none-any.whl (27 kB)
+2026-12-03T11:05:14.3789411Z Using cached jinja2-3.1.6-py3-none-any.whl (134 kB)
+2026-12-03T11:05:14.3790537Z Using cached jmespath-1.1.0-py3-none-any.whl (20 kB)
+2026-12-03T11:05:14.3800679Z Using cached jsonschema-4.26.0-py3-none-any.whl (90 kB)
+2026-12-03T11:05:14.3811177Z Using cached multidict-7.2.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (510 kB)
+2026-12-03T11:05:14.3821994Z Using cached openai-2.54.0-py3-none-any.whl (1.7 MB)
+2026-12-03T11:05:14.3836499Z Using cached jiter-0.19.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (337 kB)
+2026-12-03T11:05:14.3846940Z Using cached opentelemetry_api-1.45.2-py3-none-any.whl (60 kB)
+2026-12-03T11:05:14.3856731Z Using cached opentelemetry_sdk-1.45.2-py3-none-any.whl (141 kB)
+2026-12-03T11:05:14.3867140Z Using cached opentelemetry_semantic_conventions-0.66b2-py3-none-any.whl (206 kB)
+2026-12-03T11:05:14.3877563Z Using cached pluggy-1.7.0-py3-none-any.whl (27 kB)
+2026-12-03T11:05:14.3887375Z Using cached pydantic-2.14.4-py3-none-any.whl (494 kB)
+2026-12-03T11:05:14.3898757Z Using cached pydantic_core-2.50.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+2026-12-03T11:05:14.4030718Z Downloading pydantic_settings-2.16.4-py3-none-any.whl (85 kB)
+2026-12-03T11:05:14.4067497Z Using cached python_dateutil-2.9.0.post0-py2.py3-none-any.whl (229 kB)
+2026-12-03T11:05:14.4077846Z Using cached python_dotenv-1.2.4-py3-none-any.whl (23 kB)
+2026-12-03T11:05:14.4087775Z Using cached python_multipart-0.0.34-py3-none-any.whl (32 kB)
+2026-12-03T11:05:14.4097875Z Using cached pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (828 kB)
+2026-12-03T11:05:14.4109748Z Using cached requests-2.34.2-py3-none-any.whl (73 kB)
+2026-12-03T11:05:14.4119970Z Using cached charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (263 kB)
+2026-12-03T11:05:14.4130340Z Using cached idna-3.20-py3-none-any.whl (69 kB)
+2026-12-03T11:05:14.4140051Z Using cached s3transfer-0.19.3-py3-none-any.whl (90 kB)
+2026-12-03T11:05:14.4150353Z Using cached sqlalchemy-2.1.9-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.7 MB)
+2026-12-03T11:05:14.4172069Z Using cached starlette-1.10.0-py3-none-any.whl (80 kB)
+2026-12-03T11:05:14.4182420Z Using cached tenacity-9.1.4-py3-none-any.whl (28 kB)
+2026-12-03T11:05:14.4192215Z Using cached tiktoken-0.14.0-cp311-cp311-manylinux_2_28_x86_64.whl (1.2 MB)
+2026-12-03T11:05:14.4205189Z Using cached tokenizers-0.23.3-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (3.4 MB)
+2026-12-03T11:05:14.4223703Z Using cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+2026-12-03T11:05:14.4233490Z Using cached urllib3-2.8.0-py3-none-any.whl (135 kB)
+2026-12-03T11:05:14.4243452Z Using cached watchdog-7.1.1-py3-none-manylinux_2_17_x86_64.whl (116 kB)
+2026-12-03T11:05:14.4253683Z Using cached websockets-15.0.1-cp311-cp311-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl (182 kB)
+2026-12-03T11:05:14.4263707Z Using cached yarl-1.25.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (117 kB)
+2026-12-03T11:05:14.4273713Z Using cached aiohappyeyeballs-2.7.1-py3-none-any.whl (15 kB)
+2026-12-03T11:05:14.4283223Z Using cached aiosignal-1.4.0-py3-none-any.whl (7.5 kB)
+2026-12-03T11:05:14.4292994Z Using cached aiosqlite-0.22.1-py3-none-any.whl (17 kB)
+2026-12-03T11:05:14.4302793Z Using cached annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+2026-12-03T11:05:14.4312282Z Using cached annotated_types-0.8.0-py3-none-any.whl (13 kB)
+2026-12-03T11:05:14.4322027Z Using cached attrs-26.1.0-py3-none-any.whl (67 kB)
+2026-12-03T11:05:14.4331961Z Using cached certifi-2026.11.20-py3-none-any.whl (127 kB)
+2026-12-03T11:05:14.4342197Z Using cached cryptography-51.0.0-cp311-abi3-manylinux_2_34_x86_64.whl (4.9 MB)
+2026-12-03T11:05:14.4364687Z Using cached cffi-2.1.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (217 kB)
+2026-12-03T11:05:14.4375145Z Using cached frozenlist-1.8.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (231 kB)
+2026-12-03T11:05:14.4385343Z Using cached fsspec-2026.9.0-py3-none-any.whl (221 kB)
+2026-12-03T11:05:14.4395613Z Using cached greenlet-3.5.6-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (624 kB)
+2026-12-03T11:05:14.4406744Z Using cached h11-0.16.0-py3-none-any.whl (37 kB)
+2026-12-03T11:05:14.4417488Z Using cached httptools-0.9.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (499 kB)
+2026-12-03T11:05:14.4544971Z Downloading httpx2-2.17.0-py3-none-any.whl (100 kB)
+2026-12-03T11:05:14.4693700Z Downloading httpcore2-2.17.0-py3-none-any.whl (86 kB)
+2026-12-03T11:05:14.4732402Z Using cached iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+2026-12-03T11:05:14.4746860Z Using cached joserfc-1.8.0-py3-none-any.whl (73 kB)
+2026-12-03T11:05:14.4761472Z Using cached jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+2026-12-03T11:05:14.4777066Z Using cached markupsafe-3.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+2026-12-03T11:05:14.4792025Z Using cached packaging-26.4-py3-none-any.whl (140 kB)
+2026-12-03T11:05:14.4808493Z Using cached propcache-0.5.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (235 kB)
+2026-12-03T11:05:14.4824456Z Using cached pyasn1_modules-0.4.2-py3-none-any.whl (181 kB)
+2026-12-03T11:05:14.4836800Z Using cached pyasn1-0.6.5-py3-none-any.whl (84 kB)
+2026-12-03T11:05:14.4847336Z Using cached pygments-2.21.0-py3-none-any.whl (1.3 MB)
+2026-12-03T11:05:14.4975898Z Downloading pyjwt-2.15.1-py3-none-any.whl (33 kB)
+2026-12-03T11:05:14.5003444Z Using cached referencing-0.37.0-py3-none-any.whl (26 kB)
+2026-12-03T11:05:14.5014221Z Using cached rpds_py-2026.9.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (375 kB)
+2026-12-03T11:05:14.5025732Z Using cached six-1.17.0-py2.py3-none-any.whl (11 kB)
+2026-12-03T11:05:14.5036462Z Using cached sqlalchemy_spanner-1.21.0-py3-none-any.whl (34 kB)
+2026-12-03T11:05:14.5046622Z Using cached alembic-1.20.1-py3-none-any.whl (270 kB)
+2026-12-03T11:05:14.5057818Z Using cached google_cloud_spanner-3.72.1-py3-none-any.whl (659 kB)
+2026-12-03T11:05:14.5069542Z Using cached google_api_core-2.45.0-py3-none-any.whl (235 kB)
+2026-12-03T11:05:14.5080298Z Using cached google_cloud_core-2.8.0-py3-none-any.whl (31 kB)
+2026-12-03T11:05:14.5090684Z Using cached googleapis_common_protos-1.76.0-py3-none-any.whl (307 kB)
+2026-12-03T11:05:14.5101797Z Using cached grpc_google_iam_v1-0.14.6-py3-none-any.whl (33 kB)
+2026-12-03T11:05:14.5112260Z Using cached grpcio-1.86.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (7.4 MB)
+2026-12-03T11:05:14.5141704Z Using cached grpcio_status-1.86.0-py3-none-any.whl (15 kB)
+2026-12-03T11:05:14.5152729Z Using cached proto_plus-1.29.0-py3-none-any.whl (50 kB)
+2026-12-03T11:05:14.5163201Z Using cached protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl (343 kB)
+2026-12-03T11:05:14.5174332Z Using cached google_cloud_monitoring-2.32.0-py3-none-any.whl (384 kB)
+2026-12-03T11:05:14.5185146Z Using cached grpc_interceptor-0.15.4-py3-none-any.whl (20 kB)
+2026-12-03T11:05:14.5199266Z Using cached mmh3-5.3.1-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (102 kB)
+2026-12-03T11:05:14.5209395Z Using cached opentelemetry_resourcedetector_gcp-1.14.0-py3-none-any.whl (15 kB)
+2026-12-03T11:05:14.5219385Z Using cached sqlparse-0.6.1-py3-none-any.whl (51 kB)
+2026-12-03T11:05:14.5346132Z Downloading sse_starlette-3.7.1-py3-none-any.whl (18 kB)
+2026-12-03T11:05:14.5372913Z Using cached tqdm-4.70.1-py3-none-any.whl (80 kB)
+2026-12-03T11:05:14.5499179Z Downloading truststore-0.10.5-py3-none-any.whl (19 kB)
+2026-12-03T11:05:14.5524744Z Using cached typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+2026-12-03T11:05:14.5535420Z Using cached uvloop-0.23.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.0 MB)
+2026-12-03T11:05:14.5556456Z Using cached watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (458 kB)
+2026-12-03T11:05:14.5567748Z Using cached zipp-4.1.2-py3-none-any.whl (10 kB)
+2026-12-03T11:05:14.5578065Z Using cached mako-1.4.3-py3-none-any.whl (80 kB)
+2026-12-03T11:05:14.5588458Z Using cached pycparser-3.12-py3-none-any.whl (62 kB)
+2026-12-03T11:05:14.5599091Z Using cached regex-2026.12.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (814 kB)
+2026-12-03T11:05:14.5611357Z Using cached sniffio-1.3.1-py3-none-any.whl (10 kB)
+2026-12-03T11:05:14.8580529Z Building wheels for collected packages: alulum-agent-runtime
+2026-12-03T11:05:14.8587229Z   Building editable for alulum-agent-runtime (pyproject.toml): started
+2026-12-03T11:05:15.0045091Z   Building editable for alulum-agent-runtime (pyproject.toml): finished with status 'done'
+2026-12-03T11:05:15.0051916Z   /tmp/pip-build-env-yeolrp4j/overlay/lib/python3.11/site-packages/setuptools/command/editable_wheel.py:354: BuildBackendWarning: Editable installation.
+2026-12-03T11:05:15.0052555Z   !!
+2026-12-03T11:05:15.0052727Z
+2026-12-03T11:05:15.0052948Z           ********************************************************************************
+2026-12-03T11:05:15.0053347Z           Please be careful with folders in your working directory with the same
+2026-12-03T11:05:15.0053746Z           name as your package as they may take precedence during imports.
+2026-12-03T11:05:15.0054180Z           ********************************************************************************
+2026-12-03T11:05:15.0054523Z
+2026-12-03T11:05:15.0054695Z   !!
+2026-12-03T11:05:15.0054920Z     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
+2026-12-03T11:05:15.0056135Z   Created wheel for alulum-agent-runtime: filename=alulum_agent_runtime-0.1.0-0.editable-py3-none-any.whl size=3096 sha256=2daba38318214d541a41bd3e8d83c7005deb6a2c885d3dc8cd1288298131b911
+2026-12-03T11:05:15.0056998Z   Stored in directory: /tmp/pip-ephem-wheel-cache-mhs3fxvu/wheels/62/a8/9b/62c2ca7e133a88fc4e7756e0939f3a2e78a67b50c3868db0fc
+2026-12-03T11:05:15.0065995Z Successfully built alulum-agent-runtime
+2026-12-03T11:05:15.1634685Z Installing collected packages: zipp, websockets, watchdog, uvloop, urllib3, typing-extensions, truststore, tqdm, tenacity, sqlparse, sniffio, six, ruff, rpds-py, regex, pyyaml, python-multipart, python-dotenv, pyjwt, pygments, pycparser, pyasn1, protobuf, propcache, pluggy, packaging, multidict, mmh3, MarkupSafe, jmespath, jiter, iniconfig, idna, hyperframe, httptools, hpack, hf-xet, h11, greenlet, graphviz, fsspec, frozenlist, filelock, fastuuid, distro, click, charset_normalizer, certifi, attrs, annotated-types, annotated-doc, aiosqlite, aiohappyeyeballs, yarl, uvicorn, typing-inspection, sqlalchemy, requests, referencing, python-dateutil, pytest, pydantic-core, pyasn1-modules, proto-plus, opentelemetry-api, Mako, jinja2, importlib-metadata, httpcore2, httpcore, h2, grpcio, googleapis-common-protos, cffi, anyio, aiosignal, watchfiles, tiktoken, starlette, pytest-asyncio, pydantic, opentelemetry-semantic-conventions, jsonschema-specifications, httpx2, httpx, grpcio-status, grpc-interceptor, cryptography, botocore, alembic, aiohttp, sse-starlette, s3transfer, pydantic-settings, opentelemetry-sdk, openai, mcp-types, jsonschema, joserfc, huggingface-hub, grpc-google-iam-v1, google-auth, fastapi, tokenizers, opentelemetry-resourcedetector-gcp, mcp, google-api-core, boto3, authlib, litellm, google-genai, google-cloud-core, google-cloud-monitoring, google-adk, google-cloud-spanner, sqlalchemy-spanner, alulum-agent-runtime
+2026-12-03T11:05:29.1861216Z
+2026-12-03T11:05:29.1896160Z Successfully installed Mako-1.4.3 MarkupSafe-3.0.4 aiohappyeyeballs-2.7.1 aiohttp-3.14.5 aiosignal-1.4.0 aiosqlite-0.22.1 alembic-1.20.1 alulum-agent-runtime-0.1.0 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 attrs-26.1.0 authlib-1.9.11 boto3-1.44.18 botocore-1.44.18 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.5.1 cryptography-51.0.0 distro-1.9.0 fastapi-0.165.0 fastuuid-0.14.0 filelock-3.32.7 frozenlist-1.8.0 fsspec-2026.9.0 google-adk-2.15.1 google-api-core-2.45.0 google-auth-2.63.2 google-cloud-core-2.8.0 google-cloud-monitoring-2.32.0 google-cloud-spanner-3.72.1 google-genai-2.34.0 googleapis-common-protos-1.76.0 graphviz-0.21 greenlet-3.5.6 grpc-google-iam-v1-0.14.6 grpc-interceptor-0.15.4 grpcio-1.86.0 grpcio-status-1.86.0 h11-0.16.0 h2-4.4.1 hf-xet-1.8.0 hpack-4.2.0 httpcore-1.0.9 httpcore2-2.17.0 httptools-0.9.0 httpx-0.29.0 httpx2-2.17.0 huggingface-hub-1.33.0 hyperframe-6.1.0 idna-3.20 importlib-metadata-8.9.0 iniconfig-2.3.1 jinja2-3.1.6 jiter-0.19.0 jmespath-1.1.0 joserfc-1.8.0 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 litellm-1.106.2 mcp-2.2.0 mcp-types-2.2.0 mmh3-5.3.1 multidict-7.2.1 openai-2.54.0 opentelemetry-api-1.45.2 opentelemetry-resourcedetector-gcp-1.14.0 opentelemetry-sdk-1.45.2 opentelemetry-semantic-conventions-0.66b2 packaging-26.4 pluggy-1.7.0 propcache-0.5.4 proto-plus-1.29.0 protobuf-7.36.2 pyasn1-0.6.5 pyasn1-modules-0.4.2 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.0 pyjwt-2.15.1 pytest-8.4.2 pytest-asyncio-0.26.0 python-dateutil-2.9.0.post0 python-dotenv-1.2.4 python-multipart-0.0.34 pyyaml-6.0.4 referencing-0.37.0 regex-2026.12.2 requests-2.34.2 rpds-py-2026.9.1 ruff-0.17.6 s3transfer-0.19.3 six-1.17.0 sniffio-1.3.1 sqlalchemy-2.1.9 sqlalchemy-spanner-1.21.0 sqlparse-0.6.1 sse-starlette-3.7.1 starlette-1.10.0 tenacity-9.1.4 tiktoken-0.14.0 tokenizers-0.23.3 tqdm-4.70.1 truststore-0.10.5 typing-extensions-4.16.0 typing-inspection-0.4.5 urllib3-2.8.0 uvicorn-0.55.0 uvloop-0.23.0 watchdog-7.1.1 watchfiles-1.3.0 websockets-15.0.1 yarl-1.25.1 zipp-4.1.2
+2026-12-03T11:05:29.7714876Z ##[group]Run python -m pytest -q
+2026-12-03T11:05:29.7715168Z python -m pytest -q
+2026-12-03T11:05:29.7744869Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:29.7745102Z env:
+2026-12-03T11:05:29.7745563Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:29.7746005Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:29.7746537Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-12-03T11:05:29.7746885Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:29.7747207Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:29.7747524Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:29.7747837Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-12-03T11:05:29.7748114Z ##[endgroup]
+2026-12-03T11:05:33.6223826Z ........................................................................ [ 92%]
+2026-12-03T11:05:34.1545700Z ......                                                                   [100%]
+2026-12-03T11:05:34.1546189Z 78 passed in 2.72s
+2026-12-03T11:05:34.5815396Z ##[group]Run ruff check .
+2026-12-03T11:05:34.5815799Z ruff check .
+2026-12-03T11:05:34.5856713Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:34.5857056Z env:
+2026-12-03T11:05:34.5857621Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:34.5858338Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.5858919Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-12-03T11:05:34.5859488Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.5859996Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.5860520Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.5861063Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-12-03T11:05:34.5861501Z ##[endgroup]
+2026-12-03T11:05:34.5984966Z All checks passed!
+2026-12-03T11:05:34.6017006Z ##[group]Run ruff format --check .
+2026-12-03T11:05:34.6017276Z ruff format --check .
+2026-12-03T11:05:34.6042503Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:34.6042722Z env:
+2026-12-03T11:05:34.6043058Z   AGENT_CONTRACTS_DIR: /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/packages/contracts
+2026-12-03T11:05:34.6043510Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.6043871Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-12-03T11:05:34.6044219Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.6044536Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.6044851Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-12-03T11:05:34.6045174Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-12-03T11:05:34.6045689Z ##[endgroup]
+2026-12-03T11:05:34.6162891Z 25 files already formatted
+2026-12-03T11:05:34.6253804Z Post job cleanup.
+2026-12-03T11:05:34.7356255Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot --files-from manifest.txt --use-compress-program zstdmt
+2026-12-03T11:05:36.1128068Z Sent 4891440 of 139109168 (3.5%), 4.7 MBs/sec
+2026-12-03T11:05:37.1131398Z Sent 72000304 of 139109168 (51.8%), 34.3 MBs/sec
+2026-12-03T11:05:38.1129410Z Sent 72000304 of 139109168 (51.8%), 22.9 MBs/sec
+2026-12-03T11:05:39.1134207Z Sent 72000304 of 139109168 (51.8%), 17.2 MBs/sec
+2026-12-03T11:05:40.1144778Z Sent 72000304 of 139109168 (51.8%), 13.7 MBs/sec
+2026-12-03T11:05:41.1153643Z Sent 72000304 of 139109168 (51.8%), 11.4 MBs/sec
+2026-12-03T11:05:42.1165356Z Sent 72000304 of 139109168 (51.8%), 9.8 MBs/sec
+2026-12-03T11:05:43.1177406Z Sent 72000304 of 139109168 (51.8%), 8.6 MBs/sec
+2026-12-03T11:05:44.1186339Z Sent 72000304 of 139109168 (51.8%), 7.6 MBs/sec
+2026-12-03T11:05:45.1191177Z Sent 72000304 of 139109168 (51.8%), 6.9 MBs/sec
+2026-12-03T11:05:46.1193747Z Sent 72000304 of 139109168 (51.8%), 6.2 MBs/sec
+2026-12-03T11:05:47.1202383Z Sent 72000304 of 139109168 (51.8%), 5.7 MBs/sec
+2026-12-03T11:05:48.1204121Z Sent 72000304 of 139109168 (51.8%), 5.3 MBs/sec
+2026-12-03T11:05:49.1209260Z Sent 72000304 of 139109168 (51.8%), 4.9 MBs/sec
+2026-12-03T11:05:50.1210684Z Sent 72000304 of 139109168 (51.8%), 4.6 MBs/sec
+2026-12-03T11:05:51.1220595Z Sent 72000304 of 139109168 (51.8%), 4.3 MBs/sec
+2026-12-03T11:05:52.1235689Z Sent 72000304 of 139109168 (51.8%), 4.0 MBs/sec
+2026-12-03T11:05:52.5481073Z Sent 139109168 of 139109168 (100.0%), 7.6 MBs/sec
+2026-12-03T11:05:52.7400119Z Cache saved with the key: setup-python-Linux-x64-26.04-Ubuntu-python-3.11.18-pip-bb48e9de99769a8bd3a6a31ba9169fd459e4fa6a91a8f27f6b99443973370b85
+2026-12-03T11:05:52.7554314Z Post job cleanup.
+2026-12-03T11:05:52.8274668Z [command]/usr/bin/git version
+2026-12-03T11:05:52.8313950Z git version 2.56.1
+2026-12-03T11:05:52.8342869Z Temporarily overriding HOME='/home/runner/work/_temp/3668f931-0f17-4be1-b256-89ec96b0fb80' before making global git config changes
+2026-12-03T11:05:52.8343615Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:52.8347901Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:52.8377568Z Removing SSH command configuration
+2026-12-03T11:05:52.8382650Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:52.8416562Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:52.8719371Z Removing HTTP extra header
+2026-12-03T11:05:52.8724839Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:52.8758368Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:52.9030087Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:52.9036654Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:52.9059750Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:52.9060526Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:52.9060941Z includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:52.9061278Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:52.9066583Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:52.9086808Z /home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:52.9094144Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-cae04a5e\-64e8\-46da\-9b8d\-369ec8b4ce6e\.config
+2026-12-03T11:05:52.9131346Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:52.9153213Z /home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:52.9160469Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-cae04a5e\-64e8\-46da\-9b8d\-369ec8b4ce6e\.config
+2026-12-03T11:05:52.9188615Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:52.9207833Z /github/runner_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:52.9213404Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-cae04a5e\-64e8\-46da\-9b8d\-369ec8b4ce6e\.config
+2026-12-03T11:05:52.9241490Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:52.9260670Z /github/runner_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config
+2026-12-03T11:05:52.9266302Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-cae04a5e\-64e8\-46da\-9b8d\-369ec8b4ce6e\.config
+2026-12-03T11:05:52.9295426Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:52.9525789Z Removing credentials config '/home/runner/work/_temp/git-credentials-cae04a5e-64e8-46da-9b8d-369ec8b4ce6e.config'
+2026-12-03T11:05:52.9689204Z Cleaning up orphan processes

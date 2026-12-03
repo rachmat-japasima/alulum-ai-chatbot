@@ -1,0 +1,63 @@
+Unable to find image 'node:22.23.5-bookworm-slim' locally
+22.23.5-bookworm-slim: Pulling from library/node
+b1dd3d113aab: Pulling fs layer
+a91b0b7a8766: Pulling fs layer
+39c6e77e2b8a: Pulling fs layer
+f1ba352bd2d9: Pulling fs layer
+6ab344e3c845: Pulling fs layer
+f1ba352bd2d9: Waiting
+6ab344e3c845: Waiting
+a91b0b7a8766: Verifying Checksum
+a91b0b7a8766: Download complete
+f1ba352bd2d9: Verifying Checksum
+f1ba352bd2d9: Download complete
+6ab344e3c845: Verifying Checksum
+6ab344e3c845: Download complete
+b1dd3d113aab: Verifying Checksum
+b1dd3d113aab: Download complete
+b1dd3d113aab: Pull complete
+a91b0b7a8766: Pull complete
+39c6e77e2b8a: Verifying Checksum
+39c6e77e2b8a: Download complete
+39c6e77e2b8a: Pull complete
+f1ba352bd2d9: Pull complete
+6ab344e3c845: Pull complete
+Digest: sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+Status: Downloaded newer image for node:22.23.5-bookworm-slim
+TAP version 13
+# node:internal/modules/cjs/loader:1433
+#   throw err;
+#   ^
+# Error: Cannot find module '/work/lib'
+#     at Function._resolveFilename (node:internal/modules/cjs/loader:1430:15)
+#     at defaultResolveImpl (node:internal/modules/cjs/loader:1040:19)
+#     at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1045:22)
+#     at Function._load (node:internal/modules/cjs/loader:1216:25)
+#     at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+#     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+#     at node:internal/main/run_main_module:36:49 {
+#   code: 'MODULE_NOT_FOUND',
+#   requireStack: []
+# }
+# Node.js v22.23.5
+# Subtest: lib
+not ok 1 - lib
+  ---
+  duration_ms: 33.77258
+  type: 'test'
+  location: '/work/lib:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 41.032406

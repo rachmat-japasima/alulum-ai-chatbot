@@ -1,0 +1,190 @@
+﻿2026-12-03T11:04:54.9499306Z Current runner version: '2.338.2'
+2026-12-03T11:04:54.9516428Z ##[group]Runner Image Provisioner
+2026-12-03T11:04:54.9517119Z Hosted Compute Agent
+2026-12-03T11:04:54.9517564Z Version: 20261111.635
+2026-12-03T11:04:54.9518059Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-03T11:04:54.9518607Z Build Date: 2026-11-11T01:49:01Z
+2026-12-03T11:04:54.9519358Z Worker ID: {819b8b33-d8c4-401c-9ac7-a9830ddd3c44}
+2026-12-03T11:04:54.9519912Z Region: us-east-1
+2026-12-03T11:04:54.9520320Z Cloud: AWS
+2026-12-03T11:04:54.9520683Z ##[endgroup]
+2026-12-03T11:04:54.9521681Z ##[group]Operating System
+2026-12-03T11:04:54.9522120Z Ubuntu
+2026-12-03T11:04:54.9522511Z 26.04.1
+2026-12-03T11:04:54.9522895Z LTS
+2026-12-03T11:04:54.9523261Z ##[endgroup]
+2026-12-03T11:04:54.9523652Z ##[group]Runner Image
+2026-12-03T11:04:54.9524075Z Image: ubuntu-26.04
+2026-12-03T11:04:54.9524499Z Version: 20261122.9.1
+2026-12-03T11:04:54.9525388Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261122.9/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-03T11:04:54.9526463Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261122.9
+2026-12-03T11:04:54.9527131Z ##[endgroup]
+2026-12-03T11:04:54.9527950Z ##[group]GITHUB_TOKEN Permissions
+2026-12-03T11:04:54.9530092Z Contents: read
+2026-12-03T11:04:54.9530534Z Metadata: read
+2026-12-03T11:04:54.9530926Z ##[endgroup]
+2026-12-03T11:04:54.9532428Z Secret source: Actions
+2026-12-03T11:04:54.9533108Z Cache mode: write
+2026-12-03T11:04:54.9533722Z Prepare workflow directory
+2026-12-03T11:04:54.9761972Z Prepare all required actions
+2026-12-03T11:04:54.9814004Z Getting action download info
+2026-12-03T11:04:55.2097924Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-03T11:04:56.7810982Z Download action repository 'actions/setup-node@v7' (SHA:8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+2026-12-03T11:04:57.0084579Z Complete job name: contracts
+2026-12-03T11:04:57.0697076Z ##[group]Run actions/checkout@v7
+2026-12-03T11:04:57.0697962Z with:
+2026-12-03T11:04:57.0698506Z   repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:04:57.0702108Z   token: ***
+2026-12-03T11:04:57.0702552Z   ssh-strict: true
+2026-12-03T11:04:57.0703018Z   ssh-user: git
+2026-12-03T11:04:57.0703447Z   persist-credentials: true
+2026-12-03T11:04:57.0703923Z   clean: true
+2026-12-03T11:04:57.0704353Z   sparse-checkout-cone-mode: true
+2026-12-03T11:04:57.0704835Z   fetch-depth: 1
+2026-12-03T11:04:57.0705319Z   fetch-tags: false
+2026-12-03T11:04:57.0705750Z   show-progress: true
+2026-12-03T11:04:57.0706193Z   lfs: false
+2026-12-03T11:04:57.0706604Z   submodules: false
+2026-12-03T11:04:57.0707026Z   set-safe-directory: true
+2026-12-03T11:04:57.0707545Z   allow-unsafe-pr-checkout: false
+2026-12-03T11:04:57.0708267Z ##[endgroup]
+2026-12-03T11:05:00.4668094Z Syncing repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:00.4669845Z ##[group]Getting Git version info
+2026-12-03T11:05:00.4670403Z Working directory is '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:00.4670996Z [command]/usr/bin/git version
+2026-12-03T11:05:00.4681029Z git version 2.56.1
+2026-12-03T11:05:00.4693300Z ##[endgroup]
+2026-12-03T11:05:00.4701217Z Temporarily overriding HOME='/home/runner/work/_temp/3ff124a6-d40b-4bb5-a844-cc35bca1ae57' before making global git config changes
+2026-12-03T11:05:00.4702155Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:00.4705259Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:00.5170925Z Deleting the contents of '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T11:05:00.5172465Z ##[group]Determining repository object format
+2026-12-03T11:05:00.5173401Z ##[endgroup]
+2026-12-03T11:05:00.5174141Z ##[group]Initializing the repository
+2026-12-03T11:05:00.5174986Z [command]/usr/bin/git init /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:00.6084935Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T11:05:00.6085460Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-03T11:05:00.6085902Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-03T11:05:00.6086222Z hint: call:
+2026-12-03T11:05:00.6086412Z hint:
+2026-12-03T11:05:00.6086681Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T11:05:00.6086936Z hint:
+2026-12-03T11:05:00.6087197Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T11:05:00.6087591Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T11:05:00.6087905Z hint:
+2026-12-03T11:05:00.6088096Z hint: 	git branch -m <name>
+2026-12-03T11:05:00.6088306Z hint:
+2026-12-03T11:05:00.6088587Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-03T11:05:00.6114097Z Initialized empty Git repository in /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/
+2026-12-03T11:05:00.6120968Z [command]/usr/bin/git remote add origin https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:00.6184747Z ##[endgroup]
+2026-12-03T11:05:00.6185151Z ##[group]Disabling automatic garbage collection
+2026-12-03T11:05:00.6186909Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-03T11:05:00.6206850Z ##[endgroup]
+2026-12-03T11:05:00.6207465Z ##[group]Setting up auth
+2026-12-03T11:05:00.6207764Z Removing SSH command configuration
+2026-12-03T11:05:00.6210930Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:00.6232369Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:01.0477353Z Removing HTTP extra header
+2026-12-03T11:05:01.0483738Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:01.0509335Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:01.0691127Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:01.0694682Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:01.0715920Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:01.0887166Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-03T11:05:01.0912966Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path /home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:01.0932462Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:01.0959696Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:01.0980104Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:01.0997471Z ##[endgroup]
+2026-12-03T11:05:01.0997778Z ##[group]Fetching the repository
+2026-12-03T11:05:01.1002805Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e4d6ff8b4999fd99525ff7295de300fc1244f25d:refs/remotes/pull/4/merge
+2026-12-03T11:05:01.5739551Z From https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T11:05:01.5740217Z  * [new ref]         e4d6ff8b4999fd99525ff7295de300fc1244f25d -> pull/4/merge
+2026-12-03T11:05:01.5744708Z ##[endgroup]
+2026-12-03T11:05:01.5745168Z ##[group]Determining the checkout info
+2026-12-03T11:05:01.5745676Z ##[endgroup]
+2026-12-03T11:05:01.5748803Z [command]/usr/bin/git sparse-checkout disable
+2026-12-03T11:05:01.5806587Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-03T11:05:01.5826581Z ##[group]Checking out the ref
+2026-12-03T11:05:01.5830612Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/4/merge
+2026-12-03T11:05:01.5947444Z Note: switching to 'refs/remotes/pull/4/merge'.
+2026-12-03T11:05:01.5948693Z
+2026-12-03T11:05:01.5949208Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-03T11:05:01.5949816Z changes and commit them, and you can discard any commits you make in this
+2026-12-03T11:05:01.5950383Z state without impacting any branches by switching back to a branch.
+2026-12-03T11:05:01.5950693Z
+2026-12-03T11:05:01.5950946Z If you want to create a new branch to retain commits you create, you may
+2026-12-03T11:05:01.5951440Z do so (now or later) by using -c with the switch command. Example:
+2026-12-03T11:05:01.5951718Z
+2026-12-03T11:05:01.5951849Z   git switch -c <new-branch-name>
+2026-12-03T11:05:01.5952091Z
+2026-12-03T11:05:01.5952214Z Or undo this operation with:
+2026-12-03T11:05:01.5952414Z
+2026-12-03T11:05:01.5952481Z   git switch -
+2026-12-03T11:05:01.5952599Z
+2026-12-03T11:05:01.5952768Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-03T11:05:01.5952986Z
+2026-12-03T11:05:01.5953226Z HEAD is now at e4d6ff8 Merge db9fa75e2155a20f6e7624b85bac9b25ab3f68c8 into f23ff4051d6e5ae0ffe2065a7573251389c601bf
+2026-12-03T11:05:01.5971936Z ##[endgroup]
+2026-12-03T11:05:01.6019220Z [command]/usr/bin/git log -1 --format=%H
+2026-12-03T11:05:01.6036256Z e4d6ff8b4999fd99525ff7295de300fc1244f25d
+2026-12-03T11:05:01.6240241Z ##[group]Run actions/setup-node@v7
+2026-12-03T11:05:01.6240446Z with:
+2026-12-03T11:05:01.6240597Z   node-version: 22
+2026-12-03T11:05:01.6240756Z   check-latest: false
+2026-12-03T11:05:01.6240916Z   allow-alpha: false
+2026-12-03T11:05:01.6242547Z   token: ***
+2026-12-03T11:05:01.6242721Z   package-manager-cache: true
+2026-12-03T11:05:01.6242912Z ##[endgroup]
+2026-12-03T11:05:02.0924019Z Found in cache @ /opt/hostedtoolcache/node/22.23.5/x64
+2026-12-03T11:05:04.5327723Z ##[group]Environment details
+2026-12-03T11:05:07.6156735Z node: v22.23.5
+2026-12-03T11:05:07.6157219Z npm: 10.9.9
+2026-12-03T11:05:07.6157504Z yarn: 1.22.22
+2026-12-03T11:05:07.6158214Z ##[endgroup]
+2026-12-03T11:05:07.6260877Z ##[group]Run npx --yes @redocly/cli@2.87.0 lint packages/contracts/openapi/openapi.yaml --skip-rule no-empty-servers
+2026-12-03T11:05:07.6261495Z npx --yes @redocly/cli@2.87.0 lint packages/contracts/openapi/openapi.yaml --skip-rule no-empty-servers
+2026-12-03T11:05:08.0877857Z shell: /usr/bin/bash -e {0}
+2026-12-03T11:05:08.0878102Z ##[endgroup]
+2026-12-03T11:05:10.8889403Z No configurations were provided -- using built in recommended configuration by default.
+2026-12-03T11:05:10.8889958Z
+2026-12-03T11:05:10.8890475Z validating packages/contracts/openapi/openapi.yaml...
+2026-12-03T11:05:10.9215080Z packages/contracts/openapi/openapi.yaml: validated in 34ms
+2026-12-03T11:05:10.9215468Z
+2026-12-03T11:05:10.9225185Z Woohoo! Your API description is valid. 🎉
+2026-12-03T11:05:10.9225586Z
+2026-12-03T11:05:11.1637540Z Post job cleanup.
+2026-12-03T11:05:11.2557056Z Post job cleanup.
+2026-12-03T11:05:11.3190332Z [command]/usr/bin/git version
+2026-12-03T11:05:11.3219072Z git version 2.56.1
+2026-12-03T11:05:11.3242116Z Temporarily overriding HOME='/home/runner/work/_temp/085ed03d-6a0e-4534-8d08-0cf8a96876ec' before making global git config changes
+2026-12-03T11:05:11.3243147Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T11:05:11.3244366Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T11:05:11.3268734Z Removing SSH command configuration
+2026-12-03T11:05:11.3272829Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T11:05:11.3296923Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T11:05:11.3480535Z Removing HTTP extra header
+2026-12-03T11:05:11.3485191Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T11:05:11.3511767Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T11:05:11.3705798Z Removing includeIf entries pointing to credentials config files
+2026-12-03T11:05:11.3709340Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T11:05:11.3724858Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:11.3725794Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:11.3726537Z includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:11.3727503Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:11.3730742Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T11:05:11.3744602Z /home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:11.3752659Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-3e64899f\-fd79\-48f0\-b660\-7b5e8cb52c5f\.config
+2026-12-03T11:05:11.3787369Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T11:05:11.3801813Z /home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:11.3807952Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-3e64899f\-fd79\-48f0\-b660\-7b5e8cb52c5f\.config
+2026-12-03T11:05:11.3833968Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-03T11:05:11.3855144Z /github/runner_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:11.3858447Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-3e64899f\-fd79\-48f0\-b660\-7b5e8cb52c5f\.config
+2026-12-03T11:05:11.3890063Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T11:05:11.3916237Z /github/runner_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config
+2026-12-03T11:05:11.3918348Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-3e64899f\-fd79\-48f0\-b660\-7b5e8cb52c5f\.config
+2026-12-03T11:05:11.3941818Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T11:05:11.4109322Z Removing credentials config '/home/runner/work/_temp/git-credentials-3e64899f-fd79-48f0-b660-7b5e8cb52c5f.config'
+2026-12-03T11:05:11.4209603Z Cleaning up orphan processes
