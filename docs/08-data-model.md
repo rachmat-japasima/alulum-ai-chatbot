@@ -40,6 +40,8 @@ Constraint penting:
 
 Simpan metadata execution dan referensi ADK session. Jangan menyimpan semua internal reasoning.
 
+`agent_runs` menyimpan `idempotency_key`, `request_fingerprint`, dan `retry_of_run_id`. Key unik per conversation dan tidak memiliki expiry otomatis. Fingerprint SHA-256 membedakan payload identik dari reuse yang berbeda. `retry_of_run_id` hanya merujuk run terminal gagal, batal, atau timeout dalam conversation yang sama.
+
 ## 4. Knowledge
 
 - `knowledge_documents`

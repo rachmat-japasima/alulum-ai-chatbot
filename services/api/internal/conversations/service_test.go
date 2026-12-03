@@ -36,9 +36,9 @@ func (s *authorizationStore) ListMessages(context.Context, uuid.UUID, int, int) 
 	return nil, 0, errors.New("unexpected ListMessages")
 }
 
-func (s *authorizationStore) StartExecution(context.Context, StartExecutionParams) (PendingExecution, error) {
+func (s *authorizationStore) StartExecution(context.Context, StartExecutionParams) (Submission, error) {
 	s.startCalled = true
-	return PendingExecution{}, errors.New("unexpected StartExecution")
+	return Submission{}, errors.New("unexpected StartExecution")
 }
 
 func (s *authorizationStore) MarkRunning(context.Context, uuid.UUID) error {
@@ -86,7 +86,9 @@ func TestConversationAccessRequiresOwnerAndScope(t *testing.T) {
 	if _, err := service.Get(context.Background(), principal, store.conversation.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("cross-scope owner access should be forbidden, got %v", err)
 	}
-	if _, err := service.Start(context.Background(), principal, store.conversation.ID, "hello", "trace"); !errors.Is(err, ErrForbidden) {
+	if _, err := service.Submit(context.Background(), principal, SubmitMessageParams{
+		ConversationID: store.conversation.ID, Content: "hello", IdempotencyKey: "idempotency-1", TraceID: "trace",
+	}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("cross-scope reply should be forbidden, got %v", err)
 	}
 	if store.startCalled {
@@ -216,5 +218,41 @@ func TestRunMarksTimedOut(t *testing.T) {
 	}
 	if !receivedError {
 		t.Fatal("timeout should emit a user-safe terminal error")
+	}
+}
+
+type invalidClaimStore struct {
+	executionStore
+	markCalls int
+}
+
+func (s *invalidClaimStore) MarkRunning(context.Context, uuid.UUID) error {
+	s.markCalls++
+	return ErrInvalidTransition
+}
+
+type countingServiceRuntime struct {
+	calls int
+}
+
+func (r *countingServiceRuntime) Stream(context.Context, agent_gateway.ExecutionRequest, func(agent_gateway.Event) error) error {
+	r.calls++
+	return nil
+}
+
+func TestRunDoesNotInvokeRuntimeWhenExecutionClaimFails(t *testing.T) {
+	store := &invalidClaimStore{}
+	runtime := &countingServiceRuntime{}
+	service := NewService(store, runtime, time.Second)
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	err := service.Run(context.Background(), pending, func(agent_gateway.FrontendEvent) error { return nil })
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("expected execution claim failure, got %v", err)
+	}
+	if store.markCalls != 1 || runtime.calls != 0 {
+		t.Fatalf("claim failure mutated execution or invoked runtime: claims=%d calls=%d", store.markCalls, runtime.calls)
+	}
+	if store.completed != nil || store.failed != nil {
+		t.Fatalf("claim failure changed persisted terminal state: completed=%+v failed=%+v", store.completed, store.failed)
 	}
 }

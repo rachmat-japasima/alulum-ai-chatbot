@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +31,8 @@ type streamStore struct {
 	conversation conversationapp.Conversation
 	pending      conversationapp.PendingExecution
 	completed    *conversationapp.CompleteExecutionParams
+	submission   conversationapp.Submission
+	startErr     error
 }
 
 func (s *streamStore) CreateConversation(context.Context, uuid.UUID, uuid.UUID, string) (conversationapp.Conversation, error) {
@@ -49,13 +54,19 @@ func (s *streamStore) ListMessages(context.Context, uuid.UUID, int, int) ([]conv
 	return []conversationapp.Message{}, 0, nil
 }
 
-func (s *streamStore) StartExecution(_ context.Context, params conversationapp.StartExecutionParams) (conversationapp.PendingExecution, error) {
+func (s *streamStore) StartExecution(_ context.Context, params conversationapp.StartExecutionParams) (conversationapp.Submission, error) {
+	if s.startErr != nil {
+		return conversationapp.Submission{}, s.startErr
+	}
+	if s.submission.Pending != nil || s.submission.Existing != nil {
+		return s.submission, nil
+	}
 	s.pending = conversationapp.PendingExecution{
-		RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: params.TraceID,
+		RunID: uuid.New(), RequestID: uuid.NewString(), IdempotencyKey: params.IdempotencyKey, TraceID: params.TraceID,
 		ConversationID: params.ConversationID, EducationUnitID: s.conversation.EducationUnitID,
 		InputMessageID: uuid.New(), UserMessage: params.Content,
 	}
-	return s.pending, nil
+	return conversationapp.Submission{Pending: &s.pending}, nil
 }
 
 func (s *streamStore) MarkRunning(context.Context, uuid.UUID) error { return nil }
@@ -113,6 +124,7 @@ func TestConversationMessageStreamsAndPersists(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/conversations/"+store.conversation.ID.String()+"/messages", strings.NewReader(`{"message":"Halo"}`))
 	request.Header.Set("Authorization", "Bearer test")
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "message-test-1")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -134,6 +146,174 @@ func TestConversationMessageStreamsAndPersists(t *testing.T) {
 	if !strings.Contains(string(store.completed.Metadata), "source-1") {
 		t.Fatalf("evidence was not persisted with the assistant message: %s", store.completed.Metadata)
 	}
+}
+
+type countingTestRuntime struct {
+	calls *atomic.Int32
+}
+
+func (r countingTestRuntime) Stream(context.Context, agent_gateway.ExecutionRequest, func(agent_gateway.Event) error) error {
+	r.calls.Add(1)
+	return errors.New("unexpected runtime invocation")
+}
+
+func conversationMessageTestRouter(store *streamStore, principal access.Principal, runtime conversationapp.Runtime) http.Handler {
+	service := conversationapp.NewService(store, runtime, time.Second)
+	return NewRouter(Dependencies{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test",
+		Authenticator: staticAuthenticator{principal: principal}, Conversations: service,
+	})
+}
+
+func conversationMessageTestRequest(conversationID uuid.UUID) *http.Request {
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/conversations/"+conversationID.String()+"/messages", strings.NewReader(`{"message":"Halo"}`))
+	request.Header.Set("Authorization", "Bearer test")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "message-idempotency-1")
+	return request
+}
+
+func TestConversationMessageIdempotencyValidationAndConflicts(t *testing.T) {
+	ownerID, unitID := uuid.New(), uuid.New()
+	principal := access.Principal{UserID: ownerID, Assignments: []access.Assignment{{
+		Scope:       access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitID}},
+		Permissions: []string{conversationapp.PermissionRead, conversationapp.PermissionReply},
+	}}}
+
+	t.Run("invalid key", func(t *testing.T) {
+		store := &streamStore{conversation: conversationapp.Conversation{ID: uuid.New(), OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"}}
+		var calls atomic.Int32
+		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+		for name, key := range map[string]string{
+			"missing": "", "too long": strings.Repeat("a", 129), "invalid character": "contains space",
+		} {
+			t.Run(name, func(t *testing.T) {
+				request := conversationMessageTestRequest(store.conversation.ID)
+				if key == "" {
+					request.Header.Del("Idempotency-Key")
+				} else {
+					request.Header.Set("Idempotency-Key", key)
+				}
+				recorder := httptest.NewRecorder()
+				router.ServeHTTP(recorder, request)
+				if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), `"code":"INVALID_IDEMPOTENCY_KEY"`) {
+					t.Fatalf("invalid key response = %d %s", recorder.Code, recorder.Body.String())
+				}
+			})
+		}
+		if calls.Load() != 0 {
+			t.Fatal("invalid key invoked runtime")
+		}
+	})
+
+	t.Run("payload mismatch", func(t *testing.T) {
+		store := &streamStore{
+			conversation: conversationapp.Conversation{ID: uuid.New(), OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+			startErr:     conversationapp.ErrIdempotencyKeyReused,
+		}
+		var calls atomic.Int32
+		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, conversationMessageTestRequest(store.conversation.ID))
+		if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), `"code":"IDEMPOTENCY_KEY_REUSED"`) {
+			t.Fatalf("mismatch response = %d %s", recorder.Code, recorder.Body.String())
+		}
+		if calls.Load() != 0 {
+			t.Fatal("payload mismatch invoked runtime")
+		}
+	})
+
+	t.Run("running duplicate", func(t *testing.T) {
+		runID := uuid.New()
+		store := &streamStore{
+			conversation: conversationapp.Conversation{ID: uuid.New(), OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+			submission: conversationapp.Submission{Existing: &conversationapp.ExistingExecution{Execution: conversationapp.Execution{
+				ID: runID, ConversationID: uuid.Nil, EducationUnitID: unitID, Status: string(conversationapp.ExecutionRunning),
+			}}},
+		}
+		store.submission.Existing.Execution.ConversationID = store.conversation.ID
+		var calls atomic.Int32
+		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, conversationMessageTestRequest(store.conversation.ID))
+		if recorder.Code != http.StatusConflict || recorder.Header().Get("X-Run-ID") != runID.String() || recorder.Header().Get("X-Run-Status") != "running" {
+			t.Fatalf("running replay response = %d headers=%v body=%s", recorder.Code, recorder.Header(), recorder.Body.String())
+		}
+		var response struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					Status string `json:"status"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Error.Code != "ACTIVE_EXECUTION" || response.Error.Details.Status != "running" || calls.Load() != 0 {
+			t.Fatalf("unexpected running replay response=%+v calls=%d", response, calls.Load())
+		}
+	})
+}
+
+func TestConversationMessageTerminalReplay(t *testing.T) {
+	ownerID, unitID := uuid.New(), uuid.New()
+	principal := access.Principal{UserID: ownerID, Assignments: []access.Assignment{{
+		Scope:       access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitID}},
+		Permissions: []string{conversationapp.PermissionRead, conversationapp.PermissionReply},
+	}}}
+
+	t.Run("completed", func(t *testing.T) {
+		runID, conversationID := uuid.New(), uuid.New()
+		store := &streamStore{
+			conversation: conversationapp.Conversation{ID: conversationID, OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+			submission: conversationapp.Submission{Existing: &conversationapp.ExistingExecution{
+				Execution: conversationapp.Execution{ID: runID, ConversationID: conversationID, EducationUnitID: unitID, Status: string(conversationapp.ExecutionCompleted)},
+				AssistantMessage: &conversationapp.Message{
+					ID: uuid.New(), ConversationID: conversationID, Direction: "outbound", SenderType: "agent", Content: "Persisted answer", Status: "completed",
+					Metadata: json.RawMessage(`{"evidence":[{"source_id":"source-1","document_title":"Source"}]}`),
+				},
+			}},
+		}
+		var calls atomic.Int32
+		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, conversationMessageTestRequest(conversationID))
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || recorder.Header().Get("X-Run-ID") != runID.String() || recorder.Header().Get("X-Idempotency-Replay") != "true" {
+			t.Fatalf("completed replay response = %d headers=%v body=%s", recorder.Code, recorder.Header(), body)
+		}
+		for _, expected := range []string{`"type":"start"`, `"delta":"Persisted answer"`, `"source_id":"source-1"`, `"type":"finish"`} {
+			if !strings.Contains(body, expected) {
+				t.Fatalf("completed replay missing %s: %s", expected, body)
+			}
+		}
+		if calls.Load() != 0 {
+			t.Fatal("completed replay invoked runtime")
+		}
+	})
+
+	t.Run("failed", func(t *testing.T) {
+		runID, conversationID := uuid.New(), uuid.New()
+		errorCode := "PROVIDER_ERROR"
+		store := &streamStore{
+			conversation: conversationapp.Conversation{ID: conversationID, OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+			submission: conversationapp.Submission{Existing: &conversationapp.ExistingExecution{Execution: conversationapp.Execution{
+				ID: runID, ConversationID: conversationID, EducationUnitID: unitID, Status: string(conversationapp.ExecutionFailed), ErrorCode: &errorCode,
+			}}},
+		}
+		var calls atomic.Int32
+		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, conversationMessageTestRequest(conversationID))
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || recorder.Header().Get("X-Run-Error-Code") != errorCode || !strings.Contains(body, `"type":"error"`) || strings.Contains(body, `"type":"finish"`) {
+			t.Fatalf("failed replay response = %d headers=%v body=%s", recorder.Code, recorder.Header(), body)
+		}
+		if calls.Load() != 0 {
+			t.Fatal("failed replay invoked runtime")
+		}
+	})
 }
 
 func TestConversationCrossScopeAndUnauthenticatedAccess(t *testing.T) {

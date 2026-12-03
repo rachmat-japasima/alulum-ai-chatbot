@@ -1,14 +1,15 @@
 openapi: 3.1.0
 info:
   title: Al-Ulum Education Service API
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
   description: |
     Canonical public application API. The Go API owns business rules,
-    authorization, and persistence. Contract version 0.1.0 covers the backend
-    foundation. Production authentication is pending ADR-008.
+    authorization, and persistence. Contract version 0.3.0 adds durable
+    message-submission idempotency and persisted execution replay. Production
+    authentication is pending ADR-008.
 servers:
   - url: /
     description: Current host
@@ -239,7 +240,17 @@ paths:
         finish event is sent. Closing the HTTP response cancels the runtime
         request. Runtime failures after streaming starts are represented by the
         SSE error event and a persisted terminal execution state.
-      parameters: [{ $ref: "#/components/parameters/ConversationID" }]
+        Idempotency-Key is required and scoped to the authenticated conversation.
+        Reusing it with an identical canonical request returns the original run.
+        A queued or running duplicate returns 409 ACTIVE_EXECUTION with X-Run-ID,
+        X-Run-Status, and X-Idempotency-Replay headers. A completed duplicate
+        replays the persisted final answer in one text-delta, followed by finish.
+        A failed, cancelled, or timed-out duplicate replays any persisted partial
+        answer and returns the UI stream error event. No provider stream is
+        reconstructed or replayed.
+      parameters:
+        - $ref: "#/components/parameters/ConversationID"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -253,6 +264,9 @@ paths:
             X-Conversation-ID: { $ref: "#/components/headers/ConversationID" }
             X-Request-ID: { $ref: "#/components/headers/RequestID" }
             X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+            X-Idempotency-Replay: { $ref: "#/components/headers/IdempotencyReplay" }
+            X-Run-Status: { $ref: "#/components/headers/RunStatus" }
+            X-Run-Error-Code: { $ref: "#/components/headers/RunErrorCode" }
           content:
             text/event-stream:
               schema:
@@ -317,6 +331,20 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Client-generated stable key for the logical message submission. Keys are
+        retained with their conversation for the conversation lifetime and have
+        no automatic expiry. A deliberate retry uses a new key and may set
+        retry_of_run_id.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[A-Za-z0-9._:-]+$"
   headers:
     RequestID:
       description: Correlation ID for support and structured logs
@@ -330,6 +358,17 @@ components:
     ConversationID:
       description: Durable conversation ID
       schema: { type: string, format: uuid }
+    IdempotencyReplay:
+      description: Present with value true when the response represents an existing submission
+      schema: { type: string, enum: ["true"] }
+    RunStatus:
+      description: Current persisted execution status for a replayed submission
+      schema:
+        type: string
+        enum: [queued, running, completed, failed, cancelled, timed_out]
+    RunErrorCode:
+      description: Safe persisted terminal execution error code
+      schema: { type: string }
   schemas:
     EducationUnit:
       type: object
@@ -354,6 +393,10 @@ components:
       required: [message]
       properties:
         message: { type: string, minLength: 1, maxLength: 20000 }
+        retry_of_run_id:
+          type: string
+          format: uuid
+          description: Optional prior failed, cancelled, or timed-out execution in this conversation
     Conversation:
       type: object
       additionalProperties: false
@@ -439,8 +482,15 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     Conflict:
-      description: Concurrent execution or invalid execution state
+      description: |
+        Concurrent execution, invalid execution state, or a reused
+        Idempotency-Key. Stable idempotency codes are ACTIVE_EXECUTION and
+        IDEMPOTENCY_KEY_REUSED.
       headers:
+        X-Run-ID: { $ref: "#/components/headers/RunID" }
+        X-Conversation-ID: { $ref: "#/components/headers/ConversationID" }
+        X-Idempotency-Replay: { $ref: "#/components/headers/IdempotencyReplay" }
+        X-Run-Status: { $ref: "#/components/headers/RunStatus" }
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
       content:

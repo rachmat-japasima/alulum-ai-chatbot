@@ -1,34 +1,59 @@
-# Execution Idempotency Decision
+# Durable Message Submission Idempotency
 
-Status: target behavior documented. Durable request replay is not implemented.
+Status: implemented in PostgreSQL. Go is the durable source of truth for public message submission idempotency, execution state, and replay. The Python ADK process-local guard remains a secondary collision check.
 
-Go is the durable application owner. The Python ADK `request_id` guard is an in-process, TTL collision detector and must not be treated as durable idempotency storage.
+## Key scope and retention
 
-## Required behavior
+`POST /api/v1/conversations/{id}/messages` requires `Idempotency-Key`. Keys contain 1 to 128 ASCII characters from `A-Za-z0-9._:-` and are unique within a conversation. The conversation owner is the authenticated principal, so this scope binds the key to both the principal and conversation.
 
-| Case | Required result |
+Keys have no automatic expiry. They remain while the conversation and its `agent_runs` rows exist and are removed by the existing conversation cascade. This avoids making replay behavior depend on a TTL policy that has not been accepted.
+
+## Request fingerprint
+
+Go stores a SHA-256 fingerprint of a versioned canonical request. It covers:
+
+- owner user ID
+- conversation ID
+- education unit ID
+- validated scope
+- trimmed message content
+- channel, locale, response mode, and runtime timeout
+- ordered allowed-tool policy
+- optional retry causation run ID
+
+The same key with an identical fingerprint resolves the original submission. A different fingerprint returns `409 IDEMPOTENCY_KEY_REUSED` and leaves the original message, run, and output unchanged.
+
+Trace and correlation identifiers are excluded because retries legitimately receive new transport identifiers.
+
+## Submission outcomes
+
+| Persisted state | Result |
 |---|---|
-| Duplicate while the first execution is running | Return `409 ACTIVE_EXECUTION` or the existing run identifier and status. Do not invoke ADK again. |
-| Duplicate after successful completion | Return or replay the persisted assistant result for the original idempotency key. Do not invoke ADK again. |
-| Duplicate after terminal failure | Return the persisted failed run. A deliberate retry must use a new idempotency key and create a new run with a causation reference to the failed run. |
-| Process restart or in-memory guard loss | Resolve the idempotency key and run state from PostgreSQL before invoking ADK. Never reconstruct durable state from Python process memory. |
+| No key | Create one inbound message and one queued run in one transaction |
+| Identical key, queued or running | Return `409 ACTIVE_EXECUTION`, original `X-Run-ID`, status headers, and state in error details. Do not invoke ADK. |
+| Identical key, completed | Replay persisted final content, evidence, same run identity, and `finish` through SSE. Do not invoke ADK. |
+| Identical key, failed, cancelled, or timed out | Replay any persisted partial content and a safe SSE `error` event with the original status headers. Do not invoke ADK. |
+| Same key, different fingerprint | Return `409 IDEMPOTENCY_KEY_REUSED`. Do not mutate data. |
+| New key while another run is active | Return `409 ACTIVE_EXECUTION`. The database one-active-run constraint remains authoritative. |
 
-The public chat endpoint should accept an `Idempotency-Key`, bind it to the authenticated user and conversation, and enforce uniqueness in PostgreSQL. The durable key should map to the original message, run, terminal state, and replayed response where available. Concurrent inserts must use a database uniqueness constraint or transaction, not a process-local map.
+The completed replay represents the final durable result with one `text-delta`. It does not claim to reproduce the original provider token stream.
 
-## Current Go behavior
+## Explicit retry
 
-- `POST /api/v1/conversations/{id}/messages` does not yet accept or persist a client idempotency key. Every accepted submission creates a new Go run UUID.
-- PostgreSQL permits only one `queued` or `running` run per conversation. A concurrent submission receives `409 ACTIVE_EXECUTION` before ADK is called.
-- After completion or failure, a repeated client submission creates a new run and can execute again.
-- `agent_runs.request_id` is unique and uses the Go run UUID, but the public API does not reuse that identifier for client replay.
+A deliberate retry uses a new idempotency key. The optional request field `retry_of_run_id` records causation when the referenced run is in the same conversation and is `failed`, `cancelled`, or `timed_out`. An invalid reference returns `422 INVALID_RETRY_REFERENCE`. Omitting the field is allowed.
 
-## Current Python ADK behavior at `4d5f851`
+A new key without `retry_of_run_id` creates an unrelated submission. The creation path remains available after any terminal state.
 
-- `Idempotency-Key`, when present, must equal `request_id`.
-- A duplicate `request_id` within `AGENT_IDEMPOTENCY_TTL_SECONDS` returns `409 RUN_CONFLICT`, even if the first run completed or failed during that window.
-- The guard is bounded process memory. Restart loses it, and reaching the 10,000-entry cap can evict unexpired entries.
-- Go currently surfaces `RUN_CONFLICT` as a runtime failure and does not fetch or replay a completed result.
+## Concurrency and crash safety
 
-## Unresolved decision
+The submission transaction locks the conversation row before checking the idempotency key or active execution. The unique partial index on `(conversation_id, idempotency_key)` backs the key invariant. The existing partial unique index permits at most one `queued` or `running` run per conversation.
 
-The retry UX must decide whether a client retries the same idempotency key or creates a new key with an explicit causation reference. Until PostgreSQL stores the client idempotency key and a persisted response/reference, the system has execution collision protection but not durable end-to-end idempotency.
+`MarkRunning` updates `queued` to `running` only once. Only the request that owns the newly created pending run proceeds to ADK. All duplicate submissions return persisted state and do not enter the runtime path.
+
+Process restart tests cover these persisted states:
+
+- queued after request persistence but before ADK invocation
+- running after ADK invocation began
+- completed after the terminal result was persisted but before SSE `finish` reached the client
+
+A duplicate after restart resolves the same run from PostgreSQL. Queued and running crash survivors are returned as existing state. Automatic execution recovery or stale-running reconciliation is not implemented.

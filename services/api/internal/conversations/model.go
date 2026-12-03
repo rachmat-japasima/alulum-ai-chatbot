@@ -17,15 +17,18 @@ const (
 )
 
 var (
-	ErrNotFound           = errors.New("conversation or execution not found")
-	ErrForbidden          = errors.New("conversation access denied")
-	ErrUnitNotFound       = errors.New("education unit not found or inactive")
-	ErrActiveExecution    = errors.New("conversation already has an active execution")
-	ErrInvalidTransition  = errors.New("invalid execution state transition")
-	ErrRuntimeUnavailable = errors.New("agent runtime is not configured")
-	ErrEmptyResponse      = errors.New("agent returned no user-visible response")
-	ErrResponseTooLarge   = errors.New("agent response exceeded the persistence limit")
-	ErrValidation         = errors.New("conversation input is invalid")
+	ErrNotFound              = errors.New("conversation or execution not found")
+	ErrForbidden             = errors.New("conversation access denied")
+	ErrUnitNotFound          = errors.New("education unit not found or inactive")
+	ErrActiveExecution       = errors.New("conversation already has an active execution")
+	ErrInvalidTransition     = errors.New("invalid execution state transition")
+	ErrInvalidIdempotencyKey = errors.New("idempotency key is invalid")
+	ErrIdempotencyKeyReused  = errors.New("idempotency key was reused with a different request")
+	ErrInvalidRetryReference = errors.New("retry reference is invalid")
+	ErrRuntimeUnavailable    = errors.New("agent runtime is not configured")
+	ErrEmptyResponse         = errors.New("agent returned no user-visible response")
+	ErrResponseTooLarge      = errors.New("agent response exceeded the persistence limit")
+	ErrValidation            = errors.New("conversation input is invalid")
 )
 
 type Conversation struct {
@@ -66,6 +69,7 @@ type Execution struct {
 type PendingExecution struct {
 	RunID           uuid.UUID
 	RequestID       string
+	IdempotencyKey  string
 	TraceID         string
 	ConversationID  uuid.UUID
 	EducationUnitID uuid.UUID
@@ -74,11 +78,33 @@ type PendingExecution struct {
 	ValidatedScope  agent_gateway.ValidatedScope
 }
 
-type StartExecutionParams struct {
+type ExistingExecution struct {
+	Execution          Execution
+	AssistantMessage   *Message
+	RequestFingerprint string
+}
+
+type Submission struct {
+	Pending  *PendingExecution
+	Existing *ExistingExecution
+}
+
+type SubmitMessageParams struct {
 	ConversationID uuid.UUID
-	OwnerUserID    uuid.UUID
-	TraceID        string
 	Content        string
+	IdempotencyKey string
+	RetryOfRunID   *uuid.UUID
+	TraceID        string
+}
+
+type StartExecutionParams struct {
+	ConversationID     uuid.UUID
+	OwnerUserID        uuid.UUID
+	TraceID            string
+	Content            string
+	IdempotencyKey     string
+	RequestFingerprint string
+	RetryOfRunID       *uuid.UUID
 }
 
 type CompleteExecutionParams struct {
@@ -104,7 +130,7 @@ type Store interface {
 	GetConversation(ctx context.Context, conversationID, ownerUserID uuid.UUID) (Conversation, error)
 	ListConversations(ctx context.Context, ownerUserID uuid.UUID, allUnits bool, unitIDs []uuid.UUID, unitFilter *uuid.UUID, limit, offset int) ([]Conversation, int64, error)
 	ListMessages(ctx context.Context, conversationID uuid.UUID, limit, offset int) ([]Message, int64, error)
-	StartExecution(ctx context.Context, params StartExecutionParams) (PendingExecution, error)
+	StartExecution(ctx context.Context, params StartExecutionParams) (Submission, error)
 	MarkRunning(ctx context.Context, runID uuid.UUID) error
 	RecordRuntimeReference(ctx context.Context, runID uuid.UUID, externalRunID, sessionID string) error
 	CompleteExecution(ctx context.Context, params CompleteExecutionParams) (Message, error)

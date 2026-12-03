@@ -57,7 +57,7 @@ go run ./cmd/api
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment.
 
-Current migration version is 3. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution.
+Current migration version is 4. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation.
 
 ## Development identity and RBAC seed
 
@@ -97,11 +97,15 @@ Set `AUTH_DEV_BEARER_TOKEN` to a local random value and `AUTH_DEV_USER_ID=000000
 - `POST /api/v1/conversations` creates an owner-scoped conversation for an authorized education unit.
 - `GET /api/v1/conversations` and `GET /api/v1/conversations/{id}` enforce ownership plus `conversations.read` scope.
 - `GET /api/v1/conversations/{id}/messages` returns PostgreSQL message history.
-- `POST /api/v1/conversations/{id}/messages` requires `conversations.reply` and returns AI SDK UI Message Stream v1 over SSE.
+- `POST /api/v1/conversations/{id}/messages` requires `conversations.reply` and `Idempotency-Key`, then returns AI SDK UI Message Stream v1 over SSE.
 - `GET /api/v1/ai/runs/{id}` returns durable execution state after a stream or disconnect.
 - `POST /internal/v1/knowledge/search` is the authenticated Python-to-Go knowledge retrieval boundary.
 
 The inbound message and queued run are committed before ADK is called. The assistant message and terminal state are committed before `finish` is sent. Browser disconnect, runtime timeout, runtime failure, and runtime cancellation all produce persisted terminal execution states.
+
+An identical idempotent submission in queued or running state returns `409 ACTIVE_EXECUTION` plus the original run identity and status. Completed submissions replay the final persisted answer and evidence as one SSE `text-delta`. Failed, cancelled, or timed-out submissions replay any partial persisted answer and a safe SSE `error`. Replay does not invoke ADK. A payload mismatch returns `409 IDEMPOTENCY_KEY_REUSED`. Intentional retries use a new key and may set `retry_of_run_id` to a prior failed, cancelled, or timed-out run in the same conversation.
+
+PostgreSQL is the durable idempotency source. Keys are conversation-scoped and retained for the conversation lifetime. Queued or running crash survivors are reported as existing state. Automatic execution recovery and stale-running reconciliation are not implemented. See [idempotency.md](docs/idempotency.md).
 
 The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. It uses PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. It does not perform vector retrieval. Results require both document and version to be published, a non-null publication time, non-archived status, and a currently valid date range.
 
@@ -111,7 +115,7 @@ The internal knowledge endpoint resolves `request_id` to an active run, verifies
 go fmt ./...
 go vet ./...
 go test ./...
-TEST_DATABASE_URL="$DATABASE_URL" go test ./internal/conversations -run TestPostgresConversationAndExecutionPersistence -v
+TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/conversations -run TestPostgres -v
 go run ./cmd/migrate -direction up
 curl -fsS http://localhost:8080/health/live
 curl -fsS http://localhost:8080/health/ready
@@ -125,5 +129,5 @@ docker build --tag alulum-api:dev .
 - Python calls the internal knowledge endpoint with `AGENT_GO_INTERNAL_TOKEN`. The proxy must not route `/internal/*` from the public internet.
 - Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
 - Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
-- Durable idempotency remains a documented target, not a completed feature. See [idempotency.md](docs/idempotency.md).
+- Public message submission idempotency and terminal replay are durable in PostgreSQL. See [idempotency.md](docs/idempotency.md).
 - WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.

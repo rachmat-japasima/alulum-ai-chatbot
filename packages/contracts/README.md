@@ -43,4 +43,12 @@ The response contains at most five approved chunks. Each result includes stable 
 
 ## Idempotency
 
-`request_id` is the Go execution identifier and the ADK transport idempotency key. Go must treat PostgreSQL as the durable idempotency source. The Python runtime's `409 RUN_CONFLICT` guard is process-local TTL memory and disappears on restart. Until Go persists a client idempotency key plus replayable terminal state, duplicate requests are collision-protected within one conversation but are not durable end-to-end idempotent.
+`POST /api/v1/conversations/{id}/messages` requires `Idempotency-Key`. The key is 1 to 128 ASCII characters from `[A-Za-z0-9._:-]` and is unique per conversation. It is retained for the conversation lifetime with no automatic expiry. PostgreSQL stores the key, a SHA-256 fingerprint of the canonical request, the run, and the persisted terminal result.
+
+The fingerprint covers the owner, conversation, education unit, validated scope, normalized message, channel, locale, allowed tools, response mode, runtime timeout, and optional `retry_of_run_id`. Reusing a key with any different value returns `409 IDEMPOTENCY_KEY_REUSED` without mutating the original submission.
+
+An identical duplicate in `queued` or `running` state returns `409 ACTIVE_EXECUTION` with `X-Run-ID`, `X-Conversation-ID`, `X-Idempotency-Replay: true`, `X-Run-Status`, and run state in error details. The client resumes through `GET /api/v1/ai/runs/{id}` and persisted messages. An identical duplicate after completion receives an SSE replay with the original run identity, one final `text-delta`, persisted evidence, and `finish`. A failed, cancelled, or timed-out duplicate replays any persisted partial answer and a safe UI `error` event. Replay never invokes ADK and never fabricates historical token deltas.
+
+An intentional retry uses a new key. `retry_of_run_id` may reference a prior failed, cancelled, or timed-out run in the same conversation. Go enforces one active run per conversation. PostgreSQL uniqueness and the conversation transaction serialize concurrent submissions.
+
+Go owns durable end-to-end idempotency. The Python runtime's process-local `RUN_CONFLICT` guard remains only a secondary collision check. Queued or running executions left by a process crash are not resumed automatically. A duplicate resolves their persisted state and returns the existing run identity instead of invoking ADK again.

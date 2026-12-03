@@ -11,7 +11,7 @@ test:
 
 test-integration:
 	test -n "$$TEST_DATABASE_URL"
-	go test ./internal/conversations -run TestPostgresConversationAndExecutionPersistence -v
+	go test -race ./internal/conversations -run TestPostgres -v
 	go test ./internal/knowledge -run TestPostgresKnowledgeSearchAuthorizationAndPublicationFilters -v
 
 check: fmt vet test

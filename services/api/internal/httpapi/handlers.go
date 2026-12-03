@@ -197,19 +197,20 @@ func (h handlers) streamConversationMessage(c *gin.Context) {
 		return
 	}
 	var request struct {
-		Message string `json:"message"`
+		Message      string     `json:"message"`
+		RetryOfRunID *uuid.UUID `json:"retry_of_run_id,omitempty"`
 	}
 	if err := decodeJSON(c, &request); err != nil {
 		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), nil)
 		return
 	}
-	flusher, ok := c.Writer.(http.Flusher)
-	if !ok {
-		_ = c.Error(errors.New("streaming response writer is unavailable"))
-		writeError(c, http.StatusInternalServerError, "STREAMING_UNAVAILABLE", "Streaming is unavailable.", nil)
-		return
-	}
-	pending, err := h.conversations.Start(c.Request.Context(), currentPrincipal(c), conversationID, request.Message, c.GetString(traceIDKey))
+	submission, err := h.conversations.Submit(c.Request.Context(), currentPrincipal(c), conversationapp.SubmitMessageParams{
+		ConversationID: conversationID,
+		Content:        request.Message,
+		IdempotencyKey: c.GetHeader("Idempotency-Key"),
+		RetryOfRunID:   request.RetryOfRunID,
+		TraceID:        c.GetString(traceIDKey),
+	})
 	if err != nil {
 		if h.writeConversationError(c, err) {
 			return
@@ -218,32 +219,143 @@ func (h handlers) streamConversationMessage(c *gin.Context) {
 		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
 		return
 	}
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache, no-transform")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
-	c.Header("X-Vercel-AI-UI-Message-Stream", "v1")
-	c.Header("X-Run-ID", pending.RunID.String())
-	c.Header("X-Conversation-ID", pending.ConversationID.String())
-	c.Status(http.StatusOK)
-	c.Writer.WriteHeaderNow()
-	flusher.Flush()
+	if submission.Existing != nil {
+		h.replayExistingSubmission(c, submission.Existing)
+		return
+	}
+	if submission.Pending == nil {
+		_ = c.Error(errors.New("message submission returned without an execution"))
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	pending := *submission.Pending
+	flusher, ok := beginEventStream(c, pending.RunID, pending.ConversationID)
+	if !ok {
+		return
+	}
 
 	emit := func(event agent_gateway.FrontendEvent) error {
-		payload, err := json.Marshal(event)
-		if err != nil {
-			return fmt.Errorf("encode frontend stream event: %w", err)
-		}
-		if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); err != nil {
-			return err
-		}
-		flusher.Flush()
-		return nil
+		return writeFrontendEvent(c, flusher, event)
 	}
 	if err := h.conversations.Run(c.Request.Context(), pending, emit); err != nil {
 		if !errors.Is(err, context.Canceled) {
 			_ = c.Error(err)
 		}
+	}
+}
+
+func (h handlers) replayExistingSubmission(c *gin.Context, existing *conversationapp.ExistingExecution) {
+	execution := existing.Execution
+	c.Header("X-Run-ID", execution.ID.String())
+	c.Header("X-Conversation-ID", execution.ConversationID.String())
+	c.Header("X-Idempotency-Replay", "true")
+	c.Header("X-Run-Status", execution.Status)
+	if execution.ErrorCode != nil {
+		c.Header("X-Run-Error-Code", *execution.ErrorCode)
+	}
+	if execution.Status == string(conversationapp.ExecutionQueued) || execution.Status == string(conversationapp.ExecutionRunning) {
+		writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", "The original execution is still in progress. Use X-Run-ID to poll execution state.", gin.H{
+			"run_id": execution.ID, "conversation_id": execution.ConversationID, "status": execution.Status,
+		})
+		return
+	}
+	events, err := replayFrontendEvents(existing)
+	if err != nil {
+		_ = c.Error(err)
+		writeError(c, http.StatusServiceUnavailable, "REPLAY_UNAVAILABLE", "The persisted execution result is unavailable.", nil)
+		return
+	}
+	flusher, ok := beginEventStream(c, execution.ID, execution.ConversationID)
+	if !ok {
+		return
+	}
+	for _, event := range events {
+		if err := writeFrontendEvent(c, flusher, event); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
+}
+
+func beginEventStream(c *gin.Context, runID, conversationID uuid.UUID) (http.Flusher, bool) {
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		_ = c.Error(errors.New("streaming response writer is unavailable"))
+		writeError(c, http.StatusInternalServerError, "STREAMING_UNAVAILABLE", "Streaming is unavailable.", nil)
+		return nil, false
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache, no-transform")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Header("X-Vercel-AI-UI-Message-Stream", "v1")
+	c.Header("X-Run-ID", runID.String())
+	c.Header("X-Conversation-ID", conversationID.String())
+	c.Status(http.StatusOK)
+	c.Writer.WriteHeaderNow()
+	flusher.Flush()
+	return flusher, true
+}
+
+func writeFrontendEvent(c *gin.Context, flusher http.Flusher, event agent_gateway.FrontendEvent) error {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("encode frontend stream event: %w", err)
+	}
+	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func replayFrontendEvents(existing *conversationapp.ExistingExecution) ([]agent_gateway.FrontendEvent, error) {
+	execution := existing.Execution
+	events := []agent_gateway.FrontendEvent{{Type: "start"}}
+	textID := execution.ID.String()
+	if existing.AssistantMessage != nil {
+		content := existing.AssistantMessage.Content
+		if content != "" {
+			events = append(events,
+				agent_gateway.FrontendEvent{Type: "text-start", ID: textID},
+				agent_gateway.FrontendEvent{Type: "text-delta", ID: textID, Delta: content},
+				agent_gateway.FrontendEvent{Type: "text-end", ID: textID},
+			)
+		}
+		sources := persistedEvidence(existing.AssistantMessage.Metadata)
+		if len(sources) > 0 {
+			data, err := json.Marshal(map[string]any{"sources": sources})
+			if err != nil {
+				return nil, fmt.Errorf("encode replay evidence: %w", err)
+			}
+			events = append(events, agent_gateway.FrontendEvent{Type: "data-sources", ID: "sources-" + textID, Data: data})
+		}
+	}
+	if execution.Status == string(conversationapp.ExecutionCompleted) {
+		if existing.AssistantMessage == nil || strings.TrimSpace(existing.AssistantMessage.Content) == "" {
+			return nil, errors.New("completed execution has no persisted assistant message")
+		}
+		return append(events, agent_gateway.FrontendEvent{Type: "finish"}), nil
+	}
+	return append(events, agent_gateway.FrontendEvent{Type: "error", ErrorText: replayErrorMessage(execution.Status)}), nil
+}
+
+func persistedEvidence(metadata json.RawMessage) []agent_gateway.Evidence {
+	var persisted struct {
+		Evidence []agent_gateway.Evidence `json:"evidence"`
+	}
+	_ = json.Unmarshal(metadata, &persisted)
+	return persisted.Evidence
+}
+
+func replayErrorMessage(status string) string {
+	switch status {
+	case string(conversationapp.ExecutionCancelled):
+		return "The assistant request was cancelled. Retry with a new idempotency key."
+	case string(conversationapp.ExecutionTimedOut):
+		return "The assistant request timed out. Retry with a new idempotency key."
+	default:
+		return "The assistant could not complete this request. Retry with a new idempotency key."
 	}
 }
 
@@ -312,6 +424,12 @@ func (h handlers) writeConversationError(c *gin.Context, err error) bool {
 		writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
 	case errors.Is(err, conversationapp.ErrActiveExecution):
 		writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", "This conversation already has an active execution.", nil)
+	case errors.Is(err, conversationapp.ErrInvalidIdempotencyKey):
+		writeError(c, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", strings.TrimPrefix(err.Error(), conversationapp.ErrInvalidIdempotencyKey.Error()+": "), nil)
+	case errors.Is(err, conversationapp.ErrIdempotencyKeyReused):
+		writeError(c, http.StatusConflict, "IDEMPOTENCY_KEY_REUSED", "This idempotency key was already used for a different request.", nil)
+	case errors.Is(err, conversationapp.ErrInvalidRetryReference):
+		writeError(c, http.StatusUnprocessableEntity, "INVALID_RETRY_REFERENCE", "retry_of_run_id must identify a prior failed, cancelled, or timed-out execution in this conversation.", nil)
 	case errors.Is(err, conversationapp.ErrInvalidTransition):
 		writeError(c, http.StatusConflict, "INVALID_EXECUTION_STATE", "The execution is not in a valid state for this action.", nil)
 	case errors.Is(err, conversationapp.ErrRuntimeUnavailable):

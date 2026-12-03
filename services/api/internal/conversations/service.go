@@ -2,9 +2,11 @@ package conversations
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,9 +21,11 @@ const (
 	maxAssistantResponse = 200000
 	defaultAgentTimeout  = 60 * time.Second
 	persistenceTimeout   = 5 * time.Second
+	maxIdempotencyKeyLen = 128
 )
 
 var allowedTools = []string{"search_knowledge", "get_education_unit_info", "get_unit_fallback_contact"}
+var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 
 type Service struct {
 	store          Store
@@ -73,47 +77,94 @@ func (s *Service) Messages(ctx context.Context, principal access.Principal, conv
 	return s.store.ListMessages(ctx, conversationID, limit, offset)
 }
 
-func (s *Service) Start(ctx context.Context, principal access.Principal, conversationID uuid.UUID, content, traceID string) (PendingExecution, error) {
-	conversation, err := s.authorizeConversation(ctx, principal, conversationID, PermissionReply)
+func (s *Service) Submit(ctx context.Context, principal access.Principal, params SubmitMessageParams) (Submission, error) {
+	conversation, err := s.authorizeConversation(ctx, principal, params.ConversationID, PermissionReply)
 	if err != nil {
-		return PendingExecution{}, err
+		return Submission{}, err
 	}
 	if s.runtime == nil {
-		return PendingExecution{}, ErrRuntimeUnavailable
+		return Submission{}, ErrRuntimeUnavailable
 	}
-	content = strings.TrimSpace(content)
+	if !validIdempotencyKey(params.IdempotencyKey) {
+		return Submission{}, fmt.Errorf("%w: expected 1 to %d characters matching [A-Za-z0-9._:-]", ErrInvalidIdempotencyKey, maxIdempotencyKeyLen)
+	}
+	if params.RetryOfRunID != nil && *params.RetryOfRunID == uuid.Nil {
+		return Submission{}, ErrInvalidRetryReference
+	}
+	content := strings.TrimSpace(params.Content)
 	if content == "" {
-		return PendingExecution{}, fmt.Errorf("%w: message must not be empty", ErrValidation)
+		return Submission{}, fmt.Errorf("%w: message must not be empty", ErrValidation)
 	}
 	if utf8.RuneCountInString(content) > maxUserMessageRunes {
-		return PendingExecution{}, fmt.Errorf("%w: message must not exceed %d characters", ErrValidation, maxUserMessageRunes)
+		return Submission{}, fmt.Errorf("%w: message must not exceed %d characters", ErrValidation, maxUserMessageRunes)
 	}
 
-	pending, err := s.store.StartExecution(ctx, StartExecutionParams{
-		ConversationID: conversationID,
-		OwnerUserID:    principal.UserID,
-		TraceID:        traceID,
-		Content:        content,
+	validatedScope := agent_gateway.ValidatedScope{Type: string(access.ScopeUnit), EducationUnitIDs: []string{conversation.EducationUnitID.String()}}
+	if all, _ := principal.AuthorizedUnits(PermissionReply); all {
+		validatedScope = agent_gateway.ValidatedScope{Type: string(access.ScopeAllUnits)}
+	}
+	fingerprint, err := submissionFingerprint(principal.UserID, params.ConversationID, conversation.EducationUnitID, validatedScope, params.RetryOfRunID, content, s.runtimeTimeout)
+	if err != nil {
+		return Submission{}, err
+	}
+	submission, err := s.store.StartExecution(ctx, StartExecutionParams{
+		ConversationID:     params.ConversationID,
+		OwnerUserID:        principal.UserID,
+		TraceID:            params.TraceID,
+		Content:            content,
+		IdempotencyKey:     params.IdempotencyKey,
+		RequestFingerprint: fingerprint,
+		RetryOfRunID:       params.RetryOfRunID,
 	})
 	if err != nil {
-		return PendingExecution{}, err
+		return Submission{}, err
 	}
-	if all, _ := principal.AuthorizedUnits(PermissionReply); all {
-		pending.ValidatedScope = agent_gateway.ValidatedScope{Type: string(access.ScopeAllUnits)}
-	} else {
-		pending.ValidatedScope = agent_gateway.ValidatedScope{
-			Type:             string(access.ScopeUnit),
-			EducationUnitIDs: []string{conversation.EducationUnitID.String()},
-		}
+	if submission.Pending != nil {
+		submission.Pending.ValidatedScope = validatedScope
 	}
-	return pending, nil
+	return submission, nil
+}
+
+func validIdempotencyKey(value string) bool {
+	return len(value) <= maxIdempotencyKeyLen && idempotencyKeyPattern.MatchString(value)
+}
+
+func submissionFingerprint(ownerUserID, conversationID, educationUnitID uuid.UUID, scope agent_gateway.ValidatedScope, retryOfRunID *uuid.UUID, content string, runtimeTimeout time.Duration) (string, error) {
+	retryID := ""
+	if retryOfRunID != nil {
+		retryID = retryOfRunID.String()
+	}
+	canonical := struct {
+		Version          string                       `json:"version"`
+		OwnerUserID      uuid.UUID                    `json:"owner_user_id"`
+		ConversationID   uuid.UUID                    `json:"conversation_id"`
+		EducationUnitID  uuid.UUID                    `json:"education_unit_id"`
+		Channel          string                       `json:"channel"`
+		Message          string                       `json:"message"`
+		Locale           string                       `json:"locale"`
+		ValidatedScope   agent_gateway.ValidatedScope `json:"validated_scope"`
+		AllowedTools     []string                     `json:"allowed_tools"`
+		ResponseMode     string                       `json:"response_mode"`
+		RuntimeTimeoutMS int64                        `json:"runtime_timeout_ms"`
+		RetryOfRunID     string                       `json:"retry_of_run_id,omitempty"`
+	}{
+		Version: "message-submission-v1", OwnerUserID: ownerUserID, ConversationID: conversationID, EducationUnitID: educationUnitID,
+		Channel: "web", Message: content, Locale: "id-ID", ValidatedScope: scope,
+		AllowedTools: append([]string(nil), allowedTools...), ResponseMode: "stream",
+		RuntimeTimeoutMS: runtimeTimeout.Milliseconds(), RetryOfRunID: retryID,
+	}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return "", fmt.Errorf("encode request fingerprint: %w", err)
+	}
+	digest := sha256.Sum256(encoded)
+	return fmt.Sprintf("%x", digest), nil
 }
 
 func (s *Service) Run(parent context.Context, pending PendingExecution, emit func(agent_gateway.FrontendEvent) error) error {
 	runCtx, cancel := context.WithTimeout(parent, s.runtimeTimeout)
 	defer cancel()
 	if err := s.store.MarkRunning(runCtx, pending.RunID); err != nil {
-		_ = s.fail(parent, pending, ExecutionFailed, "RUN_START_FAILED", "", nil)
 		return fmt.Errorf("mark execution running: %w", err)
 	}
 

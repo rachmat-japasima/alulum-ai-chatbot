@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -123,8 +124,8 @@ func (s *PostgresStore) ListMessages(ctx context.Context, conversationID uuid.UU
 	return items, total, nil
 }
 
-func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutionParams) (PendingExecution, error) {
-	var pending PendingExecution
+func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutionParams) (Submission, error) {
+	var submission Submission
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var conversation struct {
 			ID              uuid.UUID
@@ -145,6 +146,31 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 		}
 		if conversation.Status != "active" {
 			return ErrInvalidTransition
+		}
+		existing, err := loadExistingExecution(tx, params.ConversationID, conversation.EducationUnitID, params.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if existing.RequestFingerprint != params.RequestFingerprint {
+				return ErrIdempotencyKeyReused
+			}
+			submission.Existing = existing
+			return nil
+		}
+		if params.RetryOfRunID != nil {
+			var validRetry bool
+			if err := tx.Raw(`
+				SELECT EXISTS (
+					SELECT 1 FROM agent_runs
+					WHERE id = ? AND conversation_id = ?
+					  AND status IN ('failed', 'cancelled', 'timed_out')
+				)`, *params.RetryOfRunID, params.ConversationID).Scan(&validRetry).Error; err != nil {
+				return fmt.Errorf("validate retry reference: %w", err)
+			}
+			if !validRetry {
+				return ErrInvalidRetryReference
+			}
 		}
 
 		var activeExists bool
@@ -175,9 +201,13 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 		}
 		runID := uuid.New()
 		if err := tx.Exec(`
-			INSERT INTO agent_runs (id, conversation_id, trigger_message_id, request_id, trace_id, status, tool_policy)
-			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb)`,
-			runID, params.ConversationID, messageID, runID.String(), params.TraceID, string(policy),
+			INSERT INTO agent_runs (
+				id, conversation_id, trigger_message_id, request_id, trace_id, status,
+				tool_policy, idempotency_key, request_fingerprint, retry_of_run_id
+			)
+			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb, ?, ?, ?)`,
+			runID, params.ConversationID, messageID, runID.String(), params.TraceID,
+			string(policy), params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID,
 		).Error; err != nil {
 			return fmt.Errorf("persist queued execution: %w", err)
 		}
@@ -185,17 +215,61 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			return fmt.Errorf("update conversation activity: %w", err)
 		}
 
-		pending = PendingExecution{
-			RunID: runID, RequestID: runID.String(), TraceID: params.TraceID,
+		submission.Pending = &PendingExecution{
+			RunID: runID, RequestID: runID.String(), IdempotencyKey: params.IdempotencyKey, TraceID: params.TraceID,
 			ConversationID: params.ConversationID, EducationUnitID: conversation.EducationUnitID,
 			InputMessageID: messageID, UserMessage: params.Content,
 		}
 		return nil
 	})
 	if err != nil {
-		return PendingExecution{}, err
+		return Submission{}, err
 	}
-	return pending, nil
+	return submission, nil
+}
+
+func loadExistingExecution(tx *gorm.DB, conversationID, educationUnitID uuid.UUID, idempotencyKey string) (*ExistingExecution, error) {
+	var row struct {
+		RunID              uuid.UUID
+		ExternalRunID      *string
+		Status             string
+		FailureCode        *string
+		StartedAt          *time.Time
+		CompletedAt        *time.Time
+		CreatedAt          time.Time
+		RequestFingerprint string
+	}
+	if err := tx.Raw(`
+		SELECT id AS run_id, external_run_id, status, failure_code,
+			started_at, completed_at, created_at, request_fingerprint
+		FROM agent_runs
+		WHERE conversation_id = ? AND idempotency_key = ?`, conversationID, idempotencyKey).Scan(&row).Error; err != nil {
+		return nil, fmt.Errorf("load existing idempotent execution: %w", err)
+	}
+	if row.RunID == uuid.Nil {
+		return nil, nil
+	}
+	execution := Execution{
+		ID: row.RunID, ConversationID: conversationID, EducationUnitID: educationUnitID,
+		ExternalRunID: row.ExternalRunID, Status: row.Status, ErrorCode: row.FailureCode,
+		StartedAt: row.StartedAt, CompletedAt: row.CompletedAt, CreatedAt: row.CreatedAt,
+	}
+	execution.normalizeTimes()
+	existing := &ExistingExecution{Execution: execution, RequestFingerprint: row.RequestFingerprint}
+	var output Message
+	if err := tx.Raw(`
+		SELECT id, conversation_id, direction, sender_type, content_type, content, status, metadata, created_at
+		FROM messages
+		WHERE agent_run_id = ? AND direction = 'outbound'
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`, row.RunID).Scan(&output).Error; err != nil {
+		return nil, fmt.Errorf("load idempotent execution output: %w", err)
+	}
+	if output.ID != uuid.Nil {
+		output.normalizeTimes()
+		existing.AssistantMessage = &output
+	}
+	return existing, nil
 }
 
 func (s *PostgresStore) MarkRunning(ctx context.Context, runID uuid.UUID) error {

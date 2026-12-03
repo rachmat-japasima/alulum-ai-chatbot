@@ -60,11 +60,16 @@ func TestPostgresConversationAndExecutionPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.Start(ctx, principal, conversation.ID, "Integration question", "integration-trace")
+	submission, err := service.Submit(ctx, principal, SubmitMessageParams{
+		ConversationID: conversation.ID, Content: "Integration question", IdempotencyKey: "integration-message-1", TraceID: "integration-trace",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Start(ctx, principal, conversation.ID, "Concurrent question", "integration-trace"); !errors.Is(err, ErrActiveExecution) {
+	pending := *submission.Pending
+	if _, err := service.Submit(ctx, principal, SubmitMessageParams{
+		ConversationID: conversation.ID, Content: "Concurrent question", IdempotencyKey: "integration-message-2", TraceID: "integration-trace",
+	}); !errors.Is(err, ErrActiveExecution) {
 		t.Fatalf("second active execution should conflict, got %v", err)
 	}
 	if err := service.Run(ctx, pending, func(agent_gateway.FrontendEvent) error { return nil }); err != nil {

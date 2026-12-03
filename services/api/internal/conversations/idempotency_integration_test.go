@@ -1,0 +1,442 @@
+package conversations
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
+)
+
+type idempotencyEnvironment struct {
+	databaseURL  string
+	client       *database.Client
+	store        *PostgresStore
+	principal    access.Principal
+	conversation Conversation
+}
+
+func newIdempotencyEnvironment(t *testing.T) *idempotencyEnvironment {
+	t.Helper()
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	client, err := database.Open(context.Background(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, unitID := uuid.New(), uuid.New()
+	if err := client.DB.Exec("INSERT INTO users (id,email,display_name) VALUES (?, ?, 'Idempotency User')", userID, userID.String()+"@example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DB.Exec(
+		"INSERT INTO education_units (id,code,name,slug) VALUES (?, ?, 'Idempotency Unit', ?)",
+		unitID, unitID.String()[:8], unitID.String(),
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	principal := access.Principal{UserID: userID, Assignments: []access.Assignment{{
+		Scope:       access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitID}},
+		Permissions: []string{PermissionCreate, PermissionRead, PermissionReply},
+	}}}
+	environment := &idempotencyEnvironment{
+		databaseURL: databaseURL, client: client, store: NewPostgresStore(client.DB), principal: principal,
+	}
+	t.Cleanup(func() {
+		if environment.client != nil {
+			_ = environment.client.DB.Exec("DELETE FROM conversations WHERE owner_user_id = ?", userID).Error
+			_ = environment.client.DB.Exec("DELETE FROM education_units WHERE id = ?", unitID).Error
+			_ = environment.client.DB.Exec("DELETE FROM users WHERE id = ?", userID).Error
+			_ = environment.client.Close()
+		}
+	})
+	service := NewService(environment.store, noopRuntime{}, time.Second)
+	conversation, err := service.Create(context.Background(), principal, unitID, "Idempotency conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment.conversation = conversation
+	return environment
+}
+
+func (e *idempotencyEnvironment) service(runtime Runtime) *Service {
+	return NewService(NewPostgresStore(e.client.DB), runtime, time.Second)
+}
+
+func (e *idempotencyEnvironment) reopen(t *testing.T) {
+	t.Helper()
+	if err := e.client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := database.Open(context.Background(), e.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.client = client
+	e.store = NewPostgresStore(client.DB)
+}
+
+func (e *idempotencyEnvironment) submit(t *testing.T, service *Service, key, content string, retryOf *uuid.UUID) Submission {
+	t.Helper()
+	submission, err := service.Submit(context.Background(), e.principal, SubmitMessageParams{
+		ConversationID: e.conversation.ID, Content: content, IdempotencyKey: key, RetryOfRunID: retryOf, TraceID: "idempotency-trace",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return submission
+}
+
+func (e *idempotencyEnvironment) counts(t *testing.T) (runs, messages int64) {
+	t.Helper()
+	if err := e.client.DB.Raw("SELECT count(*) FROM agent_runs WHERE conversation_id = ?", e.conversation.ID).Scan(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.client.DB.Raw("SELECT count(*) FROM messages WHERE conversation_id = ?", e.conversation.ID).Scan(&messages).Error; err != nil {
+		t.Fatal(err)
+	}
+	return runs, messages
+}
+
+type countingRuntime struct {
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	events  []agent_gateway.Event
+}
+
+func (r *countingRuntime) Stream(ctx context.Context, _ agent_gateway.ExecutionRequest, receive func(agent_gateway.Event) error) error {
+	r.calls.Add(1)
+	if r.started != nil {
+		close(r.started)
+	}
+	if r.release != nil {
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	for _, event := range r.events {
+		if err := receive(event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func completedEvents(runID, content string) []agent_gateway.Event {
+	return []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: runID, EventType: "run.started", Status: "running"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: runID, EventType: "message.delta", Status: "streaming", ContentDelta: content},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: runID, EventType: "message.completed", Status: "completed", Evidence: []agent_gateway.Evidence{{SourceID: "source-1", DocumentTitle: "Source", Reference: "document-1"}}},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: runID, EventType: "run.completed", Status: "completed"},
+	}
+}
+
+func TestPostgresConcurrentIdempotencyKeys(t *testing.T) {
+	t.Run("same key creates one execution", func(t *testing.T) {
+		environment := newIdempotencyEnvironment(t)
+		service := environment.service(&countingRuntime{})
+		barrier := make(chan struct{})
+		results := make(chan Submission, 2)
+		errorsCh := make(chan error, 2)
+		for range 2 {
+			go func() {
+				<-barrier
+				submission, err := service.Submit(context.Background(), environment.principal, SubmitMessageParams{
+					ConversationID: environment.conversation.ID, Content: "same payload", IdempotencyKey: "concurrent-same-key", TraceID: "trace",
+				})
+				errorsCh <- err
+				results <- submission
+			}()
+		}
+		close(barrier)
+		var created, replay int
+		for range 2 {
+			if err := <-errorsCh; err != nil {
+				t.Fatal(err)
+			}
+			submission := <-results
+			if submission.Pending != nil {
+				created++
+			}
+			if submission.Existing != nil {
+				replay++
+			}
+		}
+		if created != 1 || replay != 1 {
+			t.Fatalf("expected one create and one replay, got created=%d replay=%d", created, replay)
+		}
+		runs, messages := environment.counts(t)
+		if runs != 1 || messages != 1 {
+			t.Fatalf("expected one run and inbound message, got runs=%d messages=%d", runs, messages)
+		}
+	})
+
+	t.Run("different keys preserve one active execution", func(t *testing.T) {
+		environment := newIdempotencyEnvironment(t)
+		service := environment.service(&countingRuntime{})
+		barrier := make(chan struct{})
+		errorsCh := make(chan error, 2)
+		for _, key := range []string{"concurrent-key-a", "concurrent-key-b"} {
+			go func(key string) {
+				<-barrier
+				_, err := service.Submit(context.Background(), environment.principal, SubmitMessageParams{
+					ConversationID: environment.conversation.ID, Content: key, IdempotencyKey: key, TraceID: "trace",
+				})
+				errorsCh <- err
+			}(key)
+		}
+		close(barrier)
+		var successes, activeConflicts int
+		for range 2 {
+			err := <-errorsCh
+			switch {
+			case err == nil:
+				successes++
+			case errors.Is(err, ErrActiveExecution):
+				activeConflicts++
+			default:
+				t.Fatalf("unexpected concurrent submission error: %v", err)
+			}
+		}
+		if successes != 1 || activeConflicts != 1 {
+			t.Fatalf("expected one success and one active conflict, got success=%d conflict=%d", successes, activeConflicts)
+		}
+		runs, messages := environment.counts(t)
+		if runs != 1 || messages != 1 {
+			t.Fatalf("expected one run and inbound message, got runs=%d messages=%d", runs, messages)
+		}
+	})
+}
+
+func TestPostgresPayloadMismatchDoesNotMutateOriginal(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	service := environment.service(&countingRuntime{})
+	original := environment.submit(t, service, "payload-mismatch-key", "original", nil)
+	if original.Pending == nil {
+		t.Fatal("expected a new execution")
+	}
+	_, err := service.Submit(context.Background(), environment.principal, SubmitMessageParams{
+		ConversationID: environment.conversation.ID, Content: "different", IdempotencyKey: "payload-mismatch-key", TraceID: "trace",
+	})
+	if !errors.Is(err, ErrIdempotencyKeyReused) {
+		t.Fatalf("expected idempotency reuse conflict, got %v", err)
+	}
+	runs, messages := environment.counts(t)
+	if runs != 1 || messages != 1 {
+		t.Fatalf("mismatch mutated submissions: runs=%d messages=%d", runs, messages)
+	}
+	var content string
+	if err := environment.client.DB.Raw("SELECT content FROM messages WHERE conversation_id = ?", environment.conversation.ID).Scan(&content).Error; err != nil {
+		t.Fatal(err)
+	}
+	if content != "original" {
+		t.Fatalf("original message changed to %q", content)
+	}
+}
+
+func TestPostgresDuplicateWhileRuntimeRunningDoesNotInvokeRuntimeAgain(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	runtime := &countingRuntime{
+		started: make(chan struct{}), release: make(chan struct{}),
+		events: completedEvents("runtime-running", "completed answer"),
+	}
+	service := environment.service(runtime)
+	original := environment.submit(t, service, "running-duplicate-key", "question", nil)
+	if original.Pending == nil {
+		t.Fatal("expected a new execution")
+	}
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- service.Run(context.Background(), *original.Pending, func(agent_gateway.FrontendEvent) error { return nil })
+	}()
+	select {
+	case <-runtime.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runtime did not start")
+	}
+	duplicate := environment.submit(t, service, "running-duplicate-key", "question", nil)
+	if duplicate.Existing == nil || duplicate.Existing.Execution.Status != string(ExecutionRunning) {
+		t.Fatalf("expected running duplicate, got %+v", duplicate)
+	}
+	if got := runtime.calls.Load(); got != 1 {
+		t.Fatalf("runtime called %d times while original is running", got)
+	}
+	close(runtime.release)
+	if err := <-runDone; err != nil {
+		t.Fatal(err)
+	}
+	completed := environment.submit(t, service, "running-duplicate-key", "question", nil)
+	if completed.Existing == nil || completed.Existing.Execution.Status != string(ExecutionCompleted) || completed.Existing.AssistantMessage == nil {
+		t.Fatalf("expected completed replay, got %+v", completed)
+	}
+	if got := runtime.calls.Load(); got != 1 {
+		t.Fatalf("completed replay invoked runtime again, calls=%d", got)
+	}
+}
+
+func TestPostgresRestartResolvesPersistedIdempotencyState(t *testing.T) {
+	t.Run("queued before runtime invocation", func(t *testing.T) {
+		environment := newIdempotencyEnvironment(t)
+		service := environment.service(&countingRuntime{})
+		original := environment.submit(t, service, "restart-queued-key", "question", nil)
+		if original.Pending == nil {
+			t.Fatal("expected a new execution")
+		}
+		environment.reopen(t)
+		runtime := &countingRuntime{}
+		replayed := environment.submit(t, environment.service(runtime), "restart-queued-key", "question", nil)
+		if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionQueued) || replayed.Existing.Execution.ID != original.Pending.RunID {
+			t.Fatalf("unexpected queued replay after restart: %+v", replayed)
+		}
+		if runtime.calls.Load() != 0 {
+			t.Fatal("duplicate submission automatically invoked runtime")
+		}
+		runs, messages := environment.counts(t)
+		if runs != 1 || messages != 1 {
+			t.Fatalf("restart duplicate created rows: runs=%d messages=%d", runs, messages)
+		}
+	})
+
+	t.Run("running execution resolves without automatic recovery", func(t *testing.T) {
+		environment := newIdempotencyEnvironment(t)
+		service := environment.service(&countingRuntime{})
+		original := environment.submit(t, service, "restart-running-key", "question", nil)
+		if original.Pending == nil {
+			t.Fatal("expected a new execution")
+		}
+		if err := environment.store.MarkRunning(context.Background(), original.Pending.RunID); err != nil {
+			t.Fatal(err)
+		}
+		environment.reopen(t)
+		runtime := &countingRuntime{events: completedEvents("unexpected-recovery", "must not run")}
+		replayed := environment.submit(t, environment.service(runtime), "restart-running-key", "question", nil)
+		if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionRunning) || replayed.Existing.Execution.ID != original.Pending.RunID {
+			t.Fatalf("unexpected running replay after restart: %+v", replayed)
+		}
+		if runtime.calls.Load() != 0 {
+			t.Fatal("restart automatically replayed the runtime call")
+		}
+	})
+
+	t.Run("terminal result persisted before stream completion", func(t *testing.T) {
+		environment := newIdempotencyEnvironment(t)
+		runtime := &countingRuntime{events: completedEvents("terminal-before-finish", "durable answer")}
+		service := environment.service(runtime)
+		original := environment.submit(t, service, "restart-terminal-key", "question", nil)
+		if original.Pending == nil {
+			t.Fatal("expected a new execution")
+		}
+		emitErr := errors.New("stream ended before finish")
+		err := service.Run(context.Background(), *original.Pending, func(event agent_gateway.FrontendEvent) error {
+			if event.Type == "finish" {
+				return emitErr
+			}
+			return nil
+		})
+		if !errors.Is(err, emitErr) {
+			t.Fatalf("expected stream completion error, got %v", err)
+		}
+		environment.reopen(t)
+		newRuntime := &countingRuntime{events: completedEvents("duplicate-terminal", "must not run")}
+		replayed := environment.submit(t, environment.service(newRuntime), "restart-terminal-key", "question", nil)
+		if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionCompleted) || replayed.Existing.AssistantMessage == nil {
+			t.Fatalf("expected completed replay after restart: %+v", replayed)
+		}
+		if replayed.Existing.Execution.ID != original.Pending.RunID || replayed.Existing.AssistantMessage.Content != "durable answer" {
+			t.Fatalf("replay changed execution identity or result: %+v", replayed.Existing)
+		}
+		if runtime.calls.Load() != 1 || newRuntime.calls.Load() != 0 {
+			t.Fatalf("terminal replay invoked runtime again: original=%d replay=%d", runtime.calls.Load(), newRuntime.calls.Load())
+		}
+	})
+}
+
+func TestPostgresTerminalFailureReplayAndExplicitRetry(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	runtime := &countingRuntime{events: []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "failed-run", EventType: "run.failed", Status: "failed", ErrorCode: "PROVIDER_ERROR"},
+	}}
+	service := environment.service(runtime)
+	original := environment.submit(t, service, "failed-original-key", "question", nil)
+	if original.Pending == nil {
+		t.Fatal("expected a new execution")
+	}
+	if err := service.Run(context.Background(), *original.Pending, func(agent_gateway.FrontendEvent) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	replayed := environment.submit(t, service, "failed-original-key", "question", nil)
+	if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionFailed) {
+		t.Fatalf("expected failed execution replay, got %+v", replayed)
+	}
+	retry := environment.submit(t, service, "failed-retry-key", "question", &original.Pending.RunID)
+	if retry.Pending == nil {
+		t.Fatal("expected explicit retry to create a run")
+	}
+	var retryOf string
+	if err := environment.client.DB.Raw("SELECT retry_of_run_id FROM agent_runs WHERE id = ?", retry.Pending.RunID).Scan(&retryOf).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retryOf != original.Pending.RunID.String() {
+		t.Fatalf("retry causation mismatch: got %s want %s", retryOf, original.Pending.RunID)
+	}
+	if runtime.calls.Load() != 1 {
+		t.Fatalf("failure replay invoked runtime again, calls=%d", runtime.calls.Load())
+	}
+}
+
+func TestPostgresCancelledDuplicateReplaysPartialResult(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	runtime := &countingRuntime{events: []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "cancelled-run", EventType: "run.started", Status: "running"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "cancelled-run", EventType: "message.delta", Status: "streaming", ContentDelta: "partial answer"},
+	}}
+	service := environment.service(runtime)
+	original := environment.submit(t, service, "cancelled-key", "question", nil)
+	if original.Pending == nil {
+		t.Fatal("expected a new execution")
+	}
+	disconnect := errors.New("disconnect")
+	err := service.Run(context.Background(), *original.Pending, func(event agent_gateway.FrontendEvent) error {
+		if event.Type == "text-delta" {
+			return disconnect
+		}
+		return nil
+	})
+	if !errors.Is(err, disconnect) {
+		t.Fatalf("expected disconnect, got %v", err)
+	}
+	replayed := environment.submit(t, service, "cancelled-key", "question", nil)
+	if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionCancelled) || replayed.Existing.AssistantMessage == nil {
+		t.Fatalf("expected persisted cancellation replay, got %+v", replayed)
+	}
+	if replayed.Existing.AssistantMessage.Content != "partial answer" || runtime.calls.Load() != 1 {
+		t.Fatalf("unexpected cancellation replay: message=%+v calls=%d", replayed.Existing.AssistantMessage, runtime.calls.Load())
+	}
+}
+
+func TestPostgresInvalidRetryReference(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	service := environment.service(&countingRuntime{})
+	_, err := service.Submit(context.Background(), environment.principal, SubmitMessageParams{
+		ConversationID: environment.conversation.ID, Content: "retry", IdempotencyKey: "invalid-retry-key", RetryOfRunID: ptrUUID(uuid.New()), TraceID: "trace",
+	})
+	if !errors.Is(err, ErrInvalidRetryReference) {
+		t.Fatalf("expected invalid retry reference, got %v", err)
+	}
+	runs, messages := environment.counts(t)
+	if runs != 0 || messages != 0 {
+		t.Fatalf("invalid retry persisted data: runs=%d messages=%d", runs, messages)
+	}
+}
+
+func ptrUUID(value uuid.UUID) *uuid.UUID { return &value }
