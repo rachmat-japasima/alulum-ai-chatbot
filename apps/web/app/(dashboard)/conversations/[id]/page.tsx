@@ -15,8 +15,13 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  return { title: getDemoConversation(id)?.contactName ?? "Percakapan" };
+  return {
+    title: getDemoConversation(id)?.contactName ?? "Percakapan tersimpan",
+  };
 }
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function ConversationDetailPage({
   params,
@@ -24,9 +29,9 @@ export default async function ConversationDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  // ponytail: mock lookup until the conversation detail contract exists.
-  const conversation = getDemoConversation(id);
-  if (!conversation) notFound();
+  const demoConversation = getDemoConversation(id);
+  // A real conversation ID is loaded from the Go API by the chat component.
+  if (!demoConversation && !UUID_PATTERN.test(id)) notFound();
 
   return (
     <PermissionGate permission="conversations.read">
@@ -41,22 +46,29 @@ export default async function ConversationDetailPage({
           </Link>
           <div className="min-w-0">
             <h1 className="truncate text-lg font-semibold">
-              {conversation.contactName}
+              {demoConversation?.contactName ?? "Percakapan tersimpan"}
             </h1>
             <p className="truncate text-xs text-muted-foreground">
-              {conversation.phoneMasked} · {conversation.unit} ·{" "}
-              {conversation.channel}
+              {demoConversation
+                ? `${demoConversation.phoneMasked} · ${demoConversation.unit} · ${demoConversation.channel}`
+                : `ID ${id}`}
             </p>
           </div>
-          <Badge variant="secondary" className="ml-auto">
-            {conversation.status}
-          </Badge>
+          {demoConversation ? (
+            <Badge variant="secondary" className="ml-auto">
+              {demoConversation.status}
+            </Badge>
+          ) : null}
         </div>
 
-        <DemoDataNotice />
+        {demoConversation ? <DemoDataNotice /> : null}
 
         <div className="h-[calc(100dvh-16rem)] min-h-[28rem]">
-          <Chat conversationId={id} initialMessages={getDemoMessages(id)} />
+          <Chat
+            conversationId={id}
+            initialMessages={demoConversation ? getDemoMessages(id) : []}
+            demo={Boolean(demoConversation)}
+          />
         </div>
       </div>
     </PermissionGate>

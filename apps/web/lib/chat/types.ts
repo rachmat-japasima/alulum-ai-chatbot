@@ -1,14 +1,24 @@
 import type { UIMessage } from "ai";
 
 /**
- * Safe agent activity emitted by Go as an AI SDK data part named
- * `data-activity`. Go must translate ADK tool/status events into these
- * human-readable labels; internal tool input/output and model reasoning
- * never reach the browser.
+ * Safe source reference emitted by Go in `data-sources` parts. This is the
+ * shape of the persisted message evidence metadata.
  */
-export type AgentActivity = {
-  label: string;
-  state?: "running" | "done" | "error";
+export type AgentSource = {
+  source_id: string;
+  document_title?: string;
+  reference?: string;
 };
 
-export type AlulumMessage = UIMessage<undefined, { activity: AgentActivity }>;
+/**
+ * Persisted Go messages are mapped into AI SDK UI messages. Only these safe
+ * data parts are consumed: transient `data-status` and persisted
+ * `data-sources`. Reasoning and tool payloads are never rendered.
+ */
+export type AlulumMessage = UIMessage<
+  undefined,
+  {
+    status: { message: string };
+    sources: { sources: AgentSource[] };
+  }
+>;

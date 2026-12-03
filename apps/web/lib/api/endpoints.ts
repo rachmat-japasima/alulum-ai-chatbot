@@ -9,4 +9,7 @@ export const endpoints = {
     detail: (id: string) => `/conversations/${encodeURIComponent(id)}`,
     messages: (id: string) => `/conversations/${encodeURIComponent(id)}/messages`,
   },
+  executions: {
+    detail: (id: string) => `/ai/runs/${encodeURIComponent(id)}`,
+  },
 } as const;

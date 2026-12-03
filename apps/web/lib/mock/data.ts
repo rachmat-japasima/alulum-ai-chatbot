@@ -66,13 +66,6 @@ export function getDemoMessages(id: string): AlulumMessage[] {
       role: "assistant",
       parts: [
         {
-          type: "data-activity",
-          data: {
-            label: "Mencari pengetahuan yang sudah dipublikasikan",
-            state: "done",
-          },
-        },
-        {
           type: "text",
           text: "Biaya pendaftaran PPDB 2026/2027 untuk jenjang SMP adalah Rp150.000, dibayarkan saat pengambilan formulir. Rincian biaya lain mengikuti panduan resmi yang dilampirkan.",
         },

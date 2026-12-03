@@ -1,33 +1,62 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
   ExternalLink,
   FileText,
   Loader2,
+  RefreshCw,
   Send,
   Square,
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { apiUrl } from "@/lib/api/client";
+import { apiUrl, getApiToken } from "@/lib/api/client";
 import { endpoints } from "@/lib/api/endpoints";
+import {
+  executionErrorMessage,
+  fetchConversationHistory,
+  fetchExecution,
+  reconcileHistory,
+} from "@/lib/chat/api";
+import {
+  ActiveExecutionError,
+  IdempotencyKeyReusedError,
+  isRetryableChatError,
+  mapStreamErrorText,
+  safeChatErrorMessage,
+} from "@/lib/chat/errors";
+import { SubmissionTracker } from "@/lib/chat/idempotency";
+import {
+  RecoveryTimeoutError,
+  clearRecovery,
+  readRecovery,
+  recoverSubmission,
+  saveRecovery,
+  type RecoveryRecord,
+  type StorageLike,
+} from "@/lib/chat/recovery";
+import {
+  AlulumChatTransport,
+  lastUserText,
+  type TerminalKind,
+} from "@/lib/chat/transport";
 import type { AlulumMessage } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 
 type Part = AlulumMessage["parts"][number];
-type SourcePart = Extract<
-  Part,
-  { type: "source-url" } | { type: "source-document" }
->;
+type RetryMode = "same" | "new" | null;
 
-function isSourcePart(part: Part): part is SourcePart {
-  return part.type === "source-url" || part.type === "source-document";
+function browserStorage(): StorageLike | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.sessionStorage;
+  } catch {
+    return undefined;
+  }
 }
 
 function safeHttpUrl(value: string): string | null {
@@ -41,71 +70,70 @@ function safeHttpUrl(value: string): string | null {
   }
 }
 
-function ActivityLine({
-  label,
-  state,
-}: {
-  label: string;
-  state?: "running" | "done" | "error";
-}) {
-  return (
-    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      {state === "running" ? (
-        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-      ) : (
-        <span
-          className={cn(
-            "size-1.5 rounded-full",
-            state === "error" ? "bg-destructive" : "bg-success",
-          )}
-          aria-hidden
-        />
-      )}
-      <span>{label}</span>
-    </p>
-  );
+type SourceItem = { key: string; title: string; href?: string };
+
+function collectSources(parts: Part[]): SourceItem[] {
+  const items = new Map<string, SourceItem>();
+
+  for (const part of parts) {
+    if (part.type === "data-sources") {
+      for (const source of part.data.sources) {
+        items.set(source.source_id, {
+          key: source.source_id,
+          title:
+            source.document_title ?? source.reference ?? "Sumber pengetahuan",
+          href: source.reference
+            ? (safeHttpUrl(source.reference) ?? undefined)
+            : undefined,
+        });
+      }
+    } else if (part.type === "source-url") {
+      items.set(part.sourceId, {
+        key: part.sourceId,
+        title: part.title ?? part.url,
+        href: safeHttpUrl(part.url) ?? undefined,
+      });
+    } else if (part.type === "source-document") {
+      items.set(part.sourceId, {
+        key: part.sourceId,
+        title: part.title,
+      });
+    }
+  }
+
+  return Array.from(items.values());
 }
 
-function SourceList({ parts }: { parts: SourcePart[] }) {
-  if (parts.length === 0) return null;
+function SourceList({ parts }: { parts: Part[] }) {
+  const sources = collectSources(parts);
+  if (sources.length === 0) return null;
 
   return (
     <ul className="mt-2 space-y-1 border-t pt-2">
-      {parts.map((part, index) => {
-        if (part.type === "source-url") {
-          const href = safeHttpUrl(part.url);
-          return (
-            <li
-              key={`${part.sourceId}-${index}`}
-              className="flex items-start gap-1.5 text-xs text-muted-foreground"
-            >
-              <ExternalLink className="mt-0.5 size-3 shrink-0" aria-hidden />
-              {href ? (
-                <a
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  {part.title ?? part.url}
-                </a>
-              ) : (
-                <span>{part.title ?? "Sumber tidak valid"}</span>
-              )}
-            </li>
-          );
-        }
-
-        return (
-          <li
-            key={`${part.sourceId}-${index}`}
-            className="flex items-start gap-1.5 text-xs text-muted-foreground"
-          >
+      {sources.map((source) => (
+        <li
+          key={source.key}
+          className="flex items-start gap-1.5 text-xs text-muted-foreground"
+        >
+          {source.href ? (
+            <ExternalLink className="mt-0.5 size-3 shrink-0" aria-hidden />
+          ) : (
             <FileText className="mt-0.5 size-3 shrink-0" aria-hidden />
-            <span>{part.title}</span>
-          </li>
-        );
-      })}
+          )}
+          {source.href ? (
+            <a
+              href={source.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              {source.title}
+            </a>
+          ) : (
+            <span>{source.title}</span>
+          )}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -114,11 +142,11 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
   if (message.role === "system") return null;
 
   const isUser = message.role === "user";
-  const sources = message.parts.filter(isSourcePart);
   const hasContent = message.parts.some(
     (part) =>
       part.type === "text" ||
-      part.type === "data-activity" ||
+      part.type === "data-status" ||
+      part.type === "data-sources" ||
       part.type === "source-url" ||
       part.type === "source-document",
   );
@@ -151,13 +179,15 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
         )}
       >
         {message.parts.map((part, index) => {
-          if (part.type === "data-activity") {
+          if (part.type === "data-status") {
             return (
-              <ActivityLine
-                key={`activity-${index}`}
-                label={part.data.label}
-                state={part.data.state}
-              />
+              <p
+                key={`status-${index}`}
+                className="flex items-center gap-1.5 text-xs text-muted-foreground"
+              >
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                {part.data.message}
+              </p>
             );
           }
 
@@ -173,21 +203,20 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
           }
 
           // ponytail: reasoning and tool parts are deliberately never
-          // rendered here. Go must translate safe status into data-activity
-          // so internal reasoning and tool payloads stay server-side.
+          // rendered. Go only emits safe status and source data.
           return null;
         })}
-        <SourceList parts={sources} />
+        <SourceList parts={message.parts} />
       </div>
     </article>
   );
 }
 
-function ThinkingRow() {
+function ThinkingRow({ activity }: { activity: string | null }) {
   return (
     <p className="flex items-center gap-2 pl-9 text-xs text-muted-foreground">
       <Loader2 className="size-3.5 animate-spin" aria-hidden />
-      Asisten sedang menyiapkan jawaban...
+      {activity ?? "Asisten sedang menyiapkan jawaban..."}
     </p>
   );
 }
@@ -195,42 +224,339 @@ function ThinkingRow() {
 export function Chat({
   conversationId,
   initialMessages,
+  demo = false,
 }: {
   conversationId: string;
   initialMessages: AlulumMessage[];
+  demo?: boolean;
 }) {
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport<AlulumMessage>({
-        api: apiUrl(endpoints.conversations.messages(conversationId)),
-        credentials: "include",
-        // Auth headers are added here once ADR-008 selects a mechanism.
-      }),
-    [conversationId],
-  );
-
-  const { messages, sendMessage, status, error, stop, regenerate } =
-    useChat<AlulumMessage>({
-      id: conversationId,
-      messages: initialMessages,
-      transport,
-    });
+  const storage = useMemo(() => browserStorage(), []);
+  const [tracker] = useState(() => new SubmissionTracker());
+  const runIdRef = useRef<string | null>(null);
+  const sendingRef = useRef(false);
+  const refreshHistoryRef = useRef<() => Promise<void>>(async () => {});
+  const terminalErrorRef = useRef<string | null>(null);
 
   const [input, setInput] = useState("");
+  const [activity, setActivity] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retryMode, setRetryMode] = useState<RetryMode>(null);
+  const [recovery, setRecovery] = useState<RecoveryRecord | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const handleTerminal = useCallback(
+    (kind: TerminalKind, errorText?: string) => {
+      sendingRef.current = false;
+      setActivity(null);
+
+      if (kind === "finish") {
+        terminalErrorRef.current = null;
+        tracker.markCompleted();
+        clearRecovery(storage, conversationId);
+        setActionError(null);
+        setRetryMode(null);
+      } else {
+        const message = mapStreamErrorText(errorText);
+        terminalErrorRef.current = message;
+        tracker.markTerminalError();
+        clearRecovery(storage, conversationId);
+        setActionError(message);
+        setRetryMode("new");
+      }
+
+      if (!demo) void refreshHistoryRef.current();
+    },
+    [
+      conversationId,
+      demo,
+      storage,
+      tracker,
+      setActionError,
+      setActivity,
+      setRetryMode,
+    ],
+  );
+
+  const handleMeta = useCallback(
+    (meta: { runId?: string }) => {
+      if (!meta.runId) return;
+      runIdRef.current = meta.runId;
+      saveRecovery(storage, conversationId, meta.runId);
+    },
+    [conversationId, storage],
+  );
+
+  const transport = useMemo(
+    () =>
+      // eslint-disable-next-line react-hooks/refs -- these callbacks run after render, not during it
+      new AlulumChatTransport<AlulumMessage>({
+        api: apiUrl(endpoints.conversations.messages(conversationId)),
+        getSubmission: () => tracker.pending,
+        getToken: getApiToken,
+        onMeta: handleMeta,
+        onTerminal: handleTerminal,
+      }),
+    [conversationId, handleMeta, handleTerminal, tracker],
+  );
+
+  const {
+    messages,
+    sendMessage,
+    setMessages,
+    status,
+    stop,
+    regenerate,
+    clearError,
+  } = useChat<AlulumMessage>({
+    id: conversationId,
+    messages: initialMessages,
+    transport,
+    onData: (part) => {
+      if (part.type === "data-status") setActivity(part.data.message);
+    },
+    onFinish: (event) => {
+      sendingRef.current = false;
+      setActivity(null);
+
+      if (event.isError || event.isAbort) return;
+
+      if (event.isDisconnect || event.finishReason === "interrupted") {
+        tracker.markNetworkError();
+        setActionError(
+          "Koneksi terputus. Coba lagi; pesan yang sama tidak akan dibuat ganda.",
+        );
+        setRetryMode("same");
+        return;
+      }
+
+      terminalErrorRef.current = null;
+      tracker.markCompleted();
+      clearRecovery(storage, conversationId);
+      setActionError(null);
+      setRetryMode(null);
+      if (!demo) void refreshHistoryRef.current();
+    },
+    onError: (error) => {
+      sendingRef.current = false;
+      setActivity(null);
+
+      if (error instanceof ActiveExecutionError) {
+        if (error.runId) {
+          runIdRef.current = error.runId;
+          saveRecovery(storage, conversationId, error.runId);
+          setRecovery({
+            runId: error.runId,
+            conversationId,
+            savedAt: Date.now(),
+          });
+          setActionError(null);
+          setRetryMode(null);
+        } else {
+          tracker.markTerminalError();
+          setActionError(safeChatErrorMessage(error));
+          setRetryMode(null);
+        }
+        return;
+      }
+
+      if (error instanceof IdempotencyKeyReusedError) {
+        tracker.markTerminalError();
+        terminalErrorRef.current = null;
+        setActionError(safeChatErrorMessage(error));
+        setRetryMode(null);
+        return;
+      }
+
+      if (isRetryableChatError(error)) {
+        tracker.markNetworkError();
+        terminalErrorRef.current = null;
+        setActionError(safeChatErrorMessage(error));
+        setRetryMode("same");
+        return;
+      }
+
+      tracker.markTerminalError();
+      if (terminalErrorRef.current) {
+        setActionError(terminalErrorRef.current);
+        setRetryMode("new");
+        return;
+      }
+
+      setActionError(safeChatErrorMessage(error));
+      setRetryMode("new");
+    },
+  });
+
   const isBusy = status === "submitted" || status === "streaming";
+
+  const refreshHistory = useCallback(async () => {
+    if (demo) return;
+    try {
+      const persisted = await fetchConversationHistory(conversationId);
+      setMessages(reconcileHistory(persisted));
+      clearRecovery(storage, conversationId);
+    } catch {
+      // Keep the current streamed or partial content if refresh fails.
+    }
+  }, [conversationId, demo, setMessages, storage]);
+
+  useEffect(() => {
+    refreshHistoryRef.current = refreshHistory;
+  }, [refreshHistory]);
+
+  // Load persisted history and any interrupted execution after a refresh.
+  useEffect(() => {
+    if (demo) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const persisted = await fetchConversationHistory(conversationId);
+        if (!cancelled) setMessages(reconcileHistory(persisted));
+      } catch {
+        if (!cancelled) {
+          setActionError("Riwayat percakapan tidak dapat dimuat.");
+        }
+      }
+
+      const stored = readRecovery(storage, conversationId);
+      if (stored && !cancelled) setRecovery(stored);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, demo, setMessages, storage]);
+
+  // Recover an active execution using the persisted run ID. No new message
+  // is ever created during recovery.
+  useEffect(() => {
+    if (!recovery) return;
+    const controller = new AbortController();
+    let active = true;
+
+    (async () => {
+      setActivity("Memulihkan eksekusi yang sedang berjalan...");
+      try {
+        const result = await recoverSubmission({
+          runId: recovery.runId,
+          conversationId,
+          fetchExecution,
+          fetchHistory: fetchConversationHistory,
+          signal: controller.signal,
+        });
+        if (!active) return;
+
+        setMessages(reconcileHistory(result.messages));
+        clearRecovery(storage, conversationId);
+
+        if (result.execution.status === "completed") {
+          setActionError(null);
+          setRetryMode(null);
+        } else {
+          tracker.markTerminalError();
+          setActionError(executionErrorMessage(result.execution));
+          setRetryMode(null);
+        }
+      } catch (error) {
+        if (
+          !active ||
+          (error instanceof Error && error.name === "AbortError")
+        ) {
+          return;
+        }
+        clearRecovery(storage, conversationId);
+        setActionError(
+          error instanceof RecoveryTimeoutError
+            ? "Pemulihan eksekusi melewati batas waktu. Muat ulang halaman untuk mencoba lagi."
+            : "Status eksekusi tidak dapat dipulihkan. Muat ulang halaman.",
+        );
+        setRetryMode(null);
+      } finally {
+        if (active) {
+          setActivity(null);
+          setRecovery(null);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [conversationId, recovery, setMessages, storage, tracker]);
 
   useEffect(() => {
     const element = listRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages, status]);
+  }, [messages, status, activity]);
 
   function submit() {
     const text = input.trim();
-    if (!text || isBusy) return;
+    if (!text || isBusy || sendingRef.current || recovery || demo) return;
+
+    sendingRef.current = true;
+    tracker.begin(text);
+    terminalErrorRef.current = null;
     setInput("");
-    void sendMessage({ text });
+    setActionError(null);
+    setRetryMode(null);
+    setActivity(null);
+    clearError();
+
+    void sendMessage({ text }).catch(() => {
+      sendingRef.current = false;
+    });
   }
+
+  function retrySubmission() {
+    if (isBusy || sendingRef.current || recovery || demo) return;
+
+    const lastUser = [...messages]
+      .reverse()
+      .find((message) => message.role === "user");
+    if (!lastUser) return;
+
+    const text = lastUserText([lastUser]);
+    if (!text) return;
+
+    if (retryMode === "same") {
+      tracker.markNetworkError();
+    } else {
+      tracker.beginIntentionalRetry(text, runIdRef.current ?? undefined);
+    }
+
+    sendingRef.current = true;
+    terminalErrorRef.current = null;
+    setActionError(null);
+    setRetryMode(null);
+    setActivity(null);
+    clearError();
+
+    void regenerate({ messageId: lastUser.id }).catch(() => {
+      sendingRef.current = false;
+    });
+  }
+
+  function stopStreaming() {
+    stop();
+    sendingRef.current = false;
+    setActivity(null);
+    tracker.markTerminalError();
+
+    if (runIdRef.current) {
+      saveRecovery(storage, conversationId, runIdRef.current);
+      setRecovery({
+        runId: runIdRef.current,
+        conversationId,
+        savedAt: Date.now(),
+      });
+    } else {
+      clearRecovery(storage, conversationId);
+    }
+  }
+
+  const inputDisabled = isBusy || Boolean(recovery) || demo;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
@@ -245,8 +571,9 @@ export function Chat({
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <p className="max-w-sm text-center text-sm text-muted-foreground">
-              Belum ada pesan. Mulai percakapan dengan menulis pertanyaan di
-              bawah.
+              {demo
+                ? "Percakapan contoh untuk pengembangan UI."
+                : "Belum ada pesan. Mulai percakapan dengan menulis pertanyaan di bawah."}
             </p>
           </div>
         ) : (
@@ -254,27 +581,38 @@ export function Chat({
             <MessageBubble key={message.id} message={message} />
           ))
         )}
-        {status === "submitted" ? <ThinkingRow /> : null}
+
+        {status === "submitted" ? <ThinkingRow activity={activity} /> : null}
+        {status === "streaming" && activity ? (
+          <ThinkingRow activity={activity} />
+        ) : null}
+        <div />
       </div>
 
-      {error ? (
+      {actionError ? (
         <div
           role="alert"
           className="flex flex-wrap items-center gap-2 border-t bg-destructive/5 px-4 py-2 text-sm text-destructive"
         >
           <AlertCircle className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            Gagal menghubungi layanan AI. Periksa koneksi lalu coba lagi.
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void regenerate();
-            }}
-          >
-            Coba lagi
-          </Button>
+          <span className="min-w-0 flex-1">{actionError}</span>
+          {retryMode ? (
+            <Button size="sm" variant="outline" onClick={retrySubmission}>
+              <RefreshCw aria-hidden />
+              {retryMode === "same" ? "Coba lagi" : "Kirim ulang"}
+            </Button>
+          ) : recovery ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void refreshHistoryRef.current();
+              }}
+            >
+              <RefreshCw aria-hidden />
+              Muat ulang
+            </Button>
+          )}
         </div>
       ) : null}
 
@@ -299,17 +637,26 @@ export function Chat({
             }
           }}
           rows={1}
-          placeholder="Tulis pertanyaan..."
+          placeholder={
+            demo
+              ? "Percakapan contoh — buka percakapan tersimpan untuk mengirim pesan."
+              : recovery
+                ? "Memulihkan eksekusi..."
+                : "Tulis pertanyaan..."
+          }
           className="max-h-32 min-h-9 flex-1 resize-none py-2"
-          disabled={isBusy}
+          disabled={inputDisabled}
         />
         {isBusy ? (
-          <Button variant="outline" onClick={() => stop()}>
+          <Button variant="outline" onClick={stopStreaming}>
             <Square aria-hidden />
             Hentikan
           </Button>
         ) : (
-          <Button type="submit" disabled={!input.trim()}>
+          <Button
+            type="submit"
+            disabled={!input.trim() || demo || Boolean(recovery)}
+          >
             <Send aria-hidden />
             Kirim
           </Button>

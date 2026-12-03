@@ -16,6 +16,32 @@ export function apiUrl(path: string): string {
   return `${apiBaseUrl}/api/v1${path}`;
 }
 
+let apiTokenPromise: Promise<string | null> | null = null;
+
+/**
+ * Development bearer token used by the Go API. In the browser it is fetched
+ * from a dev-only Next route and kept in memory, never in storage. Production
+ * builds have no token and the route returns 404.
+ */
+export async function getApiToken(): Promise<string | null> {
+  if (typeof window === "undefined") {
+    return process.env.ALULUM_API_DEV_TOKEN?.trim() || null;
+  }
+
+  apiTokenPromise ??= fetch("/api/dev-token", { cache: "no-store" })
+    .then(async (response) => {
+      if (!response.ok) return null;
+      const body = (await response.json()) as { token?: string };
+      return body.token?.trim() || null;
+    })
+    .catch(() => {
+      apiTokenPromise = null;
+      return null;
+    });
+
+  return apiTokenPromise;
+}
+
 type ApiErrorBody = {
   error?: { code?: string; message?: string; request_id?: string };
 };
@@ -48,11 +74,17 @@ export async function apiFetch<T>(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  const token = await getApiToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
 
   const response = await fetch(apiUrl(path), {
     ...init,
     headers,
-    credentials: init.credentials ?? "include",
+    // Bearer auth only. The Go CORS policy does not allow credentialed
+    // cross-origin requests.
+    credentials: init.credentials ?? "same-origin",
   });
 
   if (!response.ok) {
