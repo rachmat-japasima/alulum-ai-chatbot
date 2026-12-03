@@ -19,8 +19,8 @@
   ],
   "properties": {
     "contract_version": { "const": "1.1" },
-    "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-    "trace_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S(?:.*\\S)?$" },
+    "trace_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^\\S(?:.*\\S)?$" },
     "conversation_id": { "type": "string", "format": "uuid" },
     "channel": { "enum": ["web", "whatsapp"] },
     "user_message": { "type": "string", "minLength": 1, "maxLength": 20000 },
@@ -40,10 +40,31 @@
           "items": { "type": "string", "format": "uuid" },
           "uniqueItems": true
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["system", "all_units"] } }, "required": ["type"] },
+          "then": { "properties": { "education_unit_ids": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "unit" } }, "required": ["type"] },
+          "then": {
+            "required": ["education_unit_ids"],
+            "properties": { "education_unit_ids": { "minItems": 1, "maxItems": 1 } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "selected_units" } }, "required": ["type"] },
+          "then": {
+            "required": ["education_unit_ids"],
+            "properties": { "education_unit_ids": { "minItems": 1 } }
+          }
+        }
+      ]
     },
     "allowed_tools": {
       "type": "array",
+      "maxItems": 64,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
       "uniqueItems": true
     },

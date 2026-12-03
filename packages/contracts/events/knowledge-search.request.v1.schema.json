@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/knowledge-search.request.v1.schema.json",
+  "title": "Python ADK to Go knowledge search request v1",
+  "description": "The ADK identifies the durable Go execution. It must not supply caller scope or education unit identifiers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request_id", "query", "limit"],
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(?:.*\\S)?$",
+      "description": "Durable Go execution request_id, used to resolve the persisted conversation and validated scope."
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S",
+      "description": "Trimmed search text. Treat as untrusted input."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "description": "Maximum number of approved knowledge chunks to return."
+    }
+  }
+}

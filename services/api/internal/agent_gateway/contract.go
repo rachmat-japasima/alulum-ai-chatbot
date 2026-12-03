@@ -3,12 +3,17 @@ package agent_gateway
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
 
 const ContractVersion = "1.1"
+
+var allowedToolName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 type ExecutionRequest struct {
 	ContractVersion string         `json:"contract_version"`
@@ -67,8 +72,14 @@ func (r ExecutionRequest) Validate() error {
 	if r.RequestID == "" || r.TraceID == "" || r.ConversationID == "" || r.UserMessage == "" {
 		return fmt.Errorf("request_id, trace_id, conversation_id, and user_message are required")
 	}
-	if len(r.RequestID) > 128 || len(r.TraceID) > 64 || len(r.UserMessage) > 20000 {
-		return fmt.Errorf("request identifiers or user_message exceed contract limits")
+	if len(r.RequestID) > 128 || len(r.TraceID) > 64 {
+		return fmt.Errorf("request identifiers exceed contract limits")
+	}
+	if strings.TrimSpace(r.RequestID) != r.RequestID || strings.TrimSpace(r.TraceID) != r.TraceID {
+		return fmt.Errorf("request_id and trace_id must not contain surrounding whitespace")
+	}
+	if utf8.RuneCountInString(r.UserMessage) > 20000 {
+		return fmt.Errorf("user_message must not exceed 20000 characters")
 	}
 	if _, err := uuid.Parse(r.ConversationID); err != nil {
 		return fmt.Errorf("conversation_id must be a UUID")
@@ -93,17 +104,41 @@ func (r ExecutionRequest) Validate() error {
 		if len(r.ValidatedScope.EducationUnitIDs) != 0 {
 			return fmt.Errorf("education_unit_ids are only valid for unit scopes")
 		}
-	case "unit", "selected_units":
+	case "unit":
+		if len(r.ValidatedScope.EducationUnitIDs) != 1 {
+			return fmt.Errorf("unit scope requires exactly one education_unit_id")
+		}
+	case "selected_units":
 		if len(r.ValidatedScope.EducationUnitIDs) == 0 {
 			return fmt.Errorf("unit scopes require education_unit_ids")
 		}
+	default:
+		return fmt.Errorf("validated_scope.type is unsupported")
+	}
+	if r.ValidatedScope.Type == "unit" || r.ValidatedScope.Type == "selected_units" {
+		seen := make(map[string]struct{}, len(r.ValidatedScope.EducationUnitIDs))
 		for _, unitID := range r.ValidatedScope.EducationUnitIDs {
 			if _, err := uuid.Parse(unitID); err != nil {
 				return fmt.Errorf("education_unit_ids must be UUIDs")
 			}
+			if _, exists := seen[unitID]; exists {
+				return fmt.Errorf("education_unit_ids must be unique")
+			}
+			seen[unitID] = struct{}{}
 		}
-	default:
-		return fmt.Errorf("validated_scope.type is unsupported")
+	}
+	if len(r.AllowedTools) > 64 {
+		return fmt.Errorf("allowed_tools must not contain more than 64 entries")
+	}
+	seenTools := make(map[string]struct{}, len(r.AllowedTools))
+	for _, tool := range r.AllowedTools {
+		if !allowedToolName.MatchString(tool) {
+			return fmt.Errorf("allowed_tools contains an invalid tool name")
+		}
+		if _, exists := seenTools[tool]; exists {
+			return fmt.Errorf("allowed_tools must be unique")
+		}
+		seenTools[tool] = struct{}{}
 	}
 	return nil
 }

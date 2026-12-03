@@ -7,6 +7,7 @@ Contract version: **v1 schema / contract_version 1.1**. Version 1.1 makes `timeo
 - `events/agent-runtime.event.v1.schema.json` is the ADK-to-Go normalized event contract.
 - `events/agent-runtime.error.v1.schema.json` is the canonical ADK HTTP error contract and delegates to the shared error envelope.
 - `events/frontend-ui-stream.v1.schema.json` is the translated Go-to-web UI stream event contract.
+- `events/knowledge-search.request.v1.schema.json`, `events/knowledge-search.response.v1.schema.json`, and `events/knowledge-search.error.v1.schema.json` define the proposed ADK-to-Go knowledge lookup contract.
 
 ## Public API conventions
 
@@ -29,3 +30,13 @@ Cancellation is signaled by canceling the HTTP request context. ADK must stop mo
 Go translates normalized ADK events to an SSE AI SDK UI Message Stream using `X-Vercel-AI-UI-Message-Stream: v1`. Safe progress updates use transient `data-status`, and validated evidence references use `data-sources`. Internal reasoning, raw tool output, prompts, credentials, and unrestricted runtime payloads are never forwarded. ADK tool events map to fixed safe progress text. The stream ends with `finish` or a user-safe `error` event.
 
 The web calls `POST /api/v1/conversations/{id}/messages`. Go persists the inbound message and queued run before calling ADK. It commits the assistant message and terminal run state before forwarding the frontend terminal event. `X-Run-ID` identifies the durable Go run and `GET /api/v1/ai/runs/{id}` supports recovery after a disconnect. Conversation access requires both ownership and a permitted education-unit scope.
+
+## Knowledge search contract
+
+`POST /internal/v1/knowledge/search` uses bearer service authentication. The Python runtime sends only `request_id`, trimmed `query`, and `limit`. It never sends caller identity, permission, role, or education-unit scope. Go resolves the request to the persisted `agent_runs` record, verifies that the run belongs to the authorized conversation and unit, and searches only published, valid knowledge in that scope.
+
+The response contains at most five approved chunks. Each result includes stable source metadata (`chunk_id`, `document_id`, `title`, `education_unit_id`) and at most 1,200 characters of untrusted content. `score` is a ranking signal and must not be presented as confidence. Go must not return raw provider payloads, cross-unit results, draft or superseded chunks, prompts, or credentials. Errors use the shared envelope. The endpoint is proposed in contract files and is not implemented by this backend task.
+
+## Idempotency
+
+`request_id` is the Go execution identifier and the ADK transport idempotency key. Go must treat PostgreSQL as the durable idempotency source. The Python runtime's `409 RUN_CONFLICT` guard is process-local TTL memory and disappears on restart. Until Go persists a client idempotency key plus replayable terminal state, duplicate requests are collision-protected within one conversation but are not durable end-to-end idempotent.

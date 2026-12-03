@@ -118,4 +118,5 @@ docker build --tag alulum-api:dev .
 - ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
 - Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
 - Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
+- Durable idempotency remains a documented target, not a completed feature. See [idempotency.md](docs/idempotency.md).
 - WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.
