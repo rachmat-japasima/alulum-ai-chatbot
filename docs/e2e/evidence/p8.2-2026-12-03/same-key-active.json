@@ -1,0 +1,34 @@
+{
+  "duplicate_body": {
+    "error": {
+      "code": "ACTIVE_EXECUTION",
+      "details": {
+        "conversation_id": "aa000000-0000-4000-8000-000000000001",
+        "run_id": "6f0fee36-cfd6-492f-a364-ab82274e9e48",
+        "status": "running"
+      },
+      "message": "The original execution is still in progress. Use X-Run-ID to poll execution state.",
+      "request_id": "13e63bc58841eeed4bc9a5b9e0d030ff"
+    }
+  },
+  "duplicate_headers": {
+    "Content-Length": "316",
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Thu, 03 Dec 2026 10:28:48 GMT",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+    "X-Frame-Options": "DENY",
+    "X-Idempotency-Replay": "true",
+    "X-Request-Id": "13e63bc58841eeed4bc9a5b9e0d030ff",
+    "X-Run-Id": "6f0fee36-cfd6-492f-a364-ab82274e9e48",
+    "X-Run-Status": "running",
+    "X-Trace-Id": "25e0d043fa66e266599e1c5d06dfb195"
+  },
+  "duplicate_status": 409,
+  "run": [
+    "6f0fee36-cfd6-492f-a364-ab82274e9e48",
+    "running"
+  ],
+  "winner_status": 200
+}

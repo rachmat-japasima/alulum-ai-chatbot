@@ -1,0 +1,9 @@
+data: {"type":"start"}
+
+data: {"type":"text-start","id":"c3a32d7b-951e-4f0c-8d33-157718d3aa8e"}
+
+data: {"type":"text-delta","id":"c3a32d7b-951e-4f0c-8d33-157718d3aa8e","delta":"Jawaban deterministic untuk: Halo, ini uji normal P8.2 kedua"}
+
+data: {"type":"text-end","id":"c3a32d7b-951e-4f0c-8d33-157718d3aa8e"}
+
+data: {"type":"finish"}

@@ -1,0 +1,9 @@
+data: {"type":"start"}
+
+data: {"type":"text-start","id":"cbe5f442-268b-45e5-b490-0449929f1b89"}
+
+data: {"type":"text-delta","id":"cbe5f442-268b-45e5-b490-0449929f1b89","delta":"Jawaban sebagian tersimp"}
+
+data: {"type":"text-end","id":"cbe5f442-268b-45e5-b490-0449929f1b89"}
+
+data: {"type":"error","errorText":"The assistant could not complete this request. Retry with a new idempotency key."}

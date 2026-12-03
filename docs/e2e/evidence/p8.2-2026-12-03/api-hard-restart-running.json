@@ -1,0 +1,61 @@
+{
+  "active_run": [
+    "c348560a-ac06-45e8-9124-921cf5950fda",
+    "running"
+  ],
+  "different_key_body": {
+    "error": {
+      "code": "ACTIVE_EXECUTION",
+      "details": {
+        "conversation_id": "aa000000-0000-4000-8000-000000000001",
+        "run_id": "c348560a-ac06-45e8-9124-921cf5950fda",
+        "status": "running"
+      },
+      "message": "This conversation already has an active execution.",
+      "request_id": "96d714d7c516b6c655cad996c316a131"
+    }
+  },
+  "different_key_headers": {
+    "Content-Length": "284",
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Thu, 03 Dec 2026 10:39:51 GMT",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+    "X-Frame-Options": "DENY",
+    "X-Idempotency-Replay": "true",
+    "X-Request-Id": "96d714d7c516b6c655cad996c316a131",
+    "X-Run-Id": "c348560a-ac06-45e8-9124-921cf5950fda",
+    "X-Run-Status": "running",
+    "X-Trace-Id": "4593acf33f1cf79a2b87857107694143"
+  },
+  "different_key_status": 409,
+  "persisted_after_hard_stop": "running|",
+  "same_key_body": {
+    "error": {
+      "code": "ACTIVE_EXECUTION",
+      "details": {
+        "conversation_id": "aa000000-0000-4000-8000-000000000001",
+        "run_id": "c348560a-ac06-45e8-9124-921cf5950fda",
+        "status": "running"
+      },
+      "message": "The original execution is still in progress. Use X-Run-ID to poll execution state.",
+      "request_id": "5e2b9700e5fdbc16ef838c3b1ca6732f"
+    }
+  },
+  "same_key_headers": {
+    "Content-Length": "316",
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Thu, 03 Dec 2026 10:39:51 GMT",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+    "X-Frame-Options": "DENY",
+    "X-Idempotency-Replay": "true",
+    "X-Request-Id": "5e2b9700e5fdbc16ef838c3b1ca6732f",
+    "X-Run-Id": "c348560a-ac06-45e8-9124-921cf5950fda",
+    "X-Run-Status": "running",
+    "X-Trace-Id": "64f47d54432246dcb7bf89f4ffe6d952"
+  },
+  "same_key_status": 409
+}

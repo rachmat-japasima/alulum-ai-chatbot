@@ -1,0 +1,58 @@
+{
+  "conversationId": "ac000000-0000-4000-8000-000000000001",
+  "normalAfterRefresh": 1,
+  "retryHttpStatus": 200,
+  "retryHeaders": {
+    "access-control-allow-headers": "Authorization,Content-Type,Idempotency-Key,X-Request-ID,X-Trace-ID",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "access-control-allow-origin": "http://host.docker.internal:13000",
+    "access-control-expose-headers": "X-Request-ID,X-Trace-ID,X-Run-ID,X-Conversation-ID,X-Idempotency-Replay,X-Run-Status,X-Run-Error-Code",
+    "access-control-max-age": "600",
+    "cache-control": "no-cache, no-transform",
+    "connection": "keep-alive",
+    "content-type": "text/event-stream",
+    "date": "Thu, 03 Dec 2026 10:38:49 GMT",
+    "referrer-policy": "no-referrer",
+    "transfer-encoding": "chunked",
+    "vary": "Origin",
+    "x-accel-buffering": "no",
+    "x-content-type-options": "nosniff",
+    "x-conversation-id": "ac000000-0000-4000-8000-000000000001",
+    "x-frame-options": "DENY",
+    "x-request-id": "d97afdb5361e7827d9bd620bb02f2d73",
+    "x-run-id": "7356ad34-7bbf-489c-ad6d-fc5f858ecd5b",
+    "x-trace-id": "7cafab6a22b7ffef325db0d334c7359b",
+    "x-vercel-ai-ui-message-stream": "v1"
+  },
+  "retryRequest": {
+    "body": {
+      "message": "partial fail UI P8.2 retry",
+      "retry_of_run_id": "bab22fcf-be12-4934-b881-68a891f62dd2"
+    },
+    "idempotencyKey": "msg-mx7f9iyp-0rwbhki9wg"
+  },
+  "userRetryCount": 1,
+  "assistantPartialCount": 2,
+  "staleProcessingIndicators": 0,
+  "observedRequests": [
+    {
+      "body": {
+        "message": "Halo UI normal P8.2"
+      },
+      "idempotencyKey": "msg-mx7f9idw-t988wd1erx"
+    },
+    {
+      "body": {
+        "message": "partial fail UI P8.2 retry"
+      },
+      "idempotencyKey": "msg-mx7f9ipf-wn6ow669ie"
+    },
+    {
+      "body": {
+        "message": "partial fail UI P8.2 retry",
+        "retry_of_run_id": "bab22fcf-be12-4934-b881-68a891f62dd2"
+      },
+      "idempotencyKey": "msg-mx7f9iyp-0rwbhki9wg"
+    }
+  ]
+}

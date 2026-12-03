@@ -1,0 +1,545 @@
+{
+  "conversation_id": "aa000000-0000-4000-8000-000000000001",
+  "generated_at": "2026-12-03T10:28:36.211276+00:00",
+  "rounds": [
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "4be583a4-807c-4dd2-b330-da82e71ff916",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "3b449bbe741dbea08603fb781c670518"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:27:37 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "3b449bbe741dbea08603fb781c670518",
+        "X-Run-Id": "4be583a4-807c-4dd2-b330-da82e71ff916",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "79ae8a75f54e17d339203292f2ce08ff"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "4be583a4-807c-4dd2-b330-da82e71ff916",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 1,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "4be583a4-807c-4dd2-b330-da82e71ff916"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "a15c4133-a81b-4aab-8df4-eec65de73063",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "0577277347520d4fb25121b11125d440"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:27:43 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "0577277347520d4fb25121b11125d440",
+        "X-Run-Id": "a15c4133-a81b-4aab-8df4-eec65de73063",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "97f74f4c8222a5ca88848a9b26859c4b"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "a15c4133-a81b-4aab-8df4-eec65de73063",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 2,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "a15c4133-a81b-4aab-8df4-eec65de73063"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "966a84bd-c6a1-443e-ac33-509385cb9f0a",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "1cddd77c150a0c228228931f1456e086"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:27:49 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "1cddd77c150a0c228228931f1456e086",
+        "X-Run-Id": "966a84bd-c6a1-443e-ac33-509385cb9f0a",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "5b75c130404937dcd9f42e2f7371b0da"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "966a84bd-c6a1-443e-ac33-509385cb9f0a",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 3,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "966a84bd-c6a1-443e-ac33-509385cb9f0a"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "e34d8b5b-09b5-4533-ad18-6942cc47a42a",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "3eb6ddc69d74afc5b9c37384b346b94a"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:27:55 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "3eb6ddc69d74afc5b9c37384b346b94a",
+        "X-Run-Id": "e34d8b5b-09b5-4533-ad18-6942cc47a42a",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "d084b90917f4eaf35d37c7f509a86ecb"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "e34d8b5b-09b5-4533-ad18-6942cc47a42a",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 4,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "e34d8b5b-09b5-4533-ad18-6942cc47a42a"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "05de034a-b4bf-4711-87d6-983e13a04510",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "7c05721442ad7e5b9e31e195e37db621"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:01 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "7c05721442ad7e5b9e31e195e37db621",
+        "X-Run-Id": "05de034a-b4bf-4711-87d6-983e13a04510",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "c443dc18303ded13aa943a6660169737"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "05de034a-b4bf-4711-87d6-983e13a04510",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 5,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "05de034a-b4bf-4711-87d6-983e13a04510"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "25054d76-1c74-41fb-85d1-c1a91676e91c",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "1e4cd3e4cdc37b9c9690eaea0de79d38"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:07 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "1e4cd3e4cdc37b9c9690eaea0de79d38",
+        "X-Run-Id": "25054d76-1c74-41fb-85d1-c1a91676e91c",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "d671b311e5cb7721fbaf5447af969e4f"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "25054d76-1c74-41fb-85d1-c1a91676e91c",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 6,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "25054d76-1c74-41fb-85d1-c1a91676e91c"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "e7e10acb-6f73-47c3-8714-4d634bdc86c1",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "36958494e94f50e613996ea2489d6ad5"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:12 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "36958494e94f50e613996ea2489d6ad5",
+        "X-Run-Id": "e7e10acb-6f73-47c3-8714-4d634bdc86c1",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "e8a493dc84fd0c616fc8946b214f1995"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "e7e10acb-6f73-47c3-8714-4d634bdc86c1",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 7,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "e7e10acb-6f73-47c3-8714-4d634bdc86c1"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "51d405c7-efed-47eb-bcca-43e5cd26aa94",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "fbde890b4f87169cbb0264f6df38be52"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:18 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "fbde890b4f87169cbb0264f6df38be52",
+        "X-Run-Id": "51d405c7-efed-47eb-bcca-43e5cd26aa94",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "f653a401945f0e771ada0dd628f45767"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "51d405c7-efed-47eb-bcca-43e5cd26aa94",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 8,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "51d405c7-efed-47eb-bcca-43e5cd26aa94"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "606d7a1c-aef2-40b9-bed6-60e954123fbe",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "5cfaed64b0692d856cb91bd1dd5eaa61"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:24 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "5cfaed64b0692d856cb91bd1dd5eaa61",
+        "X-Run-Id": "606d7a1c-aef2-40b9-bed6-60e954123fbe",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "5b4371ba0209eacdfb87a20b212272ab"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "606d7a1c-aef2-40b9-bed6-60e954123fbe",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 9,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "606d7a1c-aef2-40b9-bed6-60e954123fbe"
+    },
+    {
+      "active_runs_after_completion": 0,
+      "history_winner_messages": 1,
+      "loser_body": {
+        "error": {
+          "code": "ACTIVE_EXECUTION",
+          "details": {
+            "conversation_id": "aa000000-0000-4000-8000-000000000001",
+            "run_id": "897c706e-3fb1-4e0f-bd0b-f2c2a08ccc72",
+            "status": "running"
+          },
+          "message": "This conversation already has an active execution.",
+          "request_id": "172c95d0896c317ad6cf14f828d51bcd"
+        }
+      },
+      "loser_headers": {
+        "Content-Length": "284",
+        "Content-Type": "application/json; charset=utf-8",
+        "Date": "Thu, 03 Dec 2026 10:28:30 GMT",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+        "X-Frame-Options": "DENY",
+        "X-Idempotency-Replay": "true",
+        "X-Request-Id": "172c95d0896c317ad6cf14f828d51bcd",
+        "X-Run-Id": "897c706e-3fb1-4e0f-bd0b-f2c2a08ccc72",
+        "X-Run-Status": "running",
+        "X-Trace-Id": "3aee94f76f6667ee8027fb802a417e54"
+      },
+      "loser_http_status": 409,
+      "losing_prompt_rows": 0,
+      "persisted_run": [
+        {
+          "id": "897c706e-3fb1-4e0f-bd0b-f2c2a08ccc72",
+          "status": "running"
+        }
+      ],
+      "provider_calls_delta": 1,
+      "round": 10,
+      "terminal_poll_status": "completed",
+      "winner_http_status": 200,
+      "winner_message_directions": [
+        [
+          "inbound",
+          "1"
+        ],
+        [
+          "outbound",
+          "1"
+        ]
+      ],
+      "winner_run_id": "897c706e-3fb1-4e0f-bd0b-f2c2a08ccc72"
+    }
+  ],
+  "summary": {
+    "active_after_each_round": 0,
+    "history_pairs": 10,
+    "loser_409": 10,
+    "losing_prompts": 0,
+    "provider_one_per_round": true,
+    "rounds": 10,
+    "winner_200": 10
+  }
+}

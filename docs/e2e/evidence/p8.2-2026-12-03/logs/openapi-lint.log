@@ -1,0 +1,6 @@
+No configurations were provided -- using built in recommended configuration by default.
+
+validating packages/contracts/openapi/openapi.yaml...
+packages/contracts/openapi/openapi.yaml: validated in 33ms
+
+Woohoo! Your API description is valid. 🎉

@@ -1,0 +1,508 @@
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/cmd/api	[no test files]
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/cmd/migrate	[no test files]
+=== RUN   TestScopedPermissions
+--- PASS: TestScopedPermissions (0.00s)
+=== RUN   TestNoAssignmentsDenyByDefault
+--- PASS: TestNoAssignmentsDenyByDefault (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access	1.024s
+=== RUN   TestClientStreamsNormalizedEvents
+--- PASS: TestClientStreamsNormalizedEvents (0.01s)
+=== RUN   TestClientRejectsMalformedEvent
+--- PASS: TestClientRejectsMalformedEvent (0.00s)
+=== RUN   TestClientAcceptsLargeEscapedDeltaWithinResponseLimit
+--- PASS: TestClientAcceptsLargeEscapedDeltaWithinResponseLimit (0.14s)
+=== RUN   TestClientRejectsOversizedSSELine
+--- PASS: TestClientRejectsOversizedSSELine (0.02s)
+=== RUN   TestFrontendTranslatorDoesNotLeakArbitraryFields
+--- PASS: TestFrontendTranslatorDoesNotLeakArbitraryFields (0.00s)
+=== RUN   TestFrontendTranslatorUsesFixedSafeStatus
+--- PASS: TestFrontendTranslatorUsesFixedSafeStatus (0.00s)
+=== RUN   TestFrontendTranslatorEmitsEvidence
+--- PASS: TestFrontendTranslatorEmitsEvidence (0.00s)
+=== RUN   TestFrontendTranslatorClosesPartialTextOnFailure
+--- PASS: TestFrontendTranslatorClosesPartialTextOnFailure (0.00s)
+=== RUN   TestExecutionRequestScopeCardinality
+=== RUN   TestExecutionRequestScopeCardinality/unit_without_ids
+=== RUN   TestExecutionRequestScopeCardinality/unit_with_multiple_ids
+=== RUN   TestExecutionRequestScopeCardinality/selected_without_ids
+=== RUN   TestExecutionRequestScopeCardinality/all_units_with_ids
+--- PASS: TestExecutionRequestScopeCardinality (0.00s)
+    --- PASS: TestExecutionRequestScopeCardinality/unit_without_ids (0.00s)
+    --- PASS: TestExecutionRequestScopeCardinality/unit_with_multiple_ids (0.00s)
+    --- PASS: TestExecutionRequestScopeCardinality/selected_without_ids (0.00s)
+    --- PASS: TestExecutionRequestScopeCardinality/all_units_with_ids (0.00s)
+=== RUN   TestExecutionRequestToolLimits
+--- PASS: TestExecutionRequestToolLimits (0.00s)
+=== RUN   TestExecutionRequestUsesCharacterLimit
+--- PASS: TestExecutionRequestUsesCharacterLimit (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway	1.196s
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/app	[no test files]
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth	[no test files]
+=== RUN   TestDevelopmentAuthenticationIsRejectedOutsideDevelopment
+--- PASS: TestDevelopmentAuthenticationIsRejectedOutsideDevelopment (0.00s)
+=== RUN   TestDevelopmentAuthenticationRequiresBoundUser
+--- PASS: TestDevelopmentAuthenticationRequiresBoundUser (0.00s)
+=== RUN   TestAgentRuntimeRequiresKnowledgeCallbackToken
+--- PASS: TestAgentRuntimeRequiresKnowledgeCallbackToken (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config	1.020s
+=== RUN   TestExecutionStateTransitions
+--- PASS: TestExecutionStateTransitions (0.00s)
+=== RUN   TestPostgresConcurrentIdempotencyKeys
+=== RUN   TestPostgresConcurrentIdempotencyKeys/same_key_creates_one_execution
+=== RUN   TestPostgresConcurrentIdempotencyKeys/different_keys_preserve_one_active_execution
+--- PASS: TestPostgresConcurrentIdempotencyKeys (0.21s)
+    --- PASS: TestPostgresConcurrentIdempotencyKeys/same_key_creates_one_execution (0.11s)
+    --- PASS: TestPostgresConcurrentIdempotencyKeys/different_keys_preserve_one_active_execution (0.09s)
+=== RUN   TestPostgresPayloadMismatchDoesNotMutateOriginal
+--- PASS: TestPostgresPayloadMismatchDoesNotMutateOriginal (0.07s)
+=== RUN   TestPostgresDuplicateWhileRuntimeRunningDoesNotInvokeRuntimeAgain
+--- PASS: TestPostgresDuplicateWhileRuntimeRunningDoesNotInvokeRuntimeAgain (0.10s)
+=== RUN   TestPostgresRestartResolvesPersistedIdempotencyState
+=== RUN   TestPostgresRestartResolvesPersistedIdempotencyState/queued_before_runtime_invocation
+=== RUN   TestPostgresRestartResolvesPersistedIdempotencyState/running_execution_resolves_without_automatic_recovery
+=== RUN   TestPostgresRestartResolvesPersistedIdempotencyState/terminal_result_persisted_before_stream_completion
+--- PASS: TestPostgresRestartResolvesPersistedIdempotencyState (0.28s)
+    --- PASS: TestPostgresRestartResolvesPersistedIdempotencyState/queued_before_runtime_invocation (0.09s)
+    --- PASS: TestPostgresRestartResolvesPersistedIdempotencyState/running_execution_resolves_without_automatic_recovery (0.09s)
+    --- PASS: TestPostgresRestartResolvesPersistedIdempotencyState/terminal_result_persisted_before_stream_completion (0.10s)
+=== RUN   TestPostgresTerminalFailureReplayAndExplicitRetry
+--- PASS: TestPostgresTerminalFailureReplayAndExplicitRetry (0.10s)
+=== RUN   TestPostgresCancelledDuplicateReplaysPartialResult
+--- PASS: TestPostgresCancelledDuplicateReplaysPartialResult (0.07s)
+=== RUN   TestPostgresInvalidRetryReference
+--- PASS: TestPostgresInvalidRetryReference (0.05s)
+=== RUN   TestPostgresConversationAndExecutionPersistence
+--- PASS: TestPostgresConversationAndExecutionPersistence (0.08s)
+=== RUN   TestConversationAccessRequiresOwnerAndScope
+--- PASS: TestConversationAccessRequiresOwnerAndScope (0.00s)
+=== RUN   TestConversationListRejectsUnauthorizedUnitFilter
+--- PASS: TestConversationListRejectsUnauthorizedUnitFilter (0.00s)
+=== RUN   TestRunPersistsBeforeFinishEvent
+--- PASS: TestRunPersistsBeforeFinishEvent (0.00s)
+=== RUN   TestRunMarksClientDisconnectCancelled
+--- PASS: TestRunMarksClientDisconnectCancelled (0.00s)
+=== RUN   TestRunMarksTimedOut
+--- PASS: TestRunMarksTimedOut (0.01s)
+=== RUN   TestRunDoesNotInvokeRuntimeWhenExecutionClaimFails
+--- PASS: TestRunDoesNotInvokeRuntimeWhenExecutionClaimFails (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations	1.993s
+=== RUN   TestListUnitsUsesAuthorizedScope
+--- PASS: TestListUnitsUsesAuthorizedScope (0.00s)
+=== RUN   TestListUnitsDeniesWithoutPermission
+--- PASS: TestListUnitsDeniesWithoutPermission (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education	1.025s
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_1
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_2
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_3
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_4
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_5
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_6
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_7
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_8
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_9
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_10
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders (0.67s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_1 (0.12s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_2 (0.07s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_3 (0.06s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_4 (0.06s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_5 (0.06s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_6 (0.05s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_7 (0.05s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_8 (0.05s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_9 (0.05s)
+    --- PASS: TestConcurrentDifferentKeysReturnPersistedActiveExecutionHeaders/round_10 (0.05s)
+=== RUN   TestConversationMessageStreamsAndPersists
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestConversationMessageStreamsAndPersists (0.00s)
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/invalid_key
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/missing
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/invalid_character
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/too_long
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/payload_mismatch
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/same_key_queued
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/same_key_running
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConversationMessageIdempotencyValidationAndConflicts/different_key_while_active
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestConversationMessageIdempotencyValidationAndConflicts (0.01s)
+    --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/invalid_key (0.00s)
+        --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/missing (0.00s)
+        --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/invalid_character (0.00s)
+        --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/invalid_key/too_long (0.00s)
+    --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/payload_mismatch (0.00s)
+    --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/same_key_queued (0.00s)
+    --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/same_key_running (0.00s)
+    --- PASS: TestConversationMessageIdempotencyValidationAndConflicts/different_key_while_active (0.00s)
+=== RUN   TestConversationMessageTerminalReplay
+=== RUN   TestConversationMessageTerminalReplay/completed
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+=== RUN   TestConversationMessageTerminalReplay/failed
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestConversationMessageTerminalReplay (0.00s)
+    --- PASS: TestConversationMessageTerminalReplay/completed (0.00s)
+    --- PASS: TestConversationMessageTerminalReplay/failed (0.00s)
+=== RUN   TestConversationCrossScopeAndUnauthenticatedAccess
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestConversationCrossScopeAndUnauthenticatedAccess (0.00s)
+=== RUN   TestInternalKnowledgeEndpointAuthenticationAndValidation
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestInternalKnowledgeEndpointAuthenticationAndValidation (0.00s)
+=== RUN   TestInternalKnowledgeEndpointUnknownRunError
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestInternalKnowledgeEndpointUnknownRunError (0.00s)
+=== RUN   TestHealthAndAuthenticationEnvelopes
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /health/live              --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.liveHandler (7 handlers)
+[GIN-debug] GET    /health/ready             --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.NewRouter.readyHandler.func9 (7 handlers)
+[GIN-debug] POST   /internal/v1/knowledge/search --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.searchKnowledge-fm (8 handlers)
+[GIN-debug] GET    /api/v1/auth/me           --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.me-fm (8 handlers)
+[GIN-debug] GET    /api/v1/education-units   --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listEducationUnits-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.createConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations     --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversations-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getConversation-fm (8 handlers)
+[GIN-debug] GET    /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.listConversationMessages-fm (8 handlers)
+[GIN-debug] POST   /api/v1/conversations/:id/messages --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.streamConversationMessage-fm (8 handlers)
+[GIN-debug] GET    /api/v1/ai/runs/:id       --> github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi.handlers.getExecution-fm (8 handlers)
+--- PASS: TestHealthAndAuthenticationEnvelopes (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi	1.723s
+=== RUN   TestPostgresKnowledgeSearchAuthorizationAndPublicationFilters
+--- PASS: TestPostgresKnowledgeSearchAuthorizationAndPublicationFilters (0.19s)
+=== RUN   TestAuthorizedSearchUsesPersistedUnitScope
+--- PASS: TestAuthorizedSearchUsesPersistedUnitScope (0.00s)
+=== RUN   TestSearchFailsClosedForExecutionPolicyAndScope
+=== RUN   TestSearchFailsClosedForExecutionPolicyAndScope/unknown_request
+=== RUN   TestSearchFailsClosedForExecutionPolicyAndScope/inactive_run
+=== RUN   TestSearchFailsClosedForExecutionPolicyAndScope/tool_not_allowed
+=== RUN   TestSearchFailsClosedForExecutionPolicyAndScope/cross_unit
+--- PASS: TestSearchFailsClosedForExecutionPolicyAndScope (0.00s)
+    --- PASS: TestSearchFailsClosedForExecutionPolicyAndScope/unknown_request (0.00s)
+    --- PASS: TestSearchFailsClosedForExecutionPolicyAndScope/inactive_run (0.00s)
+    --- PASS: TestSearchFailsClosedForExecutionPolicyAndScope/tool_not_allowed (0.00s)
+    --- PASS: TestSearchFailsClosedForExecutionPolicyAndScope/cross_unit (0.00s)
+=== RUN   TestInvalidSearchRequest
+--- PASS: TestInvalidSearchRequest (0.00s)
+PASS
+ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge	1.221s
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database	[no test files]
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis	[no test files]
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp	[no test files]
+?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations	[no test files]

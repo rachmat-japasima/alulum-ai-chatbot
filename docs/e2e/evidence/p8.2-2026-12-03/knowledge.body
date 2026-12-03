@@ -1,0 +1,21 @@
+data: {"type":"start"}
+
+data: {"type":"data-status","id":"status-783b0e90-aa0a-43f6-8cae-55008dc93944","data":{"message":"Asisten sedang memproses pertanyaan."},"transient":true}
+
+data: {"type":"data-status","id":"status-783b0e90-aa0a-43f6-8cae-55008dc93944","data":{"message":"Mencari informasi yang relevan."},"transient":true}
+
+data: {"type":"data-status","id":"status-783b0e90-aa0a-43f6-8cae-55008dc93944","data":{"message":"Mencari informasi yang relevan."},"transient":true}
+
+data: {"type":"data-status","id":"status-783b0e90-aa0a-43f6-8cae-55008dc93944","data":{"message":"Informasi telah diperiksa."},"transient":true}
+
+data: {"type":"text-start","id":"783b0e90-aa0a-43f6-8cae-55008dc93944"}
+
+data: {"type":"text-delta","id":"783b0e90-aa0a-43f6-8cae-55008dc93944","delta":"Berdasarkan sumber resmi"}
+
+data: {"type":"text-delta","id":"783b0e90-aa0a-43f6-8cae-55008dc93944","delta":", Syarat PPDB SD adalah akta kelahiran dan kartu keluarga. Dokumen harus dipublikasikan dan masih berlaku."}
+
+data: {"type":"text-end","id":"783b0e90-aa0a-43f6-8cae-55008dc93944"}
+
+data: {"type":"data-sources","id":"sources-783b0e90-aa0a-43f6-8cae-55008dc93944","data":{"sources":[{"source_id":"cc000000-0000-4000-8000-000000000001","document_title":"Syarat PPDB SD Unit A","reference":"dd000000-0000-4000-8000-000000000001"}]}}
+
+data: {"type":"finish"}

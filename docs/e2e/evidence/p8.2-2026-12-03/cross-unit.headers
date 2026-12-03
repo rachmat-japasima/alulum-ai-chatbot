@@ -1,0 +1,9 @@
+HTTP/1.1 403 Forbidden
+Content-Type: application/json; charset=utf-8
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+X-Request-Id: 9ad23db81b145efc6e359d69c9c8ec05
+X-Trace-Id: 16cb3d2b3369843f63ab0669feaa0388
+Date: Thu, 03 Dec 2026 10:30:11 GMT
+Content-Length: 141

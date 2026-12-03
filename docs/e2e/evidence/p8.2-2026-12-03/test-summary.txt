@@ -1,0 +1,9 @@
+frontend_tests=46 passed / 0 failed / 0 skipped
+go_tests_race=78 test/subtest runs, 45 top-level PASS, 0 skipped, 0 failed
+go_retry_focused_count_20=140 runs/subtests, 100 top-level PASS, 0 failed
+python_tests=78 passed / 0 failed / 0 skipped / 1 harness cache warning
+ruff_lint=PASS
+ruff_format=PASS (25 files)
+compileall=PASS
+openapi=PASS
+migration_up_down_up=PASS version=4 dirty=false

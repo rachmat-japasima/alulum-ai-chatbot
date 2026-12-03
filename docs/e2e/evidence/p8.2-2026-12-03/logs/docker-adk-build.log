@@ -1,0 +1,55 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load .dockerignore
+#1 transferring context: 131B done
+#1 DONE 0.1s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 699B 0.0s done
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/python:3.11-slim
+#3 DONE 2.7s
+
+#4 [ 1/10] FROM docker.io/library/python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 47.32kB done
+#5 DONE 0.0s
+
+#6 [ 2/10] WORKDIR /app
+#6 CACHED
+
+#7 [ 3/10] RUN groupadd --system app && useradd --system --gid app --create-home app
+#7 CACHED
+
+#8 [ 4/10] COPY requirements.lock ./
+#8 CACHED
+
+#9 [ 5/10] RUN pip install -r requirements.lock
+#9 CACHED
+
+#10 [ 6/10] COPY runtime ./runtime
+#10 DONE 0.0s
+
+#11 [ 7/10] COPY agents ./agents
+#11 DONE 0.0s
+
+#12 [ 8/10] COPY tools ./tools
+#12 DONE 0.0s
+
+#13 [ 9/10] COPY sessions ./sessions
+#13 DONE 0.0s
+
+#14 [10/10] RUN chown -R app:app /app
+#14 DONE 0.3s
+
+#15 exporting to image
+#15 exporting layers 0.1s done
+#15 writing image sha256:17a1f83311f3fa3fc1f650571eef5829b686d7cc55b6d2a58f78ab4b8b68bb79 done
+#15 naming to docker.io/library/alulum-agent-runtime:p82-mcp done
+#15 DONE 0.1s
+
+What's Next?
+  View a summary of image vulnerabilities and recommendations → docker scout quickview

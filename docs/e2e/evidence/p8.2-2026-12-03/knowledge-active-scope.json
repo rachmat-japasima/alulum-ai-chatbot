@@ -1,0 +1,19 @@
+{
+  "active_run": [
+    "bac8415e-cc8e-4def-9b30-c5904323e93f",
+    "running"
+  ],
+  "result": {
+    "results": [
+      {
+        "chunk_id": "cc000000-0000-4000-8000-000000000001",
+        "content": "Syarat PPDB SD adalah akta kelahiran dan kartu keluarga. Dokumen harus dipublikasikan dan masih berlaku.",
+        "document_id": "dd000000-0000-4000-8000-000000000001",
+        "education_unit_id": "11000000-0000-4000-8000-000000000001",
+        "score": 0.10000000149011612,
+        "title": "Syarat PPDB SD Unit A"
+      }
+    ]
+  },
+  "search_status": 200
+}

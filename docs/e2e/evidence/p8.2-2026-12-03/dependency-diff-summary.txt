@@ -1,0 +1,18 @@
+requirements.lock
+added=7 removed=0 changed_versions=0
+('httpcore2', None, '2.17.0')
+('httpx2', None, '2.17.0')
+('mcp', None, '2.2.0')
+('mcp-types', None, '2.2.0')
+('pyjwt', None, '2.15.1')
+('sse-starlette', None, '3.7.1')
+('truststore', None, '0.10.5')
+requirements-dev.lock
+added=7 removed=0 changed_versions=0
+('httpcore2', None, '2.17.0')
+('httpx2', None, '2.17.0')
+('mcp', None, '2.2.0')
+('mcp-types', None, '2.2.0')
+('pyjwt', None, '2.15.1')
+('sse-starlette', None, '3.7.1')
+('truststore', None, '0.10.5')

@@ -1,0 +1,9 @@
+HTTP/1.1 404 Not Found
+Content-Type: application/json; charset=utf-8
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+X-Request-Id: 7ad94d7a2540f277520c189c6ed48f81
+X-Trace-Id: 11f94a24d687f1398e1870102801fe2b
+Date: Thu, 03 Dec 2026 10:30:11 GMT
+Content-Length: 158

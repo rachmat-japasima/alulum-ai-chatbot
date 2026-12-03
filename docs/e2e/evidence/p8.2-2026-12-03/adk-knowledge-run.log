@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-03T10:24:43.841981+00:00","level":"INFO","service":"agent-runtime","environment":"test","event":"\nLiteLLM completion() model= alulum-test; provider = openai"}
+10:24:43 - LiteLLM:INFO: utils.py:4706 -
+10:24:43 - LiteLLM:INFO: utils.py:4706 -
+{"timestamp":"2026-12-03T10:24:43.871441+00:00","level":"INFO","service":"agent-runtime","environment":"test","event":"\nLiteLLM completion() model= alulum-test; provider = openai"}
+{"timestamp":"2026-12-03T10:24:43.884970+00:00","level":"INFO","service":"agent-runtime","environment":"test","event":"run.finished","run_id":"7a9e762c81994ceea7f1b3bbbe975db9","status":"completed","error_code":null,"duration_ms":50,"tool_names":["search_knowledge","search_knowledge"],"events":9,"request_id":"783b0e90-aa0a-43f6-8cae-55008dc93944","trace_id":"5e9a9cfea7bb9704cff85ba71c1a1d54","conversation_id":"aa000000-0000-4000-8000-000000000001"}

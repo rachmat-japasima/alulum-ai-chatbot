@@ -1,0 +1,32 @@
+ version | dirty
+---------+-------
+       4 | f
+(1 row)
+
+  extension
+--------------
+ pgcrypto 1.3
+ vector 0.8.7
+(2 rows)
+
+ public_tables
+---------------
+            37
+(1 row)
+
+     column_name     |     data_type     | character_maximum_length
+---------------------+-------------------+--------------------------
+ idempotency_key     | character varying |                      128
+ request_fingerprint | character         |                       64
+ retry_of_run_id     | uuid              |
+ tool_policy         | jsonb             |
+(4 rows)
+
+                  indexname                  |                                                                                                           indexdef
+---------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ agent_runs_conversation_idempotency_uidx    | CREATE UNIQUE INDEX agent_runs_conversation_idempotency_uidx ON public.agent_runs USING btree (conversation_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)
+ agent_runs_external_run_id_key              | CREATE UNIQUE INDEX agent_runs_external_run_id_key ON public.agent_runs USING btree (external_run_id)
+ agent_runs_one_active_per_conversation_uidx | CREATE UNIQUE INDEX agent_runs_one_active_per_conversation_uidx ON public.agent_runs USING btree (conversation_id) WHERE ((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]))
+ agent_runs_pkey                             | CREATE UNIQUE INDEX agent_runs_pkey ON public.agent_runs USING btree (id)
+ agent_runs_request_id_key                   | CREATE UNIQUE INDEX agent_runs_request_id_key ON public.agent_runs USING btree (request_id)
+(5 rows)

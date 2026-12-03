@@ -1,0 +1,13 @@
+data: {"type":"start"}
+
+data: {"type":"data-status","id":"status-db40e54c-8242-48d9-92f9-9bf84d7d0c3d","data":{"message":"Asisten sedang memproses pertanyaan."},"transient":true}
+
+data: {"type":"text-start","id":"db40e54c-8242-48d9-92f9-9bf84d7d0c3d"}
+
+data: {"type":"text-delta","id":"db40e54c-8242-48d9-92f9-9bf84d7d0c3d","delta":"Jawaban deterministic un"}
+
+data: {"type":"text-delta","id":"db40e54c-8242-48d9-92f9-9bf84d7d0c3d","delta":"tuk: Halo, ini uji normal P8.2"}
+
+data: {"type":"text-end","id":"db40e54c-8242-48d9-92f9-9bf84d7d0c3d"}
+
+data: {"type":"finish"}

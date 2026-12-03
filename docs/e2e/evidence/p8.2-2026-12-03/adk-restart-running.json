@@ -1,0 +1,32 @@
+{
+  "events": [
+    "data: {\"type\":\"start\"}",
+    "data: {\"type\":\"data-status\",\"id\":\"status-a7647003-1460-4c0e-9946-11021fe7624a\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}",
+    "data: {\"type\":\"text-start\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\"}",
+    "data: {\"type\":\"text-delta\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\",\"delta\":\"Jawaban setelah jeda pan\"}",
+    "data: {\"type\":\"text-end\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\"}",
+    "data: {\"type\":\"error\",\"errorText\":\"The assistant could not complete this request.\"}"
+  ],
+  "replay_body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"text-start\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\",\"delta\":\"Jawaban setelah jeda pan\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"a7647003-1460-4c0e-9946-11021fe7624a\"}\n\ndata: {\"type\":\"error\",\"errorText\":\"The assistant could not complete this request. Retry with a new idempotency key.\"}\n\n",
+  "replay_headers": {
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "Content-Type": "text/event-stream",
+    "Date": "Thu, 03 Dec 2026 10:39:35 GMT",
+    "Referrer-Policy": "no-referrer",
+    "Transfer-Encoding": "chunked",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+    "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+    "X-Frame-Options": "DENY",
+    "X-Idempotency-Replay": "true",
+    "X-Request-Id": "7521b72cad63014f24d7a6beba02211b",
+    "X-Run-Error-Code": "PROVIDER_ERROR",
+    "X-Run-Id": "a7647003-1460-4c0e-9946-11021fe7624a",
+    "X-Run-Status": "failed",
+    "X-Trace-Id": "a2538d0f0e59244302434c2878b3c777",
+    "X-Vercel-Ai-Ui-Message-Stream": "v1"
+  },
+  "run_id": "a7647003-1460-4c0e-9946-11021fe7624a",
+  "terminal": "failed|PROVIDER_ERROR"
+}

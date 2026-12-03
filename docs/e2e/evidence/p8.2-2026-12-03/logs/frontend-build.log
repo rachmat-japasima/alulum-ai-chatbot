@@ -1,0 +1,37 @@
+
+> alulum-web@0.1.0 build
+> next build
+
+▲ Next.js 16.5.0 (Turbopack)
+✓ Running next.config.ts took 73ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 2.5s
+  Running TypeScript ...
+  Finished TypeScript in 2.0s ...
+  Collecting page data using 15 workers ...
+  Generating static pages using 15 workers (0/12) ...
+  Generating static pages using 15 workers (3/12)
+  Generating static pages using 15 workers (6/12)
+  Generating static pages using 15 workers (9/12)
+✓ Generating static pages using 15 workers (12/12) in 246ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /ai
+├ ƒ /api/dev-token
+├ ○ /audit
+├ ○ /conversations
+├ ƒ /conversations/[id]
+├ ○ /dashboard
+├ ○ /knowledge
+├ ○ /knowledge/review
+├ ○ /login
+├ ○ /monitoring
+└ ○ /users
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand

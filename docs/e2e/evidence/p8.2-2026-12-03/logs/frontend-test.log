@@ -1,0 +1,58 @@
+
+> alulum-web@0.1.0 test
+> node --experimental-strip-types --test lib/
+
+✔ apiFetch parses successful JSON responses (29.954155ms)
+✔ apiFetch returns undefined for 204 responses (0.578613ms)
+✔ apiFetch maps the documented error envelope to ApiError (0.921906ms)
+✔ apiFetch tolerates non-JSON error responses (1.714056ms)
+✔ can() grants only permissions present in the session (0.563735ms)
+✔ visibleNavigation() hides permission-gated items (0.490018ms)
+✔ visibleNavigation() shows every item for a fully privileged session (0.120216ms)
+✔ development session is accepted when dev auth is enabled (0.935882ms)
+✔ development session is rejected when dev auth is disabled (0.133414ms)
+✔ production disables dev auth regardless of ALULUM_DEV_AUTH (0.147303ms)
+✔ forged unsigned cookie is rejected in production (0.14235ms)
+✔ production guard cannot render a forged identity (0.126287ms)
+✔ invalid, expired, and malformed sessions fail safely (0.189419ms)
+✔ unknown permission claims are dropped from an unsigned cookie (0.537976ms)
+✔ ACTIVE_EXECUTION carries X-Run-ID and status for recovery (30.355594ms)
+✔ ACTIVE_EXECUTION falls back to error details when headers are absent (0.554487ms)
+✔ ACTIVE_EXECUTION prefers response headers over error details (0.542442ms)
+✔ ACTIVE_EXECUTION without a run identity falls back to a recoverable error (1.169667ms)
+✔ IDEMPOTENCY_KEY_REUSED is a safe non-retryable error (0.526068ms)
+✔ network and 5xx failures are retryable, 4xx are not (0.672771ms)
+✔ maps persisted inbound and outbound messages, skipping internal (1.154876ms)
+✔ persisted evidence becomes a data-sources part (0.220264ms)
+✔ failed replay keeps persisted partial content (0.146933ms)
+✔ reconcileHistory keeps only persisted identities, preventing duplication (0.189079ms)
+✔ history refresh loads the newest page for long conversations (0.143815ms)
+✔ history refresh guard rejects a stale refresh after a new submission (0.118755ms)
+✔ terminal execution states and safe messages (0.180177ms)
+✔ new submission creates a valid idempotency key (5.219101ms)
+✔ network retry reuses the same key (0.300577ms)
+✔ new logical message gets a different key (0.313007ms)
+✔ intentional retry references the current submission run, not a stale one (0.366456ms)
+✔ intentional retry gets a new key and retry reference (0.339484ms)
+✔ generated keys stay unique and within the contract charset (0.667195ms)
+✔ ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history (1.306817ms)
+✔ failed terminal recovery returns partial persisted history (0.421152ms)
+✔ recovery uses only run polling and history reads, never a submission (0.224468ms)
+✔ a newer submission invalidates an in-flight recovery poll (0.131553ms)
+✔ polling is bounded by the timeout (0.401529ms)
+✔ polling aborts cleanly (1.264479ms)
+✔ recovery storage keeps only run identity and expires (0.457172ms)
+✔ new submission sends Idempotency-Key and the Go message body (27.404747ms)
+✔ intentional retry body includes retry_of_run_id (0.159133ms)
+✔ ACTIVE_EXECUTION rejects with the supplied X-Run-ID (1.707672ms)
+✔ IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error (0.689123ms)
+✔ failed replay keeps partial text and reports the terminal error (1.681789ms)
+✔ transport network failures are retryable (0.709693ms)
+ℹ tests 46
+ℹ suites 0
+ℹ pass 46
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 273.270337

@@ -1,0 +1,30 @@
+{
+  "first_stream_events": [
+    "data: {\"type\":\"start\"}",
+    "data: {\"type\":\"data-status\",\"id\":\"status-7cd68221-509a-4baa-bb7e-78531983f350\",\"data\":{\"message\":\"Asisten sedang memproses pertanyaan.\"},\"transient\":true}",
+    "data: {\"type\":\"text-start\",\"id\":\"7cd68221-509a-4baa-bb7e-78531983f350\"}",
+    "data: {\"type\":\"text-delta\",\"id\":\"7cd68221-509a-4baa-bb7e-78531983f350\",\"delta\":\"Jawaban setelah jeda pan\"}"
+  ],
+  "replay_body": "data: {\"type\":\"start\"}\n\ndata: {\"type\":\"text-start\",\"id\":\"7cd68221-509a-4baa-bb7e-78531983f350\"}\n\ndata: {\"type\":\"text-delta\",\"id\":\"7cd68221-509a-4baa-bb7e-78531983f350\",\"delta\":\"Jawaban setelah jeda pan\"}\n\ndata: {\"type\":\"text-end\",\"id\":\"7cd68221-509a-4baa-bb7e-78531983f350\"}\n\ndata: {\"type\":\"error\",\"errorText\":\"The assistant request was cancelled. Retry with a new idempotency key.\"}\n\n",
+  "replay_headers": {
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "Content-Type": "text/event-stream",
+    "Date": "Thu, 03 Dec 2026 10:29:17 GMT",
+    "Referrer-Policy": "no-referrer",
+    "Transfer-Encoding": "chunked",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+    "X-Conversation-Id": "aa000000-0000-4000-8000-000000000001",
+    "X-Frame-Options": "DENY",
+    "X-Idempotency-Replay": "true",
+    "X-Request-Id": "9d60c2e1d60ac8396fa26f47b90d6472",
+    "X-Run-Error-Code": "CLIENT_DISCONNECTED",
+    "X-Run-Id": "7cd68221-509a-4baa-bb7e-78531983f350",
+    "X-Run-Status": "cancelled",
+    "X-Trace-Id": "533ae41d4551c88e9a37af8ade59641f",
+    "X-Vercel-Ai-Ui-Message-Stream": "v1"
+  },
+  "run_id": "7cd68221-509a-4baa-bb7e-78531983f350",
+  "terminal": "cancelled|CLIENT_DISCONNECTED"
+}

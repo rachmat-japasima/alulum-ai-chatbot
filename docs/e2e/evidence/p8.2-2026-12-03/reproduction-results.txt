@@ -1,0 +1,34 @@
+Baseline f23ff4051d6e5ae0ffe2065a7573251389c601bf
+
+MCP dependency defect
+- Baseline image import:
+  ModuleNotFoundError: No module named 'mcp'
+- Remediation image import:
+  CacheableResult
+- Remediation versions:
+  litellm 1.106.2
+  mcp 2.2.0
+  mcp-types 2.2.0
+  google-adk 2.15.1
+- pip check:
+  No broken requirements found.
+
+Retry inbound defect
+- Temporary test on baseline:
+  PASS as a reproduction assertion
+  runs=2
+  inbound messages=2
+  runtime calls=1
+- Remediation test:
+  PASS
+  retry_of_run_id references the failed source run
+  retry and source share trigger_message_id
+  runs=2
+  inbound messages=1
+  runtime calls=1
+
+Focused remediation test repetition
+- Command used -race -count=20
+- Test and subtest runs=140
+- Top-level PASS lines=100
+- Failures=0

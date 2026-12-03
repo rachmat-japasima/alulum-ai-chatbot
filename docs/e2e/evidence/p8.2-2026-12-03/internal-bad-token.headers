@@ -1,0 +1,9 @@
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json; charset=utf-8
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+X-Request-Id: 9937fe535c7c4a0d1de5a97e359f8cf8
+X-Trace-Id: e1916ddf405d7868fdd0405b259217d4
+Date: Thu, 03 Dec 2026 10:30:14 GMT
+Content-Length: 142
