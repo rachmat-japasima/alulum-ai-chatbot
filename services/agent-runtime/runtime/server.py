@@ -67,6 +67,17 @@ class ValidatedScope(BaseModel):
             seen.add(value)
         return values
 
+    @model_validator(mode="after")
+    def _scope_cardinality(self) -> ValidatedScope:
+        ids = self.education_unit_ids
+        if self.type in {"system", "all_units"} and ids:
+            raise ValueError("education_unit_ids are only valid for unit scopes")
+        if self.type == "unit" and len(ids) != 1:
+            raise ValueError("unit scope requires exactly one education_unit_id")
+        if self.type == "selected_units" and not ids:
+            raise ValueError("selected_units scope requires education_unit_ids")
+        return self
+
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -86,11 +97,11 @@ class RunRequest(BaseModel):
 
     @field_validator("request_id", "trace_id")
     @classmethod
-    def _identifier_not_blank(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("must not be blank")
-        return cleaned
+    def _identifier_shape(cls, value: str) -> str:
+        # Canonical pattern ^\S(?:.*\S)?$; ECMA '.' excludes line terminators.
+        if not re.fullmatch(r"\S(?:[^\r\n  ]*\S)?", value):
+            raise ValueError("must not have surrounding whitespace or line breaks")
+        return value
 
     @field_validator("conversation_id")
     @classmethod

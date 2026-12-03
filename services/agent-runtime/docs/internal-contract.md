@@ -40,19 +40,24 @@ treat this file as canonical.
 | Field | Notes |
 |---|---|
 | `contract_version` | required, `"1.1"` |
-| `request_id` | required, 1–128 chars; durable Go execution UUID and idempotency key |
-| `trace_id` | required, 1–64 chars |
+| `request_id` | required, 1–128 chars; no surrounding whitespace/line breaks, never normalized; durable Go execution UUID and idempotency key |
+| `trace_id` | required, 1–64 chars; same no-surrounding-whitespace rule |
 | `conversation_id` | required UUID; used as the ADK session ID |
 | `channel` | required, `web` or `whatsapp` |
-| `user_message` | required, 1–20000 chars after trim |
+| `user_message` | required, 1–20000 characters (Unicode code points) after trim |
 | `locale` | required, `id-ID` |
-| `context` | optional JSON object, max 32 KiB; `user_id` selects ADK session ownership |
-| `validated_scope` | required; `type` is `system`, `all_units`, `selected_units`, or `unit`; `education_unit_ids` must be unique UUIDs |
-| `allowed_tools` | required list, unique, `^[a-z][a-z0-9_]*$` |
+| `context` | optional JSON object, max 32 KiB serialized; `user_id` selects ADK session ownership |
+| `validated_scope` | required; `type` is `system`, `all_units`, `selected_units`, or `unit`; `education_unit_ids` must be unique UUIDs. `system`/`all_units` allow none, `unit` requires exactly one, `selected_units` requires at least one |
+| `allowed_tools` | required list, max 64, unique, `^[a-z][a-z0-9_]*$` |
 | `response_mode` | required, `stream` only |
 | `timeout_ms` | required, 1–300000; total execution budget |
 
 Unknown fields are rejected with `422 INVALID_REQUEST`.
+
+**Runtime-only constraint:** the serialized `context` cap (32 KiB) is enforced
+by Python because JSON Schema cannot express serialized-byte semantics. All
+other request validation mirrors the canonical schema.
+
 
 ## Response stream
 
@@ -155,6 +160,8 @@ Resolved mismatches:
 | Auth | `X-Internal-Token` | `Authorization: Bearer <token>` |
 | Context field | `validated_context` | `context` |
 | Scope | free-form object | strict `validated_scope.type` + UUID `education_unit_ids` |
+| Scope cardinality | any list accepted | `unit` = exactly 1, `selected_units` ≥ 1, `system`/`all_units` = none |
+| Identifiers | trimmed/normalized | surrounding whitespace and line breaks rejected; never normalized |
 | Required fields | `trace_id` optional | `trace_id` and `timeout_ms` required |
 | Response mode | `stream` or `final` | `stream` only |
 | Event extras | request/trace/conversation IDs, `tool_call_id`, `message` | removed; canonical fields only |
