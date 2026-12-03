@@ -1,0 +1,212 @@
+openapi: 3.1.0
+info:
+  title: Al-Ulum Education Service API
+  version: 0.1.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  description: |
+    Canonical public application API. The Go API owns business rules,
+    authorization, and persistence. Contract version 0.1.0 covers the backend
+    foundation. Production authentication is pending ADR-008.
+servers:
+  - url: /
+    description: Current host
+tags:
+  - name: Health
+    description: Public process and dependency checks.
+  - name: Authentication
+    description: Current identity and effective authorization context.
+  - name: Organization
+    description: Education unit access filtered by server-enforced scope.
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      summary: Process liveness
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { const: ok }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Dependency readiness
+      security: []
+      responses:
+        "200":
+          description: Required dependencies are available
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { const: ready }
+        "503":
+          description: One or more dependencies are unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { const: not_ready }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      operationId: getCurrentPrincipal
+      summary: Get the authenticated principal and effective access
+      responses:
+        "200":
+          description: Current principal
+          content:
+            application/json:
+              schema:
+                $ref: ../schemas/principal-response.v1.schema.json
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/education-units:
+    get:
+      tags: [Organization]
+      operationId: listEducationUnits
+      summary: List education units in the caller's authorized scope
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: status
+          in: query
+          required: false
+          schema:
+            enum: [active, inactive]
+      responses:
+        "200":
+          description: Scoped education unit page
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/EducationUnit" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Only the development credential is currently enabled. Production
+        authentication mechanism is pending ADR-008.
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+  headers:
+    RequestID:
+      description: Correlation ID for support and structured logs
+      schema: { type: string }
+    TraceID:
+      description: Distributed trace ID
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+  schemas:
+    EducationUnit:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, slug, status]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        status: { enum: [active, inactive] }
+    PageMeta:
+      type: object
+      additionalProperties: false
+      required: [request_id, trace_id, pagination]
+      properties:
+        request_id: { type: string }
+        trace_id: { type: string }
+        pagination:
+          $ref: ../schemas/pagination.v1.schema.json
+  responses:
+    MethodNotAllowed:
+      description: HTTP method is not supported for this route
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    BadRequest:
+      description: Invalid request input
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    Unauthorized:
+      description: Missing, invalid, or inactive identity
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    Forbidden:
+      description: Identity lacks permission or resource scope
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    Unavailable:
+      description: A required service is not configured or available
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    InternalError:
+      description: Internal failure without leaked implementation detail
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }

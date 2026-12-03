@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/agent-runtime.request.v1.schema.json",
+  "title": "Go to Python ADK execution request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "request_id",
+    "trace_id",
+    "conversation_id",
+    "channel",
+    "user_message",
+    "locale",
+    "validated_scope",
+    "allowed_tools",
+    "response_mode"
+  ],
+  "properties": {
+    "contract_version": { "const": "1.0" },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "trace_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "channel": { "enum": ["web", "whatsapp"] },
+    "user_message": { "type": "string", "minLength": 1, "maxLength": 20000 },
+    "locale": { "const": "id-ID" },
+    "context": {
+      "type": "object",
+      "description": "Validated, minimum-necessary conversation context. Never include credentials or unrestricted business data."
+    },
+    "validated_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["system", "all_units", "selected_units", "unit"] },
+        "education_unit_ids": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "allowed_tools": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "uniqueItems": true
+    },
+    "response_mode": { "const": "stream" }
+  }
+}

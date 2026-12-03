@@ -1,0 +1,98 @@
+# Al-Ulum Go API
+
+Go + Gin application API for the Al-Ulum platform. It owns authorization, business logic, persistence, channel adapters, agent-runtime orchestration, and public API contracts.
+
+## Layout
+
+- `cmd/api` starts the HTTP server and shuts it down gracefully.
+- `cmd/migrate` applies embedded, versioned SQL migrations.
+- `internal/httpapi` owns transport concerns and standard response envelopes.
+- `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
+- `internal/education` is the first scoped application service.
+- `internal/agent_gateway` contains the internal ADK client and frontend stream translator.
+- `internal/whatsapp` contains the provider-neutral channel boundary.
+- `migrations` contains reversible PostgreSQL migrations.
+
+Contracts are in `../../packages/contracts`. PostgreSQL is the source of truth. Redis is initialized and readiness-checked but is not a conversation store.
+
+## Local dependencies
+
+PostgreSQL must have the `vector` extension installed. The pgvector project image is suitable for local development:
+
+```sh
+docker run --rm -d --name alulum-postgres -p 5432:5432 \
+  -e POSTGRES_USER=alulum -e POSTGRES_PASSWORD=alulum -e POSTGRES_DB=alulum \
+  pgvector/pgvector:pg16
+docker run --rm -d --name alulum-redis -p 6379:6379 redis:7-alpine
+```
+
+## Configuration
+
+Copy the values into your local process environment. Never commit an `.env` file.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | yes | none | PostgreSQL URL, e.g. `postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable` |
+| `REDIS_URL` | no | `redis://localhost:6379/0` | Redis queue/cache connection |
+| `HTTP_ADDR` | no | `:8080` | API listen address |
+| `APP_ENV` | no | `development` | Runtime environment |
+| `LOG_LEVEL` | no | `info` | Structured JSON log level |
+| `CORS_ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated exact origins |
+| `AGENT_RUNTIME_URL` | no | empty | Internal ADK base URL |
+| `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
+| `AGENT_RUNTIME_TIMEOUT` | no | `60s` | Whole agent-run timeout |
+| `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
+| `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
+
+Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
+
+## Migrate and run
+
+```sh
+go run ./cmd/migrate -direction up
+go run ./cmd/api
+```
+
+The API does not run migrations automatically, so replicas cannot race each other during deployment.
+
+## Development identity and RBAC seed
+
+After applying the schema, create a user, role, permission, and scoped assignment in PostgreSQL. This example grants one all-units role the exact `education_units.read` permission. It does not grant system administration.
+
+```sql
+INSERT INTO users (id, email, display_name)
+VALUES ('00000000-0000-0000-0000-000000000001', 'dev@example.test', 'Development Admin');
+
+INSERT INTO permissions (id, key, resource, action)
+VALUES ('00000000-0000-0000-0000-000000000010', 'education_units.read', 'education_units', 'read');
+
+INSERT INTO roles (id, key, name, is_system)
+VALUES ('00000000-0000-0000-0000-000000000020', 'unit-admin', 'Unit Admin', true);
+
+INSERT INTO role_permissions (role_id, permission_id)
+VALUES ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000010');
+
+INSERT INTO user_role_assignments (id, user_id, role_id, scope_type)
+VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020', 'all_units');
+```
+
+Set `AUTH_DEV_BEARER_TOKEN` to a local random value and `AUTH_DEV_USER_ID=00000000-0000-0000-0000-000000000001`. Use `Authorization: Bearer <value>` to call `/api/v1/auth/me` and `/api/v1/education-units`.
+
+## Verification
+
+```sh
+go fmt ./...
+go vet ./...
+go test ./...
+go run ./cmd/migrate -direction up
+curl -fsS http://localhost:8080/health/live
+curl -fsS http://localhost:8080/health/ready
+docker build --tag alulum-api:dev .
+```
+
+## Integration boundaries
+
+- The web app calls only Go at `/api/v1` and must use server authorization results.
+- ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
+- The conversation streaming route is deliberately deferred until persistence, run state, and scope authorization are implemented.
+- WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.

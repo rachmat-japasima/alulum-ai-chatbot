@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/agent-runtime.event.v1.schema.json",
+  "title": "Python ADK to Go normalized event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "run_id", "event_type", "status", "timestamp"],
+  "properties": {
+    "contract_version": { "const": "1.0" },
+    "run_id": { "type": "string", "minLength": 1 },
+    "event_type": {
+      "enum": [
+        "run.started",
+        "agent.started",
+        "agent.status",
+        "tool.started",
+        "tool.completed",
+        "message.delta",
+        "message.completed",
+        "run.completed",
+        "run.failed"
+      ]
+    },
+    "agent_id": { "type": "string" },
+    "status": { "type": "string" },
+    "content_delta": { "type": "string", "description": "User-visible answer text only. Never include hidden reasoning." },
+    "structured": {},
+    "tool_name": { "type": "string" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_id"],
+        "properties": {
+          "source_id": { "type": "string" },
+          "document_title": { "type": "string" },
+          "reference": { "type": "string" }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "estimated_cost_usd": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" }
+      }
+    },
+    "error_code": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" }
+  }
+}
