@@ -42,6 +42,8 @@ The completed replay represents the final durable result with one `text-delta`. 
 
 A deliberate retry uses a new idempotency key. The optional request field `retry_of_run_id` records causation when the referenced run is in the same conversation and is `failed`, `cancelled`, or `timed_out`. An invalid reference returns `422 INVALID_RETRY_REFERENCE`. Omitting the field is allowed.
 
+A valid retry must repeat the original input content exactly. It reuses the prior run's inbound message and creates only a new execution, so refreshing history does not show the same user prompt twice. Persisted partial or terminal assistant output from earlier attempts remains available as execution history.
+
 A new key without `retry_of_run_id` creates an unrelated submission. The creation path remains available after any terminal state.
 
 ## Concurrency and crash safety

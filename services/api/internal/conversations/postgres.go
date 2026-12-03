@@ -158,17 +158,21 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			submission.Existing = existing
 			return nil
 		}
+		var retryTrigger struct {
+			MessageID uuid.UUID
+			Content   string
+		}
 		if params.RetryOfRunID != nil {
-			var validRetry bool
 			if err := tx.Raw(`
-				SELECT EXISTS (
-					SELECT 1 FROM agent_runs
-					WHERE id = ? AND conversation_id = ?
-					  AND status IN ('failed', 'cancelled', 'timed_out')
-				)`, *params.RetryOfRunID, params.ConversationID).Scan(&validRetry).Error; err != nil {
+				SELECT runs.trigger_message_id AS message_id, messages.content
+				FROM agent_runs AS runs
+				JOIN messages ON messages.id = runs.trigger_message_id
+				WHERE runs.id = ? AND runs.conversation_id = ?
+				  AND runs.status IN ('failed', 'cancelled', 'timed_out')
+				FOR UPDATE OF messages`, *params.RetryOfRunID, params.ConversationID).Scan(&retryTrigger).Error; err != nil {
 				return fmt.Errorf("validate retry reference: %w", err)
 			}
-			if !validRetry {
+			if retryTrigger.MessageID == uuid.Nil || retryTrigger.Content != params.Content {
 				return ErrInvalidRetryReference
 			}
 		}
@@ -189,15 +193,23 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			return &ActiveExecutionError{Execution: active}
 		}
 
-		messageID := uuid.New()
-		var messageCreatedAt Message
-		if err := tx.Raw(`
-			INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content, status)
-			VALUES (?, ?, ?, 'inbound', 'contact', ?, 'queued')
-			RETURNING id, conversation_id, direction, sender_type, content_type, content, status, created_at`,
-			messageID, params.ConversationID, conversation.ChannelID, params.Content,
-		).Scan(&messageCreatedAt).Error; err != nil {
-			return fmt.Errorf("persist inbound message: %w", err)
+		messageID := retryTrigger.MessageID
+		if params.RetryOfRunID == nil {
+			messageID = uuid.New()
+			var messageCreatedAt Message
+			if err := tx.Raw(`
+				INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content, status)
+				VALUES (?, ?, ?, 'inbound', 'contact', ?, 'queued')
+				RETURNING id, conversation_id, direction, sender_type, content_type, content, status, created_at`,
+				messageID, params.ConversationID, conversation.ChannelID, params.Content,
+			).Scan(&messageCreatedAt).Error; err != nil {
+				return fmt.Errorf("persist inbound message: %w", err)
+			}
+			if err := tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", messageCreatedAt.CreatedAt, params.ConversationID).Error; err != nil {
+				return fmt.Errorf("update conversation activity: %w", err)
+			}
+		} else if err := tx.Exec("UPDATE messages SET status = 'queued' WHERE id = ?", messageID).Error; err != nil {
+			return fmt.Errorf("requeue retry input message: %w", err)
 		}
 
 		policy, err := json.Marshal(map[string]any{"allowed_tools": allowedTools})
@@ -216,10 +228,6 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 		).Error; err != nil {
 			return fmt.Errorf("persist queued execution: %w", err)
 		}
-		if err := tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", messageCreatedAt.CreatedAt, params.ConversationID).Error; err != nil {
-			return fmt.Errorf("update conversation activity: %w", err)
-		}
-
 		submission.Pending = &PendingExecution{
 			RunID: runID, RequestID: runID.String(), IdempotencyKey: params.IdempotencyKey, TraceID: params.TraceID,
 			ConversationID: params.ConversationID, EducationUnitID: conversation.EducationUnitID,
