@@ -11,6 +11,8 @@ export type Submission = {
   key: string;
   text: string;
   retryOfRunId?: string;
+  /** Durable Go run ID for this submission, once known. */
+  runId?: string;
   state: SubmissionState;
 };
 
@@ -75,6 +77,10 @@ export class SubmissionTracker {
 
   markCompleted(): void {
     if (this.active) this.active.state = "completed";
+  }
+
+  markRunId(runId: string): void {
+    if (this.active) this.active.runId = runId;
   }
 
   markNetworkError(): void {

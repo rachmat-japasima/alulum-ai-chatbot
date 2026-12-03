@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiUrl, getApiToken } from "@/lib/api/client";
 import { endpoints } from "@/lib/api/endpoints";
 import {
+  HistorySyncGuard,
   executionErrorMessage,
   fetchConversationHistory,
   fetchExecution,
@@ -232,7 +233,7 @@ export function Chat({
 }) {
   const storage = useMemo(() => browserStorage(), []);
   const [tracker] = useState(() => new SubmissionTracker());
-  const runIdRef = useRef<string | null>(null);
+  const [historyGuard] = useState(() => new HistorySyncGuard());
   const sendingRef = useRef(false);
   const refreshHistoryRef = useRef<() => Promise<void>>(async () => {});
   const terminalErrorRef = useRef<string | null>(null);
@@ -280,10 +281,10 @@ export function Chat({
   const handleMeta = useCallback(
     (meta: { runId?: string }) => {
       if (!meta.runId) return;
-      runIdRef.current = meta.runId;
+      tracker.markRunId(meta.runId);
       saveRecovery(storage, conversationId, meta.runId);
     },
-    [conversationId, storage],
+    [conversationId, storage, tracker],
   );
 
   const transport = useMemo(
@@ -342,7 +343,7 @@ export function Chat({
 
       if (error instanceof ActiveExecutionError) {
         if (error.runId) {
-          runIdRef.current = error.runId;
+          tracker.markRunId(error.runId);
           saveRecovery(storage, conversationId, error.runId);
           setRecovery({
             runId: error.runId,
@@ -361,6 +362,7 @@ export function Chat({
 
       if (error instanceof IdempotencyKeyReusedError) {
         tracker.markTerminalError();
+        clearRecovery(storage, conversationId);
         terminalErrorRef.current = null;
         setActionError(safeChatErrorMessage(error));
         setRetryMode(null);
@@ -376,6 +378,7 @@ export function Chat({
       }
 
       tracker.markTerminalError();
+      clearRecovery(storage, conversationId);
       if (terminalErrorRef.current) {
         setActionError(terminalErrorRef.current);
         setRetryMode("new");
@@ -391,14 +394,17 @@ export function Chat({
 
   const refreshHistory = useCallback(async () => {
     if (demo) return;
+    const token = historyGuard.begin();
     try {
       const persisted = await fetchConversationHistory(conversationId);
+      // Do not replace messages added by a newer submission.
+      if (!historyGuard.isCurrent(token)) return;
       setMessages(reconcileHistory(persisted));
       clearRecovery(storage, conversationId);
     } catch {
       // Keep the current streamed or partial content if refresh fails.
     }
-  }, [conversationId, demo, setMessages, storage]);
+  }, [conversationId, demo, historyGuard, setMessages, storage]);
 
   useEffect(() => {
     refreshHistoryRef.current = refreshHistory;
@@ -408,25 +414,30 @@ export function Chat({
   useEffect(() => {
     if (demo) return;
     let cancelled = false;
+    const token = historyGuard.begin();
 
     (async () => {
       try {
         const persisted = await fetchConversationHistory(conversationId);
-        if (!cancelled) setMessages(reconcileHistory(persisted));
+        if (!cancelled && historyGuard.isCurrent(token)) {
+          setMessages(reconcileHistory(persisted));
+        }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && historyGuard.isCurrent(token)) {
           setActionError("Riwayat percakapan tidak dapat dimuat.");
         }
       }
 
       const stored = readRecovery(storage, conversationId);
-      if (stored && !cancelled) setRecovery(stored);
+      if (stored && !cancelled && historyGuard.isCurrent(token)) {
+        setRecovery(stored);
+      }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [conversationId, demo, setMessages, storage]);
+  }, [conversationId, demo, historyGuard, setMessages, storage]);
 
   // Recover an active execution using the persisted run ID. No new message
   // is ever created during recovery.
@@ -434,6 +445,7 @@ export function Chat({
     if (!recovery) return;
     const controller = new AbortController();
     let active = true;
+    const token = historyGuard.begin();
 
     (async () => {
       setActivity("Memulihkan eksekusi yang sedang berjalan...");
@@ -445,7 +457,7 @@ export function Chat({
           fetchHistory: fetchConversationHistory,
           signal: controller.signal,
         });
-        if (!active) return;
+        if (!active || !historyGuard.isCurrent(token)) return;
 
         setMessages(reconcileHistory(result.messages));
         clearRecovery(storage, conversationId);
@@ -484,7 +496,7 @@ export function Chat({
       active = false;
       controller.abort();
     };
-  }, [conversationId, recovery, setMessages, storage, tracker]);
+  }, [conversationId, historyGuard, recovery, setMessages, storage, tracker]);
 
   useEffect(() => {
     const element = listRef.current;
@@ -497,6 +509,7 @@ export function Chat({
 
     sendingRef.current = true;
     tracker.begin(text);
+    historyGuard.invalidate();
     terminalErrorRef.current = null;
     setInput("");
     setActionError(null);
@@ -520,11 +533,16 @@ export function Chat({
     const text = lastUserText([lastUser]);
     if (!text) return;
 
+    // AI SDK regenerate() slices history back to this user message and
+    // re-requests the assistant response; it never appends a second user
+    // message. The tracker keeps the key for network retries and only
+    // beginIntentionalRetry() rotates it.
     if (retryMode === "same") {
       tracker.markNetworkError();
     } else {
-      tracker.beginIntentionalRetry(text, runIdRef.current ?? undefined);
+      tracker.beginIntentionalRetry(text, tracker.pending?.runId);
     }
+    historyGuard.invalidate();
 
     sendingRef.current = true;
     terminalErrorRef.current = null;
@@ -544,10 +562,11 @@ export function Chat({
     setActivity(null);
     tracker.markTerminalError();
 
-    if (runIdRef.current) {
-      saveRecovery(storage, conversationId, runIdRef.current);
+    const runId = tracker.pending?.runId;
+    if (runId) {
+      saveRecovery(storage, conversationId, runId);
       setRecovery({
-        runId: runIdRef.current,
+        runId,
         conversationId,
         savedAt: Date.now(),
       });

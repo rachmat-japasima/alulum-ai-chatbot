@@ -74,9 +74,22 @@ test("new submission sends Idempotency-Key and the Go message body", async (t) =
     captured.init = init;
     return sse([
       { type: "start" },
+      {
+        type: "data-status",
+        id: "status-run-1",
+        transient: true,
+        data: { message: "Mencari informasi" },
+      },
       { type: "text-start", id: "run-1" },
       { type: "text-delta", id: "run-1", delta: "Halo" },
       { type: "text-end", id: "run-1" },
+      {
+        type: "data-sources",
+        id: "sources-run-1",
+        data: {
+          sources: [{ source_id: "doc-1", document_title: "Panduan" }],
+        },
+      },
       { type: "finish" },
     ]);
   };
@@ -104,6 +117,8 @@ test("new submission sends Idempotency-Key and the Go message body", async (t) =
   assert.equal(meta[0]?.replayed, true);
   assert.deepEqual(terminals, [["finish", undefined]]);
   assert.ok(chunks.some((chunk) => chunk.type === "text-delta"));
+  assert.ok(chunks.some((chunk) => chunk.type === "data-status"));
+  assert.ok(chunks.some((chunk) => chunk.type === "data-sources"));
 });
 
 test("intentional retry body includes retry_of_run_id", () => {

@@ -30,11 +30,26 @@ test("network retry reuses the same key", () => {
 test("new logical message gets a different key", () => {
   const tracker = new SubmissionTracker();
   const first = tracker.begin("Halo");
+  tracker.markRunId("run-previous");
   tracker.markCompleted();
 
   const second = tracker.begin("Halo");
 
   assert.notEqual(second.key, first.key);
+  assert.equal(second.runId, undefined);
+});
+
+test("intentional retry references the current submission run, not a stale one", () => {
+  const tracker = new SubmissionTracker();
+  tracker.begin("Halo");
+  tracker.markRunId("run-current");
+  tracker.markTerminalError();
+  const runId = tracker.pending?.runId;
+
+  const retry = tracker.beginIntentionalRetry("Halo", runId);
+
+  assert.equal(retry.retryOfRunId, "run-current");
+  assert.equal(retry.runId, undefined);
 });
 
 test("intentional retry gets a new key and retry reference", () => {

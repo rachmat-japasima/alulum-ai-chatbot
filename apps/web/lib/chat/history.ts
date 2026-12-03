@@ -112,6 +112,38 @@ export function reconcileHistory(
   );
 }
 
+/**
+ * The backend pages oldest-first. History refresh must load the newest page
+ * or a long conversation would replace current messages with stale data.
+ */
+export function latestHistoryOffset(
+  total: number,
+  pageSize = 100,
+): number {
+  return Math.max(0, total - pageSize);
+}
+
+/**
+ * Guards asynchronous history refreshes. A refresh that started before a
+ * newer submission must not replace the messages added since.
+ */
+export class HistorySyncGuard {
+  private sequence = 0;
+
+  begin(): number {
+    this.sequence += 1;
+    return this.sequence;
+  }
+
+  invalidate(): void {
+    this.sequence += 1;
+  }
+
+  isCurrent(token: number): boolean {
+    return token === this.sequence;
+  }
+}
+
 export function executionErrorMessage(
   execution: Pick<ExecutionState, "status" | "error_code">,
 ): string | null {

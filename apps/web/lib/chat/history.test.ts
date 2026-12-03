@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  HistorySyncGuard,
   executionErrorMessage,
   historyToUIMessages,
   isTerminalExecution,
+  latestHistoryOffset,
   reconcileHistory,
   type HistoryMessage,
 } from "./history.ts";
@@ -107,6 +109,23 @@ test("reconcileHistory keeps only persisted identities, preventing duplication",
     ).length,
     1,
   );
+});
+
+test("history refresh loads the newest page for long conversations", () => {
+  assert.equal(latestHistoryOffset(0), 0);
+  assert.equal(latestHistoryOffset(100), 0);
+  assert.equal(latestHistoryOffset(150), 50);
+  assert.equal(latestHistoryOffset(250), 150);
+});
+
+test("history refresh guard rejects a stale refresh after a new submission", () => {
+  const guard = new HistorySyncGuard();
+  const refresh = guard.begin();
+
+  guard.invalidate();
+
+  assert.equal(guard.isCurrent(refresh), false);
+  assert.equal(guard.isCurrent(guard.begin()), true);
 });
 
 test("terminal execution states and safe messages", () => {
