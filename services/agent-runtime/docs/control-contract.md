@@ -1,0 +1,113 @@
+# P8.3 ADK Control Contract (v1)
+
+**Status:** implemented for P8.3-B. The Go backend owns the durable recovery
+authority; this contract describes the Python ADK control surface. Points not
+fully fixed by the approved design are marked **provisional** below.
+
+All endpoints require `Authorization: Bearer <AGENT_INTERNAL_TOKEN>` and use the
+shared error envelope:
+
+```json
+{"error": {"code": "UNAUTHORIZED", "message": "Invalid service credentials.", "request_id": "..."}}
+```
+
+## Status
+
+`GET /internal/v1/runs/{request_id}`
+
+- `200`: bounded snapshot.
+- `404 RUN_NOT_FOUND`: unknown or retention-expired record. Never creates a run.
+- `422 INVALID_REQUEST`: malformed `request_id`.
+- `401 UNAUTHORIZED`.
+
+```json
+{
+  "control_version": "1",
+  "request_id": "6f39d0c2-7d65-4a4e-9c2e-0f5a1b2c3d4e",
+  "run_id": "runtime-run-id",
+  "session_id": "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69",
+  "status": "completed",
+  "cancel_requested": false,
+  "updated_at": "2026-12-03T04:00:00+00:00",
+  "terminal_result": {
+    "content": "Persisted final or partial answer",
+    "evidence": [],
+    "usage": null,
+    "error_code": null
+  }
+}
+```
+
+Statuses: `accepted`, `running`, `cancelling`, `completed`, `failed`,
+`cancelled`, `timed_out`, `interrupted`.
+
+`terminal_result` is **omitted** for non-terminal records and present for every
+terminal record. The runtime `run_id` and `session_id` are returned even if Go
+missed the original `run.started` event.
+
+## Cancel / abandon
+
+`POST /internal/v1/runs/{request_id}/cancel`
+
+Idempotent.
+
+| Record state | HTTP | Result |
+|---|---:|---|
+| active (`accepted`/`running`/`cancelling`) | 202 | snapshot with `status="cancelling"` and `cancel_requested=true` |
+| terminal | 200 | existing snapshot, unchanged |
+| unknown | 200 | durable tombstone snapshot: `status="cancelled"`, `cancel_requested=true`, `terminal_result.error_code="ABANDONED_BEFORE_START"`, empty content |
+
+A tombstone rejects every later `POST /internal/v1/runs` for that `request_id`
+with `409 RUN_CONFLICT`; no engine/model invocation occurs.
+
+Active cancellation requests an ADK abort and is confirmed by the runtime
+transitioning to terminal `cancelled` (error code `CANCELLED`) with the bounded
+partial content. A cancellation watchdog force-cancels the execution after
+`AGENT_CANCEL_GRACE_SECONDS` if the provider does not acknowledge the abort.
+Terminal states are immutable; a delayed completion cannot overwrite them.
+
+## Admission
+
+`POST /internal/v1/runs` (existing canonical run contract v1.1)
+
+Admission atomically reserves the Go `request_id` before provider work.
+
+- New record: `200 text/event-stream` as before.
+- Duplicate (accepted/running/cancelling/terminal/tombstone): `409 RUN_CONFLICT`
+  with the shared error envelope and `details = <status snapshot>`. No second
+  engine invocation and no second stream.
+
+The stream is not resumed for a duplicate. Go recovery uses
+`GET /internal/v1/runs/{request_id}` and the terminal result.
+
+## Durable storage and restart
+
+- One SQLite record per `request_id` (`AGENT_RUN_REGISTRY_DB`, default
+  `./adk_runs.db`). This is a single-replica MVP store; put it on a persistent
+  volume. A shared PostgreSQL store is required before multiple runtime
+  replicas.
+- Startup reconciliation marks active records owned by a prior runtime instance
+  as `interrupted` with `error_code=RUNTIME_INTERRUPTED`, preserving bounded
+  partial content/evidence/usage. Terminal records are untouched.
+- Terminal results are retained for `AGENT_RUN_RETENTION_SECONDS` (default 7
+  days) and then return `RUN_NOT_FOUND`.
+- Graceful shutdown cancels in-process tasks; remaining active records for the
+  instance become `interrupted`.
+
+## Error codes
+
+`UNAUTHORIZED`, `INVALID_REQUEST`, `RUN_NOT_FOUND`, `RUN_CONFLICT`,
+`ADK_UNAVAILABLE`, `INTERNAL_ERROR`, plus the run-event codes `TIMEOUT`,
+`CANCELLED`, `PROVIDER_ERROR`, `ABANDONED_BEFORE_START`, `RUNTIME_INTERRUPTED`.
+
+## Provisional decisions awaiting Agent 2 confirmation
+
+1. Duplicate admission returns `409` with `details` containing the snapshot
+   (design says "stable conflict response" without a body).
+2. Unknown cancel returns `200` with the tombstone snapshot.
+3. Terminal cancellation uses `error_code="CANCELLED"`; restart interruption
+   uses `RUNTIME_INTERRUPTED`; cancellation-before-start uses
+   `ABANDONED_BEFORE_START`.
+4. Non-terminal status omits `terminal_result` rather than returning `null`.
+
+No live provider or exactly-once claim is made.

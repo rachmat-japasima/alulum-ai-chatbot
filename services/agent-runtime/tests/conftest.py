@@ -11,5 +11,6 @@ def config() -> Config:
         llm_api_key="test-llm-key",
         go_internal_token="test-go-token",
         session_db_url="memory",
+        run_registry_path=":memory:",
         log_level="WARNING",
     )

@@ -22,7 +22,7 @@ class FakeEngine:
         self.init_error = None
         self.closed = False
 
-    async def run(self, request):
+    async def run(self, request, **kwargs):
         for event in self.events:
             yield event
 
@@ -291,7 +291,7 @@ def test_overlong_tool_name_is_rejected(config):
 
 def test_stream_emits_keepalive_while_waiting(config):
     class SlowEngine(FakeEngine):
-        async def run(self, request):
+        async def run(self, request, **kwargs):
             await asyncio.sleep(0.05)
             for event in self.events:
                 yield event
