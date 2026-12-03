@@ -48,6 +48,14 @@ Copy the values into your local process environment. Never commit an `.env` file
 
 Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
 
+Copy [`.env.example`](.env.example) into your own process environment. The
+example contains development-only placeholders and must not be deployed as-is.
+
+`AGENT_RUNTIME_TIMEOUT` is authoritative for the complete Go-to-ADK run. Go
+uses it as the HTTP client timeout and sends the same ceiling to the runtime as
+`timeout_ms`. Keep it at or below the runtime's `AGENT_RUN_TIMEOUT_SECONDS` so
+the two services do not disagree; if they differ, the shorter Go timeout wins.
+
 ## Migrate and run
 
 ```sh
