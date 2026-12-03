@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"log/slog"
 )
@@ -21,6 +22,7 @@ type Dependencies struct {
 	AllowedOrigins []string
 	Authenticator  auth.Authenticator
 	Education      *education.Service
+	Conversations  *conversations.Service
 	Database       PingChecker
 	Redis          PingChecker
 }
@@ -41,12 +43,18 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Database, deps.Redis))
 
-	handlers := handlers{education: deps.Education}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations}
 	v1 := router.Group("/api/v1")
 	v1.Use(requireAuthentication(deps.Authenticator, deps.Logger))
 	{
 		v1.GET("/auth/me", handlers.me)
 		v1.GET("/education-units", handlers.listEducationUnits)
+		v1.POST("/conversations", handlers.createConversation)
+		v1.GET("/conversations", handlers.listConversations)
+		v1.GET("/conversations/:id", handlers.getConversation)
+		v1.GET("/conversations/:id/messages", handlers.listConversationMessages)
+		v1.POST("/conversations/:id/messages", handlers.streamConversationMessage)
+		v1.GET("/ai/runs/:id", handlers.getExecution)
 	}
 	return router
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
@@ -49,6 +50,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		}
 	}
 	var agentClient *agent_gateway.Client
+	var agentRuntime conversations.Runtime
 	if cfg.AgentRuntimeURL != "" {
 		agentClient, err = agent_gateway.NewClient(cfg.AgentRuntimeURL, cfg.AgentRuntimeToken, cfg.AgentTimeout)
 		if err != nil {
@@ -56,6 +58,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			_ = db.Close()
 			return nil, fmt.Errorf("configure agent runtime client: %w", err)
 		}
+		agentRuntime = agentClient
 	}
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
@@ -64,6 +67,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		AllowedOrigins: cfg.CORSAllowedOrigins,
 		Authenticator:  authenticator,
 		Education:      education.NewService(education.NewPostgresRepository(db.DB)),
+		Conversations:  conversations.NewService(conversations.NewPostgresStore(db.DB), agentRuntime, cfg.AgentTimeout),
 		Database:       db,
 		Redis:          redisClient,
 	})

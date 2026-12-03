@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 )
 
-const ContractVersion = "1.0"
+const ContractVersion = "1.1"
 
 type ExecutionRequest struct {
 	ContractVersion string         `json:"contract_version"`
@@ -20,6 +22,7 @@ type ExecutionRequest struct {
 	ValidatedScope  ValidatedScope `json:"validated_scope"`
 	AllowedTools    []string       `json:"allowed_tools"`
 	ResponseMode    string         `json:"response_mode"`
+	TimeoutMS       int64          `json:"timeout_ms"`
 }
 
 type ValidatedScope struct {
@@ -36,6 +39,7 @@ type Event struct {
 	ContentDelta    string          `json:"content_delta,omitempty"`
 	Structured      json.RawMessage `json:"structured,omitempty"`
 	ToolName        string          `json:"tool_name,omitempty"`
+	SessionID       string          `json:"session_id,omitempty"`
 	Evidence        []Evidence      `json:"evidence,omitempty"`
 	Usage           *Usage          `json:"usage,omitempty"`
 	ErrorCode       string          `json:"error_code,omitempty"`
@@ -63,11 +67,43 @@ func (r ExecutionRequest) Validate() error {
 	if r.RequestID == "" || r.TraceID == "" || r.ConversationID == "" || r.UserMessage == "" {
 		return fmt.Errorf("request_id, trace_id, conversation_id, and user_message are required")
 	}
+	if len(r.RequestID) > 128 || len(r.TraceID) > 64 || len(r.UserMessage) > 20000 {
+		return fmt.Errorf("request identifiers or user_message exceed contract limits")
+	}
+	if _, err := uuid.Parse(r.ConversationID); err != nil {
+		return fmt.Errorf("conversation_id must be a UUID")
+	}
+	if r.Channel != "web" && r.Channel != "whatsapp" {
+		return fmt.Errorf("channel must be web or whatsapp")
+	}
+	if r.Locale != "id-ID" {
+		return fmt.Errorf("locale must be id-ID")
+	}
 	if r.ResponseMode != "stream" {
 		return fmt.Errorf("response_mode must be stream")
 	}
+	if r.TimeoutMS <= 0 || r.TimeoutMS > 300000 {
+		return fmt.Errorf("timeout_ms must be between 1 and 300000")
+	}
 	if r.ValidatedScope.Type == "" {
 		return fmt.Errorf("validated_scope.type is required")
+	}
+	switch r.ValidatedScope.Type {
+	case "system", "all_units":
+		if len(r.ValidatedScope.EducationUnitIDs) != 0 {
+			return fmt.Errorf("education_unit_ids are only valid for unit scopes")
+		}
+	case "unit", "selected_units":
+		if len(r.ValidatedScope.EducationUnitIDs) == 0 {
+			return fmt.Errorf("unit scopes require education_unit_ids")
+		}
+		for _, unitID := range r.ValidatedScope.EducationUnitIDs {
+			if _, err := uuid.Parse(unitID); err != nil {
+				return fmt.Errorf("education_unit_ids must be UUIDs")
+			}
+		}
+	default:
+		return fmt.Errorf("validated_scope.type is unsupported")
 	}
 	return nil
 }

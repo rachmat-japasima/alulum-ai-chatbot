@@ -88,7 +88,7 @@ func (c *Client) Stream(ctx context.Context, request ExecutionRequest, receive f
 		if terminal {
 			return fmt.Errorf("%w: event received after terminal event", ErrInvalidEvent)
 		}
-		if event.EventType == "run.completed" || event.EventType == "run.failed" {
+		if isTerminalEvent(event.EventType) {
 			terminal = true
 		}
 		return receive(event)
@@ -139,18 +139,48 @@ func dispatchEvent(dataLines []string, receive func(Event) error) error {
 		return nil
 	}
 	var event Event
-	if err := json.Unmarshal([]byte(strings.Join(dataLines, "\n")), &event); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(strings.Join(dataLines, "\n")))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&event); err != nil {
 		return fmt.Errorf("%w: decode JSON: %v", ErrInvalidEvent, err)
 	}
-	if event.ContractVersion != ContractVersion || event.RunID == "" || !validEventType(event.EventType) || event.Status == "" || event.Timestamp.IsZero() {
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: event contains trailing JSON data", ErrInvalidEvent)
+	}
+	if event.ContractVersion != ContractVersion || event.RunID == "" || !validEventType(event.EventType) || !validEventStatus(event.Status) || event.Timestamp.IsZero() {
 		return fmt.Errorf("%w: required event fields are missing or unsupported", ErrInvalidEvent)
+	}
+	if event.EventType == "message.delta" && event.ContentDelta == "" {
+		return fmt.Errorf("%w: message.delta requires content_delta", ErrInvalidEvent)
+	}
+	if (event.EventType == "tool.started" || event.EventType == "tool.completed") && event.ToolName == "" {
+		return fmt.Errorf("%w: tool events require tool_name", ErrInvalidEvent)
+	}
+	if (event.EventType == "run.failed" || event.EventType == "run.cancelled") && event.ErrorCode == "" {
+		return fmt.Errorf("%w: terminal failure events require error_code", ErrInvalidEvent)
+	}
+	if len(event.RunID) > 255 || len(event.SessionID) > 255 || len(event.ErrorCode) > 80 {
+		return fmt.Errorf("%w: event identifier exceeds contract limits", ErrInvalidEvent)
 	}
 	return receive(event)
 }
 
 func validEventType(eventType string) bool {
 	switch eventType {
-	case "run.started", "agent.started", "agent.status", "tool.started", "tool.completed", "message.delta", "message.completed", "run.completed", "run.failed":
+	case "run.started", "agent.started", "agent.status", "tool.started", "tool.completed", "message.delta", "message.completed", "run.completed", "run.failed", "run.cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTerminalEvent(eventType string) bool {
+	return eventType == "run.completed" || eventType == "run.failed" || eventType == "run.cancelled"
+}
+
+func validEventStatus(status string) bool {
+	switch status {
+	case "pending", "running", "streaming", "completed", "failed", "cancelled", "timed_out":
 		return true
 	default:
 		return false

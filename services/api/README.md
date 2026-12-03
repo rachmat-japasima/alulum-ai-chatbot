@@ -9,6 +9,7 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 - `internal/httpapi` owns transport concerns and standard response envelopes.
 - `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
 - `internal/education` is the first scoped application service.
+- `internal/conversations` owns durable conversations, messages, the execution state machine, and scoped chat orchestration.
 - `internal/agent_gateway` contains the internal ADK client and frontend stream translator.
 - `internal/whatsapp` contains the provider-neutral channel boundary.
 - `migrations` contains reversible PostgreSQL migrations.
@@ -55,22 +56,32 @@ go run ./cmd/api
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment.
 
+Current migration version is 2. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation.
+
 ## Development identity and RBAC seed
 
-After applying the schema, create a user, role, permission, and scoped assignment in PostgreSQL. This example grants one all-units role the exact `education_units.read` permission. It does not grant system administration.
+After applying the schema, create a user, role, permissions, and scoped assignment in PostgreSQL. This example grants one all-units role the education-unit read and conversation permissions. It does not grant system administration.
 
 ```sql
 INSERT INTO users (id, email, display_name)
 VALUES ('00000000-0000-0000-0000-000000000001', 'dev@example.test', 'Development Admin');
 
 INSERT INTO permissions (id, key, resource, action)
-VALUES ('00000000-0000-0000-0000-000000000010', 'education_units.read', 'education_units', 'read');
+VALUES
+  ('00000000-0000-0000-0000-000000000010', 'education_units.read', 'education_units', 'read'),
+  ('00000000-0000-0000-0000-000000000011', 'conversations.create', 'conversations', 'create'),
+  ('00000000-0000-0000-0000-000000000012', 'conversations.read', 'conversations', 'read'),
+  ('00000000-0000-0000-0000-000000000013', 'conversations.reply', 'conversations', 'reply');
 
 INSERT INTO roles (id, key, name, is_system)
 VALUES ('00000000-0000-0000-0000-000000000020', 'unit-admin', 'Unit Admin', true);
 
 INSERT INTO role_permissions (role_id, permission_id)
-VALUES ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000010');
+VALUES
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000010'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000011'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000012'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000013');
 
 INSERT INTO user_role_assignments (id, user_id, role_id, scope_type)
 VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020', 'all_units');
@@ -78,12 +89,23 @@ VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-0000000
 
 Set `AUTH_DEV_BEARER_TOKEN` to a local random value and `AUTH_DEV_USER_ID=00000000-0000-0000-0000-000000000001`. Use `Authorization: Bearer <value>` to call `/api/v1/auth/me` and `/api/v1/education-units`.
 
+## Conversation and streaming API
+
+- `POST /api/v1/conversations` creates an owner-scoped conversation for an authorized education unit.
+- `GET /api/v1/conversations` and `GET /api/v1/conversations/{id}` enforce ownership plus `conversations.read` scope.
+- `GET /api/v1/conversations/{id}/messages` returns PostgreSQL message history.
+- `POST /api/v1/conversations/{id}/messages` requires `conversations.reply` and returns AI SDK UI Message Stream v1 over SSE.
+- `GET /api/v1/ai/runs/{id}` returns durable execution state after a stream or disconnect.
+
+The inbound message and queued run are committed before ADK is called. The assistant message and terminal state are committed before `finish` is sent. Browser disconnect, runtime timeout, runtime failure, and runtime cancellation all produce persisted terminal execution states.
+
 ## Verification
 
 ```sh
 go fmt ./...
 go vet ./...
 go test ./...
+TEST_DATABASE_URL="$DATABASE_URL" go test ./internal/conversations -run TestPostgresConversationAndExecutionPersistence -v
 go run ./cmd/migrate -direction up
 curl -fsS http://localhost:8080/health/live
 curl -fsS http://localhost:8080/health/ready
@@ -94,5 +116,6 @@ docker build --tag alulum-api:dev .
 
 - The web app calls only Go at `/api/v1` and must use server authorization results.
 - ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
-- The conversation streaming route is deliberately deferred until persistence, run state, and scope authorization are implemented.
+- Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
+- Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
 - WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.

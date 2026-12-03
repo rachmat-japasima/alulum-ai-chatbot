@@ -1,4 +1,4 @@
-.PHONY: fmt vet test check build migrate-up docker-build
+.PHONY: fmt vet test test-integration check build migrate-up docker-build
 
 fmt:
 	go fmt ./...
@@ -8,6 +8,10 @@ vet:
 
 test:
 	go test ./...
+
+test-integration:
+	test -n "$$TEST_DATABASE_URL"
+	go test ./internal/conversations -run TestPostgresConversationAndExecutionPersistence -v
 
 check: fmt vet test
 

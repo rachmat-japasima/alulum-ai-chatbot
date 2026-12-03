@@ -48,6 +48,35 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["type", "id", "data"],
+      "properties": {
+        "type": { "const": "data-sources" },
+        "id": { "type": "string" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources"],
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["source_id"],
+                "properties": {
+                  "source_id": { "type": "string" },
+                  "document_title": { "type": "string" },
+                  "reference": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["type"],
       "properties": { "type": { "const": "finish" } }
     },

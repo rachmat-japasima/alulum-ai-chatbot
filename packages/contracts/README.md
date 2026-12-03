@@ -1,10 +1,11 @@
 # Cross-service contracts
 
-Contract version for the foundation: **v1 / contract_version 1.0**.
+Contract version: **v1 schema / contract_version 1.1**. Version 1.1 makes `timeout_ms` required and adds session, cancellation, and terminal-error requirements. The schema filenames stay stable because the major contract remains v1.
 
 - `openapi/openapi.yaml` is the canonical public REST contract consumed by the web app.
 - `events/agent-runtime.request.v1.schema.json` is the Go-to-ADK request contract.
 - `events/agent-runtime.event.v1.schema.json` is the ADK-to-Go normalized event contract.
+- `events/agent-runtime.error.v1.schema.json` is the canonical ADK HTTP error contract and delegates to the shared error envelope.
 - `events/frontend-ui-stream.v1.schema.json` is the translated Go-to-web UI stream event contract.
 
 ## Public API conventions
@@ -15,14 +16,16 @@ The only authentication mechanism currently enabled is an explicit development b
 
 ## Internal ADK transport
 
-Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
+Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. `request_id` is the durable Go execution UUID and its idempotency key. `timeout_ms` is the total execution budget. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
 
-The stream must emit `run.started`, zero or more progress/message events, and exactly one terminal `run.completed` or `run.failed`. `message.delta.content_delta` must contain user-visible answer text only. Evidence and usage should be attached to `message.completed` or `run.completed`.
+The stream must emit `run.started`, zero or more progress/message events, and exactly one terminal `run.completed`, `run.failed`, or `run.cancelled`. `message.delta.content_delta` must contain user-visible answer text only. Evidence and usage should be attached to `message.completed` or `run.completed`. The `session_id` field is opaque and lets Go map the ADK session to the durable conversation.
 
 Go applies `AGENT_RUNTIME_TIMEOUT` to the complete run, cancels the HTTP request when the downstream request is cancelled, and reports upstream transport failures as a controlled runtime error. ADK non-2xx responses must use the public error envelope shape and a stable `error_code`. Duplicate `request_id` submissions must not create duplicate agent executions or replies.
 
+Cancellation is signaled by canceling the HTTP request context. ADK must stop model/tool work and release its run resources. If ADK can emit a final event before cancellation completes, it uses `run.cancelled`. Go persists `cancelled` when the browser disconnects and `timed_out` when the execution budget expires. Non-2xx ADK responses use the error schema. During an accepted stream, failures use `run.failed` or `run.cancelled` with `error_code`. No event may follow the terminal event.
+
 ## Frontend streaming
 
-Go translates normalized ADK events to an SSE AI SDK UI Message Stream using `X-Vercel-AI-UI-Message-Stream: v1`. Safe progress updates use `data-status`. Internal reasoning, raw tool output, prompts, credentials, and unrestricted runtime payloads are never forwarded. ADK tool events map to safe progress text. The stream ends with `finish` or a user-safe `error` event.
+Go translates normalized ADK events to an SSE AI SDK UI Message Stream using `X-Vercel-AI-UI-Message-Stream: v1`. Safe progress updates use transient `data-status`, and validated evidence references use `data-sources`. Internal reasoning, raw tool output, prompts, credentials, and unrestricted runtime payloads are never forwarded. ADK tool events map to fixed safe progress text. The stream ends with `finish` or a user-safe `error` event.
 
-The streaming endpoint is intentionally not exposed until conversation persistence and authorization are implemented. This contract exists now for frontend integration design and contract tests.
+The web calls `POST /api/v1/conversations/{id}/messages`. Go persists the inbound message and queued run before calling ADK. It commits the assistant message and terminal run state before forwarding the frontend terminal event. `X-Run-ID` identifies the durable Go run and `GET /api/v1/ai/runs/{id}` supports recovery after a disconnect. Conversation access requires both ownership and a permitted education-unit scope.

@@ -14,10 +14,11 @@
     "locale",
     "validated_scope",
     "allowed_tools",
-    "response_mode"
+    "response_mode",
+    "timeout_ms"
   ],
   "properties": {
-    "contract_version": { "const": "1.0" },
+    "contract_version": { "const": "1.1" },
     "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "trace_id": { "type": "string", "minLength": 1, "maxLength": 64 },
     "conversation_id": { "type": "string", "format": "uuid" },
@@ -46,6 +47,12 @@
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
       "uniqueItems": true
     },
-    "response_mode": { "const": "stream" }
+    "response_mode": { "const": "stream" },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300000,
+      "description": "Total execution budget. ADK must cancel work when this deadline expires."
+    }
   }
 }

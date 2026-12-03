@@ -17,6 +17,7 @@ type FrontendTranslator struct {
 	textID      string
 	textStarted bool
 	textEnded   bool
+	sourcesSent bool
 	terminal    bool
 }
 
@@ -49,25 +50,51 @@ func (t *FrontendTranslator) Translate(event Event) []FrontendEvent {
 		}
 		return []FrontendEvent{{Type: "text-delta", ID: t.textID, Delta: event.ContentDelta}}
 	case "message.completed":
-		if !t.textStarted || t.textEnded {
-			return nil
-		}
-		t.textEnded = true
-		return []FrontendEvent{{Type: "text-end", ID: t.textID}}
-	case "run.completed":
 		events := make([]FrontendEvent, 0, 2)
 		if t.textStarted && !t.textEnded {
 			t.textEnded = true
 			events = append(events, FrontendEvent{Type: "text-end", ID: t.textID})
 		}
+		events = append(events, t.sourceEvent(event.Evidence)...)
+		return events
+	case "run.completed":
+		events := make([]FrontendEvent, 0, 3)
+		if t.textStarted && !t.textEnded {
+			t.textEnded = true
+			events = append(events, FrontendEvent{Type: "text-end", ID: t.textID})
+		}
+		events = append(events, t.sourceEvent(event.Evidence)...)
 		t.terminal = true
 		return append(events, FrontendEvent{Type: "finish"})
 	case "run.failed":
-		t.terminal = true
-		return []FrontendEvent{{Type: "error", ErrorText: "The assistant could not complete this request."}}
+		return t.Fail("The assistant could not complete this request.")
+	case "run.cancelled":
+		return t.Fail("The assistant request was cancelled.")
 	default:
 		return nil
 	}
+}
+
+func (t *FrontendTranslator) Fail(message string) []FrontendEvent {
+	if t.terminal {
+		return nil
+	}
+	events := make([]FrontendEvent, 0, 2)
+	if t.textStarted && !t.textEnded {
+		t.textEnded = true
+		events = append(events, FrontendEvent{Type: "text-end", ID: t.textID})
+	}
+	t.terminal = true
+	return append(events, FrontendEvent{Type: "error", ErrorText: message})
+}
+
+func (t *FrontendTranslator) sourceEvent(evidence []Evidence) []FrontendEvent {
+	if t.sourcesSent || len(evidence) == 0 {
+		return nil
+	}
+	t.sourcesSent = true
+	data, _ := json.Marshal(map[string]any{"sources": evidence})
+	return []FrontendEvent{{Type: "data-sources", ID: "sources-" + t.textID, Data: data}}
 }
 
 func (t *FrontendTranslator) statusEvent(message string) []FrontendEvent {

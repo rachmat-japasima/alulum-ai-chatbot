@@ -16,7 +16,7 @@ func TestClientStreamsNormalizedEvents(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"contract_version\":\"1.0\",\"run_id\":\"run-1\",\"event_type\":\"run.completed\",\"status\":\"completed\",\"timestamp\":\"2026-12-03T00:00:00Z\"}\n\n"))
+		_, _ = w.Write([]byte("data: {\"contract_version\":\"1.1\",\"run_id\":\"run-1\",\"event_type\":\"run.completed\",\"status\":\"completed\",\"timestamp\":\"2026-12-03T00:00:00Z\"}\n\n"))
 	}))
 	defer server.Close()
 
@@ -28,13 +28,14 @@ func TestClientStreamsNormalizedEvents(t *testing.T) {
 		ContractVersion: ContractVersion,
 		RequestID:       "request-1",
 		TraceID:         "trace-1",
-		ConversationID:  "conversation-1",
+		ConversationID:  "00000000-0000-0000-0000-000000000001",
 		Channel:         "web",
 		UserMessage:     "Berapa biaya pendaftaran?",
 		Locale:          "id-ID",
 		ValidatedScope:  ValidatedScope{Type: "all_units"},
 		AllowedTools:    []string{"search_knowledge"},
 		ResponseMode:    "stream",
+		TimeoutMS:       60000,
 	}
 	var events []Event
 	if err := client.Stream(context.Background(), request, func(event Event) error {
@@ -55,7 +56,7 @@ func TestClientRejectsMalformedEvent(t *testing.T) {
 	}))
 	defer server.Close()
 	client, _ := NewClient(server.URL, "token", time.Second)
-	request := ExecutionRequest{ContractVersion: ContractVersion, RequestID: "r", TraceID: "t", ConversationID: "c", UserMessage: "m", ValidatedScope: ValidatedScope{Type: "system"}, ResponseMode: "stream"}
+	request := ExecutionRequest{ContractVersion: ContractVersion, RequestID: "r", TraceID: "t", ConversationID: "00000000-0000-0000-0000-000000000001", Channel: "web", UserMessage: "m", Locale: "id-ID", ValidatedScope: ValidatedScope{Type: "system"}, ResponseMode: "stream", TimeoutMS: 60000}
 	err := client.Stream(context.Background(), request, func(Event) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "invalid agent runtime event") {
 		t.Fatalf("expected invalid event error, got %v", err)
@@ -75,5 +76,25 @@ func TestFrontendTranslatorUsesFixedSafeStatus(t *testing.T) {
 	events := translator.Translate(Event{EventType: "agent.status", Status: "private reasoning", ToolName: "internal_tool"})
 	if len(events) != 1 || !events[0].Transient || strings.Contains(string(events[0].Data), "private") || strings.Contains(string(events[0].Data), "internal_tool") {
 		t.Fatalf("status event exposed runtime detail: %+v", events)
+	}
+}
+
+func TestFrontendTranslatorEmitsEvidence(t *testing.T) {
+	translator := NewFrontendTranslator("run")
+	events := translator.Translate(Event{
+		EventType: "message.completed",
+		Evidence:  []Evidence{{SourceID: "source-1", DocumentTitle: "Admissions", Reference: "page 2"}},
+	})
+	if len(events) == 0 || events[0].Type != "data-sources" || !strings.Contains(string(events[0].Data), "Admissions") {
+		t.Fatalf("evidence was not translated: %+v", events)
+	}
+}
+
+func TestFrontendTranslatorClosesPartialTextOnFailure(t *testing.T) {
+	translator := NewFrontendTranslator("run")
+	_ = translator.Translate(Event{EventType: "message.delta", Status: "streaming", ContentDelta: "partial"})
+	events := translator.Translate(Event{EventType: "run.failed", Status: "failed", ErrorCode: "PROVIDER_ERROR"})
+	if len(events) != 2 || events[0].Type != "text-end" || events[1].Type != "error" {
+		t.Fatalf("partial text was not closed before error: %+v", events)
 	}
 }

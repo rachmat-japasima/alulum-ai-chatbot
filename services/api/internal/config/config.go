@@ -50,6 +50,9 @@ func Load() (Config, error) {
 	if cfg.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", 15*time.Second); err != nil {
 		return Config{}, err
 	}
+	if cfg.AgentTimeout > 5*time.Minute {
+		return Config{}, errors.New("AGENT_RUNTIME_TIMEOUT must not exceed 5m")
+	}
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")

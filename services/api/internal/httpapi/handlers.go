@@ -1,18 +1,26 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
+	conversationapp "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 )
 
 type handlers struct {
-	education *education.Service
+	education     *education.Service
+	conversations *conversationapp.Service
 }
 
 func (h handlers) me(c *gin.Context) {
@@ -67,6 +75,238 @@ func (h handlers) listEducationUnits(c *gin.Context) {
 		return
 	}
 	writeData(c, http.StatusOK, units, &pagination{Limit: limit, Offset: offset, Total: total})
+}
+
+func (h handlers) createConversation(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	var request struct {
+		EducationUnitID string `json:"education_unit_id"`
+		Title           string `json:"title"`
+	}
+	if err := decodeJSON(c, &request); err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), nil)
+		return
+	}
+	unitID, err := uuid.Parse(request.EducationUnitID)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_EDUCATION_UNIT", "education_unit_id must be a UUID.", nil)
+		return
+	}
+	conversation, err := h.conversations.Create(c.Request.Context(), currentPrincipal(c), unitID, request.Title)
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	writeData(c, http.StatusCreated, conversation, nil)
+}
+
+func (h handlers) listConversations(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	limit, offset, err := parsePagination(c)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_PAGINATION", err.Error(), nil)
+		return
+	}
+	var unitFilter *uuid.UUID
+	if raw := strings.TrimSpace(c.Query("education_unit_id")); raw != "" {
+		unitID, err := uuid.Parse(raw)
+		if err != nil {
+			writeError(c, http.StatusBadRequest, "INVALID_EDUCATION_UNIT", "education_unit_id must be a UUID.", nil)
+			return
+		}
+		unitFilter = &unitID
+	}
+	items, total, err := h.conversations.List(c.Request.Context(), currentPrincipal(c), unitFilter, limit, offset)
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	writeData(c, http.StatusOK, items, &pagination{Limit: limit, Offset: offset, Total: total})
+}
+
+func (h handlers) getConversation(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	conversationID, ok := parsePathUUID(c, "id")
+	if !ok {
+		return
+	}
+	conversation, err := h.conversations.Get(c.Request.Context(), currentPrincipal(c), conversationID)
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	writeData(c, http.StatusOK, conversation, nil)
+}
+
+func (h handlers) listConversationMessages(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	conversationID, ok := parsePathUUID(c, "id")
+	if !ok {
+		return
+	}
+	limit, offset, err := parsePagination(c)
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_PAGINATION", err.Error(), nil)
+		return
+	}
+	messages, total, err := h.conversations.Messages(c.Request.Context(), currentPrincipal(c), conversationID, limit, offset)
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	writeData(c, http.StatusOK, messages, &pagination{Limit: limit, Offset: offset, Total: total})
+}
+
+func (h handlers) streamConversationMessage(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	conversationID, ok := parsePathUUID(c, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		Message string `json:"message"`
+	}
+	if err := decodeJSON(c, &request); err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), nil)
+		return
+	}
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		_ = c.Error(errors.New("streaming response writer is unavailable"))
+		writeError(c, http.StatusInternalServerError, "STREAMING_UNAVAILABLE", "Streaming is unavailable.", nil)
+		return
+	}
+	pending, err := h.conversations.Start(c.Request.Context(), currentPrincipal(c), conversationID, request.Message, c.GetString(traceIDKey))
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache, no-transform")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Header("X-Vercel-AI-UI-Message-Stream", "v1")
+	c.Header("X-Run-ID", pending.RunID.String())
+	c.Header("X-Conversation-ID", pending.ConversationID.String())
+	c.Status(http.StatusOK)
+	c.Writer.WriteHeaderNow()
+	flusher.Flush()
+
+	emit := func(event agent_gateway.FrontendEvent) error {
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return fmt.Errorf("encode frontend stream event: %w", err)
+		}
+		if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+	if err := h.conversations.Run(c.Request.Context(), pending, emit); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			_ = c.Error(err)
+		}
+	}
+}
+
+func (h handlers) getExecution(c *gin.Context) {
+	if h.conversations == nil {
+		writeError(c, http.StatusServiceUnavailable, "CONVERSATIONS_UNAVAILABLE", "Conversation service is unavailable.", nil)
+		return
+	}
+	runID, ok := parsePathUUID(c, "id")
+	if !ok {
+		return
+	}
+	execution, err := h.conversations.GetExecution(c.Request.Context(), currentPrincipal(c), runID)
+	if err != nil {
+		if h.writeConversationError(c, err) {
+			return
+		}
+		_ = c.Error(err)
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
+		return
+	}
+	writeData(c, http.StatusOK, execution, nil)
+}
+
+func (h handlers) writeConversationError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, conversationapp.ErrNotFound):
+		writeError(c, http.StatusNotFound, "CONVERSATION_NOT_FOUND", "The requested conversation or execution was not found.", nil)
+	case errors.Is(err, conversationapp.ErrForbidden):
+		writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
+	case errors.Is(err, conversationapp.ErrActiveExecution):
+		writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", "This conversation already has an active execution.", nil)
+	case errors.Is(err, conversationapp.ErrInvalidTransition):
+		writeError(c, http.StatusConflict, "INVALID_EXECUTION_STATE", "The execution is not in a valid state for this action.", nil)
+	case errors.Is(err, conversationapp.ErrRuntimeUnavailable):
+		writeError(c, http.StatusServiceUnavailable, "AGENT_RUNTIME_UNAVAILABLE", "The agent runtime is not configured.", nil)
+	case errors.Is(err, conversationapp.ErrUnitNotFound):
+		writeError(c, http.StatusUnprocessableEntity, "EDUCATION_UNIT_UNAVAILABLE", "The education unit is not active.", nil)
+	case errors.Is(err, conversationapp.ErrValidation):
+		writeError(c, http.StatusBadRequest, "INVALID_REQUEST", strings.TrimPrefix(err.Error(), conversationapp.ErrValidation.Error()+": "), nil)
+	default:
+		return false
+	}
+	return true
+}
+
+func parsePathUUID(c *gin.Context, parameter string) (uuid.UUID, bool) {
+	value, err := uuid.Parse(c.Param(parameter))
+	if err != nil {
+		writeError(c, http.StatusBadRequest, "INVALID_ID", parameter+" must be a UUID.", nil)
+		return uuid.Nil, false
+	}
+	return value, true
+}
+
+func decodeJSON(c *gin.Context, target any) error {
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return errors.New("Request body must be a valid JSON object.")
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("Request body must contain exactly one JSON object.")
+	}
+	return nil
 }
 
 func currentPrincipal(c *gin.Context) access.Principal {

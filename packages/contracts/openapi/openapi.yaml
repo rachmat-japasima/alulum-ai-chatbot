@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Al-Ulum Education Service API
-  version: 0.1.0
+  version: 0.2.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -19,6 +19,10 @@ tags:
     description: Current identity and effective authorization context.
   - name: Organization
     description: Education unit access filtered by server-enforced scope.
+  - name: Conversations
+    description: Durable, owner-scoped conversations and messages.
+  - name: Executions
+    description: Durable customer-service agent execution state.
 security:
   - bearerAuth: []
 paths:
@@ -115,6 +119,175 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/conversations:
+    post:
+      tags: [Conversations]
+      operationId: createConversation
+      summary: Create an owner-scoped web conversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateConversationRequest" }
+      responses:
+        "201":
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/Conversation" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: List conversations owned by the caller within authorized units
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: education_unit_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Conversation page
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Conversation" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/conversations/{id}:
+    get:
+      tags: [Conversations]
+      operationId: getConversation
+      summary: Get a conversation owned by the caller and in the caller's scope
+      parameters: [{ $ref: "#/components/parameters/ConversationID" }]
+      responses:
+        "200":
+          description: Conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/Conversation" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/conversations/{id}/messages:
+    get:
+      tags: [Conversations]
+      operationId: listConversationMessages
+      summary: List persisted messages in chronological order
+      parameters:
+        - $ref: "#/components/parameters/ConversationID"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Message page
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Message" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+    post:
+      tags: [Conversations, Executions]
+      operationId: streamConversationMessage
+      summary: Persist a user message and stream the authorized agent response
+      description: |
+        Inbound message and queued execution are committed before ADK is called.
+        The assistant message and terminal state are committed before the UI
+        finish event is sent. Closing the HTTP response cancels the runtime
+        request. Runtime failures after streaming starts are represented by the
+        SSE error event and a persisted terminal execution state.
+      parameters: [{ $ref: "#/components/parameters/ConversationID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendMessageRequest" }
+      responses:
+        "200":
+          description: AI SDK UI Message Stream v1
+          headers:
+            X-Run-ID: { $ref: "#/components/headers/RunID" }
+            X-Conversation-ID: { $ref: "#/components/headers/ConversationID" }
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+            X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: One JSON-encoded UI event per data line, followed by a blank line.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/ai/runs/{id}:
+    get:
+      tags: [Executions]
+      operationId: getExecution
+      summary: Get durable execution state for an owned conversation
+      parameters: [{ $ref: "#/components/parameters/ExecutionID" }]
+      responses:
+        "200":
+          description: Execution state
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/Execution" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
 components:
   securitySchemes:
     bearerAuth:
@@ -134,6 +307,16 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 0, default: 0 }
+    ConversationID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ExecutionID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
   headers:
     RequestID:
       description: Correlation ID for support and structured logs
@@ -141,6 +324,12 @@ components:
     TraceID:
       description: Distributed trace ID
       schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    RunID:
+      description: Durable Go execution ID for polling after disconnect
+      schema: { type: string, format: uuid }
+    ConversationID:
+      description: Durable conversation ID
+      schema: { type: string, format: uuid }
   schemas:
     EducationUnit:
       type: object
@@ -152,6 +341,69 @@ components:
         name: { type: string }
         slug: { type: string }
         status: { enum: [active, inactive] }
+    CreateConversationRequest:
+      type: object
+      additionalProperties: false
+      required: [education_unit_id]
+      properties:
+        education_unit_id: { type: string, format: uuid }
+        title: { type: string, maxLength: 200 }
+    SendMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message: { type: string, minLength: 1, maxLength: 20000 }
+    Conversation:
+      type: object
+      additionalProperties: false
+      required: [id, owner_user_id, education_unit_id, title, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        owner_user_id: { type: string, format: uuid }
+        education_unit_id: { type: string, format: uuid }
+        title: { type: string }
+        status: { enum: [active, closed, archived] }
+        last_message_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Message:
+      type: object
+      additionalProperties: false
+      required: [id, conversation_id, direction, sender_type, content_type, content, status, metadata, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        direction: { enum: [inbound, outbound, internal] }
+        sender_type: { enum: [contact, agent, admin, system] }
+        content_type: { enum: [text, image, document, audio, video, system] }
+        content: { type: string }
+        status: { enum: [received, queued, processing, completed, failed, sent, delivered, read] }
+        metadata:
+          type: object
+          description: Safe application metadata such as evidence references and provider usage.
+        created_at: { type: string, format: date-time }
+    Execution:
+      type: object
+      additionalProperties: false
+      required: [id, conversation_id, education_unit_id, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        education_unit_id: { type: string, format: uuid }
+        external_run_id: { type: string }
+        status: { enum: [queued, running, completed, failed, cancelled, timed_out] }
+        error_code: { type: string }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    ResourceMeta:
+      type: object
+      additionalProperties: false
+      required: [request_id, trace_id]
+      properties:
+        request_id: { type: string }
+        trace_id: { type: string }
     PageMeta:
       type: object
       additionalProperties: false
@@ -172,6 +424,30 @@ components:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     BadRequest:
       description: Invalid request input
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    NotFound:
+      description: Resource not found or not owned by the caller
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    Conflict:
+      description: Concurrent execution or invalid execution state
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    UnprocessableEntity:
+      description: Referenced business resource is unavailable
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
