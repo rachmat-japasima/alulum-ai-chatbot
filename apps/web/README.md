@@ -45,7 +45,10 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 
 Production authentication is **not implemented**: ADR-008 is still open. The
 login form establishes an unsigned local session only when dev auth is enabled.
-Do not deploy this auth path to production.
+`getSession()` fails closed: unless `devAuthEnabled()` is true, it returns
+`null` before reading the cookie, so production builds reject every
+`alulum_session` cookie, including forged ones. There is currently no
+production login path. Do not deploy this auth path to production.
 
 ## API integration requirements
 

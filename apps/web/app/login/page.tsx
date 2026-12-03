@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { BookOpenCheck, ShieldCheck, Waypoints } from "lucide-react";
 import { LoginForm } from "@/features/auth/login-form";
-import { devAuthEnabled, getSession } from "@/lib/auth/session";
+import { getSession } from "@/lib/auth/session";
+import { devAuthEnabled } from "@/lib/auth/session-cookie";
 
 export const metadata: Metadata = { title: "Masuk" };
 

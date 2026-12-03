@@ -4,9 +4,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   devAuthEnabled,
   devSession,
-} from "@/lib/auth/session";
+} from "@/lib/auth/session-cookie";
+import { PERMISSIONS } from "@/lib/auth/types";
 
 /**
  * Login form action. Production authentication is blocked on ADR-008; until
@@ -29,7 +31,7 @@ export async function login(
   }
 
   // The password is intentionally not evaluated until ADR-008 lands.
-  const session = devSession(email);
+  const session = devSession(email, PERMISSIONS);
   (await cookies()).set(
     SESSION_COOKIE,
     encodeURIComponent(JSON.stringify(session)),
@@ -38,7 +40,7 @@ export async function login(
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 8,
+      maxAge: SESSION_TTL_MS / 1000,
     },
   );
 

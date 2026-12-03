@@ -19,4 +19,6 @@ export type Session = {
   user: { id: string; name: string; email: string };
   permissions: Permission[];
   dev: boolean;
+  /** Epoch milliseconds. Expired sessions are rejected. */
+  expiresAt: number;
 };
