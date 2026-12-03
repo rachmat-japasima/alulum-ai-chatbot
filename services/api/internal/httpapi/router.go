@@ -28,6 +28,7 @@ type Dependencies struct {
 	KnowledgeServiceToken string
 	Database              PingChecker
 	Redis                 PingChecker
+	Draining              func() bool
 }
 
 func NewRouter(deps Dependencies) *gin.Engine {
@@ -44,7 +45,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	})
 
 	router.GET("/health/live", liveHandler)
-	router.GET("/health/ready", readyHandler(deps.Database, deps.Redis))
+	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Redis))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge}
 	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
@@ -63,8 +64,12 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	return router
 }
 
-func readyHandler(checkers ...PingChecker) gin.HandlerFunc {
+func readyHandler(draining func() bool, checkers ...PingChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if draining != nil && draining() {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "draining"})
+			return
+		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		defer cancel()
 		for _, checker := range checkers {

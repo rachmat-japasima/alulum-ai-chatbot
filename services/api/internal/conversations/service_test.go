@@ -2,7 +2,9 @@ package conversations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,12 +43,24 @@ func (s *authorizationStore) StartExecution(context.Context, StartExecutionParam
 	return Submission{}, errors.New("unexpected StartExecution")
 }
 
-func (s *authorizationStore) MarkRunning(context.Context, uuid.UUID) error {
-	return errors.New("unexpected MarkRunning")
+func (s *authorizationStore) ClaimRunning(context.Context, ClaimRunningParams) (RunLease, error) {
+	return RunLease{}, errors.New("unexpected ClaimRunning")
 }
 
-func (s *authorizationStore) RecordRuntimeReference(context.Context, uuid.UUID, string, string) error {
+func (s *authorizationStore) RenewLease(context.Context, uuid.UUID, int64, string, time.Time) error {
+	return errors.New("unexpected RenewLease")
+}
+
+func (s *authorizationStore) ReleaseExecutionLease(context.Context, uuid.UUID, int64, string) error {
+	return errors.New("unexpected ReleaseExecutionLease")
+}
+
+func (s *authorizationStore) RecordRuntimeReference(context.Context, uuid.UUID, int64, string, string, string) error {
 	return errors.New("unexpected RecordRuntimeReference")
+}
+
+func (s *authorizationStore) AppendRunEvent(context.Context, AppendRunEventParams) error {
+	return errors.New("unexpected AppendRunEvent")
 }
 
 func (s *authorizationStore) CompleteExecution(context.Context, CompleteExecutionParams) (Message, error) {
@@ -121,11 +135,32 @@ type executionStore struct {
 	authorizationStore
 	completed *CompleteExecutionParams
 	failed    *FailExecutionParams
+	events    []AppendRunEventParams
+	released  int
 }
 
-func (s *executionStore) MarkRunning(context.Context, uuid.UUID) error { return nil }
+func (s *executionStore) ClaimRunning(_ context.Context, params ClaimRunningParams) (RunLease, error) {
+	return RunLease{
+		RunID: params.RunID, OwnerID: params.OwnerID, Generation: 2,
+		ExpiresAt: params.LeaseExpiresAt, Deadline: params.Deadline,
+	}, nil
+}
 
-func (s *executionStore) RecordRuntimeReference(context.Context, uuid.UUID, string, string) error {
+func (s *executionStore) RenewLease(context.Context, uuid.UUID, int64, string, time.Time) error {
+	return nil
+}
+
+func (s *executionStore) ReleaseExecutionLease(context.Context, uuid.UUID, int64, string) error {
+	s.released++
+	return nil
+}
+
+func (s *executionStore) RecordRuntimeReference(context.Context, uuid.UUID, int64, string, string, string) error {
+	return nil
+}
+
+func (s *executionStore) AppendRunEvent(_ context.Context, params AppendRunEventParams) error {
+	s.events = append(s.events, params)
 	return nil
 }
 
@@ -155,7 +190,7 @@ func (r scriptedRuntime) Stream(_ context.Context, _ agent_gateway.ExecutionRequ
 func TestRunPersistsBeforeFinishEvent(t *testing.T) {
 	store := &executionStore{}
 	service := NewService(store, scriptedRuntime{events: []agent_gateway.Event{
-		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "message.delta", Status: "streaming", ContentDelta: "answer"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "message.delta", Status: "streaming", ContentDelta: "answer", Structured: json.RawMessage(`{"secret":"hidden reasoning"}`)},
 		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "run.completed", Status: "completed"},
 	}}, time.Second)
 	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
@@ -172,6 +207,12 @@ func TestRunPersistsBeforeFinishEvent(t *testing.T) {
 	}
 	if !persistedBeforeFinish || store.completed == nil || store.completed.Content != "answer" {
 		t.Fatalf("response must be durable before finish: completed=%+v finish=%v", store.completed, persistedBeforeFinish)
+	}
+	if len(store.events) != 2 || store.events[0].Sequence != 1 || store.events[1].Sequence != 2 {
+		t.Fatalf("execution events were not durably sequenced: %+v", store.events)
+	}
+	if strings.Contains(string(store.events[0].Payload), "hidden reasoning") || strings.Contains(string(store.events[0].Payload), "secret") {
+		t.Fatalf("durable event retained raw structured payload: %s", store.events[0].Payload)
 	}
 }
 
@@ -221,14 +262,142 @@ func TestRunMarksTimedOut(t *testing.T) {
 	}
 }
 
+func TestRunMapsRuntimeTimedOutTerminalEvent(t *testing.T) {
+	store := &executionStore{}
+	service := NewService(store, scriptedRuntime{events: []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "message.delta", Status: "streaming", ContentDelta: "partial"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "run.failed", Status: "timed_out", ErrorCode: "TIMEOUT"},
+	}}, time.Second)
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	if err := service.Run(context.Background(), pending, func(agent_gateway.FrontendEvent) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if store.failed == nil || store.failed.Status != ExecutionTimedOut || store.failed.ErrorCode != "TIMEOUT" {
+		t.Fatalf("runtime timeout mapped incorrectly: %+v", store.failed)
+	}
+}
+
+type shutdownRuntime struct {
+	started chan struct{}
+}
+
+func (r *shutdownRuntime) Stream(ctx context.Context, _ agent_gateway.ExecutionRequest, _ func(agent_gateway.Event) error) error {
+	close(r.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestRunCancelsAndPersistsDuringShutdown(t *testing.T) {
+	store := &executionStore{}
+	runtime := &shutdownRuntime{started: make(chan struct{})}
+	service := NewService(store, runtime, time.Minute)
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	done := make(chan error, 1)
+	go func() {
+		done <- service.Run(context.Background(), pending, func(agent_gateway.FrontendEvent) error { return nil })
+	}()
+	select {
+	case <-runtime.started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime did not start")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("run did not finish after shutdown")
+	}
+	if store.failed == nil || store.failed.Status != ExecutionCancelled || store.failed.ErrorCode != "GO_API_SHUTDOWN" {
+		t.Fatalf("shutdown was not persisted: %+v", store.failed)
+	}
+}
+
+func TestDetachedRunReleasesLeaseInsteadOfTerminalizingOnDisconnect(t *testing.T) {
+	store := &executionStore{}
+	service := NewServiceWithOptions(store, scriptedRuntime{events: []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "run.started", Status: "running"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "message.delta", Status: "streaming", ContentDelta: "partial"},
+	}}, ServiceOptions{RuntimeTimeout: time.Minute, DetachedExecution: true})
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	disconnect := errors.New("browser disconnected")
+	err := service.Run(context.Background(), pending, func(event agent_gateway.FrontendEvent) error {
+		if event.Type == "text-delta" {
+			return disconnect
+		}
+		return nil
+	})
+	if !errors.Is(err, disconnect) {
+		t.Fatalf("expected disconnect, got %v", err)
+	}
+	if store.failed != nil || store.released != 1 {
+		t.Fatalf("detached execution should remain recoverable: failed=%+v releases=%d", store.failed, store.released)
+	}
+}
+
+func TestDetachedRunContinuesToPersistAfterFrontendDisconnect(t *testing.T) {
+	store := &executionStore{}
+	service := NewServiceWithOptions(store, scriptedRuntime{events: []agent_gateway.Event{
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "run.started", Status: "running"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "message.delta", Status: "streaming", ContentDelta: "answer after disconnect"},
+		{ContractVersion: agent_gateway.ContractVersion, RunID: "runtime-run", EventType: "run.completed", Status: "completed"},
+	}}, ServiceOptions{RuntimeTimeout: time.Minute, DetachedExecution: true})
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	disconnect := errors.New("browser disconnected")
+	err := service.Run(context.Background(), pending, func(event agent_gateway.FrontendEvent) error {
+		if event.Type == "text-delta" {
+			return disconnect
+		}
+		return nil
+	})
+	if !errors.Is(err, disconnect) {
+		t.Fatalf("expected the frontend transport error, got %v", err)
+	}
+	if store.completed == nil || store.completed.Content != "answer after disconnect" || store.released != 0 {
+		t.Fatalf("detached execution did not continue to durable completion: completed=%+v releases=%d", store.completed, store.released)
+	}
+}
+
+func TestDetachedRunReleasesLeaseDuringShutdown(t *testing.T) {
+	store := &executionStore{}
+	runtime := &shutdownRuntime{started: make(chan struct{})}
+	service := NewServiceWithOptions(store, runtime, ServiceOptions{RuntimeTimeout: time.Minute, DetachedExecution: true})
+	pending := PendingExecution{RunID: uuid.New(), RequestID: uuid.NewString(), TraceID: "trace", ConversationID: uuid.New(), InputMessageID: uuid.New(), UserMessage: "question"}
+	done := make(chan error, 1)
+	go func() {
+		done <- service.Run(context.Background(), pending, func(agent_gateway.FrontendEvent) error { return nil })
+	}()
+	select {
+	case <-runtime.started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime did not start")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := service.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("detached run did not release after shutdown")
+	}
+	if store.failed != nil || store.released != 1 {
+		t.Fatalf("detached shutdown should remain recoverable: failed=%+v releases=%d", store.failed, store.released)
+	}
+}
+
 type invalidClaimStore struct {
 	executionStore
 	markCalls int
 }
 
-func (s *invalidClaimStore) MarkRunning(context.Context, uuid.UUID) error {
+func (s *invalidClaimStore) ClaimRunning(context.Context, ClaimRunningParams) (RunLease, error) {
 	s.markCalls++
-	return ErrInvalidTransition
+	return RunLease{}, ErrInvalidTransition
 }
 
 type countingServiceRuntime struct {

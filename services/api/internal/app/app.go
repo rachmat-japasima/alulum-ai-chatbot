@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
@@ -18,15 +20,19 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	redisplatform "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/recovery"
 )
 
 type App struct {
-	config      config.Config
-	logger      *slog.Logger
-	database    *database.Client
-	redis       *redisplatform.Client
-	agentClient *agent_gateway.Client
-	handler     http.Handler
+	config        config.Config
+	logger        *slog.Logger
+	database      *database.Client
+	redis         *redisplatform.Client
+	agentClient   *agent_gateway.Client
+	conversations *conversations.Service
+	recovery      *recovery.Worker
+	draining      *atomic.Bool
+	handler       http.Handler
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
@@ -62,19 +68,44 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		agentRuntime = agentClient
 	}
 
+	conversationService := conversations.NewServiceWithOptions(
+		conversations.NewPostgresStore(db.DB), agentRuntime, conversations.ServiceOptions{
+			RuntimeTimeout: cfg.AgentTimeout, LeaseDuration: cfg.AgentLease, HeartbeatInterval: cfg.AgentHeartbeat,
+			DetachedExecution: agentClient != nil,
+		},
+	)
+	var recoveryWorker *recovery.Worker
+	if agentClient != nil {
+		recoveryWorker, err = recovery.New(conversations.NewPostgresStore(db.DB), agentClient, recovery.Config{
+			WorkerID: "api-" + uuid.NewString(), Interval: cfg.RecoveryInterval,
+			LeaseDuration: cfg.AgentLease, RuntimeGrace: cfg.RecoveryGrace,
+			RequestTimeout: 10 * time.Second, BatchSize: cfg.RecoveryBatchSize, Logger: logger,
+		})
+		if err != nil {
+			_ = redisClient.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("configure recovery worker: %w", err)
+		}
+	}
+
+	draining := &atomic.Bool{}
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:                logger,
 		Environment:           cfg.Environment,
 		AllowedOrigins:        cfg.CORSAllowedOrigins,
 		Authenticator:         authenticator,
 		Education:             education.NewService(education.NewPostgresRepository(db.DB)),
-		Conversations:         conversations.NewService(conversations.NewPostgresStore(db.DB), agentRuntime, cfg.AgentTimeout),
+		Conversations:         conversationService,
 		Knowledge:             knowledge.NewService(knowledge.NewPostgresStore(db.DB), accessService),
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
 		Database:              db,
 		Redis:                 redisClient,
+		Draining:              draining.Load,
 	})
-	return &App{config: cfg, logger: logger, database: db, redis: redisClient, agentClient: agentClient, handler: router}, nil
+	return &App{
+		config: cfg, logger: logger, database: db, redis: redisClient, agentClient: agentClient,
+		conversations: conversationService, recovery: recoveryWorker, draining: draining, handler: router,
+	}, nil
 }
 
 func (a *App) Handler() http.Handler {
@@ -82,6 +113,18 @@ func (a *App) Handler() http.Handler {
 }
 
 func (a *App) Run(ctx context.Context) error {
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	if a.recovery != nil {
+		go func() {
+			a.recovery.Run(workerCtx)
+			close(workerDone)
+		}()
+	} else {
+		close(workerDone)
+	}
+	defer stopWorker()
+
 	server := &http.Server{
 		Addr:              a.config.HTTPAddr,
 		Handler:           a.handler,
@@ -98,6 +141,9 @@ func (a *App) Run(ctx context.Context) error {
 	select {
 	case err := <-errorChannel:
 		if !errors.Is(err, http.ErrServerClosed) {
+			a.draining.Store(true)
+			a.conversations.BeginShutdown()
+			stopWorker()
 			a.close()
 			return fmt.Errorf("serve HTTP: %w", err)
 		}
@@ -107,7 +153,30 @@ func (a *App) Run(ctx context.Context) error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.config.ShutdownTimeout)
 	defer cancel()
-	serverErr := server.Shutdown(shutdownCtx)
+	a.draining.Store(true)
+	a.conversations.BeginShutdown()
+	stopWorker()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Shutdown(shutdownCtx) }()
+	drainTimer := time.NewTimer(a.config.ShutdownDrain)
+	defer drainTimer.Stop()
+	var serverErr error
+	select {
+	case serverErr = <-serverDone:
+	case <-drainTimer.C:
+		serviceErr := a.conversations.Shutdown(shutdownCtx)
+		serverErr = <-serverDone
+		if serviceErr != nil {
+			serverErr = errors.Join(serverErr, serviceErr)
+		}
+	case <-shutdownCtx.Done():
+		serverErr = shutdownCtx.Err()
+	}
+	select {
+	case <-workerDone:
+	case <-shutdownCtx.Done():
+		serverErr = errors.Join(serverErr, shutdownCtx.Err())
+	}
 	a.close()
 	if serverErr != nil {
 		return fmt.Errorf("shutdown HTTP server: %w", serverErr)

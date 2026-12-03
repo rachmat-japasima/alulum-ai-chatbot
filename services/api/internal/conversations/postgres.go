@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PostgresStore struct {
@@ -217,14 +218,19 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			return fmt.Errorf("encode run tool policy: %w", err)
 		}
 		runID := uuid.New()
+		leaseExpiresAt := params.LeaseExpiresAt
+		if leaseExpiresAt.IsZero() {
+			leaseExpiresAt = time.Now().UTC().Add(20 * time.Second)
+		}
 		if err := tx.Exec(`
 			INSERT INTO agent_runs (
 				id, conversation_id, trigger_message_id, request_id, trace_id, status,
-				tool_policy, idempotency_key, request_fingerprint, retry_of_run_id
+				tool_policy, idempotency_key, request_fingerprint, retry_of_run_id,
+				lease_expires_at, dispatch_state, recovery_state
 			)
-			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb, ?, ?, ?, ?, 'prepared', 'normal')`,
 			runID, params.ConversationID, messageID, runID.String(), params.TraceID,
-			string(policy), params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID,
+			string(policy), params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID, leaseExpiresAt,
 		).Error; err != nil {
 			return fmt.Errorf("persist queued execution: %w", err)
 		}
@@ -285,32 +291,99 @@ func loadExistingExecution(tx *gorm.DB, conversationID, educationUnitID uuid.UUI
 	return existing, nil
 }
 
-func (s *PostgresStore) MarkRunning(ctx context.Context, runID uuid.UUID) error {
+func (s *PostgresStore) ClaimRunning(ctx context.Context, params ClaimRunningParams) (RunLease, error) {
+	var generation int64
+	err := s.db.WithContext(ctx).Raw(`
+		UPDATE agent_runs
+		SET status = 'running', started_at = COALESCE(started_at, now()),
+			lease_owner = ?, lease_expires_at = ?, heartbeat_at = now(),
+			runtime_deadline_at = ?, fencing_generation = fencing_generation + 1,
+			dispatch_state = 'dispatched', recovery_state = 'normal'
+		WHERE id = ? AND status = 'queued' AND lease_owner IS NULL
+		RETURNING fencing_generation`, params.OwnerID, params.LeaseExpiresAt, params.Deadline, params.RunID).
+		Scan(&generation).Error
+	if err != nil {
+		return RunLease{}, fmt.Errorf("claim execution ownership: %w", err)
+	}
+	if generation == 0 {
+		return RunLease{}, ErrLeaseLost
+	}
+	return RunLease{
+		RunID: params.RunID, OwnerID: params.OwnerID, Generation: generation,
+		ExpiresAt: params.LeaseExpiresAt, Deadline: params.Deadline,
+	}, nil
+}
+
+func (s *PostgresStore) RenewLease(ctx context.Context, runID uuid.UUID, generation int64, ownerID string, expiresAt time.Time) error {
 	result := s.db.WithContext(ctx).Exec(`
-		UPDATE agent_runs SET status = 'running', started_at = now()
-		WHERE id = ? AND status = 'queued'`, runID)
+		UPDATE agent_runs
+		SET lease_expires_at = ?, heartbeat_at = now()
+		WHERE id = ? AND status = 'running' AND fencing_generation = ? AND lease_owner = ?`,
+		expiresAt, runID, generation, ownerID)
 	if result.Error != nil {
-		return fmt.Errorf("mark execution running: %w", result.Error)
+		return fmt.Errorf("renew execution lease: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return ErrInvalidTransition
+		return ErrLeaseLost
 	}
 	return nil
 }
 
-func (s *PostgresStore) RecordRuntimeReference(ctx context.Context, runID uuid.UUID, externalRunID, sessionID string) error {
+func (s *PostgresStore) ReleaseExecutionLease(ctx context.Context, runID uuid.UUID, generation int64, ownerID string) error {
+	result := s.db.WithContext(ctx).Exec(`
+		UPDATE agent_runs
+		SET lease_expires_at = now(), recovery_state = 'lease_expired'
+		WHERE id = ? AND status IN ('queued', 'running')
+		  AND fencing_generation = ? AND lease_owner = ?`,
+		runID, generation, ownerID)
+	if result.Error != nil {
+		return fmt.Errorf("release execution lease: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+func (s *PostgresStore) RecordRuntimeReference(ctx context.Context, runID uuid.UUID, generation int64, ownerID, externalRunID, sessionID string) error {
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE agent_runs
 		SET external_run_id = COALESCE(NULLIF(?, ''), external_run_id),
-			session_id = COALESCE(NULLIF(?, ''), session_id)
-		WHERE id = ? AND status = 'running'`, externalRunID, sessionID, runID)
+			session_id = COALESCE(NULLIF(?, ''), session_id),
+			dispatch_state = 'accepted'
+		WHERE id = ? AND status = 'running' AND fencing_generation = ? AND lease_owner = ?`,
+		externalRunID, sessionID, runID, generation, ownerID)
 	if result.Error != nil {
 		return fmt.Errorf("record runtime reference: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return ErrInvalidTransition
+		return ErrLeaseLost
 	}
 	return nil
+}
+
+func (s *PostgresStore) AppendRunEvent(ctx context.Context, params AppendRunEventParams) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`
+			UPDATE agent_runs SET heartbeat_at = now()
+			WHERE id = ? AND status = 'running' AND fencing_generation = ? AND lease_owner = ?`,
+			params.RunID, params.FencingGeneration, params.OwnerID)
+		if result.Error != nil {
+			return fmt.Errorf("validate execution event ownership: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrLeaseLost
+		}
+		payload := stringOrEmptyObject(params.Payload)
+		if err := tx.Exec(`
+			INSERT INTO agent_run_events (run_id, sequence, event_type, payload, fencing_generation)
+			VALUES (?, ?, ?, ?::jsonb, ?)
+			ON CONFLICT (run_id, sequence) DO NOTHING`,
+			params.RunID, params.Sequence, params.EventType, payload, params.FencingGeneration).Error; err != nil {
+			return fmt.Errorf("append execution event: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteExecutionParams) (Message, error) {
@@ -318,13 +391,19 @@ func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteEx
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(`
 			UPDATE agent_runs
-			SET status = 'completed', completed_at = now(), metadata = ?::jsonb
-			WHERE id = ? AND status = 'running'`, string(params.Metadata), params.RunID)
+			SET status = 'completed', completed_at = now(), metadata = ?::jsonb,
+				external_run_id = COALESCE(NULLIF(?, ''), external_run_id),
+				session_id = COALESCE(NULLIF(?, ''), session_id),
+				dispatch_state = 'closed', recovery_state = 'normal',
+				lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+			WHERE id = ? AND status = 'running' AND fencing_generation = ? AND lease_owner = ?`,
+			string(params.Metadata), params.ExternalRunID, params.SessionID,
+			params.RunID, params.FencingGeneration, params.OwnerID)
 		if result.Error != nil {
 			return fmt.Errorf("complete execution: %w", result.Error)
 		}
 		if result.RowsAffected != 1 {
-			return ErrInvalidTransition
+			return ErrLeaseLost
 		}
 
 		if err := tx.Raw(`
@@ -339,7 +418,13 @@ func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteEx
 		if err := tx.Exec("UPDATE messages SET status = 'completed' WHERE id = ?", params.InputMessageID).Error; err != nil {
 			return fmt.Errorf("complete inbound message: %w", err)
 		}
-		return tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", output.CreatedAt, params.ConversationID).Error
+		if err := tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", output.CreatedAt, params.ConversationID).Error; err != nil {
+			return err
+		}
+		if params.RecoveryAction != nil {
+			return insertRecoveryAction(tx, *params.RecoveryAction)
+		}
+		return nil
 	})
 	if err != nil {
 		return Message{}, err
@@ -355,28 +440,180 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Exec(`
 			UPDATE agent_runs
-			SET status = ?, failure_code = ?, completed_at = now(), metadata = ?::jsonb
-			WHERE id = ? AND status IN ('queued', 'running')`,
-			string(params.Status), params.ErrorCode, stringOrEmptyObject(params.Metadata), params.RunID)
+			SET status = ?, failure_code = ?, completed_at = now(), metadata = ?::jsonb,
+				external_run_id = COALESCE(NULLIF(?, ''), external_run_id),
+				session_id = COALESCE(NULLIF(?, ''), session_id),
+				dispatch_state = 'closed', recovery_state = 'normal',
+				lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+			WHERE id = ? AND status IN ('queued', 'running')
+			  AND fencing_generation = ? AND lease_owner = ?`,
+			string(params.Status), params.ErrorCode, stringOrEmptyObject(params.Metadata),
+			params.ExternalRunID, params.SessionID, params.RunID,
+			params.FencingGeneration, params.OwnerID)
 		if result.Error != nil {
 			return fmt.Errorf("fail execution: %w", result.Error)
 		}
 		if result.RowsAffected != 1 {
-			return ErrInvalidTransition
+			return ErrLeaseLost
 		}
-		if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", params.InputMessageID).Error; err != nil {
-			return fmt.Errorf("fail inbound message: %w", err)
+		if params.InputMessageID != uuid.Nil {
+			if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", params.InputMessageID).Error; err != nil {
+				return fmt.Errorf("fail inbound message: %w", err)
+			}
 		}
 		if params.PartialContent == "" {
+			if params.RecoveryAction != nil {
+				return insertRecoveryAction(tx, *params.RecoveryAction)
+			}
 			return nil
 		}
-		return tx.Exec(`
+		var createdAt time.Time
+		if err := tx.Raw(`
 			INSERT INTO messages (conversation_id, channel_id, direction, sender_type, content, status, agent_run_id, metadata)
 			SELECT ?, channel_id, 'outbound', 'agent', ?, 'failed', ?, ?::jsonb
-			FROM conversations WHERE id = ?`,
+			FROM conversations WHERE id = ?
+			RETURNING created_at`,
 			params.ConversationID, params.PartialContent, params.RunID, stringOrEmptyObject(params.Metadata), params.ConversationID,
-		).Error
+		).Scan(&createdAt).Error; err != nil {
+			return fmt.Errorf("persist partial assistant message: %w", err)
+		}
+		if err := tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", createdAt, params.ConversationID).Error; err != nil {
+			return err
+		}
+		if params.RecoveryAction != nil {
+			return insertRecoveryAction(tx, *params.RecoveryAction)
+		}
+		return nil
 	})
+}
+
+func (s *PostgresStore) ClaimExpiredRuns(ctx context.Context, params ClaimExpiredParams) ([]RecoveryRun, error) {
+	if params.Limit <= 0 {
+		params.Limit = 20
+	}
+	if params.LeaseExpiresAt.IsZero() {
+		params.LeaseExpiresAt = time.Now().UTC().Add(20 * time.Second)
+	}
+	claimed := make([]RecoveryRun, 0)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var candidates []struct {
+			ID     uuid.UUID
+			Status string
+		}
+		if err := tx.Table("agent_runs").
+			Select("id, status").
+			Where("status IN ?", []string{"queued", "running"}).
+			Where("lease_expires_at IS NOT NULL AND lease_expires_at <= now()").
+			Where("recovery_state <> 'manual'").
+			Order("lease_expires_at, id").
+			Limit(params.Limit).
+			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Scan(&candidates).Error; err != nil {
+			return fmt.Errorf("select expired executions: %w", err)
+		}
+		for _, candidate := range candidates {
+			var run RecoveryRun
+			if err := tx.Raw(`
+				UPDATE agent_runs
+				SET lease_owner = ?, lease_expires_at = ?, heartbeat_at = now(),
+					fencing_generation = fencing_generation + 1,
+					recovery_state = 'reclaiming', recovery_attempts = recovery_attempts + 1
+				WHERE id = ? AND status IN ('queued', 'running')
+				  AND lease_expires_at IS NOT NULL AND lease_expires_at <= now()
+				  AND recovery_state <> 'manual'
+				RETURNING id, conversation_id,
+					COALESCE(trigger_message_id, '00000000-0000-0000-0000-000000000000'::uuid) AS input_message_id,
+					request_id, status,
+					fencing_generation, lease_owner, external_run_id, session_id, runtime_deadline_at,
+					recovery_attempts`,
+				params.OwnerID, params.LeaseExpiresAt, candidate.ID,
+			).Scan(&run).Error; err != nil {
+				return fmt.Errorf("claim expired execution: %w", err)
+			}
+			if run.ID == uuid.Nil {
+				continue
+			}
+			if err := tx.Raw(`
+				SELECT COALESCE(string_agg(payload ->> 'content_delta', '' ORDER BY sequence), '')
+				FROM agent_run_events
+				WHERE run_id = ? AND event_type = 'message.delta'`, candidate.ID,
+			).Scan(&run.PartialContent).Error; err != nil {
+				return fmt.Errorf("load durable execution prefix: %w", err)
+			}
+			claimed = append(claimed, run)
+			if err := insertRecoveryAction(tx, RecoveryActionParams{
+				RunID: run.ID, FencingGeneration: run.FencingGeneration, OwnerID: params.OwnerID,
+				Action: "claim", ObservedState: string(run.Status), Outcome: "claimed",
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for index := range claimed {
+		if claimed[index].RuntimeDeadlineAt != nil {
+			normalized := claimed[index].RuntimeDeadlineAt.UTC()
+			claimed[index].RuntimeDeadlineAt = &normalized
+		}
+	}
+	return claimed, nil
+}
+
+func (s *PostgresStore) ScheduleRecoveryRetry(ctx context.Context, runID uuid.UUID, generation int64, ownerID string, expiresAt time.Time, action RecoveryActionParams) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`
+			UPDATE agent_runs
+			SET lease_expires_at = ?, heartbeat_at = now(), recovery_state = 'awaiting_runtime'
+			WHERE id = ? AND status IN ('queued', 'running')
+			  AND fencing_generation = ? AND lease_owner = ?`,
+			expiresAt, runID, generation, ownerID)
+		if result.Error != nil {
+			return fmt.Errorf("schedule recovery retry: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrLeaseLost
+		}
+		return insertRecoveryAction(tx, action)
+	})
+}
+
+func (s *PostgresStore) MarkRecoveryManual(ctx context.Context, action RecoveryActionParams) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`
+			UPDATE agent_runs SET recovery_state = 'manual'
+			WHERE id = ? AND status IN ('queued', 'running')
+			  AND fencing_generation = ? AND lease_owner = ?`,
+			action.RunID, action.FencingGeneration, action.OwnerID)
+		if result.Error != nil {
+			return fmt.Errorf("mark recovery manual: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrLeaseLost
+		}
+		return insertRecoveryAction(tx, action)
+	})
+}
+
+func (s *PostgresStore) RecordRecoveryAction(ctx context.Context, params RecoveryActionParams) error {
+	return insertRecoveryAction(s.db.WithContext(ctx), params)
+}
+
+func insertRecoveryAction(tx *gorm.DB, params RecoveryActionParams) error {
+	details := stringOrEmptyObject(params.Details)
+	if err := tx.Exec(`
+		INSERT INTO agent_run_recovery_log
+			(run_id, fencing_generation, worker_id, action, observed_state, outcome, details)
+		VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?::jsonb)
+		ON CONFLICT (run_id, fencing_generation, action, outcome) DO NOTHING`,
+		params.RunID, params.FencingGeneration, params.OwnerID, params.Action,
+		params.ObservedState, params.Outcome, details,
+	).Error; err != nil {
+		return fmt.Errorf("record recovery action: %w", err)
+	}
+	return nil
 }
 
 func (s *PostgresStore) GetExecution(ctx context.Context, runID, ownerUserID uuid.UUID) (Execution, error) {

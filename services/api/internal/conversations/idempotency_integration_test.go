@@ -332,7 +332,10 @@ func TestPostgresRestartResolvesPersistedIdempotencyState(t *testing.T) {
 		if original.Pending == nil {
 			t.Fatal("expected a new execution")
 		}
-		if err := environment.store.MarkRunning(context.Background(), original.Pending.RunID); err != nil {
+		if _, err := environment.store.ClaimRunning(context.Background(), ClaimRunningParams{
+			RunID: original.Pending.RunID, OwnerID: "restart-test",
+			LeaseExpiresAt: time.Now().UTC().Add(time.Minute), Deadline: time.Now().UTC().Add(time.Minute),
+		}); err != nil {
 			t.Fatal(err)
 		}
 		environment.reopen(t)

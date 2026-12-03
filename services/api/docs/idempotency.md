@@ -50,7 +50,7 @@ A new key without `retry_of_run_id` creates an unrelated submission. The creatio
 
 The submission transaction locks the conversation row before checking the idempotency key or active execution. The unique partial index on `(conversation_id, idempotency_key)` backs the key invariant. The existing partial unique index permits at most one `queued` or `running` run per conversation.
 
-`MarkRunning` updates `queued` to `running` only once. Only the request that owns the newly created pending run proceeds to ADK. All duplicate submissions return persisted state and do not enter the runtime path.
+`ClaimRunning` updates `queued` to `running` only once, assigns a PostgreSQL lease owner, and increments the fencing generation. Only the request that owns the new generation proceeds to ADK. All duplicate submissions return persisted state and do not enter the runtime path.
 
 Process restart tests cover these persisted states:
 
@@ -58,4 +58,6 @@ Process restart tests cover these persisted states:
 - running after ADK invocation began
 - completed after the terminal result was persisted but before SSE `finish` reached the client
 
-A duplicate after restart resolves the same run from PostgreSQL. Queued and running crash survivors are returned as existing state. Automatic execution recovery or stale-running reconciliation is not implemented.
+A duplicate after restart resolves the same run from PostgreSQL. A recovery worker claims only expired leases. It queries the authoritative ADK control record and terminalizes the Go run only after a terminal, interrupted, or cancellation-tombstone response. A missing ADK record is blocked with the idempotent cancellation tombstone before Go records `failed/RUNTIME_NOT_STARTED`; an unavailable runtime leaves the run active for a later scan. Recovery never submits another agent request, creates another inbound message, or uses Redis as execution ownership.
+
+Durable `message.delta` data is written to `agent_run_events` before forwarding. Recovery uses that prefix when the runtime supplies no partial result and requires manual review when the two prefixes conflict. Every recovery claim, lease renewal before a control call, cancellation request, terminal import, and manual-review decision is recorded in `agent_run_recovery_log`.

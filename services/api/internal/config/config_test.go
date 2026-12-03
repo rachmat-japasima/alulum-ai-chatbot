@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDevelopmentAuthenticationIsRejectedOutsideDevelopment(t *testing.T) {
@@ -54,5 +55,40 @@ func TestAgentRuntimeRequiresKnowledgeCallbackToken(t *testing.T) {
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), "AGENT_GO_INTERNAL_TOKEN is required") {
 		t.Fatalf("agent integration must require the knowledge callback token, got %v", err)
+	}
+}
+
+func TestRecoveryLeaseConfigurationMustHaveHeartbeatHeadroom(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AGENT_HEARTBEAT_INTERVAL", "20s")
+	t.Setenv("AGENT_LEASE_DURATION", "20s")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "AGENT_HEARTBEAT_INTERVAL") {
+		t.Fatalf("expected lease headroom validation, got %v", err)
+	}
+}
+
+func TestRecoveryConfigurationDefaultsAndBounds(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	for _, key := range []string{
+		"AGENT_HEARTBEAT_INTERVAL", "AGENT_LEASE_DURATION", "RECOVERY_INTERVAL",
+		"RECOVERY_RUNTIME_GRACE", "RECOVERY_BATCH_SIZE", "SHUTDOWN_DRAIN",
+	} {
+		t.Setenv(key, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RecoveryBatchSize != 20 || cfg.AgentHeartbeat != 5*time.Second || cfg.AgentLease != 20*time.Second {
+		t.Fatalf("unexpected recovery defaults: %+v", cfg)
+	}
+	t.Setenv("RECOVERY_BATCH_SIZE", "101")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "RECOVERY_BATCH_SIZE") {
+		t.Fatalf("expected recovery batch validation, got %v", err)
 	}
 }

@@ -65,7 +65,7 @@ go run ./cmd/api
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment.
 
-Current migration version is 4. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation.
+Current migration version is 5. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation. Migration 5 adds PostgreSQL execution leases, heartbeats, fencing generations, durable event prefixes, and recovery audit records. Existing active rows at migration time are marked for manual review instead of being assumed dead.
 
 ## Development identity and RBAC seed
 
@@ -113,7 +113,9 @@ The inbound message and queued run are committed before ADK is called. The assis
 
 An identical idempotent submission in queued or running state returns `409 ACTIVE_EXECUTION` plus the original run identity and status. Completed submissions replay the final persisted answer and evidence as one SSE `text-delta`. Failed, cancelled, or timed-out submissions replay any partial persisted answer and a safe SSE `error`. Replay does not invoke ADK. A payload mismatch returns `409 IDEMPOTENCY_KEY_REUSED`. Intentional retries use a new key and may set `retry_of_run_id` to a prior failed, cancelled, or timed-out run in the same conversation.
 
-PostgreSQL is the durable idempotency source. Keys are conversation-scoped and retained for the conversation lifetime. Queued or running crash survivors are reported as existing state. Automatic execution recovery and stale-running reconciliation are not implemented. See [idempotency.md](docs/idempotency.md).
+PostgreSQL is the durable idempotency and recovery source. Keys are conversation-scoped and retained for the conversation lifetime. Each ADK-connected API instance claims expired leases with `FOR UPDATE SKIP LOCKED`, queries the private runtime status endpoint, imports one terminal result, and records the decision in `agent_run_recovery_log`. A lease never authorizes another ADK submission. Runtime availability failures defer recovery without terminalizing the run. See [idempotency.md](docs/idempotency.md).
+
+The API renews execution leases every `AGENT_HEARTBEAT_INTERVAL` (default `5s`) while a run is active. The desired lease duration is `AGENT_LEASE_DURATION` (default `20s`). Recovery scans every `RECOVERY_INTERVAL`, waits until `RECOVERY_RUNTIME_GRACE` after the runtime deadline before cancelling, and processes at most `RECOVERY_BATCH_SIZE` rows per scan. PostgreSQL is authoritative even when Redis is unavailable.
 
 The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. It uses PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. It does not perform vector retrieval. Results require both document and version to be published, a non-null publication time, non-archived status, and a currently valid date range.
 
@@ -123,7 +125,7 @@ The internal knowledge endpoint resolves `request_id` to an active run, verifies
 go fmt ./...
 go vet ./...
 go test ./...
-TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/conversations -run TestPostgres -v
+TEST_DATABASE_URL="$DATABASE_URL" go test -race ./... -count=1
 go run ./cmd/migrate -direction up
 curl -fsS http://localhost:8080/health/live
 curl -fsS http://localhost:8080/health/ready
