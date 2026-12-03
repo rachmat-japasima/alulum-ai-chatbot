@@ -8,9 +8,9 @@
  */
 
 const configuredBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-export const apiBaseUrl = (
-  configuredBase === undefined ? "http://localhost:8080" : configuredBase
-).replace(/\/+$/, "");
+// Unset or empty falls back to same-origin. Local development must set the Go
+// API origin explicitly; a production build must never silently call localhost.
+export const apiBaseUrl = (configuredBase ?? "").replace(/\/+$/, "");
 
 export function apiUrl(path: string): string {
   return `${apiBaseUrl}/api/v1${path}`;

@@ -29,8 +29,8 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 
 | Variable | Meaning |
 |---|---|
-| `NEXT_PUBLIC_API_BASE_URL` | Go API origin. The client appends `/api/v1`. Empty = same-origin. |
-| `ALULUM_DEV_AUTH` | Local login stub. Defaults on outside production. Never enable in production. |
+| `NEXT_PUBLIC_API_BASE_URL` | Go API origin. The client appends `/api/v1`. Unset/empty = same-origin; set it explicitly for local Go development. |
+| `ALULUM_DEV_AUTH` | Explicit opt-in for the local login stub and bearer bridge. Disabled when unset; always disabled in production. |
 | `ALULUM_API_DEV_TOKEN` | Must match the Go API's `AUTH_DEV_BEARER_TOKEN`. Served only by the dev-only `/api/dev-token` route; never in production. |
 
 ## Structure
@@ -49,8 +49,9 @@ Production authentication is **not implemented**: ADR-008 is still open. The
 login form establishes an unsigned local session only when dev auth is enabled.
 `getSession()` fails closed: unless `devAuthEnabled()` is true, it returns
 `null` before reading the cookie, so production builds reject every
-`alulum_session` cookie, including forged ones. There is currently no
-production login path. Do not deploy this auth path to production.
+`alulum_session` cookie, including forged ones. Development auth requires
+`ALULUM_DEV_AUTH=true` explicitly; an unset value is disabled. There is currently
+no production login path. Do not deploy this app to production.
 
 The Go API currently accepts only a development bearer credential. The
 dev-only `/api/dev-token` route exposes that credential to the browser only

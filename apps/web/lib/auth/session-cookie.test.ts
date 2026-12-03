@@ -54,6 +54,7 @@ test("production disables dev auth regardless of ALULUM_DEV_AUTH", () => {
     devAuthEnabled({ NODE_ENV: "production", ALULUM_DEV_AUTH: "true" }),
     false,
   );
+  assert.equal(devAuthEnabled({ NODE_ENV: "development" }), false);
   assert.equal(
     devAuthEnabled({ NODE_ENV: "development", ALULUM_DEV_AUTH: "true" }),
     true,

@@ -40,6 +40,11 @@ export function createIdempotencyKey(): string {
 /**
  * Tracks one logical submission at a time.
  *
+ * The active key intentionally stays in memory only. After a reload the
+ * persisted run ID recovers the execution; persisting message content just to
+ * replay a failed key would add more privacy and duplicate risk than it
+ * removes.
+ *
  * - A network failure keeps the key so a retry cannot create a duplicate.
  * - A new logical message gets a new key.
  * - An intentional retry after a terminal outcome gets a new key and may

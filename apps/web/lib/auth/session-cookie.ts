@@ -9,13 +9,14 @@ type DevAuthEnv = {
 };
 
 /**
- * Development-only authentication switch. Production is always false,
- * regardless of environment variables.
+ * Development-only authentication switch. Production is always false.
+ * Development requires an explicit opt-in so the bearer bridge is never
+ * enabled by accident on a shared host or tunnel.
  */
 export function devAuthEnabled(env: DevAuthEnv = process.env): boolean {
   if (env.NODE_ENV === "production") return false;
   const flag = env.ALULUM_DEV_AUTH?.trim().toLowerCase();
-  return flag !== "false" && flag !== "0";
+  return flag === "true" || flag === "1" || flag === "yes" || flag === "on";
 }
 
 // ponytail: unsigned, dev-only session. Replace with the ADR-008 auth
