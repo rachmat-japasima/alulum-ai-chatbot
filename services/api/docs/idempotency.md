@@ -34,7 +34,7 @@ Trace and correlation identifiers are excluded because retries legitimately rece
 | Identical key, completed | Replay persisted final content, evidence, same run identity, and `finish` through SSE. Do not invoke ADK. |
 | Identical key, failed, cancelled, or timed out | Replay any persisted partial content and a safe SSE `error` event with the original status headers. Do not invoke ADK. |
 | Same key, different fingerprint | Return `409 IDEMPOTENCY_KEY_REUSED`. Do not mutate data. |
-| New key while another run is active | Return `409 ACTIVE_EXECUTION`. The database one-active-run constraint remains authoritative. |
+| New key while another run is active | Return `409 ACTIVE_EXECUTION` with the persisted active run ID and status headers. The database one-active-run constraint remains authoritative. |
 
 The completed replay represents the final durable result with one `text-delta`. It does not claim to reproduce the original provider token stream.
 

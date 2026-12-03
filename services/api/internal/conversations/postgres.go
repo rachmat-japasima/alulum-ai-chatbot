@@ -173,15 +173,20 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			}
 		}
 
-		var activeExists bool
-		if err := tx.Raw(
-			"SELECT EXISTS (SELECT 1 FROM agent_runs WHERE conversation_id = ? AND status IN ('queued', 'running'))",
-			params.ConversationID,
-		).Scan(&activeExists).Error; err != nil {
-			return fmt.Errorf("check active execution: %w", err)
+		var active Execution
+		if err := tx.Raw(`
+			SELECT id, external_run_id, status, failure_code AS error_code,
+				started_at, completed_at, created_at
+			FROM agent_runs
+			WHERE conversation_id = ? AND status IN ('queued', 'running')
+			LIMIT 1`, params.ConversationID).Scan(&active).Error; err != nil {
+			return fmt.Errorf("load active execution: %w", err)
 		}
-		if activeExists {
-			return ErrActiveExecution
+		if active.ID != uuid.Nil {
+			active.ConversationID = params.ConversationID
+			active.EducationUnitID = conversation.EducationUnitID
+			active.normalizeTimes()
+			return &ActiveExecutionError{Execution: active}
 		}
 
 		messageID := uuid.New()

@@ -31,6 +31,18 @@ var (
 	ErrValidation            = errors.New("conversation input is invalid")
 )
 
+type ActiveExecutionError struct {
+	Execution Execution
+}
+
+func (e *ActiveExecutionError) Error() string {
+	return ErrActiveExecution.Error()
+}
+
+func (e *ActiveExecutionError) Unwrap() error {
+	return ErrActiveExecution
+}
+
 type Conversation struct {
 	ID              uuid.UUID  `json:"id"`
 	OwnerUserID     uuid.UUID  `json:"owner_user_id"`

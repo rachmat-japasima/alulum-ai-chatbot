@@ -254,9 +254,7 @@ func (h handlers) replayExistingSubmission(c *gin.Context, existing *conversatio
 		c.Header("X-Run-Error-Code", *execution.ErrorCode)
 	}
 	if execution.Status == string(conversationapp.ExecutionQueued) || execution.Status == string(conversationapp.ExecutionRunning) {
-		writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", "The original execution is still in progress. Use X-Run-ID to poll execution state.", gin.H{
-			"run_id": execution.ID, "conversation_id": execution.ConversationID, "status": execution.Status,
-		})
+		writeActiveExecutionConflict(c, execution, "The original execution is still in progress. Use X-Run-ID to poll execution state.")
 		return
 	}
 	events, err := replayFrontendEvents(existing)
@@ -417,13 +415,16 @@ func (h handlers) searchKnowledge(c *gin.Context) {
 }
 
 func (h handlers) writeConversationError(c *gin.Context, err error) bool {
+	var activeExecution *conversationapp.ActiveExecutionError
+	if errors.As(err, &activeExecution) && activeExecution.Execution.ID != uuid.Nil {
+		writeActiveExecutionConflict(c, activeExecution.Execution, "This conversation already has an active execution.")
+		return true
+	}
 	switch {
 	case errors.Is(err, conversationapp.ErrNotFound):
 		writeError(c, http.StatusNotFound, "CONVERSATION_NOT_FOUND", "The requested conversation or execution was not found.", nil)
 	case errors.Is(err, conversationapp.ErrForbidden):
 		writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
-	case errors.Is(err, conversationapp.ErrActiveExecution):
-		writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", "This conversation already has an active execution.", nil)
 	case errors.Is(err, conversationapp.ErrInvalidIdempotencyKey):
 		writeError(c, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", strings.TrimPrefix(err.Error(), conversationapp.ErrInvalidIdempotencyKey.Error()+": "), nil)
 	case errors.Is(err, conversationapp.ErrIdempotencyKeyReused):
@@ -442,6 +443,16 @@ func (h handlers) writeConversationError(c *gin.Context, err error) bool {
 		return false
 	}
 	return true
+}
+
+func writeActiveExecutionConflict(c *gin.Context, execution conversationapp.Execution, message string) {
+	c.Header("X-Run-ID", execution.ID.String())
+	c.Header("X-Conversation-ID", execution.ConversationID.String())
+	c.Header("X-Idempotency-Replay", "true")
+	c.Header("X-Run-Status", execution.Status)
+	writeError(c, http.StatusConflict, "ACTIVE_EXECUTION", message, gin.H{
+		"run_id": execution.ID, "conversation_id": execution.ConversationID, "status": execution.Status,
+	})
 }
 
 func parsePathUUID(c *gin.Context, parameter string) (uuid.UUID, bool) {

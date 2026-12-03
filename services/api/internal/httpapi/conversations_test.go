@@ -223,37 +223,86 @@ func TestConversationMessageIdempotencyValidationAndConflicts(t *testing.T) {
 		}
 	})
 
-	t.Run("running duplicate", func(t *testing.T) {
-		runID := uuid.New()
+	for _, status := range []conversationapp.ExecutionStatus{
+		conversationapp.ExecutionQueued,
+		conversationapp.ExecutionRunning,
+	} {
+		t.Run("same key "+string(status), func(t *testing.T) {
+			runID := uuid.New()
+			store := &streamStore{
+				conversation: conversationapp.Conversation{ID: uuid.New(), OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+				submission: conversationapp.Submission{Existing: &conversationapp.ExistingExecution{Execution: conversationapp.Execution{
+					ID: runID, EducationUnitID: unitID, Status: string(status),
+				}}},
+			}
+			store.submission.Existing.Execution.ConversationID = store.conversation.ID
+			var calls atomic.Int32
+			router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, conversationMessageTestRequest(store.conversation.ID))
+			assertActiveExecutionResponse(t, recorder, runID, store.conversation.ID, string(status))
+			if calls.Load() != 0 {
+				t.Fatalf("same-key active duplicate invoked runtime %d times", calls.Load())
+			}
+		})
+	}
+
+	t.Run("different key while active", func(t *testing.T) {
+		runID, conversationID := uuid.New(), uuid.New()
 		store := &streamStore{
-			conversation: conversationapp.Conversation{ID: uuid.New(), OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
-			submission: conversationapp.Submission{Existing: &conversationapp.ExistingExecution{Execution: conversationapp.Execution{
-				ID: runID, ConversationID: uuid.Nil, EducationUnitID: unitID, Status: string(conversationapp.ExecutionRunning),
-			}}},
+			conversation: conversationapp.Conversation{ID: conversationID, OwnerUserID: ownerID, EducationUnitID: unitID, Status: "active"},
+			startErr: &conversationapp.ActiveExecutionError{Execution: conversationapp.Execution{
+				ID: runID, ConversationID: conversationID, EducationUnitID: unitID, Status: string(conversationapp.ExecutionRunning),
+			}},
 		}
-		store.submission.Existing.Execution.ConversationID = store.conversation.ID
 		var calls atomic.Int32
 		router := conversationMessageTestRouter(store, principal, countingTestRuntime{calls: &calls})
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, conversationMessageTestRequest(store.conversation.ID))
-		if recorder.Code != http.StatusConflict || recorder.Header().Get("X-Run-ID") != runID.String() || recorder.Header().Get("X-Run-Status") != "running" {
-			t.Fatalf("running replay response = %d headers=%v body=%s", recorder.Code, recorder.Header(), recorder.Body.String())
-		}
-		var response struct {
-			Error struct {
-				Code    string `json:"code"`
-				Details struct {
-					Status string `json:"status"`
-				} `json:"details"`
-			} `json:"error"`
-		}
-		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-			t.Fatal(err)
-		}
-		if response.Error.Code != "ACTIVE_EXECUTION" || response.Error.Details.Status != "running" || calls.Load() != 0 {
-			t.Fatalf("unexpected running replay response=%+v calls=%d", response, calls.Load())
+		router.ServeHTTP(recorder, conversationMessageTestRequest(conversationID))
+		assertActiveExecutionResponse(t, recorder, runID, conversationID, "running")
+		if calls.Load() != 0 {
+			t.Fatalf("different-key active conflict invoked runtime %d times", calls.Load())
 		}
 	})
+}
+
+func assertActiveExecutionResponse(t *testing.T, recorder *httptest.ResponseRecorder, runID, conversationID uuid.UUID, status string) {
+	t.Helper()
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("active execution status = %d, body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("X-Run-ID"); got != runID.String() {
+		t.Fatalf("X-Run-ID = %q, want %q", got, runID)
+	}
+	if got := recorder.Header().Get("X-Run-Status"); got != status {
+		t.Fatalf("X-Run-Status = %q, want %q", got, status)
+	}
+	if got := recorder.Header().Get("X-Idempotency-Replay"); got != "true" {
+		t.Fatalf("X-Idempotency-Replay = %q, want true", got)
+	}
+	if got := recorder.Header().Get("X-Conversation-ID"); got != conversationID.String() {
+		t.Fatalf("X-Conversation-ID = %q, want %q", got, conversationID)
+	}
+	var response struct {
+		Error struct {
+			Code      string `json:"code"`
+			RequestID string `json:"request_id"`
+			Details   struct {
+				RunID          string `json:"run_id"`
+				ConversationID string `json:"conversation_id"`
+				Status         string `json:"status"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Error.Code != "ACTIVE_EXECUTION" || response.Error.RequestID == "" {
+		t.Fatalf("unexpected active execution response: %+v", response)
+	}
+	if response.Error.Details.RunID != runID.String() || response.Error.Details.ConversationID != conversationID.String() || response.Error.Details.Status != status {
+		t.Fatalf("unexpected active execution details: %+v", response.Error.Details)
+	}
 }
 
 func TestConversationMessageTerminalReplay(t *testing.T) {

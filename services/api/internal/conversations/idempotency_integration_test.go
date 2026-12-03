@@ -197,13 +197,18 @@ func TestPostgresConcurrentIdempotencyKeys(t *testing.T) {
 		}
 		close(barrier)
 		var successes, activeConflicts int
+		var activeRunID uuid.UUID
+		var activeStatus string
 		for range 2 {
 			err := <-errorsCh
+			var activeErr *ActiveExecutionError
 			switch {
 			case err == nil:
 				successes++
-			case errors.Is(err, ErrActiveExecution):
+			case errors.As(err, &activeErr):
 				activeConflicts++
+				activeRunID = activeErr.Execution.ID
+				activeStatus = activeErr.Execution.Status
 			default:
 				t.Fatalf("unexpected concurrent submission error: %v", err)
 			}
@@ -214,6 +219,19 @@ func TestPostgresConcurrentIdempotencyKeys(t *testing.T) {
 		runs, messages := environment.counts(t)
 		if runs != 1 || messages != 1 {
 			t.Fatalf("expected one run and inbound message, got runs=%d messages=%d", runs, messages)
+		}
+		var persisted struct {
+			ID     uuid.UUID
+			Status string
+		}
+		if err := environment.client.DB.Raw(
+			"SELECT id, status FROM agent_runs WHERE conversation_id = ?",
+			environment.conversation.ID,
+		).Scan(&persisted).Error; err != nil {
+			t.Fatal(err)
+		}
+		if activeRunID != persisted.ID || activeStatus != persisted.Status {
+			t.Fatalf("active error returned run=%s status=%s, persisted run=%s status=%s", activeRunID, activeStatus, persisted.ID, persisted.Status)
 		}
 	})
 }
