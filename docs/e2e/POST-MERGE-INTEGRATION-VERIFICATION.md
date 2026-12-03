@@ -425,6 +425,7 @@ Evidence files are retained under `docs/e2e/evidence/post-merge-2026-12-03/`.
 - Reconciliation of ADK conversation history after a hard Go crash is absent.
 - Frontend ESLint peer dependency warnings remain.
 - No production deployment or reverse-proxy test was performed.
+- The committed CI trigger runs on `master`, `main`, and pull requests. Direct pushes to the new remediation branches do not start a run, so CI should be rerun when review PRs are opened.
 
 ## 17. Recommendation
 
