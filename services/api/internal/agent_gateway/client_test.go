@@ -2,6 +2,8 @@ package agent_gateway
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,6 +62,95 @@ func TestClientRejectsMalformedEvent(t *testing.T) {
 	err := client.Stream(context.Background(), request, func(Event) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "invalid agent runtime event") {
 		t.Fatalf("expected invalid event error, got %v", err)
+	}
+}
+
+func TestClientAcceptsLargeEscapedDeltaWithinResponseLimit(t *testing.T) {
+	content := strings.Repeat("\x01", 180_000)
+	now := time.Now().UTC()
+	delta, err := json.Marshal(Event{
+		ContractVersion: ContractVersion,
+		RunID:           "run-1",
+		EventType:       "message.delta",
+		Status:          "streaming",
+		ContentDelta:    content,
+		Timestamp:       now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := json.Marshal(Event{
+		ContractVersion: ContractVersion,
+		RunID:           "run-1",
+		EventType:       "run.completed",
+		Status:          "completed",
+		Timestamp:       now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(delta) <= 1024*1024 {
+		t.Fatalf("test event must exceed the old 1 MiB line limit, got %d bytes", len(delta))
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + string(delta) + "\n\ndata: " + string(terminal) + "\n\n"))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, "token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ExecutionRequest{
+		ContractVersion: ContractVersion,
+		RequestID:       "request-1",
+		TraceID:         "trace-1",
+		ConversationID:  "00000000-0000-0000-0000-000000000001",
+		Channel:         "web",
+		UserMessage:     "large delta",
+		Locale:          "id-ID",
+		ValidatedScope:  ValidatedScope{Type: "all_units"},
+		ResponseMode:    "stream",
+		TimeoutMS:       60_000,
+	}
+	var received []Event
+	if err := client.Stream(context.Background(), request, func(event Event) error {
+		received = append(received, event)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 2 || received[0].ContentDelta != content || received[1].EventType != "run.completed" {
+		t.Fatalf("unexpected events: messages=%d terminal=%q", len(received), received[len(received)-1].EventType)
+	}
+}
+
+func TestClientRejectsOversizedSSELine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + strings.Repeat("a", maxSSELineBytes) + "\n\n"))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, "token", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ExecutionRequest{
+		ContractVersion: ContractVersion,
+		RequestID:       "request-1",
+		TraceID:         "trace-1",
+		ConversationID:  "00000000-0000-0000-0000-000000000001",
+		Channel:         "web",
+		UserMessage:     "oversized delta",
+		Locale:          "id-ID",
+		ValidatedScope:  ValidatedScope{Type: "all_units"},
+		ResponseMode:    "stream",
+		TimeoutMS:       60_000,
+	}
+	err = client.Stream(context.Background(), request, func(Event) error { return nil })
+	if !errors.Is(err, ErrRuntimeUnavailable) || !strings.Contains(err.Error(), "SSE line exceeds") {
+		t.Fatalf("expected oversized SSE line failure, got %v", err)
 	}
 }
 

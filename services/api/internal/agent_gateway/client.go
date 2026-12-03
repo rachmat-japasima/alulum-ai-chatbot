@@ -14,6 +14,11 @@ import (
 	"time"
 )
 
+// maxSSELineBytes covers the worst-case JSON escaping of the 200k-rune agent
+// response limit plus the event envelope. The runtime is internal, but its
+// response is still treated as bounded input.
+const maxSSELineBytes = 2 * 1024 * 1024
+
 var (
 	ErrRuntimeUnavailable = errors.New("agent runtime unavailable")
 	ErrInvalidEvent       = errors.New("invalid agent runtime event")
@@ -103,30 +108,35 @@ func (c *Client) Stream(ctx context.Context, request ExecutionRequest, receive f
 }
 
 func readEvents(reader io.Reader, receive func(Event) error) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	lineReader := bufio.NewReaderSize(reader, maxSSELineBytes)
 	var dataLines []string
-	for scanner.Scan() {
-		line := scanner.Text()
+	for {
+		rawLine, readErr := lineReader.ReadSlice('\n')
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			return fmt.Errorf("%w: read stream: SSE line exceeds %d bytes", ErrRuntimeUnavailable, maxSSELineBytes)
+		}
+		line := strings.TrimSuffix(string(rawLine), "\n")
+		line = strings.TrimSuffix(line, "\r")
 		if line == "" {
 			if err := dispatchEvent(dataLines, receive); err != nil {
 				return err
 			}
 			dataLines = dataLines[:0]
-			continue
-		}
-		if strings.HasPrefix(line, ":") {
-			continue
-		}
-		if strings.HasPrefix(line, "data:") {
+			if readErr == nil {
+				continue
+			}
+		} else if !strings.HasPrefix(line, ":") && strings.HasPrefix(line, "data:") {
 			dataLines = append(dataLines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return err
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+				return readErr
+			}
+			return fmt.Errorf("%w: read stream: %v", ErrRuntimeUnavailable, readErr)
 		}
-		return fmt.Errorf("%w: read stream: %v", ErrRuntimeUnavailable, err)
 	}
 	if err := dispatchEvent(dataLines, receive); err != nil {
 		return err
