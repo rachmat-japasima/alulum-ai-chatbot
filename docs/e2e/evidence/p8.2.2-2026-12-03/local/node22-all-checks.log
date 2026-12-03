@@ -1,0 +1,411 @@
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: eslint-plugin-import@2.32.0
+npm warn Found: eslint@10.16.0
+npm warn node_modules/eslint
+npm warn   dev eslint@"^10" from the root project
+npm warn   10 more (@eslint-community/eslint-utils, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-import
+npm warn   eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+npm warn   node_modules/eslint-config-next
+npm warn   1 more (eslint-import-resolver-typescript)
+npm warn
+npm warn Conflicting peer dependency: eslint@9.39.5
+npm warn node_modules/eslint
+npm warn   peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-import
+npm warn     eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+npm warn     node_modules/eslint-config-next
+npm warn     1 more (eslint-import-resolver-typescript)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: eslint-plugin-jsx-a11y@6.10.2
+npm warn Found: eslint@10.16.0
+npm warn node_modules/eslint
+npm warn   dev eslint@"^10" from the root project
+npm warn   10 more (@eslint-community/eslint-utils, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+npm warn   eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+npm warn   node_modules/eslint-config-next
+npm warn
+npm warn Conflicting peer dependency: eslint@9.39.5
+npm warn node_modules/eslint
+npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+npm warn     eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+npm warn     node_modules/eslint-config-next
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: eslint-plugin-react@7.37.5
+npm warn Found: eslint@10.16.0
+npm warn node_modules/eslint
+npm warn   dev eslint@"^10" from the root project
+npm warn   10 more (@eslint-community/eslint-utils, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-react
+npm warn   eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+npm warn   node_modules/eslint-config-next
+npm warn
+npm warn Conflicting peer dependency: eslint@9.39.5
+npm warn node_modules/eslint
+npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-react
+npm warn     eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+npm warn     node_modules/eslint-config-next
+
+added 375 packages, and audited 382 packages in 30s
+
+141 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+> alulum-web@0.1.0 test
+> node --experimental-strip-types --test "lib/**/*.test.ts"
+
+TAP version 13
+# Subtest: apiFetch parses successful JSON responses
+ok 1 - apiFetch parses successful JSON responses
+  ---
+  duration_ms: 23.905962
+  type: 'test'
+  ...
+# Subtest: apiFetch returns undefined for 204 responses
+ok 2 - apiFetch returns undefined for 204 responses
+  ---
+  duration_ms: 0.428394
+  type: 'test'
+  ...
+# Subtest: apiFetch maps the documented error envelope to ApiError
+ok 3 - apiFetch maps the documented error envelope to ApiError
+  ---
+  duration_ms: 0.911691
+  type: 'test'
+  ...
+# Subtest: apiFetch tolerates non-JSON error responses
+ok 4 - apiFetch tolerates non-JSON error responses
+  ---
+  duration_ms: 0.634272
+  type: 'test'
+  ...
+# Subtest: can() grants only permissions present in the session
+ok 5 - can() grants only permissions present in the session
+  ---
+  duration_ms: 0.809182
+  type: 'test'
+  ...
+# Subtest: visibleNavigation() hides permission-gated items
+ok 6 - visibleNavigation() hides permission-gated items
+  ---
+  duration_ms: 0.663961
+  type: 'test'
+  ...
+# Subtest: visibleNavigation() shows every item for a fully privileged session
+ok 7 - visibleNavigation() shows every item for a fully privileged session
+  ---
+  duration_ms: 0.116244
+  type: 'test'
+  ...
+# Subtest: development session is accepted when dev auth is enabled
+ok 8 - development session is accepted when dev auth is enabled
+  ---
+  duration_ms: 1.751399
+  type: 'test'
+  ...
+# Subtest: development session is rejected when dev auth is disabled
+ok 9 - development session is rejected when dev auth is disabled
+  ---
+  duration_ms: 0.257164
+  type: 'test'
+  ...
+# Subtest: production disables dev auth regardless of ALULUM_DEV_AUTH
+ok 10 - production disables dev auth regardless of ALULUM_DEV_AUTH
+  ---
+  duration_ms: 0.23929
+  type: 'test'
+  ...
+# Subtest: forged unsigned cookie is rejected in production
+ok 11 - forged unsigned cookie is rejected in production
+  ---
+  duration_ms: 0.469293
+  type: 'test'
+  ...
+# Subtest: production guard cannot render a forged identity
+ok 12 - production guard cannot render a forged identity
+  ---
+  duration_ms: 0.221216
+  type: 'test'
+  ...
+# Subtest: invalid, expired, and malformed sessions fail safely
+ok 13 - invalid, expired, and malformed sessions fail safely
+  ---
+  duration_ms: 0.519021
+  type: 'test'
+  ...
+# Subtest: unknown permission claims are dropped from an unsigned cookie
+ok 14 - unknown permission claims are dropped from an unsigned cookie
+  ---
+  duration_ms: 1.094862
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION carries X-Run-ID and status for recovery
+ok 15 - ACTIVE_EXECUTION carries X-Run-ID and status for recovery
+  ---
+  duration_ms: 24.62285
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION falls back to error details when headers are absent
+ok 16 - ACTIVE_EXECUTION falls back to error details when headers are absent
+  ---
+  duration_ms: 0.505422
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION prefers response headers over error details
+ok 17 - ACTIVE_EXECUTION prefers response headers over error details
+  ---
+  duration_ms: 0.580365
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION without a run identity falls back to a recoverable error
+ok 18 - ACTIVE_EXECUTION without a run identity falls back to a recoverable error
+  ---
+  duration_ms: 0.511284
+  type: 'test'
+  ...
+# Subtest: IDEMPOTENCY_KEY_REUSED is a safe non-retryable error
+ok 19 - IDEMPOTENCY_KEY_REUSED is a safe non-retryable error
+  ---
+  duration_ms: 0.606518
+  type: 'test'
+  ...
+# Subtest: network and 5xx failures are retryable, 4xx are not
+ok 20 - network and 5xx failures are retryable, 4xx are not
+  ---
+  duration_ms: 0.630981
+  type: 'test'
+  ...
+# Subtest: maps persisted inbound and outbound messages, skipping internal
+ok 21 - maps persisted inbound and outbound messages, skipping internal
+  ---
+  duration_ms: 2.206267
+  type: 'test'
+  ...
+# Subtest: persisted evidence becomes a data-sources part
+ok 22 - persisted evidence becomes a data-sources part
+  ---
+  duration_ms: 0.223786
+  type: 'test'
+  ...
+# Subtest: failed replay keeps persisted partial content
+ok 23 - failed replay keeps persisted partial content
+  ---
+  duration_ms: 0.106242
+  type: 'test'
+  ...
+# Subtest: reconcileHistory keeps only persisted identities, preventing duplication
+ok 24 - reconcileHistory keeps only persisted identities, preventing duplication
+  ---
+  duration_ms: 0.219486
+  type: 'test'
+  ...
+# Subtest: history refresh loads the newest page for long conversations
+ok 25 - history refresh loads the newest page for long conversations
+  ---
+  duration_ms: 0.100939
+  type: 'test'
+  ...
+# Subtest: history refresh guard rejects a stale refresh after a new submission
+ok 26 - history refresh guard rejects a stale refresh after a new submission
+  ---
+  duration_ms: 0.100071
+  type: 'test'
+  ...
+# Subtest: terminal execution states and safe messages
+ok 27 - terminal execution states and safe messages
+  ---
+  duration_ms: 0.251038
+  type: 'test'
+  ...
+# Subtest: new submission creates a valid idempotency key
+ok 28 - new submission creates a valid idempotency key
+  ---
+  duration_ms: 3.298874
+  type: 'test'
+  ...
+# Subtest: network retry reuses the same key
+ok 29 - network retry reuses the same key
+  ---
+  duration_ms: 0.151694
+  type: 'test'
+  ...
+# Subtest: new logical message gets a different key
+ok 30 - new logical message gets a different key
+  ---
+  duration_ms: 0.135069
+  type: 'test'
+  ...
+# Subtest: intentional retry references the current submission run, not a stale one
+ok 31 - intentional retry references the current submission run, not a stale one
+  ---
+  duration_ms: 0.142832
+  type: 'test'
+  ...
+# Subtest: intentional retry gets a new key and retry reference
+ok 32 - intentional retry gets a new key and retry reference
+  ---
+  duration_ms: 0.101767
+  type: 'test'
+  ...
+# Subtest: generated keys stay unique and within the contract charset
+ok 33 - generated keys stay unique and within the contract charset
+  ---
+  duration_ms: 0.363121
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history
+ok 34 - ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history
+  ---
+  duration_ms: 1.847587
+  type: 'test'
+  ...
+# Subtest: failed terminal recovery returns partial persisted history
+ok 35 - failed terminal recovery returns partial persisted history
+  ---
+  duration_ms: 0.474661
+  type: 'test'
+  ...
+# Subtest: recovery uses only run polling and history reads, never a submission
+ok 36 - recovery uses only run polling and history reads, never a submission
+  ---
+  duration_ms: 0.326952
+  type: 'test'
+  ...
+# Subtest: a newer submission invalidates an in-flight recovery poll
+ok 37 - a newer submission invalidates an in-flight recovery poll
+  ---
+  duration_ms: 0.225894
+  type: 'test'
+  ...
+# Subtest: polling is bounded by the timeout
+ok 38 - polling is bounded by the timeout
+  ---
+  duration_ms: 0.71573
+  type: 'test'
+  ...
+# Subtest: polling aborts cleanly
+ok 39 - polling aborts cleanly
+  ---
+  duration_ms: 0.297444
+  type: 'test'
+  ...
+# Subtest: recovery storage keeps only run identity and expires
+ok 40 - recovery storage keeps only run identity and expires
+  ---
+  duration_ms: 0.415054
+  type: 'test'
+  ...
+# Subtest: new submission sends Idempotency-Key and the Go message body
+ok 41 - new submission sends Idempotency-Key and the Go message body
+  ---
+  duration_ms: 34.323776
+  type: 'test'
+  ...
+# Subtest: intentional retry body includes retry_of_run_id
+ok 42 - intentional retry body includes retry_of_run_id
+  ---
+  duration_ms: 0.177372
+  type: 'test'
+  ...
+# Subtest: ACTIVE_EXECUTION rejects with the supplied X-Run-ID
+ok 43 - ACTIVE_EXECUTION rejects with the supplied X-Run-ID
+  ---
+  duration_ms: 2.042485
+  type: 'test'
+  ...
+# Subtest: IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error
+ok 44 - IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error
+  ---
+  duration_ms: 0.976948
+  type: 'test'
+  ...
+# Subtest: failed replay keeps partial text and reports the terminal error
+ok 45 - failed replay keeps partial text and reports the terminal error
+  ---
+  duration_ms: 2.460167
+  type: 'test'
+  ...
+# Subtest: transport network failures are retryable
+ok 46 - transport network failures are retryable
+  ---
+  duration_ms: 0.542685
+  type: 'test'
+  ...
+1..46
+# tests 46
+# suites 0
+# pass 46
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 260.164597
+
+> alulum-web@0.1.0 lint
+> eslint
+
+
+> alulum-web@0.1.0 typecheck
+> tsc --noEmit
+
+
+> alulum-web@0.1.0 build
+> next build
+
+▲ Next.js 16.5.0 (Turbopack)
+✓ Running next.config.ts took 33ms
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 2.7s
+  Running TypeScript ...
+  Finished TypeScript in 2.5s ...
+  Collecting page data using 15 workers ...
+  Generating static pages using 15 workers (0/12) ...
+  Generating static pages using 15 workers (3/12)
+  Generating static pages using 15 workers (6/12)
+  Generating static pages using 15 workers (9/12)
+✓ Generating static pages using 15 workers (12/12) in 377ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /ai
+├ ƒ /api/dev-token
+├ ○ /audit
+├ ○ /conversations
+├ ƒ /conversations/[id]
+├ ○ /dashboard
+├ ○ /knowledge
+├ ○ /knowledge/review
+├ ○ /login
+├ ○ /monitoring
+└ ○ /users
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand

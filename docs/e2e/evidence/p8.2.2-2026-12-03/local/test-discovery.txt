@@ -1,0 +1,15 @@
+Branch: fix/frontend-test-discovery-node22
+Commit: e8c3c1cb3f216ba8367feed50f480e60eb0c434e
+Diff against origin/master:
+M apps/web/package.json
+
+Discovered test files and direct top-level test declarations:
+4 lib/api/client.test.ts
+3 lib/auth/permissions.test.ts
+7 lib/auth/session-cookie.test.ts
+6 lib/chat/errors.test.ts
+7 lib/chat/history.test.ts
+6 lib/chat/idempotency.test.ts
+7 lib/chat/recovery.test.ts
+6 lib/chat/transport.test.ts
+total=46
