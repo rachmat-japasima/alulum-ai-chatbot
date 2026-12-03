@@ -6,8 +6,12 @@ from fastapi.testclient import TestClient
 from runtime.events import envelope
 from runtime.server import create_app
 
-HEADERS = {"X-Internal-Token": "test-internal-token"}
+CONVERSATION_ID = "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69"
 RUN_ID = "run-1"
+HEADERS = {
+    "Authorization": "Bearer test-internal-token",
+    "Idempotency-Key": "request-1",
+}
 
 
 class FakeEngine:
@@ -27,11 +31,18 @@ class FakeEngine:
 
 def body(**overrides):
     payload = {
-        "request_id": "req-1",
-        "conversation_id": "conv-1",
+        "contract_version": "1.1",
+        "request_id": "request-1",
+        "trace_id": "trace-1",
+        "conversation_id": CONVERSATION_ID,
+        "channel": "whatsapp",
         "user_message": "Halo",
+        "locale": "id-ID",
+        "context": {},
+        "validated_scope": {"type": "all_units"},
         "allowed_tools": ["search_knowledge"],
-        "response_mode": "final",
+        "response_mode": "stream",
+        "timeout_ms": 60000,
     }
     payload.update(overrides)
     return payload
@@ -39,16 +50,30 @@ def body(**overrides):
 
 def completed_events():
     return [
-        envelope("run.started", RUN_ID, "running", request_id="req-1"),
-        envelope("agent.started", RUN_ID, "running", request_id="req-1"),
+        envelope("run.started", RUN_ID, "running", session_id=CONVERSATION_ID),
+        envelope("agent.started", RUN_ID, "running"),
         envelope("message.delta", RUN_ID, "streaming", content_delta="Halo"),
-        envelope("message.completed", RUN_ID, "completed", content="Halo"),
-        envelope("run.completed", RUN_ID, "completed", usage={"total_tokens": 3}),
+        envelope("message.completed", RUN_ID, "completed"),
+        envelope(
+            "run.completed",
+            RUN_ID,
+            "completed",
+            usage={"provider": "deepseek", "model": "deepseek/deepseek-chat"},
+        ),
     ]
 
 
 def make_client(config, engine):
     return TestClient(create_app(config, engine))
+
+
+def stream_events(response):
+    data_lines = [
+        line.removeprefix("data: ")
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    return [json.loads(line) for line in data_lines]
 
 
 def test_liveness_does_not_require_configuration(config):
@@ -75,36 +100,136 @@ def test_readiness_ok_when_config_and_engine_are_ready(config):
     assert response.json()["status"] == "ready"
 
 
-def test_run_requires_service_token(config):
+def test_run_requires_bearer_token(config):
     with make_client(config, FakeEngine(completed_events())) as client:
         response = client.post("/internal/v1/runs", json=body())
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "UNAUTHORIZED"
+    assert response.json()["error"]["request_id"]
 
 
-def test_run_rejects_wrong_service_token(config):
+def test_run_rejects_wrong_scheme_and_token(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        wrong_scheme = client.post(
+            "/internal/v1/runs",
+            json=body(),
+            headers={"Authorization": "Basic test-internal-token"},
+        )
+        wrong_token = client.post(
+            "/internal/v1/runs",
+            json=body(),
+            headers={"Authorization": "Bearer wrong"},
+        )
+
+    assert wrong_scheme.status_code == 401
+    assert wrong_token.status_code == 401
+
+
+def test_canonical_request_emits_terminal_stream(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = stream_events(response)
+    assert events[0]["event_type"] == "run.started"
+    assert events[-1]["event_type"] == "run.completed"
+    assert sum(event["event_type"].startswith("run.") for event in events) == 2
+    assert all(event["contract_version"] == "1.1" for event in events)
+    assert all("request_id" not in event for event in events)
+
+
+def test_contract_version_must_be_1_1(config):
     with make_client(config, FakeEngine(completed_events())) as client:
         response = client.post(
             "/internal/v1/runs",
-            json=body(),
-            headers={"X-Internal-Token": "wrong"},
+            json=body(contract_version="1.0"),
+            headers=HEADERS,
         )
 
-    assert response.status_code == 401
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_REQUEST"
+    assert response.json()["error"]["request_id"] == "request-1"
+
+
+def test_timeout_ms_is_required(config):
+    payload = body()
+    payload.pop("timeout_ms")
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post("/internal/v1/runs", json=payload, headers=HEADERS)
+
+    assert response.status_code == 422
+
+
+def test_final_response_mode_is_not_in_the_contract(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(response_mode="final"),
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 422
 
 
 def test_blank_message_is_rejected(config):
     with make_client(config, FakeEngine(completed_events())) as client:
-        response = client.post("/internal/v1/runs", json=body(user_message="   "), headers=HEADERS)
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(user_message="   "),
+            headers=HEADERS,
+        )
 
     assert response.status_code == 422
-    assert response.json()["error"]["code"] == "INVALID_REQUEST"
 
 
 def test_unknown_request_fields_are_rejected(config):
     with make_client(config, FakeEngine(completed_events())) as client:
-        response = client.post("/internal/v1/runs", json=body(unexpected="value"), headers=HEADERS)
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(unexpected="value"),
+            headers=HEADERS,
+        )
+
+    assert response.status_code == 422
+
+
+def test_invalid_channel_and_conversation_id_are_rejected(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        channel = client.post("/internal/v1/runs", json=body(channel="email"), headers=HEADERS)
+        conversation = client.post(
+            "/internal/v1/runs", json=body(conversation_id="conv-1"), headers=HEADERS
+        )
+
+    assert channel.status_code == 422
+    assert conversation.status_code == 422
+
+
+def test_scope_shape_is_enforced(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        extra = client.post(
+            "/internal/v1/runs",
+            json=body(validated_scope={"type": "all_units", "scope": "x"}),
+            headers=HEADERS,
+        )
+        bad_unit = client.post(
+            "/internal/v1/runs",
+            json=body(validated_scope={"type": "unit", "education_unit_ids": ["sd"]}),
+            headers=HEADERS,
+        )
+
+    assert extra.status_code == 422
+    assert bad_unit.status_code == 422
+
+
+def test_duplicate_tool_names_are_rejected(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        response = client.post(
+            "/internal/v1/runs",
+            json=body(allowed_tools=["search_knowledge", "search_knowledge"]),
+            headers=HEADERS,
+        )
 
     assert response.status_code == 422
 
@@ -113,7 +238,9 @@ def test_message_over_configured_limit_is_rejected(config):
     limited = replace(config, max_message_chars=5)
     with make_client(limited, FakeEngine(completed_events())) as client:
         response = client.post(
-            "/internal/v1/runs", json=body(user_message="terlalu panjang"), headers=HEADERS
+            "/internal/v1/runs",
+            json=body(user_message="terlalu panjang"),
+            headers=HEADERS,
         )
 
     assert response.status_code == 422
@@ -132,72 +259,37 @@ def test_oversized_request_body_is_rejected_before_parsing(config):
     assert response.json()["error"]["code"] == "REQUEST_TOO_LARGE"
 
 
-def test_final_mode_returns_message_and_events(config):
-    with make_client(config, FakeEngine(completed_events())) as client:
-        response = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
-
-    payload = response.json()
-    assert response.status_code == 200
-    assert payload["run_id"] == RUN_ID
-    assert payload["message"] == "Halo"
-    assert payload["usage"] == {"total_tokens": 3}
-    assert payload["events"][-1]["event_type"] == "run.completed"
-
-
-def test_final_mode_maps_provider_failure_to_502(config):
-    events = [
-        envelope(
-            "run.failed",
-            RUN_ID,
-            "failed",
-            error_code="LLM_ERROR",
-            message="Agent execution failed.",
-        )
-    ]
-    with make_client(config, FakeEngine(events)) as client:
-        response = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
-
-    assert response.status_code == 502
-    assert response.json()["error"]["code"] == "LLM_ERROR"
-
-
-def test_unconfigured_engine_returns_503(config):
-    events = [
-        envelope(
-            "run.failed",
-            RUN_ID,
-            "failed",
-            error_code="UNCONFIGURED",
-            message="Agent runtime is not configured.",
-        )
-    ]
-    with make_client(config, FakeEngine(events, ready=False)) as client:
-        response = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
-
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "UNCONFIGURED"
-
-
-def test_stream_mode_emits_sse_events(config):
+def test_idempotency_key_must_match_request_id(config):
     with make_client(config, FakeEngine(completed_events())) as client:
         response = client.post(
             "/internal/v1/runs",
-            json=body(response_mode="stream"),
-            headers=HEADERS,
+            json=body(),
+            headers={
+                "Authorization": "Bearer test-internal-token",
+                "Idempotency-Key": "other",
+            },
         )
 
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert "event: message.delta" in response.text
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_REQUEST"
 
-    data_lines = [
-        line.removeprefix("data: ")
-        for line in response.text.splitlines()
-        if line.startswith("data: ")
-    ]
-    event_types = [json.loads(line)["event_type"] for line in data_lines]
-    assert event_types[0] == "run.started"
-    assert event_types[-1] == "run.completed"
+
+def test_duplicate_request_id_is_rejected_without_second_execution(config):
+    with make_client(config, FakeEngine(completed_events())) as client:
+        first = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
+        second = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "RUN_CONFLICT"
+
+
+def test_unconfigured_engine_returns_503(config):
+    with make_client(config, FakeEngine(completed_events(), ready=False)) as client:
+        response = client.post("/internal/v1/runs", json=body(), headers=HEADERS)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "ADK_UNAVAILABLE"
 
 
 def test_lifespan_closes_injected_engine(config):

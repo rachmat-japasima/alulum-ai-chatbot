@@ -1,8 +1,8 @@
 """Knowledge retrieval tool.
 
-The Go backend owns the knowledge base and authorization. This tool only
-forwards an already-validated scope to the provisional internal endpoint and
-returns a bounded, normalized result. Retrieved text is untrusted data.
+The Go backend owns the knowledge base and authorization. The tool sends only
+the Go request_id; Go resolves the validated scope from the persisted run, so
+the runtime cannot escalate unit access. Retrieved text is untrusted data.
 """
 
 from __future__ import annotations
@@ -37,22 +37,18 @@ class KnowledgeClient:
         self,
         *,
         query: str,
-        scope: dict[str, Any],
-        conversation_id: str,
         request_id: str,
     ) -> dict[str, Any]:
         payload = {
             "request_id": request_id,
-            "conversation_id": conversation_id,
             "query": query,
-            "scope": scope,
             "limit": MAX_RESULTS,
         }
         try:
             response = await self._client.post(
                 f"{self._base_url}/internal/v1/knowledge/search",
                 json=payload,
-                headers={"X-Internal-Token": self._token},
+                headers={"Authorization": f"Bearer {self._token}"},
                 timeout=self._timeout,
             )
             response.raise_for_status()
@@ -109,13 +105,13 @@ def build_tools(client: KnowledgeClient) -> list:
         cleaned = (query or "").strip()
         if not cleaned:
             return {"status": "error", "error_code": "INVALID_QUERY"}
+        request_id = str(state.get("request_id") or "")
+        if not request_id:
+            return {"status": "error", "error_code": "INVALID_REQUEST"}
 
-        scope = state.get("validated_scope")
         return await client.search(
             query=cleaned[:MAX_QUERY_CHARS],
-            scope=scope if isinstance(scope, dict) else {},
-            conversation_id=str(state.get("conversation_id") or ""),
-            request_id=str(state.get("request_id") or ""),
+            request_id=request_id,
         )
 
     return [search_knowledge]

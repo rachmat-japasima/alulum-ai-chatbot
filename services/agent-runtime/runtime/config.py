@@ -25,9 +25,10 @@ class Config:
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
     llm_streaming: bool = True
-    run_timeout_seconds: float = 60.0
+    run_timeout_seconds: float = 300.0
     tool_timeout_seconds: float = 10.0
-    max_message_chars: int = 8000
+    idempotency_ttl_seconds: float = 600.0
+    max_message_chars: int = 20000
     go_api_base_url: str = "http://api:8080"
     go_internal_token: str = ""
     session_db_url: str = "sqlite+aiosqlite:///./adk_sessions.db"
@@ -77,9 +78,10 @@ class Config:
             llm_timeout_seconds=number("AGENT_LLM_TIMEOUT_SECONDS", 30.0, float),
             llm_max_retries=number("AGENT_LLM_MAX_RETRIES", 2, int),
             llm_streaming=flag("AGENT_LLM_STREAMING", True),
-            run_timeout_seconds=number("AGENT_RUN_TIMEOUT_SECONDS", 60.0, float),
+            run_timeout_seconds=number("AGENT_RUN_TIMEOUT_SECONDS", 300.0, float),
             tool_timeout_seconds=number("AGENT_TOOL_TIMEOUT_SECONDS", 10.0, float),
-            max_message_chars=number("AGENT_MAX_MESSAGE_CHARS", 8000, int),
+            idempotency_ttl_seconds=number("AGENT_IDEMPOTENCY_TTL_SECONDS", 600.0, float),
+            max_message_chars=number("AGENT_MAX_MESSAGE_CHARS", 20000, int),
             go_api_base_url=text("AGENT_GO_API_BASE_URL", "http://api:8080").rstrip("/"),
             go_internal_token=text("AGENT_GO_INTERNAL_TOKEN"),
             session_db_url=text("AGENT_SESSION_DB_URL", "sqlite+aiosqlite:///./adk_sessions.db"),

@@ -23,8 +23,6 @@ from tools.knowledge import KnowledgeClient, build_tools
 
 APP_NAME = "alulum-agent-runtime"
 
-SAFE_FAILURE = "Agent execution failed."
-
 
 class RunTimeoutError(Exception):
     """Raised when a run exceeds AGENT_RUN_TIMEOUT_SECONDS."""
@@ -131,18 +129,21 @@ class AgentEngine:
         error_code: str | None = None
         events_emitted = 0
 
-        yield envelope("run.started", run_id, "running", **meta)
+        yield envelope(
+            "run.started",
+            run_id,
+            "running",
+            session_id=request.conversation_id,
+        )
         events_emitted += 1
 
         if not self.ready or self._runner is None:
-            status, error_code = "failed", "UNCONFIGURED"
+            status, error_code = "failed", "ADK_UNAVAILABLE"
             yield envelope(
                 "run.failed",
                 run_id,
                 "failed",
-                **meta,
                 error_code=error_code,
-                message="Agent runtime is not configured.",
             )
             log(
                 "run.finished",
@@ -154,18 +155,20 @@ class AgentEngine:
             )
             return
 
-        yield envelope("agent.started", run_id, "running", **meta)
+        yield envelope("agent.started", run_id, "running")
         events_emitted += 1
 
         translator = EventTranslator(
             run_id,
-            request_id=request.request_id,
-            trace_id=request.trace_id,
-            conversation_id=request.conversation_id,
+            provider=self.config.llm_model.split("/", 1)[0],
+            model=self.config.llm_model,
         )
         adk_events: AsyncIterator[Any] | None = None
         try:
-            deadline = asyncio.get_running_loop().time() + self.config.run_timeout_seconds
+            budget_seconds = request.timeout_ms / 1000
+            deadline = asyncio.get_running_loop().time() + min(
+                budget_seconds, self.config.run_timeout_seconds
+            )
             adk_events = self._runner.run_async(
                 user_id=self._user_id(request),
                 session_id=request.conversation_id,
@@ -198,17 +201,23 @@ class AgentEngine:
             yield translator.run_completed()
             events_emitted += 2
         except RunTimeoutError:
-            status, error_code = "failed", "RUN_TIMEOUT"
+            status, error_code = "timed_out", "TIMEOUT"
             events_emitted += 1
-            yield translator.run_failed("RUN_TIMEOUT", "Agent execution timed out.")
+            yield translator.run_failed("TIMEOUT", status="timed_out")
         except asyncio.CancelledError:
             status, error_code = "cancelled", "CANCELLED"
+            # Best effort: the HTTP client may already be gone. Go also records
+            # cancellation from the request context.
+            try:
+                yield translator.run_cancelled("CANCELLED")
+            except (asyncio.CancelledError, GeneratorExit):
+                pass
             raise
         except Exception as exc:  # noqa: BLE001 - provider/session failure, sanitized
-            status, error_code = "failed", "LLM_ERROR"
+            status, error_code = "failed", "PROVIDER_ERROR"
             events_emitted += 1
             log("run.exception", exception=type(exc).__name__, error_code=error_code, **meta)
-            yield translator.run_failed("LLM_ERROR", SAFE_FAILURE)
+            yield translator.run_failed("PROVIDER_ERROR")
         finally:
             if adk_events is not None:
                 await adk_events.aclose()
@@ -225,18 +234,21 @@ class AgentEngine:
 
     @staticmethod
     def _user_id(request: Any) -> str:
-        context = request.validated_context if isinstance(request.validated_context, dict) else {}
+        context = request.context if isinstance(request.context, dict) else {}
         user_id = context.get("user_id")
         return str(user_id)[:128] if user_id else request.conversation_id
 
     @staticmethod
     def _state_delta(request: Any) -> dict[str, Any]:
+        scope = request.validated_scope
+        if hasattr(scope, "model_dump"):
+            scope = scope.model_dump()
         return {
             "request_id": request.request_id,
             "trace_id": request.trace_id,
             "conversation_id": request.conversation_id,
             "locale": request.locale,
-            "validated_context": request.validated_context,
-            "validated_scope": request.validated_scope,
+            "context": request.context,
+            "validated_scope": scope,
             "allowed_tools": request.allowed_tools,
         }

@@ -26,6 +26,7 @@ def test_valid_environment_is_ready():
             "AGENT_LLM_API_BASE": "https://api.deepseek.com",
             "AGENT_RUN_TIMEOUT_SECONDS": "45",
             "AGENT_LLM_STREAMING": "false",
+            "AGENT_IDEMPOTENCY_TTL_SECONDS": "120",
         }
     )
 
@@ -33,6 +34,7 @@ def test_valid_environment_is_ready():
     assert config.llm_model == "deepseek/deepseek-reasoner"
     assert config.llm_api_base == "https://api.deepseek.com"
     assert config.run_timeout_seconds == 45.0
+    assert config.idempotency_ttl_seconds == 120.0
     assert config.llm_streaming is False
 
 
@@ -46,7 +48,7 @@ def test_invalid_numbers_and_flags_keep_defaults_and_block_readiness():
         }
     )
 
-    assert config.run_timeout_seconds == 60.0
+    assert config.run_timeout_seconds == 300.0
     assert config.llm_max_retries == 2
     assert config.llm_streaming is True
     assert set(config.problems()) == {
@@ -55,6 +57,14 @@ def test_invalid_numbers_and_flags_keep_defaults_and_block_readiness():
         "invalid:AGENT_LLM_STREAMING",
     }
     assert config.ready is False
+
+
+def test_defaults_match_canonical_message_limit():
+    config = Config.from_env(REQUIRED)
+
+    assert config.max_message_chars == 20000
+    assert config.run_timeout_seconds == 300.0
+    assert config.idempotency_ttl_seconds == 600.0
 
 
 def test_deepseek_api_key_fallback():

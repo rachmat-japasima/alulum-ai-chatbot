@@ -1,8 +1,11 @@
 """Internal HTTP interface for the Go backend.
 
-The browser never calls this service. Authentication is a shared service
-token on the private Docker network; Go still owns user authorization and
-passes only already-validated scope.
+Aligned with the canonical contract v1.1 in the backend worktree:
+``packages/contracts/events/agent-runtime.request.v1.schema.json``.
+
+The browser never calls this service. Authentication is a bearer service token
+on the private Docker network; Go still owns user authorization and passes only
+already-validated scope.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -27,12 +31,12 @@ from runtime.engine import AgentEngine
 from runtime.events import envelope
 from runtime.logging import configure, log
 
-SAFE_ID = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-TOOL_NAME = r"^[a-z][a-z0-9_]{0,63}$"
-MAX_MESSAGE_CHARS = 32000
-MAX_SCOPE_BYTES = 8192
+TOOL_NAME = r"^[a-z][a-z0-9_]*$"
+MAX_MESSAGE_CHARS = 20000
 MAX_CONTEXT_BYTES = 32768
 MAX_REQUEST_BYTES = 262144
+MAX_TOOL_COUNT = 64
+TERMINAL_EVENTS = {"run.completed", "run.failed", "run.cancelled"}
 
 
 class ApiError(Exception):
@@ -43,19 +47,59 @@ class ApiError(Exception):
         self.message = message
 
 
+class ValidatedScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["system", "all_units", "selected_units", "unit"]
+    education_unit_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("education_unit_ids")
+    @classmethod
+    def _unit_ids(cls, values: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for value in values:
+            try:
+                uuid.UUID(value)
+            except (AttributeError, ValueError) as exc:
+                raise ValueError("education_unit_ids must be UUIDs") from exc
+            if value in seen:
+                raise ValueError("education_unit_ids must be unique")
+            seen.add(value)
+        return values
+
+
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    request_id: str = Field(pattern=SAFE_ID)
-    trace_id: str | None = Field(default=None, pattern=SAFE_ID)
-    conversation_id: str = Field(pattern=SAFE_ID)
-    channel: str = Field(default="api", max_length=32)
+    contract_version: Literal["1.1"]
+    request_id: str = Field(min_length=1, max_length=128)
+    trace_id: str = Field(min_length=1, max_length=64)
+    conversation_id: str
+    channel: Literal["web", "whatsapp"]
     user_message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
-    locale: str = Field(default="id-ID", max_length=16)
-    validated_context: dict[str, Any] = Field(default_factory=dict)
-    validated_scope: dict[str, Any] = Field(default_factory=dict)
-    allowed_tools: list[str] = Field(default_factory=list, max_length=32)
-    response_mode: Literal["stream", "final"] = "stream"
+    locale: Literal["id-ID"]
+    context: dict[str, Any] = Field(default_factory=dict)
+    validated_scope: ValidatedScope
+    allowed_tools: list[str] = Field(max_length=MAX_TOOL_COUNT)
+    response_mode: Literal["stream"]
+    timeout_ms: int = Field(ge=1, le=300000)
+
+    @field_validator("request_id", "trace_id")
+    @classmethod
+    def _identifier_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("must not be blank")
+        return cleaned
+
+    @field_validator("conversation_id")
+    @classmethod
+    def _conversation_is_uuid(cls, value: str) -> str:
+        try:
+            uuid.UUID(value)
+        except (AttributeError, ValueError) as exc:
+            raise ValueError("conversation_id must be a UUID") from exc
+        return value
 
     @field_validator("user_message")
     @classmethod
@@ -68,23 +112,56 @@ class RunRequest(BaseModel):
     @field_validator("allowed_tools")
     @classmethod
     def _tool_names(cls, values: list[str]) -> list[str]:
+        seen: set[str] = set()
         for value in values:
             if not re.fullmatch(TOOL_NAME, value):
                 raise ValueError("invalid tool name")
+            if value in seen:
+                raise ValueError("allowed_tools must be unique")
+            seen.add(value)
         return values
 
     @model_validator(mode="after")
     def _bounded_context(self) -> RunRequest:
         try:
-            scope_size = len(json.dumps(self.validated_scope).encode())
-            context_size = len(json.dumps(self.validated_context).encode())
+            context_size = len(json.dumps(self.context).encode())
         except (TypeError, ValueError) as exc:
             raise ValueError("context must be JSON serializable") from exc
-        if scope_size > MAX_SCOPE_BYTES:
-            raise ValueError("validated_scope too large")
         if context_size > MAX_CONTEXT_BYTES:
-            raise ValueError("validated_context too large")
+            raise ValueError("context too large")
         return self
+
+
+class RequestIdGuard:
+    """In-memory duplicate suppression for the contract's request_id rule.
+
+    ponytail: per-process TTL cache. Use Redis/shared storage before running
+    multiple replicas, otherwise a retry can reach another replica.
+    """
+
+    def __init__(self, ttl_seconds: float, max_entries: int = 10000) -> None:
+        self._ttl = ttl_seconds
+        self._max_entries = max_entries
+        self._seen: dict[str, float] = {}
+
+    def reserve(self, request_id: str) -> bool:
+        now = time.monotonic()
+        if len(self._seen) >= self._max_entries:
+            self._prune(now)
+            if len(self._seen) >= self._max_entries:
+                oldest = min(self._seen, key=self._seen.get)
+                del self._seen[oldest]
+
+        expiry = self._seen.get(request_id)
+        if expiry is not None and expiry > now:
+            return False
+        self._seen[request_id] = now + self._ttl
+        return True
+
+    def _prune(self, now: float) -> None:
+        for key, expiry in list(self._seen.items()):
+            if expiry <= now:
+                del self._seen[key]
 
 
 def error_response(
@@ -99,12 +176,26 @@ def error_response(
     return JSONResponse(status_code=status_code, content={"error": error})
 
 
+def request_id_from(request: Request) -> str:
+    """Canonical error envelopes require request_id; use Go's headers or a UUID."""
+    for header in ("Idempotency-Key", "X-Request-ID"):
+        value = request.headers.get(header)
+        if value:
+            return value
+    return uuid.uuid4().hex
+
+
 def require_service_token(config: Config):
-    def dependency(x_internal_token: str | None = Header(default=None, alias="X-Internal-Token")):
+    def dependency(authorization: str | None = Header(default=None)):
+        token = ""
+        if authorization:
+            scheme, _, value = authorization.partition(" ")
+            if scheme.lower() == "bearer":
+                token = value.strip()
         if (
             not config.internal_token
-            or not x_internal_token
-            or not secrets.compare_digest(config.internal_token, x_internal_token)
+            or not token
+            or not secrets.compare_digest(config.internal_token, token)
         ):
             raise ApiError(401, "UNAUTHORIZED", "Invalid service credentials.")
 
@@ -119,6 +210,7 @@ def _sse(event: dict[str, Any]) -> str:
 async def _stream(
     engine: AgentEngine, run_request: RunRequest, http_request: Request
 ) -> AsyncIterator[str]:
+    terminal_seen = False
     try:
         async for event in engine.run(run_request):
             if await http_request.is_disconnected():
@@ -131,59 +223,21 @@ async def _stream(
                 )
                 break
             yield _sse(event)
+            if event["event_type"] in TERMINAL_EVENTS:
+                terminal_seen = True
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - last-resort guard; engine normalizes errors
         log("stream.error", exception=type(exc).__name__, request_id=run_request.request_id)
-        yield _sse(
-            envelope(
-                "run.failed",
-                uuid.uuid4().hex,
-                "failed",
-                request_id=run_request.request_id,
-                trace_id=run_request.trace_id,
-                conversation_id=run_request.conversation_id,
-                error_code="INTERNAL_ERROR",
-                message="Agent execution failed.",
+        if not terminal_seen:
+            yield _sse(
+                envelope(
+                    "run.failed",
+                    uuid.uuid4().hex,
+                    "failed",
+                    error_code="INTERNAL_ERROR",
+                )
             )
-        )
-
-
-async def _final(engine: AgentEngine, run_request: RunRequest) -> dict[str, Any]:
-    events = [event async for event in engine.run(run_request)]
-    failed = next((event for event in events if event["event_type"] == "run.failed"), None)
-    if failed is not None:
-        status_code = {
-            "UNCONFIGURED": 503,
-            "RUN_TIMEOUT": 504,
-            "LLM_ERROR": 502,
-        }.get(failed.get("error_code", ""), 500)
-        raise ApiError(
-            status_code,
-            failed.get("error_code", "INTERNAL_ERROR"),
-            failed.get("message", "Agent execution failed."),
-        )
-
-    completed = next(
-        (event for event in reversed(events) if event["event_type"] == "run.completed"), {}
-    )
-    message = next(
-        (
-            event.get("content", "")
-            for event in reversed(events)
-            if event["event_type"] == "message.completed"
-        ),
-        "",
-    )
-    first = events[0] if events else {}
-    return {
-        "run_id": first.get("run_id"),
-        "status": "completed",
-        "agent_id": first.get("agent_id"),
-        "message": message,
-        "usage": completed.get("usage"),
-        "events": events,
-    }
 
 
 def create_app(config: Config | None = None, engine: AgentEngine | None = None) -> FastAPI:
@@ -192,6 +246,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     if not config.ready:
         log("config.invalid", level=logging.ERROR, problems=config.problems())
     engine = engine or AgentEngine(config)
+    request_guard = RequestIdGuard(config.idempotency_ttl_seconds)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -199,7 +254,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
             log(
                 "engine.not_ready",
                 level=logging.ERROR,
-                error_code="UNCONFIGURED",
+                error_code="ADK_UNAVAILABLE",
                 init_error=engine.init_error,
             )
         yield
@@ -215,19 +270,22 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     )
     app.state.config = config
     app.state.engine = engine
+    app.state.request_guard = request_guard
 
     @app.exception_handler(ApiError)
-    async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
-        return error_response(exc.status_code, exc.code, exc.message)
+    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        return error_response(exc.status_code, exc.code, exc.message, request_id_from(request))
 
     @app.exception_handler(RequestValidationError)
-    async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return error_response(422, "INVALID_REQUEST", "Request validation failed.")
+    async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return error_response(
+            422, "INVALID_REQUEST", "Request validation failed.", request_id_from(request)
+        )
 
     @app.exception_handler(Exception)
-    async def unhandled_handler(_: Request, exc: Exception) -> JSONResponse:
+    async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
         log("http.error", level=logging.ERROR, exception=type(exc).__name__)
-        return error_response(500, "INTERNAL_ERROR", "Internal error.")
+        return error_response(500, "INTERNAL_ERROR", "Internal error.", request_id_from(request))
 
     @app.middleware("http")
     async def request_size_limit(request: Request, call_next):
@@ -238,7 +296,12 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
             except ValueError:
                 too_large = True
             if too_large:
-                return error_response(413, "REQUEST_TOO_LARGE", "Request body is too large.")
+                return error_response(
+                    413,
+                    "REQUEST_TOO_LARGE",
+                    "Request body is too large.",
+                    request_id_from(request),
+                )
         return await call_next(request)
 
     @app.get("/health/live")
@@ -263,17 +326,29 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     async def create_run(
         run_request: RunRequest,
         http_request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(require_service_token(config)),
     ):
+        if idempotency_key is not None and idempotency_key != run_request.request_id:
+            raise ApiError(
+                400,
+                "INVALID_REQUEST",
+                "Idempotency-Key must match request_id.",
+            )
         if len(run_request.user_message) > config.max_message_chars:
             raise ApiError(
                 422,
                 "INVALID_REQUEST",
                 f"user_message exceeds {config.max_message_chars} characters.",
             )
-
-        if run_request.response_mode == "final":
-            return await _final(engine, run_request)
+        if not engine.ready:
+            raise ApiError(503, "ADK_UNAVAILABLE", "Agent runtime is not configured.")
+        if not request_guard.reserve(run_request.request_id):
+            raise ApiError(
+                409,
+                "RUN_CONFLICT",
+                "This request_id has already been processed.",
+            )
 
         return StreamingResponse(
             _stream(engine, run_request, http_request),

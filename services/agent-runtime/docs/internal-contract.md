@@ -1,123 +1,126 @@
-# Internal ADK Contract (Provisional)
+# Internal ADK Contract Implementation Notes
 
-**Status: provisional.** The Go backend owns the canonical contract. This
-document describes what the runtime implements so the Go agent can adopt,
-adjust, or replace it. Breaking changes bump `schema_version`.
+**Canonical owner: Go backend.** The canonical schemas are
+`packages/contracts/events/agent-runtime.request.v1.schema.json` and
+`packages/contracts/events/agent-runtime.event.v1.schema.json` (contract
+version **1.1**), plus the error schema. This document records how the Python
+runtime implements them and the one remaining provisional endpoint. Do not
+treat this file as canonical.
 
 ## Transport and security
 
 - Internal HTTP only, private Docker network. The browser never reaches this
   service.
-- Every endpoint except `/health/*` requires `X-Internal-Token` with the shared
-  service token. Missing or invalid token returns `401`.
+- `POST /internal/v1/runs` requires `Authorization: Bearer <service token>`.
+  Missing or invalid token returns `401` with the shared error envelope.
 - Go validates the user and computes `validated_scope` / `allowed_tools`.
-  The runtime never trusts browser-supplied scope.
+- `Idempotency-Key`, when supplied, must equal `request_id`.
 - Request bodies are capped at 256 KiB; `user_message` is capped by
-  `AGENT_MAX_MESSAGE_CHARS` (default 8000).
+  `AGENT_MAX_MESSAGE_CHARS` (default 20000).
 
-## Endpoint: start a run
-
-`POST /internal/v1/runs`
+## Request
 
 ```json
 {
-  "request_id": "req-1",
+  "contract_version": "1.1",
+  "request_id": "6f39d0c2-7d65-4a4e-9c2e-0f5a1b2c3d4e",
   "trace_id": "trace-1",
-  "conversation_id": "conv-1",
-  "channel": "whatsapp",
+  "conversation_id": "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69",
+  "channel": "web",
   "user_message": "Apa syarat PPDB SD?",
   "locale": "id-ID",
-  "validated_context": {"user_id": "uuid", "unit_ids": ["sd"]},
-  "validated_scope": {"unit_ids": ["sd"]},
+  "context": {"user_id": "optional-opaque-id"},
+  "validated_scope": {"type": "all_units"},
   "allowed_tools": ["search_knowledge"],
-  "response_mode": "stream"
+  "response_mode": "stream",
+  "timeout_ms": 60000
 }
 ```
-
-| Field | Required | Notes |
-|---|---|---|
-| `request_id` | yes | 1–128 chars, `[A-Za-z0-9._:-]`, starts alphanumeric |
-| `trace_id` | no | same charset; propagated to events and logs |
-| `conversation_id` | yes | same charset; used as the ADK session ID |
-| `channel` | no | opaque label, max 32 chars (default `api`) |
-| `user_message` | yes | non-blank after trim |
-| `locale` | no | default `id-ID` |
-| `validated_context` | no | JSON object, max 32 KiB; `user_id` is used for ADK session ownership |
-| `validated_scope` | no | JSON object, max 8 KiB; forwarded to knowledge tools |
-| `allowed_tools` | no | allowlist; unknown/absent tools are refused at call time |
-| `response_mode` | no | `stream` (default) or `final`; unknown fields are rejected |
-
-### `stream` response
-
-`200 text/event-stream`. Each frame:
-
-```text
-event: message.delta
-data: {"schema_version":"1","event_type":"message.delta","run_id":"...","agent_id":"customer_service_agent","status":"streaming","timestamp":"2026-12-03T04:00:00+00:00","request_id":"req-1","trace_id":"trace-1","conversation_id":"conv-1","content_delta":"Halo"}
-```
-
-Order: `run.started` → `agent.started` → zero or more `message.delta`,
-`tool.started`, `tool.completed` → `message.completed` → `run.completed`.
-On failure the run ends with `run.failed` instead of the two completion events.
-Closing the HTTP connection cancels the run.
-
-### `final` response
-
-`200`:
-
-```json
-{
-  "run_id": "3f6c...",
-  "status": "completed",
-  "agent_id": "customer_service_agent",
-  "message": "Jawaban akhir",
-  "usage": {"prompt_tokens": 120, "completion_tokens": 40, "total_tokens": 160},
-  "events": []
-}
-```
-
-Failure status mapping: `UNCONFIGURED` → 503, `RUN_TIMEOUT` → 504,
-`LLM_ERROR` → 502, other failures → 500. Error envelope:
-
-```json
-{"error": {"code": "LLM_ERROR", "message": "Agent execution failed."}}
-```
-
-## Event envelope
 
 | Field | Notes |
 |---|---|
-| `schema_version` | `"1"` |
-| `event_type` | see below |
-| `run_id` | execution ID, unique per run |
-| `agent_id` | `customer_service_agent` |
-| `status` | `running`, `streaming`, `ok`, `error`, `completed`, `failed`, `cancelled` |
-| `timestamp` | ISO-8601 UTC |
-| `request_id`, `trace_id`, `conversation_id` | echoed when supplied |
-| `content_delta` | `message.delta` only |
-| `content` | `message.completed` only (full text) |
-| `tool_name`, `tool_call_id` | tool events only |
-| `usage` | `run.completed` only, when the provider reports it |
-| `error_code`, `message` | `run.failed` only, sanitized |
+| `contract_version` | required, `"1.1"` |
+| `request_id` | required, 1–128 chars; durable Go execution UUID and idempotency key |
+| `trace_id` | required, 1–64 chars |
+| `conversation_id` | required UUID; used as the ADK session ID |
+| `channel` | required, `web` or `whatsapp` |
+| `user_message` | required, 1–20000 chars after trim |
+| `locale` | required, `id-ID` |
+| `context` | optional JSON object, max 32 KiB; `user_id` selects ADK session ownership |
+| `validated_scope` | required; `type` is `system`, `all_units`, `selected_units`, or `unit`; `education_unit_ids` must be unique UUIDs |
+| `allowed_tools` | required list, unique, `^[a-z][a-z0-9_]*$` |
+| `response_mode` | required, `stream` only |
+| `timeout_ms` | required, 1–300000; total execution budget |
 
-Event types: `run.started`, `agent.started`, `agent.status`, `tool.started`,
-`tool.completed`, `message.delta`, `message.completed`, `run.completed`,
-`run.failed`. Hidden model reasoning is never emitted.
+Unknown fields are rejected with `422 INVALID_REQUEST`.
 
-## Runtime → Go: knowledge search
+## Response stream
 
-`POST {AGENT_GO_API_BASE_URL}/internal/v1/knowledge/search` with
-`X-Internal-Token`.
+`200 text/event-stream`. Each `data:` line is one JSON event matching the
+canonical v1.1 event schema; a blank line ends an event.
+
+```text
+event: message.delta
+data: {"contract_version":"1.1","run_id":"...","event_type":"message.delta","agent_id":"customer_service_agent","status":"streaming","timestamp":"2026-12-03T04:00:00+00:00","content_delta":"Halo"}
+```
+
+Envelope fields: `contract_version`, `run_id`, `event_type`, `agent_id`,
+`status`, `timestamp`, plus only the type-specific canonical fields:
+
+| Event | Required extra fields |
+|---|---|
+| `message.delta` | `content_delta` (user-visible text only, min length 1) |
+| `tool.started`, `tool.completed` | `tool_name` |
+| `run.failed`, `run.cancelled` | `error_code` |
+| `message.completed` | optional `evidence` |
+| `run.completed` | optional `usage` |
+| `run.started` / `agent.started` | optional `session_id` (opaque ADK session) |
+
+Valid `status` values: `pending`, `running`, `streaming`, `completed`,
+`failed`, `cancelled`, `timed_out`. Tool completion uses `completed`/`failed`.
+No extra keys are emitted: no `schema_version`, request/trace IDs, tool-call
+IDs, raw tool responses, or hidden reasoning.
+
+The stream emits `run.started`, `agent.started`, zero or more progress/message
+events, then exactly one terminal `run.completed`, `run.failed`, or
+`run.cancelled`. No event follows the terminal event.
+
+- Provider failure: `run.failed`, status `failed`, `error_code`
+  `PROVIDER_ERROR`.
+- Budget expiry: `run.failed`, status `timed_out`, `error_code` `TIMEOUT`.
+- Cancellation: best-effort `run.cancelled`, status `cancelled`,
+  `error_code` `CANCELLED` when the HTTP request is cancelled.
+
+Evidence is identifiers only (`source_id`, optional `document_title`,
+`reference`); chunk content is never emitted. Usage is canonical:
+`provider`, `model`, `input_tokens`, `output_tokens`, optional
+`estimated_cost_usd` (not computed here).
+
+## HTTP error envelope
+
+Non-2xx responses reuse the shared API envelope:
 
 ```json
-{
-  "request_id": "req-1",
-  "conversation_id": "conv-1",
-  "query": "syarat ppdb sd",
-  "scope": {"unit_ids": ["sd"]},
-  "limit": 5
-}
+{"error": {"code": "INVALID_REQUEST", "message": "Request validation failed."}}
 ```
+
+Stable codes used here: `INVALID_REQUEST`, `UNAUTHORIZED`,
+`REQUEST_TOO_LARGE`, `RUN_CONFLICT`, `ADK_UNAVAILABLE`, `INTERNAL_ERROR`.
+`RUN_CONFLICT` is returned for a duplicate `request_id` within the TTL window.
+
+## Runtime → Go knowledge retrieval (provisional)
+
+`POST {AGENT_GO_API_BASE_URL}/internal/v1/knowledge/search` with
+`Authorization: Bearer {AGENT_GO_INTERNAL_TOKEN}`.
+
+```json
+{"request_id": "6f39d0c2-...", "query": "syarat ppdb sd", "limit": 5}
+```
+
+**The runtime deliberately does not send scope or unit IDs.** Go resolves the
+validated scope from the persisted run identified by `request_id` (or uses a
+signed short-lived scope token). This prevents caller-supplied scope from
+becoming privilege escalation.
 
 ```json
 {
@@ -134,27 +137,48 @@ Event types: `run.started`, `agent.started`, `agent.status`, `tool.started`,
 }
 ```
 
-Only Published knowledge may be returned. The runtime keeps at most 5 results
-of 1200 characters each and drops unknown fields. Upstream failures surface to
-the model as `KNOWLEDGE_UNAVAILABLE`, never as internal error details.
+Only Published, valid, unit-authorized knowledge may be returned by Go. The
+runtime keeps at most 5 results of 1200 characters each, drops unknown fields,
+and surfaces upstream failure as `KNOWLEDGE_UNAVAILABLE` to the model without
+leaking internal details.
 
-## Reliability
+**Open item:** this endpoint is not yet in `packages/contracts`. The Go backend
+must add it (or define the canonical alternative) before merge.
 
-- Total run timeout: `AGENT_RUN_TIMEOUT_SECONDS` (default 60) → `RUN_TIMEOUT`.
-- Knowledge tool timeout: `AGENT_TOOL_TIMEOUT_SECONDS` (default 10).
-- LLM timeout/retries: `AGENT_LLM_TIMEOUT_SECONDS`, `AGENT_LLM_MAX_RETRIES`.
-- Go must process messages per conversation sequentially; the runtime does not
-  serialize concurrent runs for the same session.
-- The runtime is stateless except for ADK session state in the configured
-  session backend. Conversation/message history remains Go/PostgreSQL's.
-- `run_id` is unique per request; Go owns idempotency/retry of the HTTP call.
+## Alignment log (provisional v1.0 → canonical v1.1)
 
-## Open points for Go
+Resolved mismatches:
 
-- Canonical location: move this to `packages/contracts/openapi` + JSON Schema
-  when the Go agent adopts it; this file is not canonical.
-- Decide whether `agent.status` is needed by the frontend translator.
-- Decide the final `user_id` field location (`validated_context.user_id`
-  proposed here).
-- Decide whether cancellation needs an explicit endpoint; for now it is tied to
-  client disconnect.
+| Area | Before | Now |
+|---|---|---|
+| Version field | `schema_version: "1"` | `contract_version: "1.1"` on requests and events |
+| Auth | `X-Internal-Token` | `Authorization: Bearer <token>` |
+| Context field | `validated_context` | `context` |
+| Scope | free-form object | strict `validated_scope.type` + UUID `education_unit_ids` |
+| Required fields | `trace_id` optional | `trace_id` and `timeout_ms` required |
+| Response mode | `stream` or `final` | `stream` only |
+| Event extras | request/trace/conversation IDs, `tool_call_id`, `message` | removed; canonical fields only |
+| Event status | `ok`/`error` | canonical enum, including `timed_out`/`cancelled` |
+| Usage | `prompt_tokens`/`completion_tokens`/`total_tokens` | `provider`, `model`, `input_tokens`, `output_tokens` |
+| Failure events | `message` text | `error_code` only; timeout is `run.failed`/`timed_out` |
+| Terminal events | `run.completed`/`run.failed` | plus `run.cancelled`; exactly one, no events after |
+| Idempotency | none | duplicate `request_id` → `409 RUN_CONFLICT` (TTL memory) |
+| Error envelope | `request_id` optional | `request_id` always included |
+| Tool input | forwarded caller scope | `request_id` only; Go resolves scope |
+| Session mapping | absent | `session_id` on `run.started` |
+
+Remaining external action: the Go backend must add the runtime→Go
+`/internal/v1/knowledge/search` schema to `packages/contracts` before merge.
+
+## Timeouts, cancellation, idempotency
+
+- `timeout_ms` is the total budget; the runtime uses
+  `min(timeout_ms, AGENT_RUN_TIMEOUT_SECONDS * 1000)`.
+- Per-LLM-call timeout/retries: `AGENT_LLM_TIMEOUT_SECONDS`,
+  `AGENT_LLM_MAX_RETRIES`.
+- Knowledge tool timeout: `AGENT_TOOL_TIMEOUT_SECONDS`.
+- Client disconnect stops iteration and closes the ADK generator; there is no
+  explicit cancel endpoint.
+- Duplicate `request_id` within `AGENT_IDEMPOTENCY_TTL_SECONDS` returns
+  `409 RUN_CONFLICT`. The guard is per-process memory; move to shared storage
+  before multiple replicas. Go currently does not replay on non-2xx.

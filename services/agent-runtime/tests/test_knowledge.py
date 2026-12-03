@@ -17,12 +17,12 @@ def make_client(handler):
     return client, http
 
 
-async def test_search_forwards_scope_and_normalizes_results():
+async def test_search_sends_request_id_only_and_normalizes_results():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["path"] = request.url.path
-        seen["token"] = request.headers.get("x-internal-token")
+        seen["authorization"] = request.headers.get("authorization")
         seen["body"] = json.loads(request.content)
         return httpx.Response(
             200,
@@ -45,26 +45,20 @@ async def test_search_forwards_scope_and_normalizes_results():
 
     client, http = make_client(handler)
     try:
-        result = await client.search(
-            query="syarat ppdb",
-            scope={"unit_ids": ["sd"]},
-            conversation_id="conv-1",
-            request_id="req-1",
-        )
+        result = await client.search(query="syarat ppdb", request_id="request-1")
     finally:
         await http.aclose()
 
     assert seen == {
         "path": "/internal/v1/knowledge/search",
-        "token": "go-token",
+        "authorization": "Bearer go-token",
         "body": {
-            "request_id": "req-1",
-            "conversation_id": "conv-1",
+            "request_id": "request-1",
             "query": "syarat ppdb",
-            "scope": {"unit_ids": ["sd"]},
             "limit": 5,
         },
     }
+    assert "scope" not in seen["body"]
     assert result["status"] == "ok"
     assert result["untrusted_content"] is True
     assert result["insufficient_evidence"] is False
@@ -80,7 +74,7 @@ async def test_upstream_failure_is_sanitized():
 
     client, http = make_client(handler)
     try:
-        result = await client.search(query="q", scope={}, conversation_id="c", request_id="r")
+        result = await client.search(query="q", request_id="request-1")
     finally:
         await http.aclose()
 
@@ -94,7 +88,7 @@ async def test_invalid_upstream_payload_is_rejected():
 
     client, http = make_client(handler)
     try:
-        result = await client.search(query="q", scope={}, conversation_id="c", request_id="r")
+        result = await client.search(query="q", request_id="request-1")
     finally:
         await http.aclose()
 
@@ -120,7 +114,7 @@ async def test_tool_requires_allowlist_and_skips_upstream_call():
     assert calls == 0
 
 
-async def test_tool_forwards_state_values():
+async def test_tool_forwards_request_id_and_trims_query():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -135,9 +129,8 @@ async def test_tool_forwards_state_values():
             SimpleNamespace(
                 state={
                     "allowed_tools": ["search_knowledge"],
-                    "validated_scope": {"unit_ids": ["smp"]},
-                    "conversation_id": "conv-9",
-                    "request_id": "req-9",
+                    "validated_scope": {"type": "unit"},
+                    "request_id": "request-9",
                 }
             ),
         )
@@ -145,10 +138,12 @@ async def test_tool_forwards_state_values():
         await http.aclose()
 
     assert result["status"] == "ok"
-    assert seen["body"]["query"] == "syarat ppdb"
-    assert seen["body"]["scope"] == {"unit_ids": ["smp"]}
-    assert seen["body"]["conversation_id"] == "conv-9"
-    assert seen["body"]["request_id"] == "req-9"
+    assert seen["body"] == {
+        "request_id": "request-9",
+        "query": "syarat ppdb",
+        "limit": 5,
+    }
+    assert "scope" not in seen["body"]
 
 
 async def test_tool_rejects_blank_query():
@@ -166,3 +161,20 @@ async def test_tool_rejects_blank_query():
         await http.aclose()
 
     assert result == {"status": "error", "error_code": "INVALID_QUERY"}
+
+
+async def test_tool_rejects_missing_request_id():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("upstream must not be called")
+
+    client, http = make_client(handler)
+    tools = build_tools(client)
+    try:
+        result = await tools[0](
+            "syarat ppdb",
+            SimpleNamespace(state={"allowed_tools": ["search_knowledge"]}),
+        )
+    finally:
+        await http.aclose()
+
+    assert result == {"status": "error", "error_code": "INVALID_REQUEST"}
