@@ -4,7 +4,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository state
 
-Documentation baseline and empty service scaffolds. There are no build, lint, or test commands yet — don't invent toolchains. Add a manifest and its commands to this file when a service's first real code lands.
+Frontend foundation lives in `apps/web`; `services/*` and `packages/contracts` are still empty scaffolds.
+
+### apps/web commands
+
+Run from `apps/web`:
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm run lint
+npm run typecheck
+npm test           # node --test lib/
+npm run build
+```
+
+Copy `.env.example` to `.env.local` first. Dev login is an unsigned local stub; production authentication is blocked on ADR-008. Add commands here when another service gets a manifest.
 
 ## Read first
 

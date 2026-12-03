@@ -76,6 +76,8 @@ The exact directory structure may evolve, but service boundaries in `docs/02-arc
 4. Implement milestone by milestone; do not build future-phase functionality prematurely.
 5. Keep API contracts and database migrations version-controlled.
 
+Frontend setup and commands: [`apps/web/README.md`](apps/web/README.md).
+
 ## Core principles
 
 1. **Go owns business truth.** User, unit, permission, conversation, message, and business records are managed by Go.
