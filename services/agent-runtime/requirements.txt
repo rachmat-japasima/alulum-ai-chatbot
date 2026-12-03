@@ -1,5 +1,6 @@
 google-adk[db]==2.15.1
 litellm==1.106.2
+mcp==2.2.0
 fastapi==0.165.0
 uvicorn[standard]==0.55.0
 httpx==0.29.0
