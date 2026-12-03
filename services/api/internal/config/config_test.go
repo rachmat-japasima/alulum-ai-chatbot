@@ -1,0 +1,58 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDevelopmentAuthenticationIsRejectedOutsideDevelopment(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "dev-only")
+	t.Setenv("AUTH_DEV_USER_ID", "00000000-0000-0000-0000-000000000001")
+	t.Setenv("AGENT_RUNTIME_URL", "")
+	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "")
+	t.Setenv("AGENT_RUNTIME_TIMEOUT", "")
+	t.Setenv("LOG_LEVEL", "info")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "only allowed in development or test") {
+		t.Fatalf("production development-authentication must be rejected, got %v", err)
+	}
+}
+
+func TestDevelopmentAuthenticationRequiresBoundUser(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "dev-only")
+	t.Setenv("AUTH_DEV_USER_ID", "")
+	t.Setenv("AGENT_RUNTIME_URL", "")
+	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "")
+	t.Setenv("AGENT_RUNTIME_TIMEOUT", "")
+	t.Setenv("LOG_LEVEL", "info")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "AUTH_DEV_USER_ID is required") {
+		t.Fatalf("development authentication must require a bound user, got %v", err)
+	}
+}
+
+func TestAgentRuntimeRequiresKnowledgeCallbackToken(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "")
+	t.Setenv("AUTH_DEV_USER_ID", "")
+	t.Setenv("AGENT_RUNTIME_URL", "http://agent-runtime:8000")
+	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "go-to-agent")
+	t.Setenv("AGENT_GO_INTERNAL_TOKEN", "")
+	t.Setenv("AGENT_RUNTIME_TIMEOUT", "")
+	t.Setenv("LOG_LEVEL", "info")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "AGENT_GO_INTERNAL_TOKEN is required") {
+		t.Fatalf("agent integration must require the knowledge callback token, got %v", err)
+	}
+}

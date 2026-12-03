@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/frontend-ui-stream.v1.schema.json",
+  "title": "Go to web AI SDK UI Message Stream v1 event",
+  "description": "Each SSE data value is one object matching this schema. The stream uses Content-Type text/event-stream and X-Vercel-AI-UI-Message-Stream: v1.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "const": "start" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "enum": ["text-start", "text-end"] },
+        "id": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "delta"],
+      "properties": {
+        "type": { "const": "text-delta" },
+        "id": { "type": "string" },
+        "delta": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "data", "transient"],
+      "properties": {
+		"type": { "const": "data-status" },
+        "id": { "type": "string" },
+		"transient": { "const": true },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["message"],
+          "properties": { "message": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "data"],
+      "properties": {
+        "type": { "const": "data-sources" },
+        "id": { "type": "string" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources"],
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["source_id"],
+                "properties": {
+                  "source_id": { "type": "string" },
+                  "document_title": { "type": "string" },
+                  "reference": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": { "type": { "const": "finish" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "errorText"],
+      "properties": {
+        "type": { "const": "error" },
+        "errorText": { "type": "string" }
+      }
+    }
+  ]
+}

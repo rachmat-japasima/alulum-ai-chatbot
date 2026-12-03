@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/agent-runtime.request.v1.schema.json",
+  "title": "Go to Python ADK execution request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "request_id",
+    "trace_id",
+    "conversation_id",
+    "channel",
+    "user_message",
+    "locale",
+    "validated_scope",
+    "allowed_tools",
+    "response_mode",
+    "timeout_ms"
+  ],
+  "properties": {
+    "contract_version": { "const": "1.1" },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S(?:.*\\S)?$" },
+    "trace_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^\\S(?:.*\\S)?$" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "channel": { "enum": ["web", "whatsapp"] },
+    "user_message": { "type": "string", "minLength": 1, "maxLength": 20000 },
+    "locale": { "const": "id-ID" },
+    "context": {
+      "type": "object",
+      "description": "Validated, minimum-necessary conversation context. Never include credentials or unrestricted business data."
+    },
+    "validated_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["system", "all_units", "selected_units", "unit"] },
+        "education_unit_ids": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" },
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["system", "all_units"] } }, "required": ["type"] },
+          "then": { "properties": { "education_unit_ids": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "unit" } }, "required": ["type"] },
+          "then": {
+            "required": ["education_unit_ids"],
+            "properties": { "education_unit_ids": { "minItems": 1, "maxItems": 1 } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "selected_units" } }, "required": ["type"] },
+          "then": {
+            "required": ["education_unit_ids"],
+            "properties": { "education_unit_ids": { "minItems": 1 } }
+          }
+        }
+      ]
+    },
+    "allowed_tools": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "uniqueItems": true
+    },
+    "response_mode": { "const": "stream" },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300000,
+      "description": "Total execution budget. ADK must cancel work when this deadline expires."
+    }
+  }
+}

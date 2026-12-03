@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/knowledge-search.error.v1.schema.json",
+  "title": "Go to Python ADK knowledge search error v1",
+  "description": "Knowledge search HTTP errors reuse the canonical API error envelope. Proposed codes include INVALID_REQUEST, UNAUTHORIZED, RUN_NOT_FOUND, SCOPE_FORBIDDEN, KNOWLEDGE_UNAVAILABLE, and INTERNAL_ERROR.",
+  "$ref": "../schemas/error-response.v1.schema.json"
+}

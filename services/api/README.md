@@ -1,0 +1,141 @@
+# Al-Ulum Go API
+
+Go + Gin application API for the Al-Ulum platform. It owns authorization, business logic, persistence, channel adapters, agent-runtime orchestration, and public API contracts.
+
+## Layout
+
+- `cmd/api` starts the HTTP server and shuts it down gracefully.
+- `cmd/migrate` applies embedded, versioned SQL migrations.
+- `internal/httpapi` owns transport concerns and standard response envelopes.
+- `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
+- `internal/education` is the first scoped application service.
+- `internal/conversations` owns durable conversations, messages, the execution state machine, and scoped chat orchestration.
+- `internal/agent_gateway` contains the internal ADK client and frontend stream translator.
+- `internal/whatsapp` contains the provider-neutral channel boundary.
+- `migrations` contains reversible PostgreSQL migrations.
+
+Contracts are in `../../packages/contracts`. PostgreSQL is the source of truth. Redis is initialized and readiness-checked but is not a conversation store.
+
+## Local dependencies
+
+PostgreSQL must have the `vector` extension installed. The pgvector project image is suitable for local development:
+
+```sh
+docker run --rm -d --name alulum-postgres -p 5432:5432 \
+  -e POSTGRES_USER=alulum -e POSTGRES_PASSWORD=alulum -e POSTGRES_DB=alulum \
+  pgvector/pgvector:pg16
+docker run --rm -d --name alulum-redis -p 6379:6379 redis:7-alpine
+```
+
+## Configuration
+
+Copy the values into your local process environment. Never commit an `.env` file.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | yes | none | PostgreSQL URL, e.g. `postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable` |
+| `REDIS_URL` | no | `redis://localhost:6379/0` | Redis queue/cache connection |
+| `HTTP_ADDR` | no | `:8080` | API listen address |
+| `APP_ENV` | no | `development` | Runtime environment |
+| `LOG_LEVEL` | no | `info` | Structured JSON log level |
+| `CORS_ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated exact origins |
+| `AGENT_RUNTIME_URL` | no | empty | Internal ADK base URL |
+| `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
+| `AGENT_GO_INTERNAL_TOKEN` | with runtime URL | none | Bearer token Python presents to the Go knowledge endpoint |
+| `AGENT_RUNTIME_TIMEOUT` | no | `60s` | Whole agent-run timeout |
+| `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
+| `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
+
+Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
+
+Copy [`.env.example`](.env.example) into your own process environment. The
+example contains development-only placeholders and must not be deployed as-is.
+
+`AGENT_RUNTIME_TIMEOUT` is authoritative for the complete Go-to-ADK run. Go
+uses it as the HTTP client timeout and sends the same ceiling to the runtime as
+`timeout_ms`. Keep it at or below the runtime's `AGENT_RUN_TIMEOUT_SECONDS` so
+the two services do not disagree; if they differ, the shorter Go timeout wins.
+
+## Migrate and run
+
+```sh
+go run ./cmd/migrate -direction up
+go run ./cmd/api
+```
+
+The API does not run migrations automatically, so replicas cannot race each other during deployment.
+
+Current migration version is 4. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation.
+
+## Development identity and RBAC seed
+
+After applying the schema, create a user, role, permissions, and scoped assignment in PostgreSQL. This example grants one all-units role the education-unit read and conversation permissions. It does not grant system administration.
+
+```sql
+INSERT INTO users (id, email, display_name)
+VALUES ('00000000-0000-0000-0000-000000000001', 'dev@example.test', 'Development Admin');
+
+INSERT INTO permissions (id, key, resource, action)
+VALUES
+  ('00000000-0000-0000-0000-000000000010', 'education_units.read', 'education_units', 'read'),
+  ('00000000-0000-0000-0000-000000000011', 'conversations.create', 'conversations', 'create'),
+  ('00000000-0000-0000-0000-000000000012', 'conversations.read', 'conversations', 'read'),
+  ('00000000-0000-0000-0000-000000000013', 'conversations.reply', 'conversations', 'reply'),
+  ('00000000-0000-0000-0000-000000000014', 'knowledge.read', 'knowledge', 'read');
+
+INSERT INTO roles (id, key, name, is_system)
+VALUES ('00000000-0000-0000-0000-000000000020', 'unit-admin', 'Unit Admin', true);
+
+INSERT INTO role_permissions (role_id, permission_id)
+VALUES
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000010'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000011'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000012'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000013'),
+  ('00000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-000000000014');
+
+INSERT INTO user_role_assignments (id, user_id, role_id, scope_type)
+VALUES ('00000000-0000-0000-0000-000000000030', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000020', 'all_units');
+```
+
+Set `AUTH_DEV_BEARER_TOKEN` to a local random value and `AUTH_DEV_USER_ID=00000000-0000-0000-0000-000000000001`. Use `Authorization: Bearer <value>` to call `/api/v1/auth/me` and `/api/v1/education-units`.
+
+## Conversation and streaming API
+
+- `POST /api/v1/conversations` creates an owner-scoped conversation for an authorized education unit.
+- `GET /api/v1/conversations` and `GET /api/v1/conversations/{id}` enforce ownership plus `conversations.read` scope.
+- `GET /api/v1/conversations/{id}/messages` returns PostgreSQL message history.
+- `POST /api/v1/conversations/{id}/messages` requires `conversations.reply` and `Idempotency-Key`, then returns AI SDK UI Message Stream v1 over SSE.
+- `GET /api/v1/ai/runs/{id}` returns durable execution state after a stream or disconnect.
+- `POST /internal/v1/knowledge/search` is the authenticated Python-to-Go knowledge retrieval boundary.
+
+The inbound message and queued run are committed before ADK is called. The assistant message and terminal state are committed before `finish` is sent. Browser disconnect, runtime timeout, runtime failure, and runtime cancellation all produce persisted terminal execution states.
+
+An identical idempotent submission in queued or running state returns `409 ACTIVE_EXECUTION` plus the original run identity and status. Completed submissions replay the final persisted answer and evidence as one SSE `text-delta`. Failed, cancelled, or timed-out submissions replay any partial persisted answer and a safe SSE `error`. Replay does not invoke ADK. A payload mismatch returns `409 IDEMPOTENCY_KEY_REUSED`. Intentional retries use a new key and may set `retry_of_run_id` to a prior failed, cancelled, or timed-out run in the same conversation.
+
+PostgreSQL is the durable idempotency source. Keys are conversation-scoped and retained for the conversation lifetime. Queued or running crash survivors are reported as existing state. Automatic execution recovery and stale-running reconciliation are not implemented. See [idempotency.md](docs/idempotency.md).
+
+The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. It uses PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. It does not perform vector retrieval. Results require both document and version to be published, a non-null publication time, non-archived status, and a currently valid date range.
+
+## Verification
+
+```sh
+go fmt ./...
+go vet ./...
+go test ./...
+TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/conversations -run TestPostgres -v
+go run ./cmd/migrate -direction up
+curl -fsS http://localhost:8080/health/live
+curl -fsS http://localhost:8080/health/ready
+docker build --tag alulum-api:dev .
+```
+
+## Integration boundaries
+
+- The web app calls only Go at `/api/v1` and must use server authorization results.
+- ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
+- Python calls the internal knowledge endpoint with `AGENT_GO_INTERNAL_TOKEN`. The proxy must not route `/internal/*` from the public internet.
+- Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
+- Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
+- Public message submission idempotency and terminal replay are durable in PostgreSQL. See [idempotency.md](docs/idempotency.md).
+- WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.
