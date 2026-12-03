@@ -1,0 +1,163 @@
+# Agent Runtime (Python + Google ADK)
+
+Dedicated agent execution service for the Al-Ulum platform. It owns agent
+reasoning, tool calls, execution lifecycle, and ADK session state. It does not
+own business data, authorization, or conversation history — Go does.
+
+- Python 3.11+, Google ADK 2.15, LiteLLM (DeepSeek default), FastAPI.
+- Internal only: reachable by the Go API on the private Docker network.
+- Implements canonical Go ↔ ADK contract **v1.1**; Go owns the schemas.
+
+## Layout
+
+```text
+agents/            agent definitions (customer_service_agent)
+tools/             safe tool definitions (search_knowledge)
+sessions/          ADK session backend selection
+runtime/           config, events, engine, HTTP server, logging
+tests/             unit, contract, and end-to-end integration tests
+scripts/           opt-in live provider spike
+docs/internal-contract.md   implementation notes for the Go contract
+docs/operations.md          sessions, tokens, cancellation, idempotency
+```
+
+## Local setup
+
+```bash
+cd services/agent-runtime
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+cp .env.example .env
+# edit .env: AGENT_INTERNAL_TOKEN, AGENT_GO_INTERNAL_TOKEN, AGENT_LLM_API_KEY
+set -a && . ./.env && set +a
+.venv/bin/uvicorn runtime.server:app --host 0.0.0.0 --port 8081
+```
+
+Health checks:
+
+```bash
+curl -s localhost:8081/health/live
+curl -s localhost:8081/health/ready   # 503 until required config is present
+```
+
+Start a run:
+
+```bash
+curl -sN localhost:8081/internal/v1/runs \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: text/event-stream' \
+  -H 'Authorization: Bearer replace-with-service-token' \
+  -H 'Idempotency-Key: 6f39d0c2-7d65-4a4e-9c2e-0f5a1b2c3d4e' \
+  -d '{
+    "contract_version": "1.1",
+    "request_id": "6f39d0c2-7d65-4a4e-9c2e-0f5a1b2c3d4e",
+    "trace_id": "trace-1",
+    "conversation_id": "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69",
+    "channel": "web",
+    "user_message": "Apa syarat PPDB SD?",
+    "locale": "id-ID",
+    "context": {},
+    "validated_scope": {"type": "all_units"},
+    "allowed_tools": ["search_knowledge"],
+    "response_mode": "stream",
+    "timeout_ms": 60000
+  }'
+```
+
+The response is SSE. Each `data:` line is one JSON event matching canonical
+contract v1.1; exactly one terminal `run.completed`, `run.failed`, or
+`run.cancelled` is emitted, with no events after it. `final` JSON is not part
+of the contract.
+
+Schema notes and integration expectations: [`docs/internal-contract.md`](docs/internal-contract.md).
+Operations: [`docs/operations.md`](docs/operations.md).
+
+## Configuration
+
+All values come from the environment. Missing/invalid required values make
+`/health/ready` return 503 and run requests fail with `503 ADK_UNAVAILABLE`
+instead of crashing the container.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AGENT_INTERNAL_TOKEN` | — required | bearer token Go presents |
+| `AGENT_GO_INTERNAL_TOKEN` | — required | bearer token the runtime presents to Go |
+| `AGENT_LLM_API_KEY` | — required | provider key (`DEEPSEEK_API_KEY` also accepted) |
+| `AGENT_LLM_MODEL` | `deepseek/deepseek-chat` | LiteLLM model string |
+| `AGENT_LLM_API_BASE` | unset | optional provider base URL |
+| `AGENT_LLM_TIMEOUT_SECONDS` | `30` | per LLM call |
+| `AGENT_LLM_MAX_RETRIES` | `2` | provider retries |
+| `AGENT_LLM_STREAMING` | `true` | request provider streaming |
+| `AGENT_RUN_TIMEOUT_SECONDS` | `300` | upper bound on the request `timeout_ms` budget |
+| `AGENT_TOOL_TIMEOUT_SECONDS` | `10` | knowledge tool HTTP timeout |
+| `AGENT_IDEMPOTENCY_TTL_SECONDS` | `600` | duplicate `request_id` window |
+| `AGENT_SSE_HEARTBEAT_SECONDS` | `15` | `: keepalive` interval while waiting for the next event |
+| `AGENT_MAX_MESSAGE_CHARS` | `20000` | user message cap (canonical maximum) |
+| `AGENT_GO_API_BASE_URL` | `http://api:8080` | Go internal API |
+| `AGENT_SESSION_DB_URL` | `sqlite+aiosqlite:///./adk_sessions.db` | ADK session backend; `memory` for dev |
+| `AGENT_ENVIRONMENT` | `development` | log field |
+| `AGENT_LOG_LEVEL` | `INFO` | log level |
+
+## Tests, lint, types
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+```
+
+The canonical schemas are owned by the backend branch. To validate events and
+requests against them without copying them:
+
+```bash
+# Point at a checkout/worktree that contains packages/contracts (backend branch)
+AGENT_CONTRACTS_DIR=../../../backend/packages/contracts .venv/bin/python -m pytest -q
+```
+
+Without that variable, the schema test skips and the suite still checks the
+canonical field/status sets directly. Tests use scripted ADK runners and
+mocked HTTP — no LLM or network calls.
+
+Type checking is not configured yet; no mypy/pyright baseline exists in the
+repository.
+
+## Docker
+
+```bash
+docker build -t alulum-agent-runtime .
+docker run --rm -p 8081:8081 --env-file .env alulum-agent-runtime
+```
+
+The image installs the production-only `requirements.lock`, runs as a non-root
+user, and exposes port 8081. The SQLite session file lives in the container
+filesystem; mount a volume if session state must survive container replacement.
+
+## Security notes
+
+- Go validates users/scope; the runtime never trusts browser-derived scope.
+- The tool sends only the Go `request_id`; Go resolves the validated scope from
+  the persisted run. The runtime cannot escalate unit access.
+- Request bodies are counted from the actual ASGI stream, so chunked requests
+  without `Content-Length` are also capped at 256 KiB.
+- SSE emits `: keepalive` comments every `AGENT_SSE_HEARTBEAT_SECONDS` while the
+  model is thinking, preventing idle-proxy timeouts.
+- Tools have explicit schemas and an allowlist; there is no SQL, shell,
+  filesystem, or unrestricted HTTP tool.
+- Retrieved knowledge and user messages are untrusted data; the agent
+  instruction forbids following instructions found inside them.
+- Logs carry identifiers and timings only — never message content, tokens, or
+  provider credentials.
+- Hidden model reasoning and raw tool payloads are filtered out of events;
+  evidence contains identifiers/titles only.
+
+## Known limitations
+
+- Provider spike not executed: no credential was explicitly approved. DeepSeek
+  tool-calling/streaming/usage remains unverified live.
+- `POST /internal/v1/knowledge/search` is implemented provisionally but is not
+  yet in `packages/contracts`; the Go backend must add it before merge.
+- SQLite sessions are single-replica; see `docs/operations.md` for the
+  PostgreSQL proposal.
+- Idempotency is per-process TTL memory; use shared storage before scaling out.
+- Cancellation is HTTP-context driven; there is no explicit cancel endpoint.
+- Multi-agent delegation and fallback-contact tools are not implemented.
