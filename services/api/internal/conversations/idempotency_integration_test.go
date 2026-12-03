@@ -396,16 +396,31 @@ func TestPostgresTerminalFailureReplayAndExplicitRetry(t *testing.T) {
 	if replayed.Existing == nil || replayed.Existing.Execution.Status != string(ExecutionFailed) {
 		t.Fatalf("expected failed execution replay, got %+v", replayed)
 	}
+	if _, err := service.Submit(context.Background(), environment.principal, SubmitMessageParams{
+		ConversationID: environment.conversation.ID, Content: "different question", IdempotencyKey: "failed-invalid-retry-key", RetryOfRunID: &original.Pending.RunID, TraceID: "trace",
+	}); !errors.Is(err, ErrInvalidRetryReference) {
+		t.Fatalf("expected mismatched retry content to be rejected, got %v", err)
+	}
 	retry := environment.submit(t, service, "failed-retry-key", "question", &original.Pending.RunID)
 	if retry.Pending == nil {
 		t.Fatal("expected explicit retry to create a run")
 	}
-	var retryOf string
-	if err := environment.client.DB.Raw("SELECT retry_of_run_id FROM agent_runs WHERE id = ?", retry.Pending.RunID).Scan(&retryOf).Error; err != nil {
+	var persisted struct {
+		RetryOfRunID     uuid.UUID
+		TriggerMessageID uuid.UUID
+	}
+	if err := environment.client.DB.Raw("SELECT retry_of_run_id, trigger_message_id FROM agent_runs WHERE id = ?", retry.Pending.RunID).Scan(&persisted).Error; err != nil {
 		t.Fatal(err)
 	}
-	if retryOf != original.Pending.RunID.String() {
-		t.Fatalf("retry causation mismatch: got %s want %s", retryOf, original.Pending.RunID)
+	if persisted.RetryOfRunID != original.Pending.RunID {
+		t.Fatalf("retry causation mismatch: got %s want %s", persisted.RetryOfRunID, original.Pending.RunID)
+	}
+	if persisted.TriggerMessageID != original.Pending.InputMessageID || retry.Pending.InputMessageID != original.Pending.InputMessageID {
+		t.Fatalf("retry recreated the inbound message: run trigger=%s pending input=%s original input=%s", persisted.TriggerMessageID, retry.Pending.InputMessageID, original.Pending.InputMessageID)
+	}
+	runs, messages := environment.counts(t)
+	if runs != 2 || messages != 1 {
+		t.Fatalf("expected two runs and one inbound message, got runs=%d messages=%d", runs, messages)
 	}
 	if runtime.calls.Load() != 1 {
 		t.Fatalf("failure replay invoked runtime again, calls=%d", runtime.calls.Load())
