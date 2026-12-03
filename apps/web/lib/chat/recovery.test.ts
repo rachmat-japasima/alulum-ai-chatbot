@@ -11,6 +11,7 @@ import {
   type StorageLike,
 } from "./recovery.ts";
 import type { ExecutionState } from "./history.ts";
+import { HistorySyncGuard, executionErrorMessage } from "./history.ts";
 
 function execution(
   status: ExecutionState["status"],
@@ -70,6 +71,60 @@ test("ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history"
   assert.deepEqual(runIds, ["run-42", "run-42"]);
   assert.equal(result.execution.status, "completed");
   assert.equal(result.messages.length, 1);
+});
+
+test("failed terminal recovery returns partial persisted history", async () => {
+  const result = await recoverSubmission({
+    runId: "run-failed",
+    conversationId: "conv-1",
+    fetchExecution: async () =>
+      execution("failed", { id: "run-failed", error_code: "RUN_FAILED" }),
+    fetchHistory: async () => [
+      {
+        id: "assistant-partial",
+        role: "assistant",
+        parts: [{ type: "text", text: "Jawaban sebagian" }],
+      },
+    ],
+    sleep: async () => {},
+    now: () => 0,
+    intervalMs: 500,
+    timeoutMs: 1_000,
+  });
+
+  assert.equal(result.execution.status, "failed");
+  assert.equal(result.messages[0]?.parts[0]?.type, "text");
+  assert.match(executionErrorMessage(result.execution) ?? "", /gagal/);
+});
+
+test("recovery uses only run polling and history reads, never a submission", async () => {
+  const calls: string[] = [];
+
+  await recoverSubmission({
+    runId: "run-1",
+    conversationId: "conv-1",
+    fetchExecution: async (runId) => {
+      calls.push(`exec:${runId}`);
+      return execution("completed", { id: runId });
+    },
+    fetchHistory: async (conversationId) => {
+      calls.push(`history:${conversationId}`);
+      return [];
+    },
+    sleep: async () => {},
+    now: () => 0,
+  });
+
+  assert.deepEqual(calls, ["exec:run-1", "history:conv-1"]);
+});
+
+test("a newer submission invalidates an in-flight recovery poll", () => {
+  const guard = new HistorySyncGuard();
+  const pollToken = guard.begin();
+
+  guard.invalidate();
+
+  assert.equal(guard.isCurrent(pollToken), false);
 });
 
 test("polling is bounded by the timeout", async () => {

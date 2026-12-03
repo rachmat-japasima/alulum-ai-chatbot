@@ -342,6 +342,8 @@ export function Chat({
       setActivity(null);
 
       if (error instanceof ActiveExecutionError) {
+        // X-Idempotency-Replay marks an existing run. Recovery only polls and
+        // refreshes history; it never submits another message or execution.
         if (error.runId) {
           tracker.markRunId(error.runId);
           saveRecovery(storage, conversationId, error.runId);
@@ -353,7 +355,9 @@ export function Chat({
           setActionError(null);
           setRetryMode(null);
         } else {
-          tracker.markTerminalError();
+          tracker.reset();
+          clearRecovery(storage, conversationId);
+          setRecovery(null);
           setActionError(safeChatErrorMessage(error));
           setRetryMode(null);
         }
@@ -461,6 +465,9 @@ export function Chat({
 
         setMessages(reconcileHistory(result.messages));
         clearRecovery(storage, conversationId);
+        // The losing submission is finished; a later message must start a
+        // fresh logical submission rather than reusing this run identity.
+        tracker.reset();
 
         if (result.execution.status === "completed") {
           setActionError(null);
@@ -478,6 +485,7 @@ export function Chat({
           return;
         }
         clearRecovery(storage, conversationId);
+        tracker.reset();
         setActionError(
           error instanceof RecoveryTimeoutError
             ? "Pemulihan eksekusi melewati batas waktu. Muat ulang halaman untuk mencoba lagi."
