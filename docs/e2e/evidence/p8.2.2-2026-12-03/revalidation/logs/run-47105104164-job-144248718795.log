@@ -1,0 +1,587 @@
+﻿2026-12-03T12:23:20.3773791Z Current runner version: '2.338.2'
+2026-12-03T12:23:20.3811757Z ##[group]Runner Image Provisioner
+2026-12-03T12:23:20.3813369Z Hosted Compute Agent
+2026-12-03T12:23:20.3814397Z Version: 20261111.635
+2026-12-03T12:23:20.3815467Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-03T12:23:20.3816858Z Build Date: 2026-11-11T01:49:01Z
+2026-12-03T12:23:20.3818353Z Worker ID: {6b6ed842-ade3-483a-82db-a89b6c2f7cac}
+2026-12-03T12:23:20.3819845Z Region: eastus
+2026-12-03T12:23:20.3820799Z Cloud: Azure
+2026-12-03T12:23:20.3821784Z ##[endgroup]
+2026-12-03T12:23:20.3824297Z ##[group]Operating System
+2026-12-03T12:23:20.3825349Z Ubuntu
+2026-12-03T12:23:20.3826424Z 26.04.1
+2026-12-03T12:23:20.3827492Z LTS
+2026-12-03T12:23:20.3828508Z ##[endgroup]
+2026-12-03T12:23:20.3829464Z ##[group]Runner Image
+2026-12-03T12:23:20.3830566Z Image: ubuntu-26.04
+2026-12-03T12:23:20.3831701Z Version: 20261122.9.1
+2026-12-03T12:23:20.3833935Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261122.9/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-03T12:23:20.3836797Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261122.9
+2026-12-03T12:23:20.3838867Z ##[endgroup]
+2026-12-03T12:23:20.3840960Z ##[group]GITHUB_TOKEN Permissions
+2026-12-03T12:23:20.3843968Z Contents: read
+2026-12-03T12:23:20.3844940Z Metadata: read
+2026-12-03T12:23:20.3846047Z ##[endgroup]
+2026-12-03T12:23:20.3849416Z Secret source: Actions
+2026-12-03T12:23:20.3851161Z Cache mode: write
+2026-12-03T12:23:20.3852329Z Prepare workflow directory
+2026-12-03T12:23:20.4529419Z Prepare all required actions
+2026-12-03T12:23:20.4636424Z Getting action download info
+2026-12-03T12:23:20.7065755Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-03T12:23:20.8005360Z Download action repository 'actions/setup-go@v7' (SHA:d8cbb8045d7f43706b9177cceb36c1f91a6644d5)
+2026-12-03T12:23:21.0889895Z Complete job name: go-api
+2026-12-03T12:23:21.1555360Z ##[group]Checking docker version
+2026-12-03T12:23:21.1568614Z ##[command]/usr/bin/docker version --format '{{.Server.APIVersion}}'
+2026-12-03T12:23:21.2698062Z '1.54'
+2026-12-03T12:23:21.2718759Z Docker daemon API version: '1.54'
+2026-12-03T12:23:21.2719599Z ##[command]/usr/bin/docker version --format '{{.Client.APIVersion}}'
+2026-12-03T12:23:21.2923072Z '1.54'
+2026-12-03T12:23:21.2940664Z Docker client API version: '1.54'
+2026-12-03T12:23:21.2947686Z ##[endgroup]
+2026-12-03T12:23:21.2951576Z ##[group]Clean up resources from previous jobs
+2026-12-03T12:23:21.2958264Z ##[command]/usr/bin/docker ps --all --quiet --no-trunc --filter "label=6654b2"
+2026-12-03T12:23:21.3142289Z ##[command]/usr/bin/docker network prune --force --filter "label=6654b2"
+2026-12-03T12:23:21.3312052Z ##[endgroup]
+2026-12-03T12:23:21.3313026Z ##[group]Create local container network
+2026-12-03T12:23:21.3325921Z ##[command]/usr/bin/docker network create --label 6654b2 github_network_b8343c90eab345a1aa06f3acc56aa2b4
+2026-12-03T12:23:21.3861758Z 9787805ea1b1dea3468592e43a6ca88af4a67d8e206aaca97b8d28e1b30e7526
+2026-12-03T12:23:21.3892673Z ##[endgroup]
+2026-12-03T12:23:21.3918544Z ##[group]Starting postgres service container
+2026-12-03T12:23:21.3941111Z ##[command]/usr/bin/docker pull pgvector/pgvector:pg16
+2026-12-03T12:23:21.6596888Z pg16: Pulling from pgvector/pgvector
+2026-12-03T12:23:21.7622396Z dd051e1b8c92: Pulling fs layer
+2026-12-03T12:23:21.7624263Z eee1703e0e36: Pulling fs layer
+2026-12-03T12:23:21.7625327Z d66fa994cd3b: Pulling fs layer
+2026-12-03T12:23:21.7626782Z 705db54eb6f9: Pulling fs layer
+2026-12-03T12:23:21.7628686Z 40a1c034d098: Pulling fs layer
+2026-12-03T12:23:21.7630007Z 85320d1bc048: Pulling fs layer
+2026-12-03T12:23:21.7631068Z a0c21698d159: Pulling fs layer
+2026-12-03T12:23:21.7631809Z bbc81ca93e43: Pulling fs layer
+2026-12-03T12:23:21.7632438Z dacdcfbc697e: Pulling fs layer
+2026-12-03T12:23:21.7633134Z 03a9acd43566: Pulling fs layer
+2026-12-03T12:23:21.7634312Z 02082338f6fc: Pulling fs layer
+2026-12-03T12:23:21.7635101Z c8474e93cf43: Pulling fs layer
+2026-12-03T12:23:21.7636640Z 53b079a925c4: Pulling fs layer
+2026-12-03T12:23:21.7637812Z 88d6e4059ddb: Pulling fs layer
+2026-12-03T12:23:21.7638956Z ae3b39dd856e: Pulling fs layer
+2026-12-03T12:23:21.7640480Z 85a95895b814: Pulling fs layer
+2026-12-03T12:23:21.8214813Z eee1703e0e36: Download complete
+2026-12-03T12:23:21.9139784Z 53b079a925c4: Download complete
+2026-12-03T12:23:21.9150039Z 02082338f6fc: Download complete
+2026-12-03T12:23:21.9172576Z 40a1c034d098: Download complete
+2026-12-03T12:23:21.9174658Z c8474e93cf43: Download complete
+2026-12-03T12:23:21.9188521Z dacdcfbc697e: Download complete
+2026-12-03T12:23:21.9212618Z ae3b39dd856e: Download complete
+2026-12-03T12:23:21.9219334Z 85a95895b814: Download complete
+2026-12-03T12:23:21.9226358Z 88d6e4059ddb: Download complete
+2026-12-03T12:23:21.9235569Z a0c21698d159: Download complete
+2026-12-03T12:23:21.9238190Z bbc81ca93e43: Download complete
+2026-12-03T12:23:21.9245533Z 837ceb5aa9a0: Download complete
+2026-12-03T12:23:21.9252126Z 03a9acd43566: Download complete
+2026-12-03T12:23:21.9260027Z 85320d1bc048: Download complete
+2026-12-03T12:23:21.9270680Z 705db54eb6f9: Download complete
+2026-12-03T12:23:22.0173232Z dd051e1b8c92: Download complete
+2026-12-03T12:23:22.4143435Z d66fa994cd3b: Download complete
+2026-12-03T12:23:22.9141626Z eee1703e0e36: Pull complete
+2026-12-03T12:23:22.9330771Z dd051e1b8c92: Pull complete
+2026-12-03T12:23:23.0291249Z 03a9acd43566: Pull complete
+2026-12-03T12:23:23.0302243Z 85320d1bc048: Pull complete
+2026-12-03T12:23:23.2201881Z dacdcfbc697e: Pull complete
+2026-12-03T12:23:23.3176339Z 40a1c034d098: Pull complete
+2026-12-03T12:23:23.3254468Z a0c21698d159: Pull complete
+2026-12-03T12:23:23.3309733Z 705db54eb6f9: Pull complete
+2026-12-03T12:23:25.3149154Z 53b079a925c4: Pull complete
+2026-12-03T12:23:25.3175614Z 02082338f6fc: Pull complete
+2026-12-03T12:23:25.3196362Z c8474e93cf43: Pull complete
+2026-12-03T12:23:25.3212728Z ae3b39dd856e: Pull complete
+2026-12-03T12:23:25.3230416Z 85a95895b814: Pull complete
+2026-12-03T12:23:25.3239315Z 88d6e4059ddb: Pull complete
+2026-12-03T12:23:25.3249882Z bbc81ca93e43: Pull complete
+2026-12-03T12:23:25.3285734Z d66fa994cd3b: Pull complete
+2026-12-03T12:23:25.3428568Z Digest: sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+2026-12-03T12:23:25.3430106Z Status: Downloaded newer image for pgvector/pgvector:pg16
+2026-12-03T12:23:25.3440317Z docker.io/pgvector/pgvector:pg16
+2026-12-03T12:23:25.3543846Z ##[command]/usr/bin/docker create --name 6e5992491ad642ab81632e08ac69ce53_pgvectorpgvectorpg16_0606f4 --label 6654b2 --network github_network_b8343c90eab345a1aa06f3acc56aa2b4 --network-alias postgres -p 5432:5432 --health-cmd "pg_isready -U alulum -d alulum" --health-interval 5s --health-timeout 5s --health-retries 20 -e "POSTGRES_USER=alulum" -e "POSTGRES_PASSWORD=alulum" -e "POSTGRES_DB=alulum" -e GITHUB_ACTIONS=true -e CI=true pgvector/pgvector:pg16
+2026-12-03T12:23:26.4935367Z 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:26.4965705Z ##[command]/usr/bin/docker start 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:26.7405122Z 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:26.7429803Z ##[command]/usr/bin/docker ps --all --filter id=0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d --filter status=running --no-trunc --format "{{.ID}} {{.Status}}"
+2026-12-03T12:23:26.7731191Z 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d Up Less than a second (health: starting)
+2026-12-03T12:23:26.7758141Z ##[command]/usr/bin/docker port 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:26.7940724Z 5432/tcp -> 0.0.0.0:5432
+2026-12-03T12:23:26.7944152Z 5432/tcp -> [::]:5432
+2026-12-03T12:23:26.7996307Z ##[endgroup]
+2026-12-03T12:23:26.8005954Z ##[group]Waiting for all services to be ready
+2026-12-03T12:23:26.8020170Z ##[command]/usr/bin/docker inspect --format="{{if .Config.Healthcheck}}{{print .State.Health.Status}}{{end}}" 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:26.8198173Z starting
+2026-12-03T12:23:26.8227889Z postgres service is starting, waiting 2 seconds before checking again.
+2026-12-03T12:23:28.8230133Z ##[command]/usr/bin/docker inspect --format="{{if .Config.Healthcheck}}{{print .State.Health.Status}}{{end}}" 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:28.8384793Z starting
+2026-12-03T12:23:28.8402132Z postgres service is starting, waiting 4 seconds before checking again.
+2026-12-03T12:23:33.1902528Z ##[command]/usr/bin/docker inspect --format="{{if .Config.Healthcheck}}{{print .State.Health.Status}}{{end}}" 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:23:33.2062477Z healthy
+2026-12-03T12:23:33.2083713Z postgres service is healthy.
+2026-12-03T12:23:33.2084483Z ##[endgroup]
+2026-12-03T12:23:33.2477012Z ##[group]Run actions/checkout@v7
+2026-12-03T12:23:33.2477780Z with:
+2026-12-03T12:23:33.2478048Z   repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:33.2480983Z   token: ***
+2026-12-03T12:23:33.2481193Z   ssh-strict: true
+2026-12-03T12:23:33.2481394Z   ssh-user: git
+2026-12-03T12:23:33.2481606Z   persist-credentials: true
+2026-12-03T12:23:33.2481845Z   clean: true
+2026-12-03T12:23:33.2482054Z   sparse-checkout-cone-mode: true
+2026-12-03T12:23:33.2482303Z   fetch-depth: 1
+2026-12-03T12:23:33.2482497Z   fetch-tags: false
+2026-12-03T12:23:33.2482703Z   show-progress: true
+2026-12-03T12:23:33.2482910Z   lfs: false
+2026-12-03T12:23:33.2483089Z   submodules: false
+2026-12-03T12:23:33.2483294Z   set-safe-directory: true
+2026-12-03T12:23:33.2483537Z   allow-unsafe-pr-checkout: false
+2026-12-03T12:23:33.2483984Z env:
+2026-12-03T12:23:33.2484416Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:33.2484982Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:33.2485313Z ##[endgroup]
+2026-12-03T12:23:33.5775433Z Syncing repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:33.5778323Z ##[group]Getting Git version info
+2026-12-03T12:23:33.5778821Z Working directory is '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T12:23:33.5779518Z [command]/usr/bin/git version
+2026-12-03T12:23:33.5779772Z git version 2.56.1
+2026-12-03T12:23:33.5798004Z ##[endgroup]
+2026-12-03T12:23:33.5810245Z Temporarily overriding HOME='/home/runner/work/_temp/e427b9bf-bd9e-435f-b07f-35f9c6fa4c3c' before making global git config changes
+2026-12-03T12:23:33.5811741Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T12:23:33.5819071Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:23:33.5905577Z Deleting the contents of '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T12:23:33.5906900Z ##[group]Determining repository object format
+2026-12-03T12:23:33.5908339Z ##[endgroup]
+2026-12-03T12:23:33.5908915Z ##[group]Initializing the repository
+2026-12-03T12:23:33.5909637Z [command]/usr/bin/git init /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:23:33.6058660Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T12:23:33.6059837Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-03T12:23:33.6060895Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-03T12:23:33.6061702Z hint: call:
+2026-12-03T12:23:33.6062066Z hint:
+2026-12-03T12:23:33.6062631Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T12:23:33.6063177Z hint:
+2026-12-03T12:23:33.6063570Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T12:23:33.6064239Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T12:23:33.6064738Z hint:
+2026-12-03T12:23:33.6065019Z hint: 	git branch -m <name>
+2026-12-03T12:23:33.6065313Z hint:
+2026-12-03T12:23:33.6065738Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-03T12:23:33.6088544Z Initialized empty Git repository in /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/
+2026-12-03T12:23:33.6105887Z [command]/usr/bin/git remote add origin https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:33.6202070Z ##[endgroup]
+2026-12-03T12:23:33.6219000Z ##[group]Disabling automatic garbage collection
+2026-12-03T12:23:33.6219662Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-03T12:23:33.6223489Z ##[endgroup]
+2026-12-03T12:23:33.6224081Z ##[group]Setting up auth
+2026-12-03T12:23:33.6224786Z Removing SSH command configuration
+2026-12-03T12:23:33.6233780Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T12:23:33.6287068Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T12:23:33.6803308Z Removing HTTP extra header
+2026-12-03T12:23:33.6810673Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T12:23:33.6851598Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T12:23:33.7153729Z Removing includeIf entries pointing to credentials config files
+2026-12-03T12:23:33.7160006Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T12:23:33.7195837Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T12:23:33.7500312Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-03T12:23:33.7550990Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path /home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:23:33.7600019Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:23:33.7689565Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:23:33.7731854Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:23:33.7781595Z ##[endgroup]
+2026-12-03T12:23:33.7782374Z ##[group]Fetching the repository
+2026-12-03T12:23:33.7791636Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +440d66e92bbb9642c5120ef533914c5ea5cd0ad5:refs/remotes/pull/4/merge
+2026-12-03T12:23:34.0142476Z From https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:34.0143992Z  * [new ref]         440d66e92bbb9642c5120ef533914c5ea5cd0ad5 -> pull/4/merge
+2026-12-03T12:23:34.0155590Z ##[endgroup]
+2026-12-03T12:23:34.0156267Z ##[group]Determining the checkout info
+2026-12-03T12:23:34.0156994Z ##[endgroup]
+2026-12-03T12:23:34.0158630Z [command]/usr/bin/git sparse-checkout disable
+2026-12-03T12:23:34.0223765Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-03T12:23:34.0261411Z ##[group]Checking out the ref
+2026-12-03T12:23:34.0268639Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/4/merge
+2026-12-03T12:23:34.0437405Z Note: switching to 'refs/remotes/pull/4/merge'.
+2026-12-03T12:23:34.0437944Z
+2026-12-03T12:23:34.0438331Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-03T12:23:34.0439194Z changes and commit them, and you can discard any commits you make in this
+2026-12-03T12:23:34.0440295Z state without impacting any branches by switching back to a branch.
+2026-12-03T12:23:34.0440777Z
+2026-12-03T12:23:34.0441087Z If you want to create a new branch to retain commits you create, you may
+2026-12-03T12:23:34.0441845Z do so (now or later) by using -c with the switch command. Example:
+2026-12-03T12:23:34.0442320Z
+2026-12-03T12:23:34.0442493Z   git switch -c <new-branch-name>
+2026-12-03T12:23:34.0442790Z
+2026-12-03T12:23:34.0442960Z Or undo this operation with:
+2026-12-03T12:23:34.0443122Z
+2026-12-03T12:23:34.0443214Z   git switch -
+2026-12-03T12:23:34.0443340Z
+2026-12-03T12:23:34.0443571Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-03T12:23:34.0443892Z
+2026-12-03T12:23:34.0444422Z HEAD is now at 440d66e Merge 0581eed6abc04ec2eda6b3b4a39cc67256945550 into d9fa1c3dd79e6a5d7b8340e5c51b2bcc1d59d1d4
+2026-12-03T12:23:34.0452372Z ##[endgroup]
+2026-12-03T12:23:34.0524367Z [command]/usr/bin/git log -1 --format=%H
+2026-12-03T12:23:34.0555895Z 440d66e92bbb9642c5120ef533914c5ea5cd0ad5
+2026-12-03T12:23:34.0829552Z ##[group]Run actions/setup-go@v7
+2026-12-03T12:23:34.0829840Z with:
+2026-12-03T12:23:34.0830054Z   go-version-file: services/api/go.mod
+2026-12-03T12:23:34.0830360Z   cache-dependency-path: services/api/go.sum
+2026-12-03T12:23:34.0830650Z   check-latest: false
+2026-12-03T12:23:34.0833519Z   token: ***
+2026-12-03T12:23:34.0833720Z   cache: true
+2026-12-03T12:23:34.0833905Z env:
+2026-12-03T12:23:34.0834288Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:34.0834804Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:34.0835128Z ##[endgroup]
+2026-12-03T12:23:34.2056416Z ##[group]Installed version
+2026-12-03T12:23:34.2057472Z Setup go version spec 1.26.0
+2026-12-03T12:23:34.2066035Z Attempting to download 1.26.0...
+2026-12-03T12:23:34.7512942Z matching 1.26.0...
+2026-12-03T12:23:34.7553615Z Acquiring 1.26.0 from https://github.com/actions/go-versions/releases/download/1.26.0-21889650668/go-1.26.0-linux-x64.tar.gz
+2026-12-03T12:23:35.2305280Z Extracting Go...
+2026-12-03T12:23:35.2446343Z [command]/usr/bin/tar xz --warning=no-unknown-keyword --overwrite -C /home/runner/work/_temp/32521795-ebfc-43d2-9613-f0759dfb48ac -f /home/runner/work/_temp/a1dbce2f-18af-4cb6-9461-b532d386434b
+2026-12-03T12:23:36.3920644Z Successfully extracted go to /home/runner/work/_temp/32521795-ebfc-43d2-9613-f0759dfb48ac
+2026-12-03T12:23:36.3921322Z Adding to the cache ...
+2026-12-03T12:23:41.3774250Z Successfully cached go to /opt/hostedtoolcache/go/1.26.0/x64
+2026-12-03T12:23:41.3777093Z Added go to the path
+2026-12-03T12:23:41.3777744Z Successfully set up Go version 1.26.0
+2026-12-03T12:23:41.3779224Z ##[endgroup]
+2026-12-03T12:23:41.5730470Z [command]/opt/hostedtoolcache/go/1.26.0/x64/bin/go env GOMODCACHE
+2026-12-03T12:23:41.5778709Z [command]/opt/hostedtoolcache/go/1.26.0/x64/bin/go env GOCACHE
+2026-12-03T12:23:41.5821751Z /home/runner/go/pkg/mod
+2026-12-03T12:23:41.5846967Z /home/runner/.cache/go-build
+2026-12-03T12:23:41.6708049Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.26.0-f3ab956fbec630ee86c0af829bf5b8eabca51d00309dd9b77e453b46020d11c3
+2026-12-03T12:23:42.6923750Z Received 227201962 of 227201962 (100.0%), 230.0 MBs/sec
+2026-12-03T12:23:42.6925063Z Cache Size: ~217 MB (227201962 B)
+2026-12-03T12:23:42.6967739Z [command]/usr/bin/tar -xf /home/runner/work/_temp/251f7a27-e874-4684-97e8-e881d192a8e4/cache.tzst -P -C /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot --use-compress-program unzstd
+2026-12-03T12:23:44.8649084Z Cache restored successfully
+2026-12-03T12:23:44.8764881Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.26.0-f3ab956fbec630ee86c0af829bf5b8eabca51d00309dd9b77e453b46020d11c3
+2026-12-03T12:23:44.8787708Z go version go1.26.0 linux/amd64
+2026-12-03T12:23:44.8787934Z
+2026-12-03T12:23:44.8788259Z ##[group]go env
+2026-12-03T12:23:44.8992649Z AR='ar'
+2026-12-03T12:23:44.8993080Z CC='gcc'
+2026-12-03T12:23:44.8993457Z CGO_CFLAGS='-O2 -g'
+2026-12-03T12:23:44.8994195Z CGO_CPPFLAGS=''
+2026-12-03T12:23:44.8994610Z CGO_CXXFLAGS='-O2 -g'
+2026-12-03T12:23:44.8995029Z CGO_ENABLED='1'
+2026-12-03T12:23:44.8995396Z CGO_FFLAGS='-O2 -g'
+2026-12-03T12:23:44.8995803Z CGO_LDFLAGS='-O2 -g'
+2026-12-03T12:23:44.8996168Z CXX='g++'
+2026-12-03T12:23:44.8996491Z GCCGO='gccgo'
+2026-12-03T12:23:44.8996819Z GO111MODULE=''
+2026-12-03T12:23:44.8997126Z GOAMD64='v1'
+2026-12-03T12:23:44.8997648Z GOARCH='amd64'
+2026-12-03T12:23:44.8997963Z GOAUTH='netrc'
+2026-12-03T12:23:44.8998281Z GOBIN=''
+2026-12-03T12:23:44.8998638Z GOCACHE='/home/runner/.cache/go-build'
+2026-12-03T12:23:44.8999105Z GOCACHEPROG=''
+2026-12-03T12:23:44.8999432Z GODEBUG=''
+2026-12-03T12:23:44.8999780Z GOENV='/home/runner/.config/go/env'
+2026-12-03T12:23:44.9000206Z GOEXE=''
+2026-12-03T12:23:44.9000527Z GOEXPERIMENT=''
+2026-12-03T12:23:44.9000890Z GOFIPS140='off'
+2026-12-03T12:23:44.9001214Z GOFLAGS=''
+2026-12-03T12:23:44.9002314Z GOGCCFLAGS='-fPIC -m64 -pthread -Wl,--no-gc-sections -fmessage-length=0 -ffile-prefix-map=/tmp/go-build3292490708=/tmp/go-build -gno-record-gcc-switches'
+2026-12-03T12:23:44.9003773Z GOHOSTARCH='amd64'
+2026-12-03T12:23:44.9004156Z GOHOSTOS='linux'
+2026-12-03T12:23:44.9004502Z GOINSECURE=''
+2026-12-03T12:23:44.9004889Z GOMOD='/dev/null'
+2026-12-03T12:23:44.9005278Z GOMODCACHE='/home/runner/go/pkg/mod'
+2026-12-03T12:23:44.9005719Z GONOPROXY=''
+2026-12-03T12:23:44.9006044Z GONOSUMDB=''
+2026-12-03T12:23:44.9006358Z GOOS='linux'
+2026-12-03T12:23:44.9006681Z GOPATH='/home/runner/go'
+2026-12-03T12:23:44.9007058Z GOPRIVATE=''
+2026-12-03T12:23:44.9007742Z GOPROXY='https://proxy.golang.org,direct'
+2026-12-03T12:23:44.9008302Z GOROOT='/opt/hostedtoolcache/go/1.26.0/x64'
+2026-12-03T12:23:44.9008808Z GOSUMDB='sum.golang.org'
+2026-12-03T12:23:44.9009197Z GOTELEMETRY='local'
+2026-12-03T12:23:44.9009663Z GOTELEMETRYDIR='/home/runner/.config/go/telemetry'
+2026-12-03T12:23:44.9010178Z GOTMPDIR=''
+2026-12-03T12:23:44.9010505Z GOTOOLCHAIN='local'
+2026-12-03T12:23:44.9011045Z GOTOOLDIR='/opt/hostedtoolcache/go/1.26.0/x64/pkg/tool/linux_amd64'
+2026-12-03T12:23:44.9011662Z GOVCS=''
+2026-12-03T12:23:44.9011988Z GOVERSION='go1.26.0'
+2026-12-03T12:23:44.9012334Z GOWORK=''
+2026-12-03T12:23:44.9012664Z PKG_CONFIG='pkg-config'
+2026-12-03T12:23:44.9012899Z
+2026-12-03T12:23:44.9013343Z ##[endgroup]
+2026-12-03T12:23:44.9396411Z ##[group]Run test -z "$(gofmt -l .)"
+2026-12-03T12:23:44.9396792Z test -z "$(gofmt -l .)"
+2026-12-03T12:23:44.9438656Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-03T12:23:44.9439025Z env:
+2026-12-03T12:23:44.9439513Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:44.9440018Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:44.9440360Z   GOTOOLCHAIN: local
+2026-12-03T12:23:44.9440580Z ##[endgroup]
+2026-12-03T12:23:44.9706300Z ##[group]Run go vet ./...
+2026-12-03T12:23:44.9706598Z go vet ./...
+2026-12-03T12:23:44.9741218Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:44.9741485Z env:
+2026-12-03T12:23:44.9741963Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:44.9742449Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:44.9765819Z   GOTOOLCHAIN: local
+2026-12-03T12:23:44.9766154Z ##[endgroup]
+2026-12-03T12:23:45.2494724Z ##[group]Run go run ./cmd/migrate -direction up
+2026-12-03T12:23:45.2495203Z go run ./cmd/migrate -direction up
+2026-12-03T12:23:45.2495604Z go run ./cmd/migrate -direction down -steps 4
+2026-12-03T12:23:45.2495992Z go run ./cmd/migrate -direction up
+2026-12-03T12:23:45.2531115Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:45.2531420Z env:
+2026-12-03T12:23:45.2531980Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:45.2532585Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:45.2532990Z   GOTOOLCHAIN: local
+2026-12-03T12:23:45.2533249Z ##[endgroup]
+2026-12-03T12:23:45.5580014Z database migration complete: version=4 dirty=false
+2026-12-03T12:23:45.7207526Z database migration complete: version=0 dirty=false
+2026-12-03T12:23:45.9588130Z database migration complete: version=4 dirty=false
+2026-12-03T12:23:45.9688895Z ##[group]Run go test -race ./... -count=1
+2026-12-03T12:23:45.9689278Z go test -race ./... -count=1
+2026-12-03T12:23:45.9724010Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:45.9724286Z env:
+2026-12-03T12:23:45.9724995Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:45.9725556Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:45.9725943Z   GOTOOLCHAIN: local
+2026-12-03T12:23:45.9726184Z ##[endgroup]
+2026-12-03T12:23:46.1515835Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/cmd/api	[no test files]
+2026-12-03T12:23:46.1517098Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/cmd/migrate	[no test files]
+2026-12-03T12:23:47.6224663Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access	1.026s
+2026-12-03T12:23:48.1264514Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway	1.319s
+2026-12-03T12:23:48.1266014Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/app	[no test files]
+2026-12-03T12:23:48.1267428Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth	[no test files]
+2026-12-03T12:23:48.1268538Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config	1.018s
+2026-12-03T12:23:48.6928546Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations	1.717s
+2026-12-03T12:23:48.6929702Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education	1.028s
+2026-12-03T12:23:50.5061018Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi	1.469s
+2026-12-03T12:23:50.5062161Z ok  	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge	1.154s
+2026-12-03T12:23:50.5063247Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database	[no test files]
+2026-12-03T12:23:50.5064417Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis	[no test files]
+2026-12-03T12:23:50.5065574Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp	[no test files]
+2026-12-03T12:23:50.5066547Z ?   	github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations	[no test files]
+2026-12-03T12:23:50.5348785Z ##[group]Run docker build --tag alulum-api:ci ./services/api
+2026-12-03T12:23:50.5349737Z docker build --tag alulum-api:ci ./services/api
+2026-12-03T12:23:50.5392721Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:50.5392979Z env:
+2026-12-03T12:23:50.5393457Z   DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:50.5393984Z   TEST_DATABASE_URL: ***localhost:5432/alulum?sslmode=disable
+2026-12-03T12:23:50.5394335Z   GOTOOLCHAIN: local
+2026-12-03T12:23:50.5394556Z ##[endgroup]
+2026-12-03T12:23:52.3398343Z #0 building with "default" instance using docker driver
+2026-12-03T12:23:52.3398924Z
+2026-12-03T12:23:52.3399161Z #1 [internal] load build definition from Dockerfile
+2026-12-03T12:23:52.3399657Z #1 transferring dockerfile: 763B 0.0s done
+2026-12-03T12:23:52.3400063Z #1 DONE 0.0s
+2026-12-03T12:23:52.3400231Z
+2026-12-03T12:23:52.3400499Z #2 [auth] docker/dockerfile:pull token for registry-1.docker.io
+2026-12-03T12:23:52.3401003Z #2 DONE 0.0s
+2026-12-03T12:23:52.3401228Z
+2026-12-03T12:23:52.3401572Z #3 resolve image config for docker-image://docker.io/docker/dockerfile:1.7
+2026-12-03T12:23:52.4898422Z #3 DONE 0.3s
+2026-12-03T12:23:52.5923662Z
+2026-12-03T12:23:52.5924769Z #4 docker-image://docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+2026-12-03T12:23:52.5925769Z #4 resolve docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e 0.0s done
+2026-12-03T12:23:52.5926594Z #4 sha256:96918c57e42509b97f10c074d80672ecdbd3bb7dcd38c1bd95960cf291207416 11.98MB / 11.98MB 0.1s done
+2026-12-03T12:23:52.5927965Z #4 extracting sha256:96918c57e42509b97f10c074d80672ecdbd3bb7dcd38c1bd95960cf291207416
+2026-12-03T12:23:52.6932935Z #4 extracting sha256:96918c57e42509b97f10c074d80672ecdbd3bb7dcd38c1bd95960cf291207416 0.1s done
+2026-12-03T12:23:52.6934287Z #4 DONE 0.2s
+2026-12-03T12:23:52.9405822Z
+2026-12-03T12:23:52.9406581Z #5 [auth] library/golang:pull token for registry-1.docker.io
+2026-12-03T12:23:52.9407556Z #5 DONE 0.0s
+2026-12-03T12:23:52.9407730Z
+2026-12-03T12:23:52.9407995Z #6 [auth] library/alpine:pull token for registry-1.docker.io
+2026-12-03T12:23:52.9408481Z #6 DONE 0.0s
+2026-12-03T12:23:52.9408642Z
+2026-12-03T12:23:52.9408939Z #7 [internal] load metadata for docker.io/library/golang:1.26-alpine
+2026-12-03T12:23:53.0533923Z #7 DONE 0.3s
+2026-12-03T12:23:53.0534338Z
+2026-12-03T12:23:53.0534706Z #8 [internal] load metadata for docker.io/library/alpine:3.22
+2026-12-03T12:23:53.2135723Z #8 DONE 0.3s
+2026-12-03T12:23:53.2135933Z
+2026-12-03T12:23:53.2136095Z #9 [internal] load .dockerignore
+2026-12-03T12:23:53.2136422Z #9 transferring context: 77B done
+2026-12-03T12:23:53.2136717Z #9 DONE 0.0s
+2026-12-03T12:23:53.9401143Z
+2026-12-03T12:23:53.9403238Z #10 [internal] load build context
+2026-12-03T12:23:53.9404596Z #10 transferring context: 281.76kB 0.0s done
+2026-12-03T12:23:53.9407109Z #10 DONE 0.0s
+2026-12-03T12:23:53.9409612Z
+2026-12-03T12:23:53.9412090Z #11 [stage-1 1/5] FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+2026-12-03T12:23:53.9418106Z #11 resolve docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f 0.0s done
+2026-12-03T12:23:53.9419770Z #11 sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72 3.79MB / 3.79MB 0.0s done
+2026-12-03T12:23:53.9421170Z #11 extracting sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72
+2026-12-03T12:23:54.1737932Z #11 extracting sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72 0.1s done
+2026-12-03T12:23:54.1738954Z #11 DONE 0.2s
+2026-12-03T12:23:54.1739176Z
+2026-12-03T12:23:54.1739954Z #12 [build 1/6] FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+2026-12-03T12:23:54.1744305Z #12 resolve docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab 0.0s done
+2026-12-03T12:23:54.1745526Z #12 sha256:909e815342c1afa6ce5872dd9288edd18c68f719e619aebfd28eb8a1d6444de6 127B / 127B 0.0s done
+2026-12-03T12:23:54.1746260Z #12 sha256:407d6181972c5c0c17b9ef164cc0e6c659c9a6a57b05347f559decdfc4b9c524 244.48kB / 244.48kB 0.0s done
+2026-12-03T12:23:54.1746991Z #12 sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17 3.85MB / 3.85MB 0.1s done
+2026-12-03T12:23:54.1748110Z #12 extracting sha256:881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17 0.2s done
+2026-12-03T12:23:54.1748814Z #12 sha256:6dbc954da649613d4c282586205a0e44ab2d9d17be5dfde8d18d13f7461fad21 28.31MB / 67.42MB 0.2s
+2026-12-03T12:23:54.1749471Z #12 extracting sha256:407d6181972c5c0c17b9ef164cc0e6c659c9a6a57b05347f559decdfc4b9c524
+2026-12-03T12:23:54.3527387Z #12 sha256:6dbc954da649613d4c282586205a0e44ab2d9d17be5dfde8d18d13f7461fad21 67.42MB / 67.42MB 0.4s done
+2026-12-03T12:23:54.3528805Z #12 extracting sha256:407d6181972c5c0c17b9ef164cc0e6c659c9a6a57b05347f559decdfc4b9c524 0.1s done
+2026-12-03T12:23:54.3529968Z #12 extracting sha256:6dbc954da649613d4c282586205a0e44ab2d9d17be5dfde8d18d13f7461fad21
+2026-12-03T12:23:55.1097900Z #12 ...
+2026-12-03T12:23:55.1098798Z
+2026-12-03T12:23:55.1102353Z #13 [stage-1 2/5] RUN apk add --no-cache ca-certificates     && addgroup -S -g 65532 app     && adduser -S -D -H -u 65532 -G app app
+2026-12-03T12:23:55.1104243Z #13 0.200 fetch https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/APKINDEX.tar.gz
+2026-12-03T12:23:55.1106628Z #13 0.293 fetch https://dl-cdn.alpinelinux.org/alpine/v3.22/community/x86_64/APKINDEX.tar.gz
+2026-12-03T12:23:55.1108765Z #13 0.712 (1/1) Installing ca-certificates (20261020-r0)
+2026-12-03T12:23:55.1109508Z #13 0.741 Executing busybox-1.37.0-r20.trigger
+2026-12-03T12:23:55.1110393Z #13 0.749 Executing ca-certificates-20261020-r0.trigger
+2026-12-03T12:23:55.1111135Z #13 0.813 OK: 8 MiB in 17 packages
+2026-12-03T12:23:55.1111726Z #13 DONE 1.1s
+2026-12-03T12:23:55.2835314Z
+2026-12-03T12:23:55.2835953Z #14 [stage-1 3/5] WORKDIR /app
+2026-12-03T12:23:55.2836455Z #14 DONE 0.0s
+2026-12-03T12:23:55.2836625Z
+2026-12-03T12:23:55.2837471Z #12 [build 1/6] FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+2026-12-03T12:23:57.3309501Z #12 extracting sha256:6dbc954da649613d4c282586205a0e44ab2d9d17be5dfde8d18d13f7461fad21 3.1s done
+2026-12-03T12:23:57.3310609Z #12 DONE 3.5s
+2026-12-03T12:23:57.4953918Z
+2026-12-03T12:23:57.4955038Z #12 [build 1/6] FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+2026-12-03T12:23:57.4956545Z #12 extracting sha256:909e815342c1afa6ce5872dd9288edd18c68f719e619aebfd28eb8a1d6444de6 done
+2026-12-03T12:23:57.4957862Z #12 extracting sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 done
+2026-12-03T12:23:57.4958713Z #12 DONE 3.5s
+2026-12-03T12:23:57.4958914Z
+2026-12-03T12:23:57.4959084Z #15 [build 2/6] WORKDIR /src
+2026-12-03T12:23:57.6094254Z #15 DONE 0.3s
+2026-12-03T12:23:57.7771855Z
+2026-12-03T12:23:57.7772423Z #16 [build 3/6] COPY go.mod go.sum ./
+2026-12-03T12:23:57.7772946Z #16 DONE 0.0s
+2026-12-03T12:23:57.7773152Z
+2026-12-03T12:23:57.7773335Z #17 [build 4/6] RUN go mod download
+2026-12-03T12:23:59.9220823Z #17 DONE 2.3s
+2026-12-03T12:24:00.0498980Z
+2026-12-03T12:24:00.0499672Z #18 [build 5/6] COPY . .
+2026-12-03T12:24:00.0500426Z #18 DONE 0.1s
+2026-12-03T12:24:00.2012141Z
+2026-12-03T12:24:00.2013645Z #19 [build 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
+2026-12-03T12:24:54.1304849Z #19 DONE 54.1s
+2026-12-03T12:24:54.2383355Z
+2026-12-03T12:24:54.2384008Z #20 [stage-1 4/5] COPY --from=build /out/api /app/api
+2026-12-03T12:24:54.2384546Z #20 DONE 0.1s
+2026-12-03T12:24:54.4407792Z
+2026-12-03T12:24:54.4408569Z #21 [stage-1 5/5] COPY --from=build /out/migrate /app/migrate
+2026-12-03T12:24:54.4409505Z #21 DONE 0.0s
+2026-12-03T12:24:54.4410257Z
+2026-12-03T12:24:54.4410624Z #22 exporting to image
+2026-12-03T12:24:54.4411208Z #22 exporting layers
+2026-12-03T12:24:55.6619142Z #22 exporting layers 1.4s done
+2026-12-03T12:24:55.6619849Z #22 exporting manifest sha256:108fb07b305879d90237765289d0311b624df80f01f8c0824922811b8a97a98d
+2026-12-03T12:24:55.8335775Z #22 exporting manifest sha256:108fb07b305879d90237765289d0311b624df80f01f8c0824922811b8a97a98d done
+2026-12-03T12:24:55.8337483Z #22 exporting config sha256:ac9fe7e4fff5409490dc651d102b31587297eb637aee0254601bdf1a767465b3 done
+2026-12-03T12:24:55.8338743Z #22 exporting attestation manifest sha256:cad057190a4af68ced43c8f03328f4e3753da9fb931b10079ccd53434b5a13db done
+2026-12-03T12:24:55.8339906Z #22 exporting manifest list sha256:b6a711a2ae8cb254d32012e7626ec8484e4d615bfd6d66404d449ef0df7a280c done
+2026-12-03T12:24:55.8340920Z #22 naming to docker.io/library/alulum-api:ci done
+2026-12-03T12:24:55.8341572Z #22 unpacking to docker.io/library/alulum-api:ci
+2026-12-03T12:24:55.9469294Z #22 unpacking to docker.io/library/alulum-api:ci 0.3s done
+2026-12-03T12:24:56.0192178Z #22 DONE 1.7s
+2026-12-03T12:24:56.0386473Z Post job cleanup.
+2026-12-03T12:24:56.1698976Z [command]/opt/hostedtoolcache/go/1.26.0/x64/bin/go env GOMODCACHE
+2026-12-03T12:24:56.1788190Z [command]/opt/hostedtoolcache/go/1.26.0/x64/bin/go env GOCACHE
+2026-12-03T12:24:56.1868150Z /home/runner/go/pkg/mod
+2026-12-03T12:24:56.1876495Z /home/runner/.cache/go-build
+2026-12-03T12:24:56.1885546Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.26.0-f3ab956fbec630ee86c0af829bf5b8eabca51d00309dd9b77e453b46020d11c3, not saving cache.
+2026-12-03T12:24:56.2128511Z Post job cleanup.
+2026-12-03T12:24:56.3108302Z [command]/usr/bin/git version
+2026-12-03T12:24:56.3159758Z git version 2.56.1
+2026-12-03T12:24:56.3208364Z Temporarily overriding HOME='/home/runner/work/_temp/8fe40a7b-5105-4019-bc46-82092627f0ee' before making global git config changes
+2026-12-03T12:24:56.3210305Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T12:24:56.3212503Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:24:56.3253017Z Removing SSH command configuration
+2026-12-03T12:24:56.3264137Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T12:24:56.3307972Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T12:24:56.3669703Z Removing HTTP extra header
+2026-12-03T12:24:56.3677956Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T12:24:56.3736061Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T12:24:56.4088162Z Removing includeIf entries pointing to credentials config files
+2026-12-03T12:24:56.4098351Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T12:24:56.4128577Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T12:24:56.4129976Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T12:24:56.4131053Z includeif.gitdir:/github/workspace/.git.path
+2026-12-03T12:24:56.4131915Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T12:24:56.4138354Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T12:24:56.4163656Z /home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:24:56.4174224Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-bcbf3d50\-415f\-433f\-b8b8\-5165da4a9e53\.config
+2026-12-03T12:24:56.4224564Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T12:24:56.4249603Z /home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:24:56.4259162Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-bcbf3d50\-415f\-433f\-b8b8\-5165da4a9e53\.config
+2026-12-03T12:24:56.4293532Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-03T12:24:56.4317543Z /github/runner_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:24:56.4325087Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-bcbf3d50\-415f\-433f\-b8b8\-5165da4a9e53\.config
+2026-12-03T12:24:56.4362295Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T12:24:56.4386246Z /github/runner_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config
+2026-12-03T12:24:56.4399279Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-bcbf3d50\-415f\-433f\-b8b8\-5165da4a9e53\.config
+2026-12-03T12:24:56.4432223Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T12:24:56.4712342Z Removing credentials config '/home/runner/work/_temp/git-credentials-bcbf3d50-415f-433f-b8b8-5165da4a9e53.config'
+2026-12-03T12:24:56.4853599Z Print service container logs: 6e5992491ad642ab81632e08ac69ce53_pgvectorpgvectorpg16_0606f4
+2026-12-03T12:24:56.4858570Z ##[command]/usr/bin/docker logs --details 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:24:56.5017697Z  initdb: warning: enabling "trust" authentication for local connections
+2026-12-03T12:24:56.5019084Z  initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+2026-12-03T12:24:56.5020511Z  2026-12-03 12:23:27.739 UTC [1] LOG:  starting PostgreSQL 16.16 (Debian 16.16-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+2026-12-03T12:24:56.5021715Z  2026-12-03 12:23:27.740 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-03T12:24:56.5022239Z  2026-12-03 12:23:27.740 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-03T12:24:56.5022853Z  2026-12-03 12:23:27.741 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-03T12:24:56.5023483Z  2026-12-03 12:23:27.744 UTC [64] LOG:  database system was shut down at 2026-12-03 12:23:27 UTC
+2026-12-03T12:24:56.5024020Z  2026-12-03 12:23:27.748 UTC [1] LOG:  database system is ready to accept connections
+2026-12-03T12:24:56.5024539Z  The files belonging to this database system will be owned by user "postgres".
+2026-12-03T12:24:56.5024968Z  This user must also own the server process.
+2026-12-03T12:24:56.5025241Z
+2026-12-03T12:24:56.5025519Z  The database cluster will be initialized with locale "en_US.utf8".
+2026-12-03T12:24:56.5025975Z  The default database encoding has accordingly been set to "UTF8".
+2026-12-03T12:24:56.5026411Z  The default text search configuration will be set to "english".
+2026-12-03T12:24:56.5026752Z
+2026-12-03T12:24:56.5026953Z  Data page checksums are disabled.
+2026-12-03T12:24:56.5027407Z
+2026-12-03T12:24:56.5027827Z  fixing permissions on existing directory /var/lib/postgresql/data ... ok
+2026-12-03T12:24:56.5028238Z  creating subdirectories ... ok
+2026-12-03T12:24:56.5028566Z  selecting dynamic shared memory implementation ... posix
+2026-12-03T12:24:56.5028919Z  selecting default max_connections ... 100
+2026-12-03T12:24:56.5029217Z  selecting default shared_buffers ... 128MB
+2026-12-03T12:24:56.5029541Z  selecting default time zone ... Etc/UTC
+2026-12-03T12:24:56.5029826Z  creating configuration files ... ok
+2026-12-03T12:24:56.5030105Z  running bootstrap script ... ok
+2026-12-03T12:24:56.5030413Z  performing post-bootstrap initialization ... ok
+2026-12-03T12:24:56.5030738Z  syncing data to disk ... ok
+2026-12-03T12:24:56.5030970Z
+2026-12-03T12:24:56.5031139Z
+2026-12-03T12:24:56.5031378Z  Success. You can now start the database server using:
+2026-12-03T12:24:56.5031681Z
+2026-12-03T12:24:56.5031925Z      pg_ctl -D /var/lib/postgresql/data -l logfile start
+2026-12-03T12:24:56.5032235Z
+2026-12-03T12:24:56.5032917Z  waiting for server to start....2026-12-03 12:23:27.427 UTC [48] LOG:  starting PostgreSQL 16.16 (Debian 16.16-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit
+2026-12-03T12:24:56.5033841Z  2026-12-03 12:23:27.428 UTC [48] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-03T12:24:56.5034419Z  2026-12-03 12:23:27.430 UTC [51] LOG:  database system was shut down at 2026-12-03 12:23:27 UTC
+2026-12-03T12:24:56.5034936Z  2026-12-03 12:23:27.434 UTC [48] LOG:  database system is ready to accept connections
+2026-12-03T12:24:56.5035309Z   done
+2026-12-03T12:24:56.5035497Z  server started
+2026-12-03T12:24:56.5035694Z  CREATE DATABASE
+2026-12-03T12:24:56.5035882Z
+2026-12-03T12:24:56.5036045Z
+2026-12-03T12:24:56.5036364Z  /usr/local/bin/docker-entrypoint.sh: ignoring /docker-entrypoint-initdb.d/*
+2026-12-03T12:24:56.5037159Z
+2026-12-03T12:24:56.5038114Z  waiting for server to shut down...2026-12-03 12:23:27.616 UTC [48] LOG:  received fast shutdown request
+2026-12-03T12:24:56.5047573Z  .2026-12-03 12:23:27.617 UTC [48] LOG:  aborting any active transactions
+2026-12-03T12:24:56.5048628Z  2026-12-03 12:23:27.619 UTC [48] LOG:  background worker "logical replication launcher" (PID 54) exited with exit code 1
+2026-12-03T12:24:56.5049519Z  2026-12-03 12:23:27.619 UTC [49] LOG:  shutting down
+2026-12-03T12:24:56.5050158Z  2026-12-03 12:23:27.620 UTC [49] LOG:  checkpoint starting: shutdown immediate
+2026-12-03T12:24:56.5052045Z  2026-12-03 12:23:27.637 UTC [49] LOG:  checkpoint complete: wrote 931 buffers (5.7%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.015 s, sync=0.002 s, total=0.018 s; sync files=301, longest=0.001 s, average=0.001 s; distance=4328 kB, estimate=4328 kB; lsn=0/1935FD8, redo lsn=0/1935FD8
+2026-12-03T12:24:56.5053925Z  2026-12-03 12:23:27.645 UTC [48] LOG:  database system is shut down
+2026-12-03T12:24:56.5054493Z   done
+2026-12-03T12:24:56.5054796Z  server stopped
+2026-12-03T12:24:56.5055110Z
+2026-12-03T12:24:56.5055510Z  PostgreSQL init process complete; ready for start up.
+2026-12-03T12:24:56.5056073Z
+2026-12-03T12:24:56.5066450Z Stop and remove container: 6e5992491ad642ab81632e08ac69ce53_pgvectorpgvectorpg16_0606f4
+2026-12-03T12:24:56.5072343Z ##[command]/usr/bin/docker rm --force 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:24:56.6673949Z 0f47a747491b2dad45b571efcbaf9787103de7bb47396f14557a9e524e89fa0d
+2026-12-03T12:24:56.6706767Z Remove container network: github_network_b8343c90eab345a1aa06f3acc56aa2b4
+2026-12-03T12:24:56.6711923Z ##[command]/usr/bin/docker network rm github_network_b8343c90eab345a1aa06f3acc56aa2b4
+2026-12-03T12:24:56.7402149Z github_network_b8343c90eab345a1aa06f3acc56aa2b4
+2026-12-03T12:24:56.7489611Z Cleaning up orphan processes

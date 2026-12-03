@@ -48,5 +48,22 @@ Frontend test output:
 The frontend job also completed the Next.js production build and generated all
 12 routes.
 
-Pull requests 4 and 5 were not modified. Their correction revalidation remains
-pending because PR 6 has not been merged.
+PR 6 merged as d9fa1c3dd79e6a5d7b8340e5c51b2bcc1d59d1d4.
+
+Post-fix revalidation:
+
+| PR | Updated head | Run | Result |
+|---|---|---|---|
+| 4 | 0581eed6abc04ec2eda6b3b4a39cc67256945550 | 47105104164 | SUCCESS |
+| 5 | 08ab8d1a60d67ab542180bb840f07c795f216fd8 | 47105106232 | SUCCESS |
+
+Both revalidation workflows passed all five jobs and all 46 frontend tests.
+
+Final master:
+
+    Head: 684be26d18e3b12a1d1677d38568297b9ea3a03f
+    Run: 47105844196
+    Result: SUCCESS
+
+PR 4 merged as e49077aa5731cac61ef76cbc256c3d256337f349.
+PR 5 merged as 684be26d18e3b12a1d1677d38568297b9ea3a03f.

@@ -1,0 +1,619 @@
+﻿2026-12-03T12:23:26.8205448Z Current runner version: '2.338.2'
+2026-12-03T12:23:26.8232002Z ##[group]Runner Image Provisioner
+2026-12-03T12:23:26.8232934Z Hosted Compute Agent
+2026-12-03T12:23:26.8233618Z Version: 20261111.635
+2026-12-03T12:23:26.8234349Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-03T12:23:26.8235109Z Build Date: 2026-11-11T01:49:01Z
+2026-12-03T12:23:26.8235952Z Worker ID: {33dd6515-6dbd-4393-966c-4ead75229a5a}
+2026-12-03T12:23:26.8236707Z Region: westus2
+2026-12-03T12:23:26.8237298Z Cloud: Azure
+2026-12-03T12:23:26.8237859Z ##[endgroup]
+2026-12-03T12:23:26.8239689Z ##[group]Operating System
+2026-12-03T12:23:26.8240517Z Ubuntu
+2026-12-03T12:23:26.8241292Z 26.04.1
+2026-12-03T12:23:26.8241874Z LTS
+2026-12-03T12:23:26.8242488Z ##[endgroup]
+2026-12-03T12:23:26.8243102Z ##[group]Runner Image
+2026-12-03T12:23:26.8243806Z Image: ubuntu-26.04
+2026-12-03T12:23:26.8244441Z Version: 20261122.9.1
+2026-12-03T12:23:26.8245828Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261122.9/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-03T12:23:26.8247548Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261122.9
+2026-12-03T12:23:26.8248677Z ##[endgroup]
+2026-12-03T12:23:26.8250067Z ##[group]GITHUB_TOKEN Permissions
+2026-12-03T12:23:26.8252167Z Contents: read
+2026-12-03T12:23:26.8252806Z Metadata: read
+2026-12-03T12:23:26.8253403Z ##[endgroup]
+2026-12-03T12:23:26.8255664Z Secret source: Actions
+2026-12-03T12:23:26.8256643Z Cache mode: write
+2026-12-03T12:23:26.8257536Z Prepare workflow directory
+2026-12-03T12:23:26.8683612Z Prepare all required actions
+2026-12-03T12:23:26.8756703Z Getting action download info
+2026-12-03T12:23:27.2864416Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-03T12:23:27.3844537Z Download action repository 'actions/setup-node@v7' (SHA:8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+2026-12-03T12:23:27.7365836Z Complete job name: frontend
+2026-12-03T12:23:27.8390568Z ##[group]Run actions/checkout@v7
+2026-12-03T12:23:27.8391631Z with:
+2026-12-03T12:23:27.8392196Z   repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:27.8396296Z   token: ***
+2026-12-03T12:23:27.8396778Z   ssh-strict: true
+2026-12-03T12:23:27.8397258Z   ssh-user: git
+2026-12-03T12:23:27.8397754Z   persist-credentials: true
+2026-12-03T12:23:27.8398289Z   clean: true
+2026-12-03T12:23:27.8398782Z   sparse-checkout-cone-mode: true
+2026-12-03T12:23:27.8399700Z   fetch-depth: 1
+2026-12-03T12:23:27.8400208Z   fetch-tags: false
+2026-12-03T12:23:27.8400707Z   show-progress: true
+2026-12-03T12:23:27.8401211Z   lfs: false
+2026-12-03T12:23:27.8401674Z   submodules: false
+2026-12-03T12:23:27.8402167Z   set-safe-directory: true
+2026-12-03T12:23:27.8402735Z   allow-unsafe-pr-checkout: false
+2026-12-03T12:23:27.8403633Z ##[endgroup]
+2026-12-03T12:23:28.1173983Z Syncing repository: rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:28.1176266Z ##[group]Getting Git version info
+2026-12-03T12:23:28.1177295Z Working directory is '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T12:23:28.1179112Z [command]/usr/bin/git version
+2026-12-03T12:23:28.1196172Z git version 2.56.1
+2026-12-03T12:23:28.1225938Z ##[endgroup]
+2026-12-03T12:23:28.1239431Z Temporarily overriding HOME='/home/runner/work/_temp/4b44ed03-841a-47c6-b5f4-d674c2ca8d2e' before making global git config changes
+2026-12-03T12:23:28.1242928Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T12:23:28.1247897Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:23:28.1321551Z Deleting the contents of '/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot'
+2026-12-03T12:23:28.1325138Z ##[group]Determining repository object format
+2026-12-03T12:23:28.1327595Z ##[endgroup]
+2026-12-03T12:23:28.1329652Z ##[group]Initializing the repository
+2026-12-03T12:23:28.1333863Z [command]/usr/bin/git init /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:23:28.1441462Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T12:23:28.1443636Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-03T12:23:28.1445550Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-03T12:23:28.1447095Z hint: call:
+2026-12-03T12:23:28.1448258Z hint:
+2026-12-03T12:23:28.1464405Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T12:23:28.1465734Z hint:
+2026-12-03T12:23:28.1466778Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T12:23:28.1467950Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T12:23:28.1469111Z hint:
+2026-12-03T12:23:28.1470135Z hint: 	git branch -m <name>
+2026-12-03T12:23:28.1470789Z hint:
+2026-12-03T12:23:28.1471606Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-03T12:23:28.1473063Z Initialized empty Git repository in /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/
+2026-12-03T12:23:28.1475569Z [command]/usr/bin/git remote add origin https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:28.1541949Z ##[endgroup]
+2026-12-03T12:23:28.1543216Z ##[group]Disabling automatic garbage collection
+2026-12-03T12:23:28.1546448Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-03T12:23:28.1620017Z ##[endgroup]
+2026-12-03T12:23:28.1622556Z ##[group]Setting up auth
+2026-12-03T12:23:28.1624359Z Removing SSH command configuration
+2026-12-03T12:23:28.1626390Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T12:23:28.1688005Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T12:23:28.2193387Z Removing HTTP extra header
+2026-12-03T12:23:28.2201262Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T12:23:28.2260120Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T12:23:28.2552312Z Removing includeIf entries pointing to credentials config files
+2026-12-03T12:23:28.2557269Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T12:23:28.2593194Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T12:23:28.2879868Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-03T12:23:28.2923177Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path /home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:23:28.2961005Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:23:28.2998170Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:23:28.3040260Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:23:28.3074898Z ##[endgroup]
+2026-12-03T12:23:28.3076096Z ##[group]Fetching the repository
+2026-12-03T12:23:28.3081891Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +440d66e92bbb9642c5120ef533914c5ea5cd0ad5:refs/remotes/pull/4/merge
+2026-12-03T12:23:28.6196571Z From https://github.com/rachmat-japasima/alulum-ai-chatbot
+2026-12-03T12:23:28.6200105Z  * [new ref]         440d66e92bbb9642c5120ef533914c5ea5cd0ad5 -> pull/4/merge
+2026-12-03T12:23:28.6204016Z ##[endgroup]
+2026-12-03T12:23:28.6205606Z ##[group]Determining the checkout info
+2026-12-03T12:23:28.6207575Z ##[endgroup]
+2026-12-03T12:23:28.6209087Z [command]/usr/bin/git sparse-checkout disable
+2026-12-03T12:23:28.6268444Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-03T12:23:28.6306013Z ##[group]Checking out the ref
+2026-12-03T12:23:28.6310162Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/4/merge
+2026-12-03T12:23:28.6470515Z Note: switching to 'refs/remotes/pull/4/merge'.
+2026-12-03T12:23:28.6472133Z
+2026-12-03T12:23:28.6473887Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-03T12:23:28.6477284Z changes and commit them, and you can discard any commits you make in this
+2026-12-03T12:23:28.6480078Z state without impacting any branches by switching back to a branch.
+2026-12-03T12:23:28.6481628Z
+2026-12-03T12:23:28.6482844Z If you want to create a new branch to retain commits you create, you may
+2026-12-03T12:23:28.6484936Z do so (now or later) by using -c with the switch command. Example:
+2026-12-03T12:23:28.6486112Z
+2026-12-03T12:23:28.6486722Z   git switch -c <new-branch-name>
+2026-12-03T12:23:28.6487444Z
+2026-12-03T12:23:28.6488015Z Or undo this operation with:
+2026-12-03T12:23:28.6488875Z
+2026-12-03T12:23:28.6489925Z   git switch -
+2026-12-03T12:23:28.6490832Z
+2026-12-03T12:23:28.6491867Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-03T12:23:28.6493328Z
+2026-12-03T12:23:28.6495030Z HEAD is now at 440d66e Merge 0581eed6abc04ec2eda6b3b4a39cc67256945550 into d9fa1c3dd79e6a5d7b8340e5c51b2bcc1d59d1d4
+2026-12-03T12:23:28.6500974Z ##[endgroup]
+2026-12-03T12:23:28.6542190Z [command]/usr/bin/git log -1 --format=%H
+2026-12-03T12:23:28.6572726Z 440d66e92bbb9642c5120ef533914c5ea5cd0ad5
+2026-12-03T12:23:28.7087342Z ##[group]Run actions/setup-node@v7
+2026-12-03T12:23:28.7088675Z with:
+2026-12-03T12:23:28.7089721Z   node-version: 22
+2026-12-03T12:23:28.7090702Z   cache: npm
+2026-12-03T12:23:28.7091849Z   cache-dependency-path: apps/web/package-lock.json
+2026-12-03T12:23:28.7093323Z   check-latest: false
+2026-12-03T12:23:28.7094368Z   allow-alpha: false
+2026-12-03T12:23:28.7104641Z   token: ***
+2026-12-03T12:23:28.7105646Z   package-manager-cache: true
+2026-12-03T12:23:28.7106801Z ##[endgroup]
+2026-12-03T12:23:28.8655019Z Found in cache @ /opt/hostedtoolcache/node/22.23.5/x64
+2026-12-03T12:23:29.6391523Z ##[group]Environment details
+2026-12-03T12:23:31.2712921Z node: v22.23.5
+2026-12-03T12:23:31.2713711Z npm: 10.9.9
+2026-12-03T12:23:31.2714235Z yarn: 1.22.22
+2026-12-03T12:23:31.2715430Z ##[endgroup]
+2026-12-03T12:23:31.2755001Z [command]/opt/hostedtoolcache/node/22.23.5/x64/bin/npm config get cache
+2026-12-03T12:23:31.5481472Z /home/runner/.npm
+2026-12-03T12:23:31.8152727Z Cache hit for: node-cache-Linux-x64-npm-31c0b99ec5bc4206d5b3065db67034e4433d5cca1206fbf6a79a516959eb59e1
+2026-12-03T12:23:33.0988390Z Received 29360128 of 131455422 (22.3%), 28.0 MBs/sec
+2026-12-03T12:23:33.9655755Z Received 131455422 of 131455422 (100.0%), 67.1 MBs/sec
+2026-12-03T12:23:33.9664506Z Cache Size: ~125 MB (131455422 B)
+2026-12-03T12:23:33.9729885Z [command]/usr/bin/tar -xf /home/runner/work/_temp/f99f4d66-a8fc-40dd-8059-4b54b52ef40a/cache.tzst -P -C /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot --use-compress-program unzstd
+2026-12-03T12:23:34.2796610Z Cache restored successfully
+2026-12-03T12:23:34.2877680Z Cache restored from key: node-cache-Linux-x64-npm-31c0b99ec5bc4206d5b3065db67034e4433d5cca1206fbf6a79a516959eb59e1
+2026-12-03T12:23:34.3233411Z ##[group]Run npm ci
+2026-12-03T12:23:34.3233915Z npm ci
+2026-12-03T12:23:34.3324328Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:34.3324833Z ##[endgroup]
+2026-12-03T12:23:35.9541327Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T12:23:35.9542429Z npm warn While resolving: eslint-plugin-import@2.32.0
+2026-12-03T12:23:35.9543798Z npm warn Found: eslint@10.16.0
+2026-12-03T12:23:35.9544400Z npm warn node_modules/eslint
+2026-12-03T12:23:35.9545121Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T12:23:35.9546019Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T12:23:35.9546586Z npm warn
+2026-12-03T12:23:35.9547060Z npm warn Could not resolve dependency:
+2026-12-03T12:23:35.9548106Z npm warn peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+2026-12-03T12:23:35.9549683Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-import
+2026-12-03T12:23:35.9550978Z npm warn   eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:35.9551929Z npm warn   node_modules/eslint-config-next
+2026-12-03T12:23:35.9552803Z npm warn   1 more (eslint-import-resolver-typescript)
+2026-12-03T12:23:35.9553536Z npm warn
+2026-12-03T12:23:35.9554137Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T12:23:35.9554846Z npm warn node_modules/eslint
+2026-12-03T12:23:35.9555867Z npm warn   peer eslint@"^2 || ^3 || ^4 || ^5 || ^6 || ^7.2.0 || ^8 || ^9" from eslint-plugin-import@2.32.0
+2026-12-03T12:23:35.9557088Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-import
+2026-12-03T12:23:35.9558276Z npm warn     eslint-plugin-import@"^2.32.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:35.9559454Z npm warn     node_modules/eslint-config-next
+2026-12-03T12:23:35.9560291Z npm warn     1 more (eslint-import-resolver-typescript)
+2026-12-03T12:23:35.9920572Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T12:23:35.9921560Z npm warn While resolving: eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T12:23:35.9922425Z npm warn Found: eslint@10.16.0
+2026-12-03T12:23:35.9923023Z npm warn node_modules/eslint
+2026-12-03T12:23:35.9923725Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T12:23:35.9924650Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T12:23:35.9925333Z npm warn
+2026-12-03T12:23:35.9925880Z npm warn Could not resolve dependency:
+2026-12-03T12:23:35.9926942Z npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T12:23:35.9928186Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+2026-12-03T12:23:35.9929441Z npm warn   eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:35.9930355Z npm warn   node_modules/eslint-config-next
+2026-12-03T12:23:35.9930934Z npm warn
+2026-12-03T12:23:35.9931551Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T12:23:35.9932270Z npm warn node_modules/eslint
+2026-12-03T12:23:35.9933248Z npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+2026-12-03T12:23:35.9934495Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-jsx-a11y
+2026-12-03T12:23:35.9935723Z npm warn     eslint-plugin-jsx-a11y@"^6.10.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:35.9936633Z npm warn     node_modules/eslint-config-next
+2026-12-03T12:23:36.0316801Z npm warn ERESOLVE overriding peer dependency
+2026-12-03T12:23:36.0318159Z npm warn While resolving: eslint-plugin-react@7.37.5
+2026-12-03T12:23:36.0318590Z npm warn Found: eslint@10.16.0
+2026-12-03T12:23:36.0318925Z npm warn node_modules/eslint
+2026-12-03T12:23:36.0319617Z npm warn   dev eslint@"^10" from the root project
+2026-12-03T12:23:36.0320094Z npm warn   10 more (@eslint-community/eslint-utils, ...)
+2026-12-03T12:23:36.0320442Z npm warn
+2026-12-03T12:23:36.0320744Z npm warn Could not resolve dependency:
+2026-12-03T12:23:36.0321612Z npm warn peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+2026-12-03T12:23:36.0322536Z npm warn node_modules/eslint-config-next/node_modules/eslint-plugin-react
+2026-12-03T12:23:36.0323304Z npm warn   eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:36.0323776Z npm warn   node_modules/eslint-config-next
+2026-12-03T12:23:36.0324280Z npm warn
+2026-12-03T12:23:36.0324623Z npm warn Conflicting peer dependency: eslint@9.39.5
+2026-12-03T12:23:36.0325170Z npm warn node_modules/eslint
+2026-12-03T12:23:36.0325691Z npm warn   peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7" from eslint-plugin-react@7.37.5
+2026-12-03T12:23:36.0326336Z npm warn   node_modules/eslint-config-next/node_modules/eslint-plugin-react
+2026-12-03T12:23:36.0326942Z npm warn     eslint-plugin-react@"^7.37.0" from eslint-config-next@16.5.0
+2026-12-03T12:23:36.0327426Z npm warn     node_modules/eslint-config-next
+2026-12-03T12:23:45.3143643Z
+2026-12-03T12:23:45.3144657Z added 375 packages, and audited 382 packages in 11s
+2026-12-03T12:23:45.3145398Z
+2026-12-03T12:23:45.3145746Z 141 packages are looking for funding
+2026-12-03T12:23:45.3146285Z   run `npm fund` for details
+2026-12-03T12:23:45.3169803Z
+2026-12-03T12:23:45.3170129Z found 0 vulnerabilities
+2026-12-03T12:23:45.4171025Z ##[group]Run npm test
+2026-12-03T12:23:45.4171358Z npm test
+2026-12-03T12:23:45.4207639Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:45.4207928Z ##[endgroup]
+2026-12-03T12:23:45.5367376Z
+2026-12-03T12:23:45.5368058Z > alulum-web@0.1.0 test
+2026-12-03T12:23:45.5368983Z > node --experimental-strip-types --test "lib/**/*.test.ts"
+2026-12-03T12:23:45.5369900Z
+2026-12-03T12:23:45.5971887Z TAP version 13
+2026-12-03T12:23:45.7888883Z # Subtest: apiFetch parses successful JSON responses
+2026-12-03T12:23:45.7960449Z ok 1 - apiFetch parses successful JSON responses
+2026-12-03T12:23:45.7962106Z   ---
+2026-12-03T12:23:45.8040129Z   duration_ms: 48.167677
+2026-12-03T12:23:45.8049820Z   type: 'test'
+2026-12-03T12:23:45.8050551Z   ...
+2026-12-03T12:23:45.8051634Z # Subtest: apiFetch returns undefined for 204 responses
+2026-12-03T12:23:45.8052749Z ok 2 - apiFetch returns undefined for 204 responses
+2026-12-03T12:23:45.8053603Z   ---
+2026-12-03T12:23:45.8054292Z   duration_ms: 0.788028
+2026-12-03T12:23:45.8054969Z   type: 'test'
+2026-12-03T12:23:45.8055554Z   ...
+2026-12-03T12:23:45.8056438Z # Subtest: apiFetch maps the documented error envelope to ApiError
+2026-12-03T12:23:45.8057691Z ok 3 - apiFetch maps the documented error envelope to ApiError
+2026-12-03T12:23:45.8058580Z   ---
+2026-12-03T12:23:45.8059365Z   duration_ms: 1.687454
+2026-12-03T12:23:45.8060010Z   type: 'test'
+2026-12-03T12:23:45.8060550Z   ...
+2026-12-03T12:23:45.8061289Z # Subtest: apiFetch tolerates non-JSON error responses
+2026-12-03T12:23:45.8062310Z ok 4 - apiFetch tolerates non-JSON error responses
+2026-12-03T12:23:45.8063226Z   ---
+2026-12-03T12:23:45.8063821Z   duration_ms: 1.035048
+2026-12-03T12:23:45.8064577Z   type: 'test'
+2026-12-03T12:23:45.8065166Z   ...
+2026-12-03T12:23:45.8093033Z # Subtest: can() grants only permissions present in the session
+2026-12-03T12:23:45.8110276Z ok 5 - can() grants only permissions present in the session
+2026-12-03T12:23:45.8137717Z   ---
+2026-12-03T12:23:45.8138453Z   duration_ms: 3.118992
+2026-12-03T12:23:45.8139063Z   type: 'test'
+2026-12-03T12:23:45.8140188Z   ...
+2026-12-03T12:23:45.8141088Z # Subtest: visibleNavigation() hides permission-gated items
+2026-12-03T12:23:45.8142132Z ok 6 - visibleNavigation() hides permission-gated items
+2026-12-03T12:23:45.8142891Z   ---
+2026-12-03T12:23:45.8143424Z   duration_ms: 2.097668
+2026-12-03T12:23:45.8144010Z   type: 'test'
+2026-12-03T12:23:45.8144530Z   ...
+2026-12-03T12:23:45.8145444Z # Subtest: visibleNavigation() shows every item for a fully privileged session
+2026-12-03T12:23:45.8146732Z ok 7 - visibleNavigation() shows every item for a fully privileged session
+2026-12-03T12:23:45.8147613Z   ---
+2026-12-03T12:23:45.8148137Z   duration_ms: 0.256888
+2026-12-03T12:23:45.8148716Z   type: 'test'
+2026-12-03T12:23:45.8149478Z   ...
+2026-12-03T12:23:45.8150383Z # Subtest: development session is accepted when dev auth is enabled
+2026-12-03T12:23:45.8151501Z ok 8 - development session is accepted when dev auth is enabled
+2026-12-03T12:23:45.8152331Z   ---
+2026-12-03T12:23:45.8152886Z   duration_ms: 1.684528
+2026-12-03T12:23:45.8153981Z   type: 'test'
+2026-12-03T12:23:45.8154591Z   ...
+2026-12-03T12:23:45.8155442Z # Subtest: development session is rejected when dev auth is disabled
+2026-12-03T12:23:45.8156579Z ok 9 - development session is rejected when dev auth is disabled
+2026-12-03T12:23:45.8157433Z   ---
+2026-12-03T12:23:45.8158003Z   duration_ms: 0.208257
+2026-12-03T12:23:45.8158610Z   type: 'test'
+2026-12-03T12:23:45.8159113Z   ...
+2026-12-03T12:23:45.8160154Z # Subtest: production disables dev auth regardless of ALULUM_DEV_AUTH
+2026-12-03T12:23:45.8160994Z ok 10 - production disables dev auth regardless of ALULUM_DEV_AUTH
+2026-12-03T12:23:45.8161379Z   ---
+2026-12-03T12:23:45.8161599Z   duration_ms: 0.290862
+2026-12-03T12:23:45.8161847Z   type: 'test'
+2026-12-03T12:23:45.8162061Z   ...
+2026-12-03T12:23:45.8162463Z # Subtest: forged unsigned cookie is rejected in production
+2026-12-03T12:23:45.8163250Z ok 11 - forged unsigned cookie is rejected in production
+2026-12-03T12:23:45.8163608Z   ---
+2026-12-03T12:23:45.8163847Z   duration_ms: 0.338391
+2026-12-03T12:23:45.8164093Z   type: 'test'
+2026-12-03T12:23:45.8164349Z   ...
+2026-12-03T12:23:45.8164813Z # Subtest: production guard cannot render a forged identity
+2026-12-03T12:23:45.8165283Z ok 12 - production guard cannot render a forged identity
+2026-12-03T12:23:45.8165609Z   ---
+2026-12-03T12:23:45.8165828Z   duration_ms: 0.246349
+2026-12-03T12:23:45.8166068Z   type: 'test'
+2026-12-03T12:23:45.8166275Z   ...
+2026-12-03T12:23:45.8166635Z # Subtest: invalid, expired, and malformed sessions fail safely
+2026-12-03T12:23:45.8167134Z ok 13 - invalid, expired, and malformed sessions fail safely
+2026-12-03T12:23:45.8167471Z   ---
+2026-12-03T12:23:45.8167680Z   duration_ms: 0.390848
+2026-12-03T12:23:45.8167959Z   type: 'test'
+2026-12-03T12:23:45.8168170Z   ...
+2026-12-03T12:23:45.8168563Z # Subtest: unknown permission claims are dropped from an unsigned cookie
+2026-12-03T12:23:45.8169141Z ok 14 - unknown permission claims are dropped from an unsigned cookie
+2026-12-03T12:23:45.8169876Z   ---
+2026-12-03T12:23:45.8170094Z   duration_ms: 1.102635
+2026-12-03T12:23:45.8170354Z   type: 'test'
+2026-12-03T12:23:45.8170563Z   ...
+2026-12-03T12:23:45.9795329Z # Subtest: ACTIVE_EXECUTION carries X-Run-ID and status for recovery
+2026-12-03T12:23:45.9850703Z ok 15 - ACTIVE_EXECUTION carries X-Run-ID and status for recovery
+2026-12-03T12:23:45.9873254Z   ---
+2026-12-03T12:23:45.9910363Z   duration_ms: 53.324154
+2026-12-03T12:23:45.9968031Z   type: 'test'
+2026-12-03T12:23:45.9968970Z   ...
+2026-12-03T12:23:45.9970268Z # Subtest: ACTIVE_EXECUTION falls back to error details when headers are absent
+2026-12-03T12:23:45.9971587Z ok 16 - ACTIVE_EXECUTION falls back to error details when headers are absent
+2026-12-03T12:23:45.9972519Z   ---
+2026-12-03T12:23:45.9974160Z   duration_ms: 1.105279
+2026-12-03T12:23:45.9974900Z   type: 'test'
+2026-12-03T12:23:45.9975429Z   ...
+2026-12-03T12:23:45.9976340Z # Subtest: ACTIVE_EXECUTION prefers response headers over error details
+2026-12-03T12:23:45.9977718Z ok 17 - ACTIVE_EXECUTION prefers response headers over error details
+2026-12-03T12:23:45.9978711Z   ---
+2026-12-03T12:23:45.9979390Z   duration_ms: 1.320961
+2026-12-03T12:23:45.9980074Z   type: 'test'
+2026-12-03T12:23:45.9980634Z   ...
+2026-12-03T12:23:45.9981583Z # Subtest: ACTIVE_EXECUTION without a run identity falls back to a recoverable error
+2026-12-03T12:23:45.9982947Z ok 18 - ACTIVE_EXECUTION without a run identity falls back to a recoverable error
+2026-12-03T12:23:45.9983829Z   ---
+2026-12-03T12:23:45.9984518Z   duration_ms: 1.149392
+2026-12-03T12:23:45.9985288Z   type: 'test'
+2026-12-03T12:23:45.9985863Z   ...
+2026-12-03T12:23:46.0023649Z # Subtest: IDEMPOTENCY_KEY_REUSED is a safe non-retryable error
+2026-12-03T12:23:46.0060675Z ok 19 - IDEMPOTENCY_KEY_REUSED is a safe non-retryable error
+2026-12-03T12:23:46.0061596Z   ---
+2026-12-03T12:23:46.0089923Z   duration_ms: 1.232967
+2026-12-03T12:23:46.0181620Z   type: 'test'
+2026-12-03T12:23:46.0182086Z   ...
+2026-12-03T12:23:46.0182806Z # Subtest: network and 5xx failures are retryable, 4xx are not
+2026-12-03T12:23:46.0184099Z ok 20 - network and 5xx failures are retryable, 4xx are not
+2026-12-03T12:23:46.0184703Z   ---
+2026-12-03T12:23:46.0185085Z   duration_ms: 1.23969
+2026-12-03T12:23:46.0185509Z   type: 'test'
+2026-12-03T12:23:46.0185876Z   ...
+2026-12-03T12:23:46.0186601Z # Subtest: maps persisted inbound and outbound messages, skipping internal
+2026-12-03T12:23:46.0187673Z ok 21 - maps persisted inbound and outbound messages, skipping internal
+2026-12-03T12:23:46.0188355Z   ---
+2026-12-03T12:23:46.0188734Z   duration_ms: 2.400292
+2026-12-03T12:23:46.0189155Z   type: 'test'
+2026-12-03T12:23:46.0189729Z   ...
+2026-12-03T12:23:46.0190316Z # Subtest: persisted evidence becomes a data-sources part
+2026-12-03T12:23:46.0191137Z ok 22 - persisted evidence becomes a data-sources part
+2026-12-03T12:23:46.0191726Z   ---
+2026-12-03T12:23:46.0192101Z   duration_ms: 0.350483
+2026-12-03T12:23:46.0192867Z   type: 'test'
+2026-12-03T12:23:46.0193275Z   ...
+2026-12-03T12:23:46.0193871Z # Subtest: failed replay keeps persisted partial content
+2026-12-03T12:23:46.0194683Z ok 23 - failed replay keeps persisted partial content
+2026-12-03T12:23:46.0195254Z   ---
+2026-12-03T12:23:46.0195623Z   duration_ms: 0.207767
+2026-12-03T12:23:46.0196045Z   type: 'test'
+2026-12-03T12:23:46.0196417Z   ...
+2026-12-03T12:23:46.0197216Z # Subtest: reconcileHistory keeps only persisted identities, preventing duplication
+2026-12-03T12:23:46.0198416Z ok 24 - reconcileHistory keeps only persisted identities, preventing duplication
+2026-12-03T12:23:46.0199339Z   ---
+2026-12-03T12:23:46.0199727Z   duration_ms: 0.441462
+2026-12-03T12:23:46.0200154Z   type: 'test'
+2026-12-03T12:23:46.0200534Z   ...
+2026-12-03T12:23:46.0201213Z # Subtest: history refresh loads the newest page for long conversations
+2026-12-03T12:23:46.0202200Z ok 25 - history refresh loads the newest page for long conversations
+2026-12-03T12:23:46.0202845Z   ---
+2026-12-03T12:23:46.0203229Z   duration_ms: 0.231832
+2026-12-03T12:23:46.0203645Z   type: 'test'
+2026-12-03T12:23:46.0204009Z   ...
+2026-12-03T12:23:46.0204745Z # Subtest: history refresh guard rejects a stale refresh after a new submission
+2026-12-03T12:23:46.0205830Z ok 26 - history refresh guard rejects a stale refresh after a new submission
+2026-12-03T12:23:46.0206521Z   ---
+2026-12-03T12:23:46.0206887Z   duration_ms: 0.212586
+2026-12-03T12:23:46.0207309Z   type: 'test'
+2026-12-03T12:23:46.0207673Z   ...
+2026-12-03T12:23:46.0208229Z # Subtest: terminal execution states and safe messages
+2026-12-03T12:23:46.0208982Z ok 27 - terminal execution states and safe messages
+2026-12-03T12:23:46.0239950Z   ---
+2026-12-03T12:23:46.0240339Z   duration_ms: 0.419451
+2026-12-03T12:23:46.0240766Z   type: 'test'
+2026-12-03T12:23:46.0241122Z   ...
+2026-12-03T12:23:46.0241708Z # Subtest: new submission creates a valid idempotency key
+2026-12-03T12:23:46.0242509Z ok 28 - new submission creates a valid idempotency key
+2026-12-03T12:23:46.0243073Z   ---
+2026-12-03T12:23:46.0243433Z   duration_ms: 3.81092
+2026-12-03T12:23:46.0243849Z   type: 'test'
+2026-12-03T12:23:46.0244198Z   ...
+2026-12-03T12:23:46.0244654Z # Subtest: network retry reuses the same key
+2026-12-03T12:23:46.0245248Z ok 29 - network retry reuses the same key
+2026-12-03T12:23:46.0245745Z   ---
+2026-12-03T12:23:46.0246108Z   duration_ms: 0.26323
+2026-12-03T12:23:46.0246504Z   type: 'test'
+2026-12-03T12:23:46.0246853Z   ...
+2026-12-03T12:23:46.0247430Z # Subtest: new logical message gets a different key
+2026-12-03T12:23:46.0248145Z ok 30 - new logical message gets a different key
+2026-12-03T12:23:46.0248661Z   ---
+2026-12-03T12:23:46.0249013Z   duration_ms: 0.322431
+2026-12-03T12:23:46.0249611Z   type: 'test'
+2026-12-03T12:23:46.0249962Z   ...
+2026-12-03T12:23:46.0250745Z # Subtest: intentional retry references the current submission run, not a stale one
+2026-12-03T12:23:46.0251885Z ok 31 - intentional retry references the current submission run, not a stale one
+2026-12-03T12:23:46.0252602Z   ---
+2026-12-03T12:23:46.0252955Z   duration_ms: 0.304026
+2026-12-03T12:23:46.0253689Z   type: 'test'
+2026-12-03T12:23:46.0254037Z   ...
+2026-12-03T12:23:46.0254657Z # Subtest: intentional retry gets a new key and retry reference
+2026-12-03T12:23:46.0255516Z ok 32 - intentional retry gets a new key and retry reference
+2026-12-03T12:23:46.0256102Z   ---
+2026-12-03T12:23:46.0256453Z   duration_ms: 0.281594
+2026-12-03T12:23:46.0256858Z   type: 'test'
+2026-12-03T12:23:46.0257221Z   ...
+2026-12-03T12:23:46.0257908Z # Subtest: generated keys stay unique and within the contract charset
+2026-12-03T12:23:46.0258856Z ok 33 - generated keys stay unique and within the contract charset
+2026-12-03T12:23:46.0259649Z   ---
+2026-12-03T12:23:46.0259998Z   duration_ms: 0.884047
+2026-12-03T12:23:46.0260399Z   type: 'test'
+2026-12-03T12:23:46.0260750Z   ...
+2026-12-03T12:23:46.0751103Z # Subtest: ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history
+2026-12-03T12:23:46.0760881Z ok 34 - ACTIVE_EXECUTION recovery polls the supplied run ID and refreshes history
+2026-12-03T12:23:46.0789146Z   ---
+2026-12-03T12:23:46.0840358Z   duration_ms: 2.295997
+2026-12-03T12:23:46.0867930Z   type: 'test'
+2026-12-03T12:23:46.0886553Z   ...
+2026-12-03T12:23:46.0887873Z # Subtest: failed terminal recovery returns partial persisted history
+2026-12-03T12:23:46.0889583Z ok 35 - failed terminal recovery returns partial persisted history
+2026-12-03T12:23:46.0890758Z   ---
+2026-12-03T12:23:46.0891345Z   duration_ms: 0.475466
+2026-12-03T12:23:46.0892089Z   type: 'test'
+2026-12-03T12:23:46.0892932Z   ...
+2026-12-03T12:23:46.0893881Z # Subtest: recovery uses only run polling and history reads, never a submission
+2026-12-03T12:23:46.0895507Z ok 36 - recovery uses only run polling and history reads, never a submission
+2026-12-03T12:23:46.0896695Z   ---
+2026-12-03T12:23:46.0897461Z   duration_ms: 0.321338
+2026-12-03T12:23:46.0898174Z   type: 'test'
+2026-12-03T12:23:46.0898884Z   ...
+2026-12-03T12:23:46.0899948Z # Subtest: a newer submission invalidates an in-flight recovery poll
+2026-12-03T12:23:46.0901383Z ok 37 - a newer submission invalidates an in-flight recovery poll
+2026-12-03T12:23:46.0902331Z   ---
+2026-12-03T12:23:46.0903062Z   duration_ms: 0.209139
+2026-12-03T12:23:46.0903672Z   type: 'test'
+2026-12-03T12:23:46.0904453Z   ...
+2026-12-03T12:23:46.0905159Z # Subtest: polling is bounded by the timeout
+2026-12-03T12:23:46.0906271Z ok 38 - polling is bounded by the timeout
+2026-12-03T12:23:46.0906977Z   ---
+2026-12-03T12:23:46.0907767Z   duration_ms: 0.867456
+2026-12-03T12:23:46.0908378Z   type: 'test'
+2026-12-03T12:23:46.0908978Z   ...
+2026-12-03T12:23:46.0910006Z # Subtest: polling aborts cleanly
+2026-12-03T12:23:46.0910866Z ok 39 - polling aborts cleanly
+2026-12-03T12:23:46.0911886Z   ---
+2026-12-03T12:23:46.0912548Z   duration_ms: 0.363868
+2026-12-03T12:23:46.0913497Z   type: 'test'
+2026-12-03T12:23:46.0914154Z   ...
+2026-12-03T12:23:46.0915345Z # Subtest: recovery storage keeps only run identity and expires
+2026-12-03T12:23:46.0916781Z ok 40 - recovery storage keeps only run identity and expires
+2026-12-03T12:23:46.0999047Z   ---
+2026-12-03T12:23:46.1010709Z   duration_ms: 0.528525
+2026-12-03T12:23:46.1011308Z   type: 'test'
+2026-12-03T12:23:46.1011850Z   ...
+2026-12-03T12:23:46.2744757Z # Subtest: new submission sends Idempotency-Key and the Go message body
+2026-12-03T12:23:46.2753302Z ok 41 - new submission sends Idempotency-Key and the Go message body
+2026-12-03T12:23:46.2754269Z   ---
+2026-12-03T12:23:46.2754837Z   duration_ms: 44.22957
+2026-12-03T12:23:46.2755455Z   type: 'test'
+2026-12-03T12:23:46.2756003Z   ...
+2026-12-03T12:23:46.2756780Z # Subtest: intentional retry body includes retry_of_run_id
+2026-12-03T12:23:46.2757832Z ok 42 - intentional retry body includes retry_of_run_id
+2026-12-03T12:23:46.2758604Z   ---
+2026-12-03T12:23:46.2759155Z   duration_ms: 0.237803
+2026-12-03T12:23:46.2760019Z   type: 'test'
+2026-12-03T12:23:46.2760548Z   ...
+2026-12-03T12:23:46.2764721Z # Subtest: ACTIVE_EXECUTION rejects with the supplied X-Run-ID
+2026-12-03T12:23:46.2768233Z ok 43 - ACTIVE_EXECUTION rejects with the supplied X-Run-ID
+2026-12-03T12:23:46.2769863Z   ---
+2026-12-03T12:23:46.2770431Z   duration_ms: 2.551104
+2026-12-03T12:23:46.2771030Z   type: 'test'
+2026-12-03T12:23:46.2771592Z   ...
+2026-12-03T12:23:46.2788698Z # Subtest: IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error
+2026-12-03T12:23:46.2790256Z ok 44 - IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error
+2026-12-03T12:23:46.2791198Z   ---
+2026-12-03T12:23:46.2791772Z   duration_ms: 1.173837
+2026-12-03T12:23:46.2792372Z   type: 'test'
+2026-12-03T12:23:46.2792915Z   ...
+2026-12-03T12:23:46.2793848Z # Subtest: failed replay keeps partial text and reports the terminal error
+2026-12-03T12:23:46.2795183Z ok 45 - failed replay keeps partial text and reports the terminal error
+2026-12-03T12:23:46.2796106Z   ---
+2026-12-03T12:23:46.2796649Z   duration_ms: 6.251648
+2026-12-03T12:23:46.2797237Z   type: 'test'
+2026-12-03T12:23:46.2797890Z   ...
+2026-12-03T12:23:46.2799002Z # Subtest: transport network failures are retryable
+2026-12-03T12:23:46.2800189Z ok 46 - transport network failures are retryable
+2026-12-03T12:23:46.2800989Z   ---
+2026-12-03T12:23:46.2801601Z   duration_ms: 0.914313
+2026-12-03T12:23:46.2802196Z   type: 'test'
+2026-12-03T12:23:46.2802760Z   ...
+2026-12-03T12:23:46.3066889Z 1..46
+2026-12-03T12:23:46.3067547Z # tests 46
+2026-12-03T12:23:46.3068076Z # suites 0
+2026-12-03T12:23:46.3068629Z # pass 46
+2026-12-03T12:23:46.3069130Z # fail 0
+2026-12-03T12:23:46.3069887Z # cancelled 0
+2026-12-03T12:23:46.3070468Z # skipped 0
+2026-12-03T12:23:46.3070984Z # todo 0
+2026-12-03T12:23:46.3071523Z # duration_ms 730.539182
+2026-12-03T12:23:46.3269964Z ##[group]Run npm run lint
+2026-12-03T12:23:46.3270302Z npm run lint
+2026-12-03T12:23:46.3302402Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:46.3302680Z ##[endgroup]
+2026-12-03T12:23:46.4320958Z
+2026-12-03T12:23:46.4321569Z > alulum-web@0.1.0 lint
+2026-12-03T12:23:46.4322076Z > eslint
+2026-12-03T12:23:46.4322286Z
+2026-12-03T12:23:50.3901093Z ##[group]Run npm run typecheck
+2026-12-03T12:23:50.3901453Z npm run typecheck
+2026-12-03T12:23:50.3933909Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:50.3934195Z ##[endgroup]
+2026-12-03T12:23:50.5047994Z
+2026-12-03T12:23:50.5048540Z > alulum-web@0.1.0 typecheck
+2026-12-03T12:23:50.5049009Z > tsc --noEmit
+2026-12-03T12:23:50.5049362Z
+2026-12-03T12:23:53.9374810Z ##[group]Run npm run build
+2026-12-03T12:23:53.9375328Z npm run build
+2026-12-03T12:23:53.9423599Z shell: /usr/bin/bash -e {0}
+2026-12-03T12:23:53.9424094Z ##[endgroup]
+2026-12-03T12:23:54.0427736Z
+2026-12-03T12:23:54.0428275Z > alulum-web@0.1.0 build
+2026-12-03T12:23:54.0428735Z > next build
+2026-12-03T12:23:54.0428899Z
+2026-12-03T12:23:54.3566688Z ▲ Next.js 16.5.0 (Turbopack)
+2026-12-03T12:23:54.3949586Z ✓ Running next.config.ts took 37ms
+2026-12-03T12:23:54.3952956Z ⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+2026-12-03T12:23:54.4093593Z Attention: Next.js now collects completely anonymous telemetry regarding usage.
+2026-12-03T12:23:54.4095245Z This information is used to shape Next.js' roadmap and prioritize features.
+2026-12-03T12:23:54.4096658Z You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+2026-12-03T12:23:54.4098062Z https://nextjs.org/telemetry
+2026-12-03T12:23:54.4098397Z
+2026-12-03T12:23:54.4556323Z
+2026-12-03T12:23:54.4875919Z   Creating an optimized production build ...
+2026-12-03T12:23:59.1363828Z ✓ Compiled successfully in 4.6s
+2026-12-03T12:23:59.1430471Z   Running TypeScript ...
+2026-12-03T12:24:02.7946315Z   Finished TypeScript in 3.7s ...
+2026-12-03T12:24:02.7983276Z   Collecting page data using 3 workers ...
+2026-12-03T12:24:03.5004285Z   Generating static pages using 3 workers (0/12) ...
+2026-12-03T12:24:03.8120767Z   Generating static pages using 3 workers (3/12)
+2026-12-03T12:24:03.8121610Z   Generating static pages using 3 workers (6/12)
+2026-12-03T12:24:03.8780593Z   Generating static pages using 3 workers (9/12)
+2026-12-03T12:24:03.8868887Z ✓ Generating static pages using 3 workers (12/12) in 386ms
+2026-12-03T12:24:03.8919366Z   Finalizing page optimization ...
+2026-12-03T12:24:03.9157184Z
+2026-12-03T12:24:03.9178575Z Route (app)
+2026-12-03T12:24:03.9180327Z ┌ ○ /
+2026-12-03T12:24:03.9180929Z ├ ○ /_not-found
+2026-12-03T12:24:03.9181378Z ├ ○ /ai
+2026-12-03T12:24:03.9181826Z ├ ƒ /api/dev-token
+2026-12-03T12:24:03.9182249Z ├ ○ /audit
+2026-12-03T12:24:03.9182677Z ├ ○ /conversations
+2026-12-03T12:24:03.9183175Z ├ ƒ /conversations/[id]
+2026-12-03T12:24:03.9183629Z ├ ○ /dashboard
+2026-12-03T12:24:03.9183981Z ├ ○ /knowledge
+2026-12-03T12:24:03.9184398Z ├ ○ /knowledge/review
+2026-12-03T12:24:03.9184804Z ├ ○ /login
+2026-12-03T12:24:03.9185182Z ├ ○ /monitoring
+2026-12-03T12:24:03.9185547Z └ ○ /users
+2026-12-03T12:24:03.9185726Z
+2026-12-03T12:24:03.9185735Z
+2026-12-03T12:24:03.9186087Z ○  (Static)   prerendered as static content
+2026-12-03T12:24:03.9186773Z ƒ  (Dynamic)  server-rendered on demand
+2026-12-03T12:24:03.9187171Z
+2026-12-03T12:24:03.9863063Z Post job cleanup.
+2026-12-03T12:24:04.1065308Z Cache hit occurred on the primary key node-cache-Linux-x64-npm-31c0b99ec5bc4206d5b3065db67034e4433d5cca1206fbf6a79a516959eb59e1, not saving cache.
+2026-12-03T12:24:04.1224547Z Post job cleanup.
+2026-12-03T12:24:04.2191243Z [command]/usr/bin/git version
+2026-12-03T12:24:04.2241810Z git version 2.56.1
+2026-12-03T12:24:04.2281029Z Temporarily overriding HOME='/home/runner/work/_temp/f61351d5-294e-47fb-90a4-fcba59724dd6' before making global git config changes
+2026-12-03T12:24:04.2282567Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T12:24:04.2287465Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot
+2026-12-03T12:24:04.2328937Z Removing SSH command configuration
+2026-12-03T12:24:04.2336532Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T12:24:04.2379827Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T12:24:04.2723950Z Removing HTTP extra header
+2026-12-03T12:24:04.2725472Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T12:24:04.2779508Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T12:24:04.3216209Z Removing includeIf entries pointing to credentials config files
+2026-12-03T12:24:04.3223724Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T12:24:04.3255419Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T12:24:04.3257000Z includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T12:24:04.3258376Z includeif.gitdir:/github/workspace/.git.path
+2026-12-03T12:24:04.3259750Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T12:24:04.3266670Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path
+2026-12-03T12:24:04.3291334Z /home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:24:04.3302185Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-51324e5c\-5aac\-49f9\-8d1b\-9682bcb7f44f\.config
+2026-12-03T12:24:04.3361533Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path
+2026-12-03T12:24:04.3391147Z /home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:24:04.3402096Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/alulum-ai-chatbot/alulum-ai-chatbot/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-51324e5c\-5aac\-49f9\-8d1b\-9682bcb7f44f\.config
+2026-12-03T12:24:04.3440517Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-03T12:24:04.3466960Z /github/runner_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:24:04.3476706Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-51324e5c\-5aac\-49f9\-8d1b\-9682bcb7f44f\.config
+2026-12-03T12:24:04.3517017Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-03T12:24:04.3542930Z /github/runner_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config
+2026-12-03T12:24:04.3552260Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-51324e5c\-5aac\-49f9\-8d1b\-9682bcb7f44f\.config
+2026-12-03T12:24:04.3591007Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T12:24:04.3888667Z Removing credentials config '/home/runner/work/_temp/git-credentials-51324e5c-5aac-49f9-8d1b-9682bcb7f44f.config'
+2026-12-03T12:24:04.4059136Z Cleaning up orphan processes

@@ -1,0 +1,24 @@
+Final master: 684be26d18e3b12a1d1677d38568297b9ea3a03f
+
+PR 6 merge: d9fa1c3dd79e6a5d7b8340e5c51b2bcc1d59d1d4
+PR 4 merge: e49077aa5731cac61ef76cbc256c3d256337f349
+PR 5 merge: 684be26d18e3b12a1d1677d38568297b9ea3a03f
+
+Fresh PR CI:
+PR 4 run 47105104164 success
+PR 5 run 47105106232 success
+
+Final master CI:
+run 47105844196 success
+
+Intended PR 4 files:
+M	services/agent-runtime/pyproject.toml
+M	services/agent-runtime/requirements-dev.lock
+M	services/agent-runtime/requirements.lock
+M	services/agent-runtime/requirements.txt
+A	services/agent-runtime/tests/test_dependencies.py
+
+Intended PR 5 files:
+M	services/api/docs/idempotency.md
+M	services/api/internal/conversations/idempotency_integration_test.go
+M	services/api/internal/conversations/postgres.go
