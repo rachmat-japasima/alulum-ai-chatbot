@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	direction := flag.String("direction", "up", "migration direction: up or down")
+	direction := flag.String("direction", "up", "migration direction: up, down, or verify")
 	steps := flag.Int("steps", 0, "number of steps; zero applies all available migrations")
 	flag.Parse()
 
@@ -47,6 +47,24 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *direction == "verify" {
+		expected, err := migrations.LatestVersion()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		version, dirty, err := migrator.Version()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if dirty || int64(version) != expected {
+			fmt.Fprintf(os.Stderr, "database migration mismatch: version=%d dirty=%t expected=%d\n", version, dirty, expected)
+			os.Exit(1)
+		}
+		fmt.Printf("database migration verified: version=%d dirty=false\n", version)
+		return
 	}
 
 	switch *direction {

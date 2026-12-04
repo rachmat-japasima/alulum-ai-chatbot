@@ -17,6 +17,10 @@ type PingChecker interface {
 	Ping(ctx context.Context) error
 }
 
+type SchemaChecker interface {
+	Check(ctx context.Context) error
+}
+
 type Dependencies struct {
 	Logger                *slog.Logger
 	Environment           string
@@ -27,6 +31,7 @@ type Dependencies struct {
 	Knowledge             knowledge.Searcher
 	KnowledgeServiceToken string
 	Database              PingChecker
+	Schema                SchemaChecker
 	Redis                 PingChecker
 }
 
@@ -44,7 +49,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	})
 
 	router.GET("/health/live", liveHandler)
-	router.GET("/health/ready", readyHandler(deps.Database, deps.Redis))
+	router.GET("/health/ready", readyHandler(deps.Database, deps.Schema, deps.Redis))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge}
 	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
@@ -63,15 +68,21 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	return router
 }
 
-func readyHandler(checkers ...PingChecker) gin.HandlerFunc {
+func readyHandler(database PingChecker, schema SchemaChecker, redis PingChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		defer cancel()
-		for _, checker := range checkers {
-			if checker == nil || checker.Ping(ctx) != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
-				return
-			}
+		if database == nil || database.Ping(ctx) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
+			return
+		}
+		if schema == nil || schema.Check(ctx) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
+			return
+		}
+		if redis == nil || redis.Ping(ctx) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
+			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	}

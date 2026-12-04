@@ -4,6 +4,16 @@ on:
   pull_request:
   push:
     branches: [master, main]
+  workflow_dispatch:
+    inputs:
+      go_ref:
+        description: Go durable-recovery revision to test
+        required: false
+        default: 6bc2b183ed041dead3b57e286b4754288bd194e2
+      python_ref:
+        description: Python ADK strict-UUID revision to test
+        required: false
+        default: 6d679c463cf1a9826ef53ce5f3778d8cc7842aaa
 
 permissions:
   contents: read
@@ -13,6 +23,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cross-service-revisions:
+    runs-on: ubuntu-latest
+    outputs:
+      go_ref: ${{ steps.refs.outputs.go_ref }}
+      python_ref: ${{ steps.refs.outputs.python_ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve exact cross-service revisions
+        id: refs
+        shell: bash
+        env:
+          INPUT_GO_REF: ${{ inputs.go_ref }}
+          INPUT_PYTHON_REF: ${{ inputs.python_ref }}
+          EVENT_GO_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          pinned_go=6bc2b183ed041dead3b57e286b4754288bd194e2
+          pinned_python=6d679c463cf1a9826ef53ce5f3778d8cc7842aaa
+          if [[ -n "$INPUT_GO_REF" && -n "$INPUT_PYTHON_REF" ]]; then
+            go_ref="$INPUT_GO_REF"
+            python_ref="$INPUT_PYTHON_REF"
+            source=dispatch
+          elif [[ -d services/api/internal/recovery ]] \
+            && grep -Fq '"pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"' packages/contracts/events/agent-runtime.request.v1.schema.json \
+            && grep -Fq 'def canonical_uuid' services/agent-runtime/runtime/server.py; then
+            go_ref="$EVENT_GO_REF"
+            python_ref="$EVENT_GO_REF"
+            source=integration-checkout
+          else
+            go_ref="$pinned_go"
+            python_ref="$pinned_python"
+            source=pinned-candidates
+          fi
+          echo "go_ref=$go_ref" >> "$GITHUB_OUTPUT"
+          echo "python_ref=$python_ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Cross-service revisions"
+            echo ""
+            echo "- Source strategy: \`$source\`"
+            echo "- Go: \`$go_ref\`"
+            echo "- Python: \`$python_ref\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   detect-services:
     runs-on: ubuntu-latest
     outputs:
@@ -72,13 +124,80 @@ jobs:
         working-directory: services/api
         run: |
           go run ./cmd/migrate -direction up
-          go run ./cmd/migrate -direction down -steps 4
+          go run ./cmd/migrate -direction verify
+          steps=$(find migrations -maxdepth 1 -name '*.up.sql' -printf '%f\n' | sed -E 's/^0+([0-9]+)_.*/\1/' | sort -n | tail -1)
+          go run ./cmd/migrate -direction down -steps "$steps"
           go run ./cmd/migrate -direction up
       - name: Test with PostgreSQL
         working-directory: services/api
         run: go test -race ./... -count=1
       - name: Build API image
         run: docker build --tag alulum-api:ci ./services/api
+
+  cross-service-integration:
+    needs: cross-service-revisions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: alulum
+          POSTGRES_PASSWORD: alulum
+          POSTGRES_DB: alulum
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alulum -d alulum"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable
+      CROSS_SERVICE_TOKEN: p83f-ci-service-token
+      EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p83-cross-service-evidence
+      GO_SOURCE: ${{ github.workspace }}/.ci/go
+      PYTHON_SOURCE: ${{ github.workspace }}/.ci/python
+    steps:
+      - name: Check out workflow controller
+        uses: actions/checkout@v7
+        with:
+          path: .ci/control
+      - name: Check out exact Go candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cross-service-revisions.outputs.go_ref }}
+          path: .ci/go
+      - name: Check out exact Python candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.cross-service-revisions.outputs.python_ref }}
+          path: .ci/python
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: .ci/go/services/api/go.mod
+          cache-dependency-path: .ci/go/services/api/go.sum
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: .ci/python/services/agent-runtime/pyproject.toml
+      - name: Install Python candidate dependencies
+        working-directory: .ci/python/services/agent-runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run required cross-service gate
+        env:
+          PYTHON_BIN: python
+        run: .ci/control/scripts/ci/cross-service-integration.sh "$GO_SOURCE" "$PYTHON_SOURCE"
+      - name: Upload cross-service evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p83-cross-service-evidence
+          path: ${{ github.workspace }}/artifacts/p83-cross-service-evidence
+          if-no-files-found: warn
 
   contracts:
     runs-on: ubuntu-latest
