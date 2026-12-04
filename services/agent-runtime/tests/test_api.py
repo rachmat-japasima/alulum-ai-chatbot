@@ -8,10 +8,11 @@ from runtime.events import envelope
 from runtime.server import create_app
 
 CONVERSATION_ID = "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69"
+REQUEST_ID = "11111111-1111-4111-8111-111111111111"
 RUN_ID = "run-1"
 HEADERS = {
     "Authorization": "Bearer test-internal-token",
-    "Idempotency-Key": "request-1",
+    "Idempotency-Key": REQUEST_ID,
 }
 
 
@@ -33,7 +34,7 @@ class FakeEngine:
 def body(**overrides):
     payload = {
         "contract_version": "1.1",
-        "request_id": "request-1",
+        "request_id": REQUEST_ID,
         "trace_id": "trace-1",
         "conversation_id": CONVERSATION_ID,
         "channel": "whatsapp",
@@ -151,7 +152,7 @@ def test_contract_version_must_be_1_1(config):
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
-    assert response.json()["error"]["request_id"] == "request-1"
+    assert response.json()["error"]["request_id"] == REQUEST_ID
 
 
 def test_timeout_ms_is_required(config):

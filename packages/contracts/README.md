@@ -5,6 +5,7 @@ Contract version: **v1 schema / contract_version 1.1**. Version 1.1 makes `timeo
 - `openapi/openapi.yaml` is the canonical public REST contract consumed by the web app.
 - `events/agent-runtime.request.v1.schema.json` is the Go-to-ADK request contract.
 - `events/agent-runtime.event.v1.schema.json` is the ADK-to-Go normalized event contract.
+- `events/agent-runtime.control.v1.schema.json` is the ADK status/cancel control snapshot contract.
 - `events/agent-runtime.error.v1.schema.json` is the canonical ADK HTTP error contract and delegates to the shared error envelope.
 - `events/frontend-ui-stream.v1.schema.json` is the translated Go-to-web UI stream event contract.
 - `events/knowledge-search.request.v1.schema.json`, `events/knowledge-search.response.v1.schema.json`, and `events/knowledge-search.error.v1.schema.json` define the canonical ADK-to-Go knowledge lookup contract.
@@ -17,7 +18,7 @@ The only authentication mechanism currently enabled is an explicit development b
 
 ## Internal ADK transport
 
-Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. `request_id` is the durable Go execution UUID and its idempotency key. `timeout_ms` is the total execution budget. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
+Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. `request_id` is a canonical lowercase hyphenated UUID (8-4-4-4-12) identifying the durable Go execution and is its idempotency key. `timeout_ms` is the total execution budget. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
 
 The stream must emit `run.started`, zero or more progress/message events, and exactly one terminal `run.completed`, `run.failed`, or `run.cancelled`. `message.delta.content_delta` must contain user-visible answer text only. Evidence and usage should be attached to `message.completed` or `run.completed`. The `session_id` field is opaque and lets Go map the ADK session to the durable conversation.
 
@@ -25,9 +26,18 @@ Go applies `AGENT_RUNTIME_TIMEOUT` to the complete run, cancels the HTTP request
 
 Cancellation is signaled by canceling the HTTP request context. ADK must stop model/tool work and release its run resources. If ADK can emit a final event before cancellation completes, it uses `run.cancelled`. Go persists `cancelled` when the browser disconnects and `timed_out` when the execution budget expires. Non-2xx ADK responses use the error schema. During an accepted stream, failures use `run.failed` or `run.cancelled` with `error_code`. No event may follow the terminal event.
 
-## Known validation parity gap
+## ADK control protocol
 
-The valid v1.1 request and event fixtures pass against Python ADK commit `4d5f851`. The canonical request schema is stricter for malformed input than that implementation. Python currently accepts and normalizes surrounding whitespace in `request_id`, and it does not enforce that unit scopes have exactly one unit or that system/all-unit scopes have none. Go never emits those malformed shapes. Python must add the corresponding relational scope and identifier validation before a strict malformed-request conformance gate can pass.
+`GET /internal/v1/runs/{request_id}` returns a bounded status/terminal snapshot;
+`POST /internal/v1/runs/{request_id}/cancel` is idempotent. Both require the
+bearer service token. The path `request_id` is a canonical lowercase hyphenated
+UUID. Malformed IDs return `400 INVALID_REQUEST`; valid unknown IDs return
+`404 RUN_NOT_FOUND` for status and a durable `200` cancellation tombstone for
+cancel. When `Idempotency-Key` is present it must equal `request_id`; empty or
+mismatched values return `400 INVALID_REQUEST`. A late run POST for a tombstoned
+request returns `409 RUN_CONFLICT` without starting an engine invocation. The
+snapshot/status enum and terminal-result bounds are defined by
+`events/agent-runtime.control.v1.schema.json`.
 
 ## Frontend streaming
 

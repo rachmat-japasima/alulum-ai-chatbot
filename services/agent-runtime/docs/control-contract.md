@@ -12,6 +12,12 @@ shared error envelope:
 {"error": {"code": "UNAUTHORIZED", "message": "Invalid service credentials.", "request_id": "..."}}
 ```
 
+`request_id` is a canonical lowercase hyphenated UUID:
+`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`. Validation uses
+`uuid.UUID` parsing plus a canonical round-trip; uppercase, braced, URN,
+truncated, over-length, whitespace, and non-hex values are rejected. No UUID
+version restriction is applied.
+
 ## Status
 
 `GET /internal/v1/runs/{request_id}`
@@ -117,9 +123,10 @@ Repeated behavior:
   rejected with `409` and is never merged with or executed as the original.
 - Distinct keys with distinct `request_id` values are independent executions.
 
-Malformed control-path `request_id` (outside 1–128 characters or the canonical
-non-whitespace shape) returns `400 INVALID_REQUEST` on status and cancel. This
-does not affect body validation for a new run, which remains schema-driven.
+Malformed control-path `request_id` (not a canonical UUID) returns
+`400 INVALID_REQUEST` on status and cancel. The same rule applies to the
+`request_id` field of `POST /internal/v1/runs`; other body-schema errors remain
+`422`. This does not affect valid UUID processing.
 
 Malformed control-path request IDs are documented by Go as HTTP `400`; Python
 matches that status. Unknown but valid IDs keep `404 RUN_NOT_FOUND` for status

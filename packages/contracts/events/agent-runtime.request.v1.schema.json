@@ -19,7 +19,7 @@
   ],
   "properties": {
     "contract_version": { "const": "1.1" },
-    "request_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S(?:.*\\S)?$" },
+    "request_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
     "trace_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^\\S(?:.*\\S)?$" },
     "conversation_id": { "type": "string", "format": "uuid" },
     "channel": { "enum": ["web", "whatsapp"] },

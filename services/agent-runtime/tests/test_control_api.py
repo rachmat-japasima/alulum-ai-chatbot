@@ -17,6 +17,10 @@ UNIT = "9b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"
 AUTH = {"Authorization": "Bearer test-internal-token"}
 
 
+def rid(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+
 def payload(request_id, **overrides):
     body = {
         "contract_version": "1.1",
@@ -81,9 +85,9 @@ def client_for(app):
 async def test_status_requires_auth_and_unknown_is_404(config):
     app = make_app(config, BarrierRunner())
     async with client_for(app) as client:
-        no_auth = await client.get("/internal/v1/runs/req-x")
-        unknown = await client.get("/internal/v1/runs/req-x", headers=AUTH)
-        cancel_no_auth = await client.post("/internal/v1/runs/req-x/cancel")
+        no_auth = await client.get(f"/internal/v1/runs/{rid('x')}")
+        unknown = await client.get(f"/internal/v1/runs/{rid('x')}", headers=AUTH)
+        cancel_no_auth = await client.post(f"/internal/v1/runs/{rid('x')}/cancel")
 
     assert no_auth.status_code == 401
     assert cancel_no_auth.status_code == 401
@@ -97,14 +101,14 @@ async def test_completed_run_status_and_terminal_result(config):
     app = make_app(config, runner)
     async with client_for(app) as client:
         response = await client.post(
-            "/internal/v1/runs", json=payload("req-completed"), headers=AUTH
+            "/internal/v1/runs", json=payload(rid("completed")), headers=AUTH
         )
         assert response.status_code == 200
-        status = await client.get("/internal/v1/runs/req-completed", headers=AUTH)
+        status = await client.get(f"/internal/v1/runs/{rid('completed')}", headers=AUTH)
 
     snapshot = status.json()
     assert snapshot["control_version"] == "1"
-    assert snapshot["request_id"] == "req-completed"
+    assert snapshot["request_id"] == rid("completed")
     assert snapshot["session_id"] == CONVERSATION
     assert snapshot["status"] == "completed"
     assert snapshot["cancel_requested"] is False
@@ -116,9 +120,9 @@ async def test_cancel_before_admission_tombstone_blocks_late_request(config):
     runner = BarrierRunner()
     app = make_app(config, runner)
     async with client_for(app) as client:
-        tombstone = await client.post("/internal/v1/runs/req-late/cancel", headers=AUTH)
-        late = await client.post("/internal/v1/runs", json=payload("req-late"), headers=AUTH)
-        status = await client.get("/internal/v1/runs/req-late", headers=AUTH)
+        tombstone = await client.post(f"/internal/v1/runs/{rid('late')}/cancel", headers=AUTH)
+        late = await client.post("/internal/v1/runs", json=payload(rid("late")), headers=AUTH)
+        status = await client.get(f"/internal/v1/runs/{rid('late')}", headers=AUTH)
 
     assert tombstone.status_code == 200
     assert tombstone.json()["status"] == "cancelled"
@@ -135,17 +139,17 @@ async def test_duplicate_admission_does_not_start_second_execution(config):
     app = make_app(config, runner)
     async with client_for(app) as client:
         first_task = asyncio.create_task(
-            client.post("/internal/v1/runs", json=payload("req-dup"), headers=AUTH)
+            client.post("/internal/v1/runs", json=payload(rid("dup")), headers=AUTH)
         )
         await asyncio.wait_for(runner.started.wait(), timeout=2)
-        duplicate = await client.post("/internal/v1/runs", json=payload("req-dup"), headers=AUTH)
+        duplicate = await client.post("/internal/v1/runs", json=payload(rid("dup")), headers=AUTH)
         runner.release.set()
         first = await first_task
 
     assert first.status_code == 200
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "RUN_CONFLICT"
-    assert duplicate.json()["error"]["details"]["request_id"] == "req-dup"
+    assert duplicate.json()["error"]["details"]["request_id"] == rid("dup")
     assert runner.calls == 1
 
 
@@ -154,15 +158,15 @@ async def test_cancel_during_active_execution_is_idempotent_and_keeps_partial(co
     app = make_app(config, runner)
     async with client_for(app) as client:
         first_task = asyncio.create_task(
-            client.post("/internal/v1/runs", json=payload("req-cancel"), headers=AUTH)
+            client.post("/internal/v1/runs", json=payload(rid("cancel")), headers=AUTH)
         )
         await asyncio.wait_for(runner.started.wait(), timeout=2)
 
-        first_cancel = await client.post("/internal/v1/runs/req-cancel/cancel", headers=AUTH)
-        second_cancel = await client.post("/internal/v1/runs/req-cancel/cancel", headers=AUTH)
+        first_cancel = await client.post(f"/internal/v1/runs/{rid('cancel')}/cancel", headers=AUTH)
+        second_cancel = await client.post(f"/internal/v1/runs/{rid('cancel')}/cancel", headers=AUTH)
         stream = await first_task
-        final_cancel = await client.post("/internal/v1/runs/req-cancel/cancel", headers=AUTH)
-        status = await client.get("/internal/v1/runs/req-cancel", headers=AUTH)
+        final_cancel = await client.post(f"/internal/v1/runs/{rid('cancel')}/cancel", headers=AUTH)
+        status = await client.get(f"/internal/v1/runs/{rid('cancel')}", headers=AUTH)
 
     assert first_cancel.status_code == 202
     assert first_cancel.json()["status"] == "cancelling"
@@ -188,7 +192,7 @@ async def test_go_disconnect_does_not_cancel_execution(config):
     runner = BarrierRunner()
     app = make_app(config, runner)
     supervisor = app.state.supervisor
-    request = RunRequest.model_validate(payload("req-disconnect"))
+    request = RunRequest.model_validate(payload(rid("disconnect")))
     admission = supervisor.admit(request)
     assert admission.queue is not None
 
@@ -199,10 +203,10 @@ async def test_go_disconnect_does_not_cancel_execution(config):
         break
 
     runner.release.set()
-    await asyncio.wait_for(supervisor.wait("req-disconnect"), timeout=2)
-    record = app.state.registry.get("req-disconnect")
+    await asyncio.wait_for(supervisor.wait(rid("disconnect")), timeout=2)
+    record = app.state.registry.get(rid("disconnect"))
     async with client_for(app) as client:
-        status = await client.get("/internal/v1/runs/req-disconnect", headers=AUTH)
+        status = await client.get(f"/internal/v1/runs/{rid('disconnect')}", headers=AUTH)
 
     assert seen
     assert record is not None
@@ -256,11 +260,11 @@ async def test_cancel_before_supervisor_claim_still_starts_with_run_started(conf
     runner = BarrierRunner()
     app = make_app(config, runner)
     supervisor = app.state.supervisor
-    request = RunRequest.model_validate(payload("req-preclaim"))
+    request = RunRequest.model_validate(payload(rid("preclaim")))
     admission = supervisor.admit(request)
     assert admission.queue is not None
 
-    supervisor.cancel("req-preclaim")
+    supervisor.cancel(rid("preclaim"))
     chunks = []
     async for chunk in supervisor.stream(admission.queue, request, ConnectedRequest(), 0.05):
         chunks.append(chunk)
@@ -275,12 +279,12 @@ async def test_graceful_shutdown_marks_active_run_interrupted(config):
     runner = BarrierRunner()
     app = make_app(config, runner)
     supervisor = app.state.supervisor
-    request = RunRequest.model_validate(payload("req-shutdown"))
+    request = RunRequest.model_validate(payload(rid("shutdown")))
     supervisor.admit(request)
     await asyncio.wait_for(runner.started.wait(), timeout=2)
 
     await supervisor.shutdown()
-    record = app.state.registry.get("req-shutdown")
+    record = app.state.registry.get(rid("shutdown"))
 
     assert record is not None
     assert record.status == "interrupted"
@@ -291,7 +295,7 @@ async def test_disconnect_releases_detached_stream_bookkeeping(config):
     runner = ManyEventRunner()
     app = make_app(config, runner)
     supervisor = app.state.supervisor
-    request = RunRequest.model_validate(payload("req-detach"))
+    request = RunRequest.model_validate(payload(rid("detach")))
     admission = supervisor.admit(request)
     assert admission.queue is not None
     await asyncio.wait_for(runner.started.wait(), timeout=2)
@@ -300,8 +304,8 @@ async def test_disconnect_releases_detached_stream_bookkeeping(config):
         pass
 
     runner.release.set()
-    await asyncio.wait_for(supervisor.wait("req-detach"), timeout=2)
-    record = app.state.registry.get("req-detach")
+    await asyncio.wait_for(supervisor.wait(rid("detach")), timeout=2)
+    record = app.state.registry.get(rid("detach"))
 
     assert record is not None
     assert record.status == "completed"
@@ -324,10 +328,14 @@ async def test_control_snapshots_match_go_schema_when_available(config):
     app = make_app(config, runner)
     async with client_for(app) as client:
         completed = await client.post(
-            "/internal/v1/runs", json=payload("req-schema-complete"), headers=AUTH
+            "/internal/v1/runs", json=payload(rid("schema-complete")), headers=AUTH
         )
-        completed_status = await client.get("/internal/v1/runs/req-schema-complete", headers=AUTH)
-        tombstone = await client.post("/internal/v1/runs/req-schema-tombstone/cancel", headers=AUTH)
+        completed_status = await client.get(
+            f"/internal/v1/runs/{rid('schema-complete')}", headers=AUTH
+        )
+        tombstone = await client.post(
+            f"/internal/v1/runs/{rid('schema-tombstone')}/cancel", headers=AUTH
+        )
 
     assert completed.status_code == 200
     jsonschema.validate(completed_status.json(), schema)
@@ -339,36 +347,36 @@ async def test_idempotency_key_header_contract(config):
     app = make_app(config, runner)
     async with client_for(app) as client:
         missing = await client.post(
-            "/internal/v1/runs", json=payload("req-header-missing"), headers=AUTH
+            "/internal/v1/runs", json=payload(rid("header-missing")), headers=AUTH
         )
         empty = await client.post(
             "/internal/v1/runs",
-            json=payload("req-header-empty"),
+            json=payload(rid("header-empty")),
             headers={**AUTH, "Idempotency-Key": ""},
         )
         mismatch = await client.post(
             "/internal/v1/runs",
-            json=payload("req-header-mismatch"),
+            json=payload(rid("header-mismatch")),
             headers={**AUTH, "Idempotency-Key": "other"},
         )
         missing_cancel = await client.post(
-            "/internal/v1/runs/req-header-unknown/cancel", headers=AUTH
+            f"/internal/v1/runs/{rid('header-unknown')}/cancel", headers=AUTH
         )
         empty_cancel = await client.post(
-            "/internal/v1/runs/req-header-unknown/cancel",
+            f"/internal/v1/runs/{rid('header-unknown')}/cancel",
             headers={**AUTH, "Idempotency-Key": ""},
         )
         mismatch_cancel = await client.post(
-            "/internal/v1/runs/req-header-unknown/cancel",
+            f"/internal/v1/runs/{rid('header-unknown')}/cancel",
             headers={**AUTH, "Idempotency-Key": "other"},
         )
         first_cancel = await client.post(
-            "/internal/v1/runs/req-header-unknown/cancel",
-            headers={**AUTH, "Idempotency-Key": "req-header-unknown"},
+            f"/internal/v1/runs/{rid('header-unknown')}/cancel",
+            headers={**AUTH, "Idempotency-Key": rid("header-unknown")},
         )
         repeated_cancel = await client.post(
-            "/internal/v1/runs/req-header-unknown/cancel",
-            headers={**AUTH, "Idempotency-Key": "req-header-unknown"},
+            f"/internal/v1/runs/{rid('header-unknown')}/cancel",
+            headers={**AUTH, "Idempotency-Key": rid("header-unknown")},
         )
 
     assert missing.status_code == 200
@@ -388,13 +396,13 @@ async def test_same_key_conflicting_payload_does_not_execute_twice(config):
     async with client_for(app) as client:
         first = await client.post(
             "/internal/v1/runs",
-            json=payload("req-conflict", user_message="first payload"),
-            headers={**AUTH, "Idempotency-Key": "req-conflict"},
+            json=payload(rid("conflict"), user_message="first payload"),
+            headers={**AUTH, "Idempotency-Key": rid("conflict")},
         )
         second = await client.post(
             "/internal/v1/runs",
-            json=payload("req-conflict", user_message="different payload"),
-            headers={**AUTH, "Idempotency-Key": "req-conflict"},
+            json=payload(rid("conflict"), user_message="different payload"),
+            headers={**AUTH, "Idempotency-Key": rid("conflict")},
         )
 
     assert first.status_code == 200
@@ -409,13 +417,13 @@ async def test_distinct_keys_and_request_ids_execute_separately(config):
     async with client_for(app) as client:
         first = await client.post(
             "/internal/v1/runs",
-            json=payload("req-distinct-1"),
-            headers={**AUTH, "Idempotency-Key": "req-distinct-1"},
+            json=payload(rid("distinct-1")),
+            headers={**AUTH, "Idempotency-Key": rid("distinct-1")},
         )
         second = await client.post(
             "/internal/v1/runs",
-            json=payload("req-distinct-2"),
-            headers={**AUTH, "Idempotency-Key": "req-distinct-2"},
+            json=payload(rid("distinct-2")),
+            headers={**AUTH, "Idempotency-Key": rid("distinct-2")},
         )
 
     assert first.status_code == 200
@@ -426,20 +434,43 @@ async def test_distinct_keys_and_request_ids_execute_separately(config):
 async def test_malformed_control_request_id_returns_400(config):
     runner = CountingQuickRunner()
     app = make_app(config, runner)
-    invalid = "x" * 129
-    valid_unknown = str(uuid.uuid4())
+    valid_uuid = str(uuid.uuid4())
+    malformed_paths = [
+        "req-non-uuid-e2",
+        "123",
+        "%20",
+        valid_uuid[:-1],
+        valid_uuid + "0",
+        valid_uuid.replace("-", "_"),
+        "gggggggg-gggg-gggg-gggg-gggggggggggg",
+        "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "x" * 129,
+    ]
     async with client_for(app) as client:
-        status = await client.get(f"/internal/v1/runs/{invalid}", headers=AUTH)
-        cancel = await client.post(f"/internal/v1/runs/{invalid}/cancel", headers=AUTH)
-        valid_status = await client.get(f"/internal/v1/runs/{valid_unknown}", headers=AUTH)
-        valid_cancel = await client.post(f"/internal/v1/runs/{valid_unknown}/cancel", headers=AUTH)
+        for invalid in malformed_paths:
+            status = await client.get(f"/internal/v1/runs/{invalid}", headers=AUTH)
+            cancel = await client.post(f"/internal/v1/runs/{invalid}/cancel", headers=AUTH)
+            assert status.status_code == 400, (invalid, status.text)
+            assert cancel.status_code == 400, (invalid, cancel.text)
 
-    assert status.status_code == 400
-    assert cancel.status_code == 400
+        missing_body = payload("placeholder")
+        missing_body.pop("request_id")
+        missing = await client.post("/internal/v1/runs", json=missing_body, headers=AUTH)
+        empty = await client.post(
+            "/internal/v1/runs", json=payload("", user_message="empty id"), headers=AUTH
+        )
+        valid_status = await client.get(f"/internal/v1/runs/{valid_uuid}", headers=AUTH)
+        valid_cancel = await client.post(f"/internal/v1/runs/{valid_uuid}/cancel", headers=AUTH)
+
+    assert missing.status_code == 400
+    assert empty.status_code == 400
     assert valid_status.status_code == 404
     assert valid_status.json()["error"]["code"] == "RUN_NOT_FOUND"
     assert valid_cancel.status_code == 200
     assert valid_cancel.json()["status"] == "cancelled"
+    assert runner.calls == 0
+    for invalid in malformed_paths:
+        assert app.state.registry.get(invalid) is None
 
 
 async def test_valid_uuid_cancel_flow(config):
@@ -460,23 +491,26 @@ async def test_valid_uuid_cancel_flow(config):
             headers={**AUTH, "Idempotency-Key": request_id},
         )
         stream = await first_task
+        status = await client.get(f"/internal/v1/runs/{request_id}", headers=AUTH)
 
     assert cancel.status_code == 202
     assert "event: run.cancelled" in stream.text
+    assert status.status_code == 200
+    assert status.json()["status"] == "cancelled"
 
 
 async def test_shutdown_after_cancel_requested_is_interrupted(config):
     runner = BarrierRunner()
     app = make_app(config, runner)
     supervisor = app.state.supervisor
-    request = RunRequest.model_validate(payload("req-shutdown-cancel"))
+    request = RunRequest.model_validate(payload(rid("shutdown-cancel")))
     supervisor.admit(request)
     await asyncio.wait_for(runner.started.wait(), timeout=2)
-    _record, status_code = supervisor.cancel("req-shutdown-cancel")
+    _record, status_code = supervisor.cancel(rid("shutdown-cancel"))
     assert status_code == 202
 
     await supervisor.shutdown()
-    record = app.state.registry.get("req-shutdown-cancel")
+    record = app.state.registry.get(rid("shutdown-cancel"))
 
     assert record is not None
     assert record.status == "interrupted"
@@ -489,11 +523,11 @@ async def test_shutdown_after_terminal_state_does_not_mutate(config):
     app = make_app(config, runner)
     async with client_for(app) as client:
         response = await client.post(
-            "/internal/v1/runs", json=payload("req-shutdown-terminal"), headers=AUTH
+            "/internal/v1/runs", json=payload(rid("shutdown-terminal")), headers=AUTH
         )
         assert response.status_code == 200
         await app.state.supervisor.shutdown()
-        status = await client.get("/internal/v1/runs/req-shutdown-terminal", headers=AUTH)
+        status = await client.get(f"/internal/v1/runs/{rid('shutdown-terminal')}", headers=AUTH)
 
     assert status.json()["status"] == "completed"
     assert status.json()["terminal_result"]["content"] == "partial answer"
@@ -523,7 +557,7 @@ async def test_repeated_disconnects_do_not_leak_or_duplicate(config):
     supervisor = app.state.supervisor
 
     for index in range(3):
-        request_id = f"req-cycle-{index}"
+        request_id = rid(f"cycle-{index}")
         request = RunRequest.model_validate(payload(request_id))
         admission = supervisor.admit(request)
         assert admission.queue is not None
@@ -539,7 +573,7 @@ async def test_repeated_disconnects_do_not_leak_or_duplicate(config):
         assert supervisor._done == {}
         assert supervisor._detached == set()
 
-    duplicate_request = RunRequest.model_validate(payload("req-cycle-0"))
+    duplicate_request = RunRequest.model_validate(payload(rid("cycle-0")))
     duplicate = supervisor.admit(duplicate_request)
 
     assert duplicate.created is False

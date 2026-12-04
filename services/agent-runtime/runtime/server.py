@@ -100,7 +100,14 @@ class RunRequest(BaseModel):
     response_mode: Literal["stream"]
     timeout_ms: int = Field(ge=1, le=300000)
 
-    @field_validator("request_id", "trace_id")
+    @field_validator("request_id")
+    @classmethod
+    def _request_id_uuid(cls, value: str) -> str:
+        if not canonical_uuid(value):
+            raise ValueError("request_id must be a canonical UUID")
+        return value
+
+    @field_validator("trace_id")
     @classmethod
     def _identifier_shape(cls, value: str) -> str:
         if not re.fullmatch(IDENTIFIER, value):
@@ -174,12 +181,17 @@ def request_id_from(request: Request) -> str:
     return request_id_from_headers(request.scope.get("headers", []))
 
 
-def valid_identifier(value: str) -> bool:
-    return 1 <= len(value) <= 128 and bool(re.fullmatch(IDENTIFIER, value))
+def canonical_uuid(value: str) -> bool:
+    """Accept only the canonical lowercase 8-4-4-4-12 UUID representation."""
+    try:
+        parsed = uuid.UUID(value)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return str(parsed) == value
 
 
 def validate_control_request_id(value: str) -> None:
-    if not valid_identifier(value):
+    if not canonical_uuid(value):
         raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
 
 
@@ -313,6 +325,10 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if any("request_id" in error.get("loc", ()) for error in exc.errors()):
+            return error_response(
+                400, "INVALID_REQUEST", "Invalid request_id.", request_id_from(request)
+            )
         return error_response(
             422, "INVALID_REQUEST", "Request validation failed.", request_id_from(request)
         )
@@ -387,8 +403,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         request_id: str,
         _: None = Depends(require_service_token(config)),
     ):
-        if not valid_identifier(request_id):
-            raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
+        validate_control_request_id(request_id)
         record = registry.get(request_id)
         if record is None:
             raise ApiError(404, "RUN_NOT_FOUND", "The execution could not be resolved.")
@@ -400,8 +415,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(require_service_token(config)),
     ):
-        if not valid_identifier(request_id):
-            raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
+        validate_control_request_id(request_id)
         validate_idempotency_key(idempotency_key, request_id)
         record, status_code = supervisor.cancel(request_id)
         return JSONResponse(status_code=status_code, content=record.snapshot())
