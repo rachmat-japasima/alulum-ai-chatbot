@@ -1,516 +1,775 @@
-# ADR-008 Proposal: Production Authentication
+# ADR-008 Proposal: Production Authentication with Better Auth
 
-- Status: Proposed
+- Status: Proposed, Revision R1 for Owner approval
 - Date: 2026-12-04
-- Baseline: 16651f49ccbfef70e7a4801ed20fc78160c9f6d0
-- Supersedes no existing accepted decision
-- Existing ADR: docs/adr/ADR-008-authentication-strategy.md remains Open and is
-  intentionally not modified by this proposal
+- Verified baseline:
+  16651f49ccbfef70e7a4801ed20fc78160c9f6d0
+- Original P8.4-A1 audit documentation commit:
+  c76fc8eebcb55695e652e0db5e84a5f378b5cfdd
+- Existing ADR:
+  docs/adr/ADR-008-authentication-strategy.md remains Open and is not modified
+- Superseded proposal:
+  the external OIDC provider recommendation in Revision R0 is withdrawn
 
 ## Context
 
-Al-Ulum uses Next.js as the dashboard, Go as the public API and authorization
-owner, PostgreSQL as durable application truth, and Python ADK as an internal
-execution service.
+Al-Ulum uses Next.js for the dashboard, Go for the public application API and
+all application authorization, PostgreSQL for durable application data, and
+Python ADK for internal agent execution.
 
-The current repository contains only development authentication:
+The current implementation remains development-only:
 
-- Next.js creates an unsigned local development session after checking email
-  syntax.
-- The browser obtains a development Go bearer.
-- Go maps that bearer to one fixed database user.
-- Go reloads RBAC and education-unit scopes from PostgreSQL.
-- Python accepts a static internal bearer and does not authenticate users.
+- Next.js creates an unsigned local session after checking only email syntax.
+- The browser obtains a development Go bearer from a Next.js route.
+- Go maps that bearer to one configured database user.
+- Go reloads current application roles and education-unit scopes from
+  PostgreSQL.
+- Python accepts a separate static internal bearer and does not authenticate
+  browser users.
+- Production builds fail closed because production authentication has not been
+  implemented.
 
-Production builds reject the development session and Go rejects the development
-authenticator outside development or test. This fail-closed behavior is correct,
-but there is no production login, session, revocation, MFA, recovery, or
-security audit implementation.
+The Project Owner now selects Better Auth as the authentication framework.
+Better Auth will authenticate staff identities inside the Next.js application.
+Go remains the sole authority for application authorization. PostgreSQL remains
+the source of truth for application users, roles, permissions, assignments,
+organization membership, and education-unit scopes.
 
-The decision must preserve Go as the application authorization authority and
-must not turn Next.js or Python into an independent public identity provider.
+This ADR does not authorize implementation. It requests Owner approval of the
+architecture and the decisions identified below.
+
+## Owner-approved decisions
+
+The following decisions are already approved and are requirements:
+
+1. Use Better Auth for authentication.
+2. Host Better Auth in the existing Next.js application.
+3. Do not use Auth0, Clerk, Keycloak, or another external identity platform for
+   this MVP.
+4. Do not build a custom authentication framework.
+5. Permit only Super Admin, Administrator, and authorized staff identities.
+6. Do not provide student login, student self-registration, student account
+   provisioning, or student-facing authentication UI.
+7. Keep Go as the sole application authorization authority.
+8. Keep PostgreSQL authoritative for application users, roles, permissions,
+   assignments, and education-unit scopes.
+9. Treat frontend permission checks as presentation logic only.
+10. Preserve a lightweight Yayasan Al-Ulum organization boundary.
+11. Preserve education-unit RBAC scopes.
+12. Do not implement organization switching, tenant onboarding, billing, or
+    generic multi-tenant administration.
 
 ## Decision
 
-Adopt an external OIDC identity provider for human authentication and pair it
-with a Go-managed opaque server-side session for dashboard and API access.
+Use Better Auth for staff authentication and adopt a Next.js backend-for-frontend
+(BFF) boundary between the browser and Go.
 
-The core rules are:
-
-1. The OIDC provider authenticates users and owns passwords, MFA, password
-   recovery, and federated identity.
-2. Go performs Authorization Code with PKCE and validates the OIDC ID token.
-3. Go maps OIDC issuer and subject to a local active users record.
-4. Go creates a random opaque session and returns only its token in a hardened
-   cookie.
-5. PostgreSQL stores the session token hash and revocation state.
-6. Go reloads current user status, roles, permissions, and unit scopes from
-   PostgreSQL on each authenticated request.
-7. Browser JavaScript receives no OIDC access token, refresh token, ID token, or
-   internal service token.
-8. Python remains an internal service and never authenticates browser users.
-
-This is a deliberate hybrid of the external identity-provider and Go-managed
-opaque-session alternatives. OIDC proves identity. Go owns the application
-session and authorization.
-
-## Why this decision
-
-The browser dashboard needs immediate logout and role revocation, secure cookie
-handling, and a simple same-origin API. An opaque PostgreSQL session provides
-these properties without exposing JWTs to JavaScript.
-
-The organization still needs password storage, MFA, recovery, credential
-protection, and abuse controls. Those are identity-provider responsibilities
-with specialized operational requirements. Building them inside Go would make
-the application team responsible for a security product in addition to its
-business API.
-
-A Go-issued JWT with refresh rotation could serve future APIs, but it adds
-access-token exposure, signing and key rotation, denylisting, refresh replay
-handling, and browser storage choices without improving the dashboard session
-model. OIDC can still support future mobile or third-party clients without
-forcing those token patterns into the web dashboard now.
-
-## Trust boundaries
+The recommended request flow is:
 
     Browser
       |
-      | HTTPS, HttpOnly session cookie, CSRF header
+      | HTTPS, host-only Better Auth session cookie
       v
-    Same-origin reverse proxy
-      |-- / and /api -> trusted application routes
-      |-- /internal/* -> deny from public network
+    Next.js auth handler and BFF routes
+      |-- validates the authoritative Better Auth session
+      |-- obtains a short-lived Better Auth JWT server-side
+      |-- enforces CSRF and Origin rules for its own mutating routes
+      v
+    Private Go API
+      |-- verifies JWT signature, algorithm, issuer, audience, time, and key
+      |-- maps the Better Auth subject to an application user
+      |-- loads organization, roles, permissions, assignments, and unit scopes
+      |-- authorizes the requested resource
+      v
+    PostgreSQL
+
+The browser never receives the Better Auth JWT used for Go, JWKS private keys,
+application service tokens, or better-auth administrator credentials.
+
+Better Auth owns authentication identities, password accounts, verification
+records, and browser sessions. It does not own application role assignments,
+education-unit scopes, or resource authorization.
+
+The Better Auth organization plugin is not the Yayasan Al-Ulum organization
+model for this MVP. Its memberships and roles would overlap the existing Go and
+PostgreSQL authorization model and create two sources of truth.
+
+## Why the BFF is selected over direct JWT use
+
+### Option A: browser obtains Better Auth JWT and calls Go directly
+
+Better Auth would issue a short-lived JWT after validating its browser session.
+The browser would send that JWT to Go, where Go would verify it through the JWT
+plugin's JWKS endpoint.
+
+Advantages:
+
+- Go performs local cryptographic verification without a Better Auth round trip.
+- The path is straightforward for future non-browser API clients.
+- Next.js does not need to proxy every application request.
+
+Disadvantages for this dashboard MVP:
+
+- The JWT becomes browser-readable by JavaScript and increases XSS impact.
+- Better Auth session revocation does not retroactively invalidate an already
+  issued JWT. Revocation therefore has a delay bounded by JWT lifetime unless
+  Go performs a second live-session check.
+- Direct browser-to-Go traffic requires credentialed cross-origin policy,
+  origin handling, streaming support, and careful cookie or token placement.
+- Better Auth's JWT plugin is explicitly not a replacement for its primary
+  session. Treating the JWT as the browser session would blur the two token
+  profiles.
+- JWT key rotation, JWKS caching, and replay handling become browser-facing
+  concerns.
+
+Option A is retained as an alternative and as a possible future native or
+third-party API integration. It is not selected for the staff dashboard.
+
+### Option B: Next.js BFF and server-side Better Auth assertion
+
+The browser holds only the Better Auth session cookie. A Next.js BFF route
+validates the authoritative session before forwarding a request to Go. For MVP,
+the forwarding identity is a Better Auth JWT retrieved server-side, with a
+dedicated issuer and audience and a maximum lifetime of 60 seconds.
+
+Advantages:
+
+- The browser does not receive a Go bearer token.
+- Better Auth remains the authentication authority.
+- The BFF can reject a revoked session before issuing a new Go assertion.
+- Go still verifies a signed identity rather than trusting an arbitrary
+  frontend-supplied user ID or role header.
+- Authorization stays in Go and relies on the existing PostgreSQL RBAC model.
+- The same-origin Next.js boundary handles cookies and CSRF centrally.
+- The browser path does not need credentialed cross-origin access to Go.
+
+Disadvantages:
+
+- Next.js becomes an operational and latency dependency for all staff API
+  traffic.
+- Every protected request performs a Better Auth session validation before Go.
+- Streaming must be passed through without buffering.
+- A stolen server-side JWT remains replayable until its short expiry if network
+  or process boundaries are compromised.
+- The BFF must apply its own Origin and Fetch Metadata checks to custom routes
+  because Better Auth's built-in CSRF checks only cover requests that enter its
+  handler.
+
+This is the simplest secure MVP because the browser keeps one hardened session
+cookie, Go gets a cryptographically verifiable identity, and application
+authorization remains fully server-side.
+
+## Trust boundaries
+
+    Untrusted browser
+      |
+      | HTTPS only
+      v
+    Public reverse proxy and TLS boundary
+      |
+      +-- /api/auth/* -> Next.js Better Auth handler
+      +-- /api/v1/*   -> Next.js authenticated BFF
+      +-- /internal/* -> denied from the public internet
       |
       v
-    Next.js and Go public application boundary
+    Next.js host
+      |-- Better Auth cookie and session validation
+      |-- short-lived JWT minted server-side
       |
-      | server-side forwarded cookie or server-to-server request
+      | private network, TLS or mTLS, bearer JWT
       v
-    Go API: authentication validation and authoritative authorization
-      |-- PostgreSQL: users, identity links, sessions, RBAC, scopes, audit
-      |-- mTLS plus scoped service bearer -> Python ADK
-      |-- server-side OIDC exchange and token validation -> IdP
+    Go API
+      |-- authenticates the JWT as a Better Auth identity assertion
+      |-- maps auth user to application user
+      |-- derives organization, roles, permissions, and unit scopes from PG
+      |
+      +-- PostgreSQL application schema
+      +-- PostgreSQL Better Auth schema
+      +-- private authenticated Python ADK
 
-Next.js is trusted to render and forward the current session. It is not allowed
-to invent permissions or user identity. Frontend permission gates remain UX
-only.
+Trust rules:
 
-Python is trusted to execute an already-authorized request. It cannot expand
-scope. Knowledge retrieval continues to resolve request_id through Go and
-re-check the persisted run owner and current RBAC.
+- The browser is untrusted.
+- Better Auth in Next.js is trusted to authenticate the browser session.
+- The BFF is trusted only after validating that session and applying CSRF rules.
+- Go does not trust user IDs, roles, permissions, organization IDs, or unit
+  scopes supplied by the browser or by arbitrary headers.
+- Go validates the identity assertion itself.
+- PostgreSQL is the application authorization source of truth.
+- Python is an execution service and never becomes a public identity or
+  authorization authority.
 
-## Identity model
+## Better Auth technical baseline
 
-Existing users remain the local application identity:
+The architecture was checked against Better Auth 1.7.29 and its official 1.7
+documentation on 2026-12-04.
 
-- users.id is the durable foreign-key identity.
-- users.status controls account disablement.
-- users.deleted_at prevents deleted identities from authenticating.
-- roles, permissions, assignments, and education-unit scopes remain unchanged.
+Verified Better Auth capabilities relevant to this decision:
 
-A proposed user_identities relation links external subjects:
+- Better Auth has a first-party Next.js integration.
+- Database-backed sessions are server-side records identified by an opaque
+  session cookie.
+- Better Auth cookies are HttpOnly and become Secure when the configured base
+  URL uses HTTPS or secure cookies are forced.
+- The default cookie SameSite mode is Lax.
+- Sessions have configurable expiry and refresh behavior.
+- Session revocation removes or ends the server-side session.
+- The JWT plugin provides JWT and JWKS endpoints and supports asymmetric keys,
+  key rotation, issuer, audience, expiration, and payload customization.
+- The JWT plugin is not a replacement for the Better Auth session.
+- Better Auth includes Origin validation, Fetch Metadata, non-simple request,
+  and same-site cookie protections for requests entering its handler.
+- A custom Next.js route that calls auth.api directly bypasses Better Auth's
+  route-level CSRF checks, so that route must perform its own Origin check.
+- Email and password authentication supports scrypt password hashing and can
+  disable public sign-up.
+- Better Auth has built-in rate limiting and stricter rules for sensitive
+  endpoints.
+- Better Auth can use a PostgreSQL adapter and requires a schema for its user,
+  session, account, verification, and optional JWKS records.
 
-- user_id
-- issuer
-- subject
-- verified_email_at, if the IdP supplies verified email
-- created_at and last_login_at
-- unique constraint on issuer and subject
+These are framework capabilities, not current application controls. None is
+implemented in the verified baseline.
 
-An identity is linked using a verified email only under an explicit provisioning
-policy. Email alone never silently takes over an existing administrator account.
-Administrator-controlled invitation or an existing authenticated user with
-appropriate authority should approve links where risk requires it.
+Better Auth is not being treated as an OIDC provider. The proposed JWT is a
+Better Auth identity assertion for the private Next.js-to-Go boundary, not an
+OIDC ID token or external federation protocol. The Better Auth browser session
+remains the primary authentication session. A future external OIDC integration
+would require a separate decision.
 
-If the product becomes multi-tenant, add an explicit organization or tenant
-identifier to users, identity links, sessions, scopes, conversations, knowledge,
-and audit data. The current education-unit scope is not a replacement for a
-multi-tenant organization boundary.
+## Recommended data ownership
+
+### Better Auth-owned authentication data
+
+Treat the following as authentication-owned records:
+
+- Better Auth user identity.
+- Password account and hash.
+- Email verification state.
+- Browser session records.
+- Recovery and verification tokens.
+- JWT signing keys and key metadata.
+
+Better Auth should use a dedicated PostgreSQL schema, proposed as auth, with a
+database role limited to that schema. Better Auth's migration source and
+version must be checked independently from the Go application migration
+version before either service becomes ready.
+
+Using the same PostgreSQL cluster reduces operational sprawl and keeps backups
+consistent. The dedicated schema keeps Better Auth tables separate from Go's
+business schema. A cross-service provisioning operation must be retryable and
+must not assume one transaction spans Next.js and Go.
+
+### Go and PostgreSQL application data
+
+The following remain application-owned:
+
+- users
+- organizations
+- education_units
+- roles
+- permissions
+- role_permissions
+- user_role_assignments
+- user_role_assignment_scopes
+- conversations, knowledge, runs, and all business resources
+- authorization and security audit events
+
+Add a durable mapping from a Better Auth user ID to the application users row.
+The minimal proposal is a unique auth_user_id column on users, generated as a
+UUID. A separate identity-link table can be introduced later if more
+authentication methods are actually required.
+
+Application user creation and role assignment must occur only through an
+authorized Go provisioning path. The list of eligible staff roles is validated
+against PostgreSQL before any auth identity is created.
+
+A Better Auth login without an active, eligible application user remains
+unauthenticated for application purposes and must not receive a usable dashboard
+session. Account creation controls are therefore part of the authentication
+boundary, while application authorization remains in Go.
+
+## Identity assertion contract
+
+The BFF obtains the JWT through Better Auth's supported server-side API after
+validating the current session. The token must not be placed in browser storage,
+returned to client JavaScript, placed in URLs, logged, or included in traces.
+
+Required claims:
+
+- iss: the canonical HTTPS authentication origin.
+- aud: a dedicated value such as alulum-go-api.
+- sub: the Better Auth user ID.
+- sid: the Better Auth session record ID, not the opaque session token.
+- iat and exp: issued and expiration time.
+
+Required token properties:
+
+- Asymmetric signing with EdDSA using Ed25519.
+- exp no more than 60 seconds after iat.
+- No application roles, permissions, organization membership, or unit scope
+  claims.
+- No raw Better Auth session token, password, recovery secret, or account data.
+- Explicit issuer and audience configured in Better Auth.
+
+The JWT is an identity assertion between trusted services. It is not the
+browser's session and is not exposed to the browser.
+
+## Go authentication requirements
+
+Go must:
+
+1. Accept only a Bearer JWT on protected API routes.
+2. Fetch trusted signing keys from the pinned Better Auth JWKS URL.
+3. Allow one configured asymmetric algorithm and reject none, HMAC, algorithm
+   substitution, unknown key types, and token-selected key URLs.
+4. Require a known kid and refresh the JWKS with single-flight and backoff when
+   a valid rotation introduces a new kid.
+5. Verify signature, issuer, audience, exp, nbf when present, and maximum token
+   lifetime with a small configured clock skew.
+6. Reject malformed, oversized, or unexpected token claims.
+7. Map sub to exactly one application user with a unique database constraint.
+8. Reject missing, inactive, deleted, or unprovisioned application users.
+9. Derive organization, roles, permissions, assignments, and education-unit
+   scopes from PostgreSQL on every authorized request.
+10. Never accept roles, permissions, organization IDs, or unit IDs supplied by
+    the browser as trusted claims.
+
+The existing Go access service and resource-level unit checks should be reused.
+The authenticator implementation is replaced behind the existing Authenticator
+interface.
 
 ## Session model
 
-The browser receives one opaque session token after successful OIDC validation.
+Better Auth owns the browser session.
 
-Proposed auth_sessions fields:
+Proposed MVP defaults:
 
-- id
-- user_id
-- token_hash
-- csrf_hash
-- created_at
-- last_seen_at
-- idle_expires_at
-- absolute_expires_at
-- auth_time
-- authentication_methods
-- revoked_at
-- revoke_reason
-- user_agent_hash
-- coarse source-address hash, where legally and operationally appropriate
+- Email and password authentication through Better Auth.
+- Public sign-up disabled.
+- Staff accounts provisioned only through an authorized administrative path.
+- Email verification required before activation.
+- Database-backed sessions, not stateless or database-less sessions.
+- No cookie cache for the MVP, so protected BFF routes validate the authoritative
+  session record.
+- Eight-hour absolute session lifetime for the initial policy.
+- Session refresh disabled for the absolute-lifetime policy.
+- No remember-me extension.
+- Logout revokes the Better Auth session and deletes the browser cookie.
+- Administrators can revoke one session or all sessions for a user.
+- Account disable in Go rejects requests immediately because Go rechecks the
+  application user on every request.
+- Disabling or deleting staff must also invoke Better Auth session revocation.
+  If revocation reporting fails, Go must remain fail-closed and raise a security
+  alert for retry.
 
-Session token:
-
-- At least 32 random bytes from a cryptographic random generator.
-- Encoded using a URL-safe representation.
-- Stored only as a SHA-256 or stronger keyed digest.
-- Compared by server-side lookup, not JWT parsing.
-- Never used as an authorization claim payload.
-
-Proposed local policy defaults:
-
-- OIDC transaction cookie lifetime: 10 minutes.
-- Browser session idle timeout: 30 minutes.
-- Absolute session lifetime: 12 hours.
-- Administrator or high-risk action reauthentication age: 15 minutes.
-- Maximum concurrent sessions: configurable, with a visible session-management
-  screen.
-
-These values are proposals for owner approval. They are not current behavior.
-
-Session validation order:
-
-1. Parse the host-only cookie.
-2. Hash the token and locate the session.
-3. Reject missing, unknown, revoked, idle-expired, or absolute-expired sessions.
-4. Load the active users row.
-5. Load current roles, permissions, and education-unit scopes.
-6. Construct the principal and authorize the requested resource.
-7. Update last_seen and idle expiry with bounded write frequency.
-
-Permissions and scopes are not copied into the cookie. Role removal therefore
-takes effect on the next API request.
-
-## OIDC flow
-
-1. The browser requests login from Go through the same public origin.
-2. Go generates state, nonce, and PKCE code verifier.
-3. Go stores the short-lived transaction in a Secure HttpOnly cookie or
-   short-lived server-side record.
-4. Go redirects to the IdP authorization endpoint.
-5. The IdP authenticates the user and returns an authorization code.
-6. Go verifies the state and exchanges the code at the token endpoint using PKCE
-   and client authentication where configured.
-7. Go validates the ID token signature, allowed algorithm, issuer, audience,
-   expiry, issued-at time, nonce, and required authentication context.
-8. Go maps issuer and subject to an active local user.
-9. Go creates and rotates the opaque session.
-10. Go redirects to an approved relative return path and never redirects to a
-    caller-supplied external URL.
-
-The backend validates one explicit asymmetric algorithm. It rejects none and
-unexpected HMAC algorithms. It obtains keys from a configured HTTPS JWKS URI and
-handles key rotation with bounded cache behavior.
+Session times, device policy, and MFA requirements remain Owner decisions below.
 
 ## Cookie policy
 
-Recommended browser cookie:
+Required production settings:
 
-- Name: __Host-alulum_session
-- Value: opaque session token
-- Secure: required
-- HttpOnly: required
-- SameSite: Lax, or Strict if the selected IdP and product flow support it
-- Path: /
-- Domain: omitted
-- Maximum-Age: bounded by the absolute session expiry
+- HTTPS base URL.
+- HttpOnly.
+- Secure.
+- SameSite=Lax.
+- Path=/.
+- Host-only cookie with no cross-subdomain Domain.
+- No production localhost or wildcard trusted origin.
+- Exact trustedOrigins allowlist.
+- Proxy headers trusted only from the reviewed ingress and stripped or replaced
+  for client requests.
+- Better Auth secret supplied by a secret manager.
+- Cookie attributes verified in integration and deployment tests.
 
-The production architecture should expose Next.js and Go under one HTTPS origin,
-with /api routed to Go by the trusted proxy. This avoids third-party cookies,
-permissive credentialed CORS, and cross-site SameSite exceptions.
-
-If a separate API host is selected, the owner must explicitly approve Secure,
-SameSite=None, exact-origin credentialed CORS, and cookie-domain constraints.
+Cross-subdomain cookies are disabled for the MVP.
 
 ## CSRF policy
 
-The session is carried in a cookie, so unsafe HTTP methods require a CSRF
-control:
+Requests entering the Better Auth handler use its built-in Origin, Fetch
+Metadata, non-simple request, and SameSite protections.
 
-- Generate a random CSRF secret at session creation.
-- Bind its hash to the session row.
-- Provide the CSRF value to the trusted application page through a response
-  payload or a separate narrowly scoped cookie.
-- Require the X-CSRF-Token header on POST, PUT, PATCH, and DELETE.
-- Reject missing, malformed, or mismatched values.
-- Require allowed Origin and Sec-Fetch-Site metadata where browsers provide it.
-- Use GET only for safe reads.
-- Return no permissive cross-origin credentialed Access-Control-Allow-Origin.
+Custom BFF mutation routes must:
 
-Next.js Server Actions used for authentication must preserve framework origin
-validation and must not bypass the Go session or CSRF boundary.
+- Reject unsafe cookie-authenticated requests without a trusted Origin.
+- Validate Sec-Fetch-Site where available.
+- Reject requests marked cross-site.
+- Require JSON content types where appropriate.
+- Never accept cross-origin redirect or callback URLs from request input.
+- Avoid disabling Better Auth CSRF or Origin checks.
+- Add a synchronizer or double-submit CSRF token if testing shows that Origin
+  and Fetch Metadata alone are insufficient for the supported browser matrix.
 
-## Logout and revocation
+Disabling CSRF checks is not an accepted implementation option.
 
-Logout:
+## JWT/JWKS and key-rotation policy
 
-1. Validate session and CSRF.
-2. Mark the local session revoked.
-3. Clear the cookie with the same host-only attributes.
-4. Redirect to the IdP end-session endpoint when supported.
-5. Record the security audit event.
+- Use Better Auth's asymmetric JWT plugin keys.
+- Publish public keys through the Better Auth JWKS endpoint.
+- Encrypt private keys at rest with Better Auth's versioned secret mechanism.
+- Rotate on a defined schedule, proposed every 30 days.
+- Keep old verification keys for a bounded overlap, proposed one hour, which is
+  greater than the maximum JWT lifetime.
+- Cache JWKS with a bounded TTL.
+- Refresh on an unknown kid.
+- Use single-flight refresh and rate-limited negative caching to avoid JWKS
+  amplification or database pressure.
+- Monitor JWKS fetch failure, unknown kid rate, signature failures, and key age.
+- Test rotation with an in-flight token and an old key.
 
-Logout all sessions marks every active local session for the user as revoked.
+The exact rotation interval and grace period require Owner approval and must be
+rechecked against the pinned Better Auth version used in implementation.
 
-Administrative disablement, password or MFA recovery, identity-link changes, and
-detected compromise should revoke relevant sessions. A user role downgrade takes
-effect immediately through per-request RBAC reload.
+## Revocation semantics
 
-## Password, MFA, and account recovery
+Revocation has two layers:
 
-Passwords and recovery are delegated to the OIDC provider:
+1. Better Auth session revocation prevents the BFF from issuing a new JWT.
+2. Go application status and RBAC changes take effect on the next Go request.
 
-- No password hashes are planned in the Go application database.
-- Email verification is required before an identity can be linked.
-- MFA is mandatory for system administrators and strongly recommended or
-  mandatory for all privileged roles.
-- Prefer phishing-resistant WebAuthn for administrators.
-- Recovery tokens are single-use, expiring, rate-limited, and audited by the
-  IdP.
-- MFA-factor changes require recent authentication or administrator approval.
-- Unknown, inactive, and recoverable identities receive non-enumerating
-  responses.
+An already issued server-side JWT can remain valid for at most 60 seconds after
+session revocation. It is not returned to the browser and is accepted only from
+the private BFF network. The system must document this bounded delay. It must
+not claim immediate invalidation of every signed assertion.
 
-If the owner later rejects an external IdP, the minimum alternative is Go-local
-account management with Argon2id password hashing, MFA, recovery tokens, attempt
-limits, and security operations. That fallback has substantially greater
-operational risk and is not recommended.
+High-risk actions can require a fresh Better Auth session or an additional live
+session check. Account disable must be checked by Go independently of JWT
+revocation.
+
+## Password, verification, and account recovery
+
+Proposed MVP policy:
+
+- Better Auth email/password authentication.
+- Public registration disabled.
+- Email verification required.
+- Password minimum and breach-list policy configured explicitly.
+- Recovery uses Better Auth verification tokens delivered by the approved email
+  provider.
+- Recovery responses do not reveal account existence.
+- Recovery tokens are single-use, short-lived, stored only as protected
+  verification data, and consumed atomically.
+- A password change revokes other sessions.
+- A successful password reset revokes relevant existing sessions.
+- Rate limits apply to login, verification, reset, and token consumption.
+- Recovery attempts produce durable security audit events.
+- Support staff cannot view passwords or recovery secrets.
+- Break-glass access requires an Owner-approved offline procedure with audit.
+
+MFA is not selected by this ADR. Promoting mandatory MFA for Super Admin and
+Administrator accounts is recommended before production exposure and is listed
+as an Owner decision.
 
 ## Internal Go-to-Python authentication
 
-The public proxy must deny /internal/* on both Go and Python routes. Network
-placement must also make Python unreachable from the internet.
+The human Better Auth JWT is not reused as the Python service credential.
 
-Proposed controls:
+Go-to-Python execution remains private service-to-service traffic. Production
+requirements are:
 
-- Private Docker network with no public Python port.
-- Mutual TLS between Go and Python.
-- Go client certificate identifies go-api.
-- Python server certificate identifies adk-runtime.
-- Python-to-Go knowledge calls use the reciprocal trusted service identity.
-- Direction-specific bearer credentials remain as defense in depth and rotate
-  independently.
-- Tokens are scoped to endpoint purpose and cannot be reused for the other
-  direction.
-- Tokens and certificates have documented rotation and emergency revocation.
-- Internal requests carry request_id and trace_id, not a client-provided
-  authoritative user identity.
+- Private network reachability.
+- Explicit service identity.
+- Separate scoped credentials for Go to Python and Python to Go.
+- TLS or mTLS.
+- Secret rotation and revocation procedure.
+- No browser reachability to /internal/*.
+- No user roles or permissions trusted from Python.
+- Python requests carry only application execution context already authorized
+  by Go.
+- Python-to-Go knowledge calls resolve the persisted run and current permissions
+  in Go.
 
-Python must never accept a browser cookie or act as a public session authority.
+Replacing static bearer secrets with mTLS or short-lived service identity is an
+implementation acceptance requirement before production readiness.
 
-## RBAC and tenant isolation
+## Organization and unit-scope boundary
 
-The approved RBAC model remains:
+The MVP has one organization, Yayasan Al-Ulum.
 
-- Go evaluates permission and scope.
-- Scope types remain system, all_units, selected_units, and unit.
-- System administration remains distinct from all-unit access.
-- User status and assignments are loaded on every request.
-- Conversation operations require owner and unit authorization.
-- Knowledge retrieval rechecks run owner, tool policy, conversation, and unit.
-- Denial by default applies to unknown permissions and scope values.
+Recommended minimal model:
 
-Production administration must include audited assignment workflows, removal
-testing, and approval policy for system or all-unit grants.
+- Add an organizations table with one active row for Yayasan Al-Ulum.
+- Add organization_id to users.
+- Add organization_id to education_units.
+- Add organization_id to user_role_assignments.
+- Make scoped assignment rows reference units in the same organization, using
+  composite database constraints where practical.
+- Keep roles and permissions as the controlled application vocabulary for this
+  installation.
+- Derive a user's organization from the application user row.
+- Never accept a browser-selected organization header.
+- No organization switching, onboarding, billing, or tenant creation UI.
+- Do not use the Better Auth organization plugin as the application authority.
 
-## Secret management
+Resources already tied to an education unit can derive organization from that
+unit. New cross-unit resources must add an explicit organization reference only
+when needed for correct isolation.
 
-Secrets must be environment-separated and stored outside source control:
+## Provisioning and identity linking
 
-- PostgreSQL credential.
-- Redis credential when enabled.
-- OIDC client credential if required by the provider.
-- Database or external IdP session encryption material, if any.
-- Internal service bearer credentials.
-- Internal certificate authority and private keys.
-- Provider and other external API credentials.
+Only these identities may be provisioned:
 
-Use host Docker secrets, a VPS secret store, or an external managed secret
-manager selected by the owner. Environment files in the repository contain only
-placeholders.
+- Super Admin
+- Administrator
+- Authorized staff user
 
-Rotate credentials on a defined schedule and immediately after suspected
-exposure. Use scoped service identities and staged key rotation. Development and
-test credentials must never be valid in production.
+Provisioning requirements:
 
-## Production configuration
+- Go authorizes the initiating administrator and target role set.
+- The target role must exist in PostgreSQL and be eligible for staff accounts.
+- The target organization must be the active Yayasan Al-Ulum organization.
+- Better Auth public sign-up remains disabled.
+- Better Auth user creation occurs through a supported server-side admin or
+  invitation flow, not by re-enabling public self-registration.
+- Go persists the Better Auth UUID in the application users row.
+- The operation is idempotent using an application idempotency key.
+- A retry repairs an interrupted saga without creating duplicate auth users.
+- Automatic matching by email is prohibited for existing privileged accounts.
+- Role and scope grants remain Go/PostgreSQL operations.
+- Provisioning and role changes create durable audit events.
 
-Proposed configuration names, subject to final implementation design:
+The exact implementation of the supported Better Auth administrator creation
+path is an implementation spike and must not invent or patch internal Better Auth
+tables.
 
-- AUTH_MODE=oidc
-- AUTH_OIDC_ISSUER
-- AUTH_OIDC_CLIENT_ID
-- AUTH_OIDC_CLIENT_SECRET, when the provider requires a confidential client
-- AUTH_OIDC_REDIRECT_URL
-- AUTH_SESSION_IDLE_TTL
-- AUTH_SESSION_ABSOLUTE_TTL
-- AUTH_SESSION_REAUTH_AGE
-- AUTH_COOKIE_SECURE
-- AUTH_TRUSTED_PROXY_CIDRS
-- AUTH_CSRF_ENABLED
-- AUTH_RATE_LIMIT_* values
-- Internal service certificate and key paths
+## Migration from the current development model
 
-Production startup must fail if:
+Implementation phases:
 
-- AUTH_MODE is missing or invalid.
-- The issuer or redirect URL is not HTTPS.
-- Cookie requirements are disabled.
-- Development authenticator variables are set.
-- Required internal service credentials or certificate material is absent when
-  the corresponding integration is enabled.
+1. Approve this ADR, the BFF option, authentication database topology, staff
+   credential policy, session lifetime, MFA decision, and organization schema.
+2. Pin an audited Better Auth release and record its package integrity hash and
+   source commit. Revalidate the 1.7 API assumptions against that release.
+3. Add a dedicated Better Auth PostgreSQL schema and migration/version checks.
+   Keep Go migration history unchanged.
+4. Add the application organization boundary and unique Better Auth identity
+   mapping through a reversible Go migration.
+5. Configure Better Auth with disabled public sign-up, database sessions, secure
+   cookies, trusted origins, rate limiting, email verification, recovery, and the
+   JWT plugin.
+6. Implement a server-only BFF authentication helper. It must validate the
+   authoritative session and mint or retrieve only the required Go assertion.
+7. Implement Go JWT verification through a maintained JOSE/JWT library, map the
+   subject to the application user, and preserve the existing access.Service.
+8. Add idempotent staff provisioning, disablement, session revocation, password
+   recovery, and audit events.
+9. Replace the frontend development login, unsigned session, and development
+   bearer bridge with Better Auth and BFF routes.
+10. Proxy normal and streaming Go responses through the authenticated BFF while
+    preserving headers, request IDs, idempotency keys, error envelopes, and
+    disconnect behavior.
+11. Harden Go-to-Python and Python-to-Go service identity.
+12. Run the security acceptance matrix, migration tests, staged deployment, and
+    production startup validation before enabling traffic.
 
-Readiness may remain dependent on local configuration and PostgreSQL. It should
-not require a live IdP login call. The login endpoint can return a controlled
-service-unavailable response during IdP outage while existing local sessions
-continue until expiry.
+At no point should both development authentication and production authentication
+be enabled in the same production deployment.
 
-## Database migration proposal
+## Production configuration requirements
 
-Add a reversible migration without changing current migration history:
+Production startup must fail closed when any required value is absent or unsafe:
 
-- user_identities
-- auth_sessions
-- auth_audit_events
-- indexes for issuer and subject, token hash, user session listing, expiry, and
-  revocation cleanup
-- foreign keys to users
+- Better Auth base URL and secret
+- Better Auth database connection and schema
+- Auth database migration compatibility
+- Auth user/session schema readiness
+- Exact trusted origins
+- Secure cookie configuration
+- JWT issuer, audience, algorithm, JWKS URL, and key age
+- Go JWT verification configuration
+- Go application database and migration compatibility
+- TLS ingress configuration
+- Internal Go-to-Python service identity
+- Email delivery configuration for verification and recovery
+- Rate-limit storage configuration
+- Audit sink and retention configuration
 
-No passwords are stored in the recommended design.
-
-Existing users retain their UUIDs and role assignments. Production identities
-are linked through issuer and subject after verified email or administrator
-approval. Existing development bearer variables and the frontend session bridge
-are removed or made build-time test-only after cutover.
-
-## Migration sequence from development authentication
-
-1. Approve this ADR and all owner-policy decisions.
-2. Provision the OIDC provider, TLS proxy, domain routing, secret storage, and
-   audit sink.
-3. Add and test reversible identity and session migrations.
-4. Implement Go OIDC, session, CSRF, logout, revocation, rate-limit, and audit
-   behavior behind production configuration.
-5. Implement identity linking and administrator invitation or approval.
-6. Convert Next.js to consume Go session state and forward the current cookie.
-7. Remove all use of the development bearer from the browser in production paths.
-8. Apply mutual service authentication and public /internal/* denial.
-9. Run the full security acceptance matrix and independent review.
-10. Stage a non-production environment with synthetic accounts and no live
-    provider calls during design verification.
-11. Cut over production after the Project Owner accepts residual risks.
+Development-only tokens, localhost origins, wildcard redirects, unsigned
+sessions, cookie-cache authority, public sign-up, and static production service
+secrets must be rejected outside development or test.
 
 ## Observability and audit
 
-Required events:
+Required durable events include:
 
-- Login initiation.
-- OIDC callback success and failure.
-- ID token validation failure.
-- Session created, rotated, revoked, expired, and logout-all.
-- MFA and recovery changes observed from the IdP.
-- Identity link and unlink.
-- Role, permission, and unit-scope changes.
-- Authentication and authorization denial.
-- Internal service authentication failure.
-- Rate-limit and lockout activation.
+- Login success and failure
+- Verification success and failure
+- Password reset request and completion
+- Session creation, refresh, logout, and revocation
+- JWT issuance failure and verification failure
+- Identity provisioning and linking
+- Staff account disable and delete
+- Role, permission, and unit-scope changes
+- CSRF and Origin rejection
+- Internal service authentication failure
+- JWKS refresh, key rotation failure, and unknown kid events
 
-Logs must include request_id, trace_id, actor_user_id when known, session ID,
-result, and coarse source metadata. They must not include raw cookies,
-Authorization headers, OIDC codes or tokens, passwords, recovery secrets, or
-private certificate key material.
-
-Metrics should cover login success and failure, callback latency, active and
-revoked sessions, IdP availability, CSRF failures, rate limits, and internal
-authentication failures.
+Events include request_id, trace_id, actor ID when safely known, session record
+ID, organization ID, result, and coarse source metadata. They must not contain
+passwords, raw session cookies, JWTs, recovery tokens, verification secrets, or
+private keys.
 
 ## Alternatives considered
 
-### Go-managed opaque sessions with Go-managed credentials
+### Direct browser Better Auth JWT to Go
 
-Advantages:
+This is technically compatible with Better Auth JWKS verification but exposes
+the assertion to browser JavaScript and does not remove the revocation window.
+Its directness is useful for a future API client, not the staff dashboard.
 
-- Strong immediate revocation.
-- Simple browser model.
-- No external identity-provider dependency.
+### Go-managed authentication and opaque sessions
 
-Disadvantages:
+This gives Go direct control but requires building and operating password
+hashing, MFA, recovery, verification, abuse controls, and identity lifecycle.
+It conflicts with the Owner's decision to use Better Auth and is not selected.
 
-- Requires secure password storage, MFA, recovery, credential stuffing defense,
-  and account lifecycle inside the application.
-- Makes Go an identity provider and increases security operational burden.
+### External OIDC provider
 
-Decision: use the opaque-session portion but delegate human credential
-authentication to OIDC.
+This was the original R0 recommendation. It is superseded by the Owner's
+explicit Better Auth decision for the MVP and is not selected.
 
-### Go-issued JWT access token plus rotating refresh token
+### Better Auth organization plugin as application tenancy
 
-Advantages:
+This would create membership and role state in Better Auth that duplicates Go's
+authoritative RBAC and unit boundaries. It is not selected. The application
+organization is a lightweight Go/PostgreSQL boundary with one MVP tenant.
 
-- Natural fit for future mobile or third-party API clients.
-- Access tokens can be validated without a database round trip.
+### Separate Next.js and auth hosts
 
-Disadvantages:
-
-- Revocation requires short expiry, denylisting, or session records.
-- Browser token storage increases XSS impact.
-- Refresh rotation and replay detection are complex.
-- Signing, issuer, audience, and key rotation must be designed and operated.
-
-Decision: not selected for dashboard sessions. Use OIDC access and refresh
-tokens only for future non-browser clients with a separately reviewed BFF or
-native-client protocol.
-
-### Better Auth or another frontend-owned identity service
-
-Advantages:
-
-- Strong TypeScript ecosystem integration.
-- Potentially faster feature availability.
-
-Disadvantages:
-
-- Creates a second identity authority or requires careful token validation in
-  Go.
-- Confuses ownership of protected resources and authorization.
-- Still requires production operations, revocation, audit, and internal-service
-  boundaries.
-
-Decision: not recommended unless it operates as the external OIDC provider and
-Go validates its identity assertion. Next.js must not remain an independent
-authorization authority.
+This adds cookie-domain, trusted-origin, proxy, and TLS complexity without MVP
+benefit. Use the same reviewed HTTPS origin for the dashboard and Better Auth
+handler unless deployment review finds a concrete isolation requirement.
 
 ## Consequences
 
 Positive:
 
-- Specialized credential security and MFA.
-- Immediate local session revocation.
-- Strong browser token isolation.
-- Strong existing Go RBAC remains intact.
-- Same architecture extends to future mobile clients through OIDC.
+- Authentication implementation uses a maintained framework.
+- Browser tokens remain HttpOnly session cookies.
+- Go remains the sole application authorization authority.
+- Existing RBAC and education-unit checks can be preserved.
+- Staff-only access has a concrete enforcement path.
+- The BFF centralizes cookie, CSRF, and service identity handling.
 
 Negative:
 
-- Adds an IdP dependency and production operational work.
-- Requires TLS and reverse-proxy configuration.
-- Adds session, CSRF, audit, and mutual-service-auth implementation.
-- Requires account provisioning and identity-link policy.
+- Next.js becomes part of every authenticated API request path.
+- Better Auth adds PostgreSQL schema and migration ownership.
+- JWT/JWKS verification, rotation, and monitoring are still required.
+- Custom BFF routes need explicit CSRF controls.
+- Revoked sessions can leave a server-side JWT valid for up to 60 seconds.
+- Staff provisioning and account lifecycle need an idempotent operational flow.
+- TLS, secret management, email, and internal service identity remain deployment
+  work.
 
-## Owner decisions required before implementation
+## Security acceptance criteria
 
-1. Select managed or self-hosted OIDC provider.
-2. Define MFA requirements by role.
-3. Define user provisioning and invitation policy.
-4. Approve session timeouts and concurrent-device policy.
-5. Approve same-origin routing or a separate credentialed API host.
-6. Confirm whether explicit organization or tenant scope is required.
-7. Define support and break-glass recovery policy.
-8. Select secret manager and internal PKI.
-9. Approve audit retention and security alerting.
+Implementation is acceptable only when all of the following are demonstrated:
+
+- Public sign-up and student provisioning paths are absent or disabled.
+- Only an authorized Go provisioning operation can create staff accounts.
+- Better Auth sessions are database-backed and valid cookies are HttpOnly,
+  Secure, SameSite=Lax, Path=/, and host-only.
+- The BFF validates the authoritative Better Auth session before every protected
+  Go request.
+- No browser response, JavaScript object, storage, URL, or log contains the Go
+  identity JWT.
+- Custom BFF mutation routes pass cross-origin, Fetch Metadata, and CSRF tests.
+- Go rejects missing, malformed, expired, wrong-issuer, wrong-audience,
+  wrong-algorithm, unknown-kid, invalid-signature, and overlong-lifetime JWTs.
+- Go retrieves JWKS only from the configured trusted endpoint and does not trust
+  token-selected signing URLs.
+- JWKS refresh handles rotation without accepting an unknown key.
+- Go maps sub to exactly one active application user.
+- No client-supplied user ID, role, permission, organization, or unit scope is
+  trusted.
+- Application roles, permissions, assignments, organization, and unit scopes are
+  re-read from PostgreSQL on each request.
+- Cross-user and cross-unit access tests deny every unauthorized resource.
+- Role and unit changes take effect on the next request.
+- Session logout and revoke prevent new BFF assertions. The remaining maximum
+  assertion lifetime is documented and tested.
+- Staff disable prevents Go access immediately and triggers Better Auth session
+  revocation.
+- Password change and reset revoke the required sessions.
+- Login, reset, verification, and JWT endpoints have rate limits and abuse
+  monitoring.
+- JWT signing keys rotate with overlap longer than maximum token lifetime.
+- Python and Go internal traffic uses private, authenticated, scoped service
+  channels. Public /internal/* access is denied.
+- Production startup fails closed for missing auth configuration, incompatible
+  migrations, secret-store failure, insecure cookies, or development auth.
+- Authentication and authorization events are durably audited without secrets.
+- No frontend permission check is treated as authorization.
+
+## Open Owner decisions required for implementation
+
+1. Approve the Next.js BFF plus server-side Better Auth JWT design.
+2. Require mandatory TOTP MFA for Super Admin and Administrator accounts before
+   production exposure, or explicitly accept the risk of deferring it.
+3. Approve an eight-hour absolute browser session, or set another lifetime and
+   idle policy.
+4. Approve the proposed eight-hour no-refresh model or choose rolling session
+   behavior.
+5. Approve the one-organization schema with organization_id on users,
+   education_units, and role assignments.
+6. Approve same-origin deployment of Next.js auth, BFF, and public application
+   routes under the reviewed domain.
+7. Approve the exact staff account invitation/provisioning experience and initial
+   Super Admin bootstrap procedure.
+8. Approve mandatory email verification and the email delivery provider.
+9. Approve break-glass recovery, including who may invoke it and what evidence
+   is retained.
+10. Approve secret-manager storage, key-rotation schedule, audit retention, and
+    alert ownership.
+
+## Deferred post-MVP items
+
+- Student authentication
+- Student self-registration
+- Public or third-party API access
+- Mobile application authentication
+- Organization switching
+- Generic tenant onboarding
+- Billing
+- External Identity Provider federation beyond Better Auth
+- Passwordless authentication
+- Passkeys
+- Social login
+- Multiple concurrent organization membership
 
 ## Approval criterion
 
-This proposal is ready for design approval when the Project Owner accepts or
-amends these decisions. Implementation must not begin merely because this
-proposal document exists.
+This proposal is ready for Owner review when the Project Owner either accepts
+the recommended defaults and the listed decisions or records amendments. The
+approved implementation release must pin an exact Better Auth version and
+revalidate the framework behavior against that version.
+
+This document does not claim that Better Auth is configured, that the application
+is production-ready, that TLS or service mTLS exists, or that a deployment has
+been tested. No application source, migration, dependency, environment, or
+production data was changed in this documentation phase.
+
+## Sources reviewed
+
+- Better Auth Next.js integration:
+  <https://better-auth.com/docs/integrations/next>
+- Better Auth session management:
+  <https://better-auth.com/docs/concepts/session-management>
+- Better Auth cookies:
+  <https://better-auth.com/docs/concepts/cookies>
+- Better Auth JWT plugin:
+  <https://better-auth.com/docs/plugins/jwt>
+- Better Auth security reference:
+  <https://better-auth.com/docs/reference/security>
+- Better Auth rate limiting:
+  <https://better-auth.com/docs/concepts/rate-limit>
+- Better Auth database and schema:
+  <https://better-auth.com/docs/concepts/database>
+- Better Auth email and password:
+  <https://better-auth.com/docs/authentication/email-password>
+- Better Auth email verification and recovery:
+  <https://better-auth.com/docs/concepts/email>
+- Official Better Auth package metadata inspected:
+  better-auth 1.7.29, source tag commit
+  1e479e3ef6690fac21e8e17b81eef2794c808d60
