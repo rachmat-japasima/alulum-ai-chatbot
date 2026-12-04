@@ -157,6 +157,10 @@ recovery_token="$(node -e 'process.stdout.write(require("node:crypto").randomByt
 		npm run auth:migrate
 ) 2>&1 | tee "$evidence_dir/auth-migrate.log"
 
+DATABASE_URL="$database_url" \
+	node "$repository_root/scripts/ci/p84e1-audit-reconcile-test.mjs" \
+	2>&1 | tee "$evidence_dir/audit-reconcile-concurrency.log"
+
 set +e
 (
 	cd "$web_root"

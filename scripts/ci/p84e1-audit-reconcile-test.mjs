@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+
+import pg from "../../apps/web/node_modules/pg/lib/index.js";
+
+const { Pool } = pg;
+
+const execFileAsync = promisify(execFile);
+const databaseURL = process.env.DATABASE_URL;
+assert.ok(databaseURL, "DATABASE_URL is required");
+
+const webRoot = new URL("../../apps/web/", import.meta.url);
+const reconciler = new URL("../../apps/web/scripts/auth-audit-reconcile.ts", import.meta.url);
+const environment = { ...process.env, AUTH_DATABASE_URL: databaseURL };
+const pool = new Pool({ connectionString: databaseURL });
+const completedID = randomUUID();
+const interruptedID = randomUUID();
+
+try {
+  await pool.query(
+    `INSERT INTO security_audit_operations (
+       id, event_type, state, outcome, metadata, started_at, completed_at
+     ) VALUES ($1, 'test.completed_callback', 'completed', 'success',
+               '{"safe":true,"password":"never-persist"}'::jsonb,
+               now() - interval '10 minutes', now() - interval '9 minutes')`,
+    [completedID],
+  );
+  await pool.query(
+    `INSERT INTO security_audit_operations (
+       id, event_type, metadata, started_at
+     ) VALUES ($1, 'test.interrupted_callback',
+               '{"safe":true,"backup_codes":["secret-code"]}'::jsonb,
+               now() - interval '20 minutes')`,
+    [interruptedID],
+  );
+
+  let checkFailed = false;
+  try {
+    await execFileAsync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        reconciler.pathname,
+        "--stale-minutes=15",
+      ],
+      { cwd: webRoot.pathname, env: environment },
+    );
+  } catch {
+    checkFailed = true;
+  }
+  assert.equal(checkFailed, true, "check mode must report unreconciled work");
+
+  await Promise.all([
+    execFileAsync(
+      process.execPath,
+      ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
+      { cwd: webRoot.pathname, env: environment },
+    ),
+    execFileAsync(
+      process.execPath,
+      ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
+      { cwd: webRoot.pathname, env: environment },
+    ),
+  ]);
+  await execFileAsync(
+    process.execPath,
+    ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
+    { cwd: webRoot.pathname, env: environment },
+  );
+
+  const rows = await pool.query(
+    `SELECT operation.id, operation.state, operation.outcome, event.metadata,
+            count(event.id)::int AS event_count
+     FROM security_audit_operations operation
+     LEFT JOIN security_audit_events event ON event.operation_id = operation.id
+     WHERE operation.id = ANY($1::uuid[])
+     GROUP BY operation.id, operation.state, operation.outcome, event.metadata
+     ORDER BY operation.id`,
+    [[completedID, interruptedID]],
+  );
+  assert.equal(rows.rowCount, 2);
+  const byID = new Map(rows.rows.map((row) => [row.id, row]));
+  assert.deepEqual(
+    { state: byID.get(completedID)?.state, outcome: byID.get(completedID)?.outcome, count: byID.get(completedID)?.event_count },
+    { state: "finalized", outcome: "success", count: 1 },
+  );
+  assert.deepEqual(
+    { state: byID.get(interruptedID)?.state, outcome: byID.get(interruptedID)?.outcome, count: byID.get(interruptedID)?.event_count },
+    { state: "finalized", outcome: "indeterminate", count: 1 },
+  );
+  const serialized = JSON.stringify(rows.rows);
+  assert.doesNotMatch(serialized, /never-persist|secret-code|password|backup_codes/iu);
+  assert.match(serialized, /reconciliation_required/u);
+  process.stdout.write("PASS: concurrent audit reconciliation was idempotent and redacted\n");
+} finally {
+  await pool.end();
+}
