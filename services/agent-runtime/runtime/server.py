@@ -1,21 +1,19 @@
 """Internal HTTP interface for the Go backend.
 
-Aligned with the canonical contract v1.1 in the backend worktree:
-``packages/contracts/events/agent-runtime.request.v1.schema.json``.
-
 The browser never calls this service. Authentication is a bearer service token
 on the private Docker network; Go still owns user authorization and passes only
 already-validated scope.
+
+P8.3 adds durable admission/status/cancel control endpoints. Execution tasks
+outlive the Go HTTP stream; the registry is the recovery authority.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
 import secrets
-import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,23 +26,32 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from runtime.config import Config
 from runtime.engine import AgentEngine
-from runtime.events import envelope
 from runtime.logging import configure, log
+from runtime.registry import RunRegistry
+from runtime.supervisor import RunSupervisor
 
 TOOL_NAME = r"^[a-z][a-z0-9_]*$"
+UUID_TEXT = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+IDENTIFIER = r"\S(?:[^\r\n  ]*\S)?"
 MAX_MESSAGE_CHARS = 20000
 MAX_CONTEXT_BYTES = 32768
 MAX_REQUEST_BYTES = 262144
 MAX_TOOL_COUNT = 64
-TERMINAL_EVENTS = {"run.completed", "run.failed", "run.cancelled"}
 
 
 class ApiError(Exception):
-    def __init__(self, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.details = details
 
 
 class ValidatedScope(BaseModel):
@@ -58,10 +65,8 @@ class ValidatedScope(BaseModel):
     def _unit_ids(cls, values: list[str]) -> list[str]:
         seen: set[str] = set()
         for value in values:
-            try:
-                uuid.UUID(value)
-            except (AttributeError, ValueError) as exc:
-                raise ValueError("education_unit_ids must be UUIDs") from exc
+            if not isinstance(value, str) or not re.fullmatch(UUID_TEXT, value):
+                raise ValueError("education_unit_ids must be UUIDs")
             if value in seen:
                 raise ValueError("education_unit_ids must be unique")
             seen.add(value)
@@ -95,21 +100,25 @@ class RunRequest(BaseModel):
     response_mode: Literal["stream"]
     timeout_ms: int = Field(ge=1, le=300000)
 
-    @field_validator("request_id", "trace_id")
+    @field_validator("request_id")
+    @classmethod
+    def _request_id_uuid(cls, value: str) -> str:
+        if not canonical_uuid(value):
+            raise ValueError("request_id must be a canonical UUID")
+        return value
+
+    @field_validator("trace_id")
     @classmethod
     def _identifier_shape(cls, value: str) -> str:
-        # Canonical pattern ^\S(?:.*\S)?$; ECMA '.' excludes line terminators.
-        if not re.fullmatch(r"\S(?:[^\r\n  ]*\S)?", value):
+        if not re.fullmatch(IDENTIFIER, value):
             raise ValueError("must not have surrounding whitespace or line breaks")
         return value
 
     @field_validator("conversation_id")
     @classmethod
     def _conversation_is_uuid(cls, value: str) -> str:
-        try:
-            uuid.UUID(value)
-        except (AttributeError, ValueError) as exc:
-            raise ValueError("conversation_id must be a UUID") from exc
+        if not re.fullmatch(UUID_TEXT, value):
+            raise ValueError("conversation_id must be a UUID")
         return value
 
     @field_validator("user_message")
@@ -143,47 +152,18 @@ class RunRequest(BaseModel):
         return self
 
 
-class RequestIdGuard:
-    """In-memory duplicate suppression for the contract's request_id rule.
-
-    ponytail: per-process TTL cache. Use Redis/shared storage before running
-    multiple replicas, otherwise a retry can reach another replica.
-    """
-
-    def __init__(self, ttl_seconds: float, max_entries: int = 10000) -> None:
-        self._ttl = ttl_seconds
-        self._max_entries = max_entries
-        self._seen: dict[str, float] = {}
-
-    def reserve(self, request_id: str) -> bool:
-        now = time.monotonic()
-        if len(self._seen) >= self._max_entries:
-            self._prune(now)
-            if len(self._seen) >= self._max_entries:
-                oldest = min(self._seen, key=self._seen.get)
-                del self._seen[oldest]
-
-        expiry = self._seen.get(request_id)
-        if expiry is not None and expiry > now:
-            return False
-        self._seen[request_id] = now + self._ttl
-        return True
-
-    def _prune(self, now: float) -> None:
-        for key, expiry in list(self._seen.items()):
-            if expiry <= now:
-                del self._seen[key]
-
-
 def error_response(
     status_code: int,
     code: str,
     message: str,
     request_id: str | None = None,
+    details: dict[str, Any] | None = None,
 ) -> JSONResponse:
     error: dict[str, Any] = {"code": code, "message": message}
     if request_id:
         error["request_id"] = request_id
+    if details is not None:
+        error["details"] = details
     return JSONResponse(status_code=status_code, content={"error": error})
 
 
@@ -201,12 +181,34 @@ def request_id_from(request: Request) -> str:
     return request_id_from_headers(request.scope.get("headers", []))
 
 
-class BodySizeLimitMiddleware:
-    """Count the actual ASGI body, not just Content-Length.
+def canonical_uuid(value: str) -> bool:
+    """Accept only the canonical lowercase 8-4-4-4-12 UUID representation."""
+    try:
+        parsed = uuid.UUID(value)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return str(parsed) == value
 
-    Chunked/streamed requests have no Content-Length; reading up to the limit
-    before handing a replayable body to the app closes that bypass.
+
+def validate_control_request_id(value: str) -> None:
+    if not canonical_uuid(value):
+        raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
+
+
+def validate_idempotency_key(header: str | None, request_id: str) -> None:
+    """When present, the key must equal the request identity.
+
+    Missing is allowed for direct/legacy callers; empty or mismatched is a
+    malformed request. The path/body request_id remains the idempotency scope.
     """
+    if header is None:
+        return
+    if not header or header != request_id:
+        raise ApiError(400, "INVALID_REQUEST", "Idempotency-Key must match request_id.")
+
+
+class BodySizeLimitMiddleware:
+    """Count the actual ASGI body, not just Content-Length."""
 
     def __init__(self, app, max_bytes: int) -> None:
         self.app = app
@@ -246,7 +248,6 @@ class BodySizeLimitMiddleware:
             if not body_sent:
                 body_sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
-            # Preserve disconnect awareness after the buffered body is consumed.
             return await receive()
 
         await self.app(scope, replay, send)
@@ -269,103 +270,23 @@ def require_service_token(config: Config):
     return dependency
 
 
-def _sse(event: dict[str, Any]) -> str:
-    payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
-    return f"event: {event['event_type']}\ndata: {payload}\n\n"
-
-
-STREAM_END = object()
-
-
-async def _produce(engine: AgentEngine, run_request: RunRequest, queue: asyncio.Queue) -> None:
-    try:
-        async for event in engine.run(run_request):
-            await queue.put(event)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - last-resort guard; engine normalizes errors
-        await queue.put(exc)
-    finally:
-        await queue.put(STREAM_END)
-
-
-async def _stream(
-    engine: AgentEngine,
-    run_request: RunRequest,
-    http_request: Request,
-    heartbeat_seconds: float,
-) -> AsyncIterator[str]:
-    terminal_seen = False
-    queue: asyncio.Queue = asyncio.Queue()
-    producer = asyncio.create_task(_produce(engine, run_request, queue))
-    try:
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
-            except TimeoutError:
-                if await http_request.is_disconnected():
-                    log(
-                        "run.client_disconnected",
-                        request_id=run_request.request_id,
-                        trace_id=run_request.trace_id,
-                        conversation_id=run_request.conversation_id,
-                    )
-                    break
-                if not terminal_seen:
-                    yield ": keepalive\n\n"
-                continue
-
-            if item is STREAM_END:
-                break
-            if isinstance(item, Exception):
-                log(
-                    "stream.error",
-                    exception=type(item).__name__,
-                    request_id=run_request.request_id,
-                )
-                if not terminal_seen:
-                    yield _sse(
-                        envelope(
-                            "run.failed",
-                            uuid.uuid4().hex,
-                            "failed",
-                            error_code="INTERNAL_ERROR",
-                        )
-                    )
-                break
-
-            if await http_request.is_disconnected():
-                log(
-                    "run.client_disconnected",
-                    run_id=item.get("run_id"),
-                    request_id=run_request.request_id,
-                    trace_id=run_request.trace_id,
-                    conversation_id=run_request.conversation_id,
-                )
-                break
-            yield _sse(item)
-            if item["event_type"] in TERMINAL_EVENTS:
-                terminal_seen = True
-    except asyncio.CancelledError:
-        raise
-    finally:
-        producer.cancel()
-        try:
-            await producer
-        except asyncio.CancelledError:
-            pass
-
-
 def create_app(config: Config | None = None, engine: AgentEngine | None = None) -> FastAPI:
     config = config or Config.from_env()
     configure(config.log_level, config.environment)
     if not config.ready:
         log("config.invalid", level=logging.ERROR, problems=config.problems())
     engine = engine or AgentEngine(config)
-    request_guard = RequestIdGuard(config.idempotency_ttl_seconds)
+    instance_id = config.runtime_instance_id or uuid.uuid4().hex
+    registry = RunRegistry(
+        config.run_registry_path,
+        retention_seconds=config.run_retention_seconds,
+    )
+    supervisor = RunSupervisor(engine, registry, config, instance_id)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        interrupted = registry.reconcile(instance_id)
+        log("registry.reconciled", interrupted=interrupted, instance_id=instance_id)
         if not engine.ready:
             log(
                 "engine.not_ready",
@@ -374,11 +295,13 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
                 init_error=engine.init_error,
             )
         yield
+        await supervisor.shutdown()
+        registry.close()
         await engine.close()
 
     app = FastAPI(
         title="Al-Ulum Agent Runtime",
-        version="0.1.0",
+        version="0.2.0",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -386,15 +309,26 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     )
     app.state.config = config
     app.state.engine = engine
-    app.state.request_guard = request_guard
+    app.state.registry = registry
+    app.state.supervisor = supervisor
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-        return error_response(exc.status_code, exc.code, exc.message, request_id_from(request))
+        return error_response(
+            exc.status_code,
+            exc.code,
+            exc.message,
+            request_id_from(request),
+            exc.details,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if any("request_id" in error.get("loc", ()) for error in exc.errors()):
+            return error_response(
+                400, "INVALID_REQUEST", "Invalid request_id.", request_id_from(request)
+            )
         return error_response(
             422, "INVALID_REQUEST", "Request validation failed.", request_id_from(request)
         )
@@ -418,6 +352,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
                 "checks": {
                     "config": "ok" if config.ready else "invalid",
                     "engine": "ok" if engine.ready else "unavailable",
+                    "registry": "ok",
                 },
             },
         )
@@ -429,12 +364,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(require_service_token(config)),
     ):
-        if idempotency_key is not None and idempotency_key != run_request.request_id:
-            raise ApiError(
-                400,
-                "INVALID_REQUEST",
-                "Idempotency-Key must match request_id.",
-            )
+        validate_idempotency_key(idempotency_key, run_request.request_id)
         if len(run_request.user_message) > config.max_message_chars:
             raise ApiError(
                 422,
@@ -443,15 +373,23 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
             )
         if not engine.ready:
             raise ApiError(503, "ADK_UNAVAILABLE", "Agent runtime is not configured.")
-        if not request_guard.reserve(run_request.request_id):
+
+        admission = supervisor.admit(run_request)
+        if not admission.created:
             raise ApiError(
                 409,
                 "RUN_CONFLICT",
-                "This request_id has already been processed.",
+                "This request_id has already been admitted.",
+                details=admission.record.snapshot(),
             )
-
+        assert admission.queue is not None
         return StreamingResponse(
-            _stream(engine, run_request, http_request, config.sse_heartbeat_seconds),
+            supervisor.stream(
+                admission.queue,
+                run_request,
+                http_request,
+                config.sse_heartbeat_seconds,
+            ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -459,6 +397,28 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @app.get("/internal/v1/runs/{request_id}")
+    async def get_run(
+        request_id: str,
+        _: None = Depends(require_service_token(config)),
+    ):
+        validate_control_request_id(request_id)
+        record = registry.get(request_id)
+        if record is None:
+            raise ApiError(404, "RUN_NOT_FOUND", "The execution could not be resolved.")
+        return record.snapshot()
+
+    @app.post("/internal/v1/runs/{request_id}/cancel")
+    async def cancel_run(
+        request_id: str,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _: None = Depends(require_service_token(config)),
+    ):
+        validate_control_request_id(request_id)
+        validate_idempotency_key(idempotency_key, request_id)
+        record, status_code = supervisor.cancel(request_id)
+        return JSONResponse(status_code=status_code, content=record.snapshot())
 
     return app
 

@@ -36,9 +36,8 @@ Durable recovery adds two authenticated operations under the private `/internal/
 
 ADK must persist the admitted `request_id` before provider work and atomically write terminal status with the safe terminal result. It returns `session_id` when known so Go can recover the conversation-to-session mapping. On a single-replica restart it marks records owned by the previous process as `interrupted`. Go treats only a terminal snapshot, an interrupted snapshot, or a durable cancel tombstone as authority to terminalize PostgreSQL recovery state. While ADK reports `accepted`, `running`, or `cancelling`, Go keeps one active run and never redispatches the original agent request.
 
-## Known validation parity gap
-
-The valid v1.1 request and event fixtures pass against Python ADK commit `4d5f851`. The canonical request schema is stricter for malformed input than that implementation. Python currently accepts and normalizes surrounding whitespace in `request_id`, and it does not enforce that unit scopes have exactly one unit or that system/all-unit scopes have none. Go never emits those malformed shapes. Python must add the corresponding relational scope and identifier validation before a strict malformed-request conformance gate can pass.
+The control snapshot status enum and terminal-result bounds are defined by
+`events/agent-runtime.control.v1.schema.json`.
 
 ## Frontend streaming
 

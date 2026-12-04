@@ -73,8 +73,10 @@ Endpoint final harus dirinci melalui OpenAPI sebelum frontend integration.
 
 Go memanggil Python melalui internal HTTP API atau mekanisme streaming internal yang disepakati.
 
+`request_id` adalah UUID kanonik (lowercase, format 8-4-4-4-12) yang mengidentifikasi eksekusi Go dan menjadi idempotency scope. ID malformed menghasilkan `400 INVALID_REQUEST`; UUID valid yang tidak dikenal menghasilkan `404 RUN_NOT_FOUND` pada status dan tombstone pembatalan pada cancel.
+
 Request fields:
-- request_id
+- request_id (canonical UUID)
 - trace_id
 - conversation_id
 - channel
@@ -84,6 +86,12 @@ Request fields:
 - validated_scope
 - allowed_tools
 - response_mode
+
+Control endpoints (bearer service authentication):
+- `GET /internal/v1/runs/{request_id}`
+- `POST /internal/v1/runs/{request_id}/cancel`
+
+`Idempotency-Key`, bila dikirim, harus sama dengan `request_id`; nilai kosong atau berbeda menghasilkan `400 INVALID_REQUEST`.
 
 Response/event fields:
 - run_id

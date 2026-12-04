@@ -26,8 +26,11 @@ def test_valid_environment_is_ready():
             "AGENT_LLM_API_BASE": "https://api.deepseek.com",
             "AGENT_RUN_TIMEOUT_SECONDS": "45",
             "AGENT_LLM_STREAMING": "false",
-            "AGENT_IDEMPOTENCY_TTL_SECONDS": "120",
             "AGENT_SSE_HEARTBEAT_SECONDS": "3",
+            "AGENT_RUN_REGISTRY_DB": "/tmp/runs.db",
+            "AGENT_RUN_RETENTION_SECONDS": "120",
+            "AGENT_CANCEL_GRACE_SECONDS": "4",
+            "AGENT_RUNTIME_INSTANCE_ID": "instance-test",
         }
     )
 
@@ -35,8 +38,11 @@ def test_valid_environment_is_ready():
     assert config.llm_model == "deepseek/deepseek-reasoner"
     assert config.llm_api_base == "https://api.deepseek.com"
     assert config.run_timeout_seconds == 45.0
-    assert config.idempotency_ttl_seconds == 120.0
     assert config.sse_heartbeat_seconds == 3.0
+    assert config.run_registry_path == "/tmp/runs.db"
+    assert config.run_retention_seconds == 120.0
+    assert config.cancel_grace_seconds == 4.0
+    assert config.runtime_instance_id == "instance-test"
     assert config.llm_streaming is False
 
 
@@ -66,8 +72,11 @@ def test_defaults_match_canonical_message_limit():
 
     assert config.max_message_chars == 20000
     assert config.run_timeout_seconds == 300.0
-    assert config.idempotency_ttl_seconds == 600.0
     assert config.sse_heartbeat_seconds == 15.0
+    assert config.run_registry_path == "./adk_runs.db"
+    assert config.run_retention_seconds == 7 * 24 * 3600
+    assert config.cancel_grace_seconds == 10.0
+    assert config.runtime_instance_id == ""
 
 
 def test_deepseek_api_key_fallback():

@@ -186,8 +186,11 @@ Remaining external action: the Go backend must add the runtime→Go
 - Per-LLM-call timeout/retries: `AGENT_LLM_TIMEOUT_SECONDS`,
   `AGENT_LLM_MAX_RETRIES`.
 - Knowledge tool timeout: `AGENT_TOOL_TIMEOUT_SECONDS`.
-- Client disconnect stops iteration and closes the ADK generator; there is no
-  explicit cancel endpoint.
-- Duplicate `request_id` within `AGENT_IDEMPOTENCY_TTL_SECONDS` returns
-  `409 RUN_CONFLICT`. The guard is per-process memory; move to shared storage
-  before multiple replicas. Go currently does not replay on non-2xx.
+- Client disconnect stops SSE consumption only; the execution task continues
+  and persists its terminal result. Cancellation is explicit through
+  `POST /internal/v1/runs/{request_id}/cancel`.
+- Duplicate `request_id` admission is atomic in the durable registry and
+  returns `409 RUN_CONFLICT` with the existing snapshot; no second engine
+  invocation.
+- P8.3 status/cancel/admission details are in
+  [`control-contract.md`](control-contract.md).

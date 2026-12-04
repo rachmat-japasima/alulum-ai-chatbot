@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from runtime.server import RunRequest
 
 CONVERSATION_ID = "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69"
+REQUEST_ID = "11111111-1111-4111-8111-111111111111"
 UNIT_A = "9b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"
 UNIT_B = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 
@@ -22,7 +23,7 @@ UNIT_B = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 def payload(**overrides):
     body = {
         "contract_version": "1.1",
-        "request_id": "request-1",
+        "request_id": REQUEST_ID,
         "trace_id": "trace-1",
         "conversation_id": CONVERSATION_ID,
         "channel": "web",
@@ -127,10 +128,12 @@ INVALID_CASES = [
         {"validated_scope": {"type": "selected_units", "education_unit_ids": []}},
         id="selected-units-empty-ids",
     ),
-    pytest.param({"request_id": " request-1"}, id="request-id-leading-space"),
-    pytest.param({"request_id": "request-1 "}, id="request-id-trailing-space"),
+    pytest.param({"request_id": f" {REQUEST_ID}"}, id="request-id-leading-space"),
+    pytest.param({"request_id": f"{REQUEST_ID} "}, id="request-id-trailing-space"),
     pytest.param({"request_id": " "}, id="request-id-only-space"),
-    pytest.param({"request_id": "req\n1"}, id="request-id-internal-line-break"),
+    pytest.param(
+        {"request_id": f"{REQUEST_ID[:8]}\n{REQUEST_ID[8:]}"}, id="request-id-internal-line-break"
+    ),
     pytest.param({"trace_id": " trace-1"}, id="trace-id-leading-space"),
     pytest.param({"trace_id": "trace-1 "}, id="trace-id-trailing-space"),
     pytest.param({"user_message": "é" * 20001}, id="message-over-character-limit"),
@@ -145,6 +148,12 @@ def test_malformed_requests_are_rejected_by_runtime_and_schema(overrides):
     schema = canonical_request_schema()
     if schema is not None:
         assert schema_accepts(instance, schema) is False
+
+
+def test_non_canonical_uuid_text_is_rejected():
+    instance = payload(conversation_id=CONVERSATION_ID.replace("-", ""))
+
+    assert runtime_accepts(instance) is False
 
 
 def test_non_ascii_message_at_character_limit_is_accepted():

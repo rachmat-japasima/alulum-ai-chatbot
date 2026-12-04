@@ -17,7 +17,8 @@ sessions/          ADK session backend selection
 runtime/           config, events, engine, HTTP server, logging
 tests/             unit, contract, and end-to-end integration tests
 scripts/           opt-in live provider spike
-docs/internal-contract.md   implementation notes for the Go contract
+docs/internal-contract.md   implementation notes for the Go run/event contract
+docs/control-contract.md    P8.3 status/cancel/admission contract
 docs/operations.md          sessions, tokens, cancellation, idempotency
 ```
 
@@ -90,8 +91,11 @@ instead of crashing the container.
 | `AGENT_LLM_STREAMING` | `true` | request provider streaming |
 | `AGENT_RUN_TIMEOUT_SECONDS` | `300` | upper bound on the request `timeout_ms` budget |
 | `AGENT_TOOL_TIMEOUT_SECONDS` | `10` | knowledge tool HTTP timeout |
-| `AGENT_IDEMPOTENCY_TTL_SECONDS` | `600` | duplicate `request_id` window |
 | `AGENT_SSE_HEARTBEAT_SECONDS` | `15` | `: keepalive` interval while waiting for the next event |
+| `AGENT_RUN_REGISTRY_DB` | `./adk_runs.db` | durable run registry (SQLite; mount a volume) |
+| `AGENT_RUN_RETENTION_SECONDS` | `604800` | terminal-result retention (7 days) |
+| `AGENT_CANCEL_GRACE_SECONDS` | `10` | force-cancel grace after an abort request |
+| `AGENT_RUNTIME_INSTANCE_ID` | generated | instance identity used for restart reconciliation |
 | `AGENT_MAX_MESSAGE_CHARS` | `20000` | user message cap (canonical maximum) |
 | `AGENT_GO_API_BASE_URL` | `http://api:8080` | Go internal API |
 | `AGENT_SESSION_DB_URL` | `sqlite+aiosqlite:///./adk_sessions.db` | ADK session backend; `memory` for dev |
@@ -129,8 +133,9 @@ docker run --rm -p 8081:8081 --env-file .env alulum-agent-runtime
 ```
 
 The image installs the production-only `requirements.lock`, runs as a non-root
-user, and exposes port 8081. The SQLite session file lives in the container
-filesystem; mount a volume if session state must survive container replacement.
+user, and exposes port 8081. Mount a persistent volume for `./adk_runs.db`
+(the durable run registry) and `./adk_sessions.db` if session/run state must
+survive container replacement.
 
 ## Security notes
 
@@ -156,8 +161,11 @@ filesystem; mount a volume if session state must survive container replacement.
   tool-calling/streaming/usage remains unverified live.
 - `POST /internal/v1/knowledge/search` is implemented provisionally but is not
   yet in `packages/contracts`; the Go backend must add it before merge.
-- SQLite sessions are single-replica; see `docs/operations.md` for the
-  PostgreSQL proposal.
-- Idempotency is per-process TTL memory; use shared storage before scaling out.
-- Cancellation is HTTP-context driven; there is no explicit cancel endpoint.
+- Durable registry is SQLite and single-replica; mount `AGENT_RUN_REGISTRY_DB`
+  on a volume. A shared PostgreSQL registry is required before multiple runtime
+  replicas.
+- Cancellation uses the ADK abort signal plus a grace watchdog. Provider abort
+  behavior still requires live verification.
+- The status/cancel control contract has provisional details awaiting Agent 2
+  confirmation; see `docs/control-contract.md`.
 - Multi-agent delegation and fallback-contact tools are not implemented.
