@@ -243,3 +243,56 @@ func TestJWKSCacheFailsClosedAndRefreshesUnknownKey(t *testing.T) {
 		t.Fatalf("JWKS outage error = %v", err)
 	}
 }
+
+func TestJWKSNegativeCacheSuppressesRepeatedUnknownKids(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateJWK, err := jwk.Import(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := privateJWK.Set(jwk.KeyIDKey, "known"); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateJWK.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+		t.Fatal(err)
+	}
+	publicJWK, err := privateJWK.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(publicJWK); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetches atomic.Int32
+	cache := NewB0JWKSCache(func(context.Context) ([]byte, error) {
+		fetches.Add(1)
+		return payload, nil
+	}, time.Hour)
+	now := time.Unix(1_800_000_000, 0)
+	cache.now = func() time.Time { return now }
+	cache.negativeTTL = 30 * time.Second
+
+	for range 5 {
+		if _, err := cache.key(t.Context(), "forged"); !errors.Is(err, ErrB0UnknownKey) {
+			t.Fatalf("unknown key error = %v", err)
+		}
+	}
+	if fetches.Load() != 1 {
+		t.Fatalf("negative cache fetched %d times, want 1", fetches.Load())
+	}
+	now = now.Add(31 * time.Second)
+	if _, err := cache.key(t.Context(), "forged"); !errors.Is(err, ErrB0UnknownKey) {
+		t.Fatalf("expired negative cache error = %v", err)
+	}
+	if fetches.Load() != 2 {
+		t.Fatalf("expired negative cache fetched %d times, want 2", fetches.Load())
+	}
+}

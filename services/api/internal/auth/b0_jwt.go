@@ -77,19 +77,23 @@ func (r B0PostgresIdentityResolver) ResolveApplicationUser(ctx context.Context, 
 // a token names an unknown key ID. It deliberately fails closed on transport,
 // parse, or key-shape errors.
 type B0JWKSCache struct {
-	mu        sync.Mutex
-	source    func(context.Context) ([]byte, error)
-	ttl       time.Duration
-	now       func() time.Time
-	keys      jwk.Set
-	fetchedAt time.Time
+	mu          sync.Mutex
+	source      func(context.Context) ([]byte, error)
+	ttl         time.Duration
+	negativeTTL time.Duration
+	now         func() time.Time
+	keys        jwk.Set
+	fetchedAt   time.Time
+	unknown     map[string]time.Time
 }
 
 func NewB0JWKSCache(source func(context.Context) ([]byte, error), ttl time.Duration) *B0JWKSCache {
 	return &B0JWKSCache{
-		source: source,
-		ttl:    ttl,
-		now:    time.Now,
+		source:      source,
+		ttl:         ttl,
+		negativeTTL: 30 * time.Second,
+		now:         time.Now,
+		unknown:     make(map[string]time.Time),
 	}
 }
 
@@ -101,14 +105,26 @@ func (c *B0JWKSCache) key(ctx context.Context, kid string) (jwk.Key, error) {
 	defer c.mu.Unlock()
 
 	now := c.now()
+	if until, rejected := c.unknown[kid]; rejected && now.Before(until) {
+		return nil, ErrB0UnknownKey
+	}
+	delete(c.unknown, kid)
+	refreshed := false
 	if c.keys == nil || now.Sub(c.fetchedAt) >= c.ttl {
 		if err := c.refresh(ctx); err != nil {
 			return nil, err
 		}
+		refreshed = true
 	}
 
 	if key, ok := c.keys.LookupKeyID(kid); ok && b0ValidEd25519Key(key) {
 		return key, nil
+	}
+	if refreshed {
+		if c.negativeTTL > 0 {
+			c.unknown[kid] = now.Add(c.negativeTTL)
+		}
+		return nil, ErrB0UnknownKey
 	}
 
 	// A key can rotate between cache loads. Refresh once on an unknown kid.
@@ -117,6 +133,9 @@ func (c *B0JWKSCache) key(ctx context.Context, kid string) (jwk.Key, error) {
 	}
 	key, ok := c.keys.LookupKeyID(kid)
 	if !ok {
+		if c.negativeTTL > 0 {
+			c.unknown[kid] = now.Add(c.negativeTTL)
+		}
 		return nil, ErrB0UnknownKey
 	}
 	if !b0ValidEd25519Key(key) {

@@ -41,6 +41,7 @@ type Config struct {
 	JWKSURL               string
 	JWKSHTTPTimeout       time.Duration
 	JWKSCacheTTL          time.Duration
+	JWKSNegativeTTL       time.Duration
 	JWTMaximumLifetime    time.Duration
 	JWTClockSkew          time.Duration
 }
@@ -91,6 +92,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.JWKSCacheTTL, err = durationEnv("AUTH_JWKS_CACHE_TTL", 5*time.Minute); err != nil {
+		return Config{}, err
+	}
+	if cfg.JWKSNegativeTTL, err = durationEnv("AUTH_JWKS_NEGATIVE_TTL", 30*time.Second); err != nil {
 		return Config{}, err
 	}
 	if cfg.JWTMaximumLifetime, err = durationEnv("AUTH_JWT_MAX_TTL", 60*time.Second); err != nil {
@@ -158,6 +162,9 @@ func Load() (Config, error) {
 		}
 		if cfg.JWTMaximumLifetime > 60*time.Second {
 			return Config{}, errors.New("AUTH_JWT_MAX_TTL must not exceed 60s")
+		}
+		if cfg.JWKSNegativeTTL > 5*time.Minute {
+			return Config{}, errors.New("AUTH_JWKS_NEGATIVE_TTL must not exceed 5m")
 		}
 		if cfg.JWTAlgorithm != "EdDSA" {
 			return Config{}, errors.New("AUTH_JWT_ALGORITHM must be EdDSA")
