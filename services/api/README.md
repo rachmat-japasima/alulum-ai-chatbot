@@ -33,7 +33,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | yes | none | PostgreSQL URL, e.g. `postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable` |
+| `DATABASE_URL` | yes | none | PostgreSQL URL, e.g. `postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable`. API readiness verifies `schema_migrations` against the embedded migration set. |
 | `REDIS_URL` | no | `redis://localhost:6379/0` | Redis queue/cache connection |
 | `HTTP_ADDR` | no | `:8080` | API listen address |
 | `APP_ENV` | no | `development` | Runtime environment |
@@ -63,7 +63,7 @@ go run ./cmd/migrate -direction up
 go run ./cmd/api
 ```
 
-The API does not run migrations automatically, so replicas cannot race each other during deployment.
+The API does not run migrations automatically, so replicas cannot race each other during deployment. It remains live when migration metadata is missing, dirty, or incompatible, but `/health/ready` returns `503` until the exact embedded migration version is present. Use `go run ./cmd/migrate -direction verify` or `go run ./cmd/schemaverify -expected <version>` as a deployment preflight.
 
 Current migration version is 5. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation. Migration 5 adds PostgreSQL execution leases, heartbeats, fencing generations, durable event prefixes, and recovery audit records. Existing active rows at migration time are marked for manual review instead of being assumed dead.
 

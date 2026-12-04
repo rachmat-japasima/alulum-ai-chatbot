@@ -21,6 +21,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	redisplatform "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/recovery"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations"
 )
 
 type App struct {
@@ -36,6 +37,10 @@ type App struct {
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+	expectedMigration, err := migrations.LatestVersion()
+	if err != nil {
+		return nil, fmt.Errorf("resolve required database migration: %w", err)
+	}
 	db, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -99,6 +104,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Knowledge:             knowledge.NewService(knowledge.NewPostgresStore(db.DB), accessService),
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
 		Database:              db,
+		Schema:                database.NewSchemaChecker(db.SQL, expectedMigration),
 		Redis:                 redisClient,
 		Draining:              draining.Load,
 	})
