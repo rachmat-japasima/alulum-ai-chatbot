@@ -1,6 +1,12 @@
+import os
+import sqlite3
 import threading
 
+import pytest
+
+import runtime.storage as storage
 from runtime.registry import RunRegistry
+from runtime.storage import RuntimeStorageError
 
 REQUEST = "req-durable-1"
 CONVERSATION = "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69"
@@ -271,4 +277,93 @@ def test_concurrent_admission_and_cancel_leave_consistent_state(tmp_path):
     assert record is not None
     assert record.status in {"cancelling", "cancelled"}
     assert len(outcomes) == 2
+    registry.close()
+
+
+def test_registry_uses_wal_and_durable_files_under_data_dir(tmp_path):
+    data_dir = tmp_path / "persistent"
+    database = data_dir / "adk_runs.db"
+    registry = RunRegistry(
+        str(database),
+        data_dir=str(data_dir),
+        require_persistent_storage=False,
+    )
+    admit(registry)
+    registry.claim(REQUEST)
+    registry.finish(REQUEST, status="completed", content="durable answer")
+
+    connection = sqlite3.connect(database)
+    assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    connection.close()
+    assert {path.parent for path in data_dir.iterdir()} == {data_dir}
+    assert os.stat(database).st_mode & 0o777 == 0o600
+    registry.close()
+
+    reopened = RunRegistry(
+        str(database),
+        data_dir=str(data_dir),
+        require_persistent_storage=False,
+    )
+    record = reopened.get(REQUEST)
+    assert record is not None
+    assert record.status == "completed"
+    assert record.content == "durable answer"
+    reopened.close()
+
+
+def test_registry_rejects_noncanonical_or_directory_path(tmp_path):
+    with pytest.raises(RuntimeStorageError, match="run registry must be"):
+        RunRegistry(
+            str(tmp_path / "other.db"),
+            data_dir=str(tmp_path),
+            require_persistent_storage=False,
+        )
+
+    database_directory = tmp_path / "adk_runs.db"
+    database_directory.mkdir()
+    with pytest.raises(RuntimeStorageError, match="cannot open run registry"):
+        RunRegistry(
+            str(database_directory),
+            data_dir=str(tmp_path),
+            require_persistent_storage=False,
+        )
+
+
+def test_registry_creation_and_read_only_fail_closed(tmp_path, monkeypatch):
+    data_dir = tmp_path / "created" / "nested"
+    registry = RunRegistry(
+        str(data_dir / "adk_runs.db"),
+        data_dir=str(data_dir),
+        require_persistent_storage=False,
+    )
+    registry.close()
+    assert data_dir.is_dir()
+
+    monkeypatch.setattr(storage.os.path, "ismount", lambda _path: False)
+    with pytest.raises(RuntimeStorageError, match="not a persistent mount"):
+        RunRegistry(
+            str(data_dir / "adk_runs.db"),
+            data_dir=str(data_dir),
+            require_persistent_storage=True,
+        )
+
+    monkeypatch.setattr(storage.os.path, "ismount", lambda _path: True)
+    data_dir.chmod(0o500)
+    try:
+        with pytest.raises(RuntimeStorageError, match="not writable"):
+            RunRegistry(
+                str(data_dir / "adk_runs.db"),
+                data_dir=str(data_dir),
+                require_persistent_storage=True,
+            )
+    finally:
+        data_dir.chmod(0o700)
+
+
+def test_in_memory_registry_remains_supported_for_isolated_tests():
+    registry = RunRegistry(":memory:")
+    record, created = admit(registry)
+    assert created is True
+    assert record.status == "accepted"
     registry.close()

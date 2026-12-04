@@ -9,12 +9,16 @@ reject late admissions.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
+
+from runtime.storage import RuntimeStorageError, prepare_registry_storage
 
 CONTROL_VERSION = "1"
 MAX_RESULT_CHARS = 200_000
@@ -86,36 +90,69 @@ class RunRegistry:
         *,
         retention_seconds: float = 7 * 24 * 3600,
         max_result_chars: int = MAX_RESULT_CHARS,
+        data_dir: str | None = None,
+        require_persistent_storage: bool = False,
     ) -> None:
         self._retention_seconds = retention_seconds
         self._max_result_chars = max_result_chars
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._conn.execute("PRAGMA busy_timeout = 5000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS agent_runtime_runs (
-                request_id TEXT PRIMARY KEY,
-                run_id TEXT NOT NULL,
-                session_id TEXT NOT NULL,
-                instance_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                cancel_requested INTEGER NOT NULL DEFAULT 0,
-                content TEXT NOT NULL DEFAULT '',
-                evidence TEXT NOT NULL DEFAULT '[]',
-                usage TEXT NOT NULL DEFAULT 'null',
-                error_code TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                retention_until TEXT
+        storage_path, _ = prepare_registry_storage(
+            path,
+            data_dir=data_dir or str(Path(path).parent if path != ":memory:" else "."),
+            require_persistent=require_persistent_storage,
+            enforce_canonical_name=data_dir is not None,
+        )
+        try:
+            self._conn = sqlite3.connect(
+                str(storage_path) if storage_path is not None else path,
+                timeout=5.0,
+                check_same_thread=False,
+                isolation_level=None,
             )
-            """
-        )
-        self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS agent_runtime_runs_status_idx "
-            "ON agent_runtime_runs (status, updated_at)"
-        )
+            self._conn.execute("PRAGMA busy_timeout = 5000")
+            if storage_path is not None:
+                journal_mode = self._conn.execute("PRAGMA journal_mode = WAL").fetchone()
+                if journal_mode is None or journal_mode[0].lower() != "wal":
+                    raise RuntimeStorageError("SQLite registry could not enable WAL mode")
+                self._conn.execute("PRAGMA synchronous = FULL")
+                self._conn.execute("PRAGMA wal_autocheckpoint = 1000")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS agent_runtime_runs (
+                    request_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    instance_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    cancel_requested INTEGER NOT NULL DEFAULT 0,
+                    content TEXT NOT NULL DEFAULT '',
+                    evidence TEXT NOT NULL DEFAULT '[]',
+                    usage TEXT NOT NULL DEFAULT 'null',
+                    error_code TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    retention_until TEXT
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS agent_runtime_runs_status_idx "
+                "ON agent_runtime_runs (status, updated_at)"
+            )
+            if storage_path is not None:
+                os.chmod(storage_path, 0o600)
+        except sqlite3.Error as exc:
+            if hasattr(self, "_conn"):
+                self._conn.close()
+            raise RuntimeStorageError(f"cannot open run registry at {path}: {exc}") from exc
+        except OSError as exc:
+            if hasattr(self, "_conn"):
+                self._conn.close()
+            raise RuntimeStorageError(f"cannot secure run registry at {path}: {exc}") from exc
+        except Exception:
+            if hasattr(self, "_conn"):
+                self._conn.close()
+            raise
 
     def close(self) -> None:
         with self._lock:

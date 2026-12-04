@@ -8,8 +8,17 @@ WORKDIR /app
 
 RUN groupadd --system app && useradd --system --gid app --create-home app
 
+ENV AGENT_DATA_DIR=/data \
+    AGENT_RUN_REGISTRY_DB=/data/adk_runs.db \
+    AGENT_SESSION_DB_URL=sqlite+aiosqlite:////data/adk_sessions.db \
+    AGENT_REQUIRE_PERSISTENT_STORAGE=true
+
+RUN mkdir -p /data \
+    && chown app:app /data \
+    && chmod 0700 /data
+
 COPY requirements.lock ./
-RUN pip install -r requirements.lock
+RUN pip install --default-timeout=120 --retries=10 -r requirements.lock
 
 COPY runtime ./runtime
 COPY agents ./agents

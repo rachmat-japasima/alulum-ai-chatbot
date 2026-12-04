@@ -280,6 +280,8 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     registry = RunRegistry(
         config.run_registry_path,
         retention_seconds=config.run_retention_seconds,
+        data_dir=config.data_dir,
+        require_persistent_storage=config.require_persistent_storage,
     )
     supervisor = RunSupervisor(engine, registry, config, instance_id)
 
