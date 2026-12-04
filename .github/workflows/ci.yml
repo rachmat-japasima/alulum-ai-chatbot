@@ -228,6 +228,35 @@ jobs:
           packages/contracts/openapi/openapi.yaml
           --skip-rule no-empty-servers
 
+  p84-b0-auth-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Run Better Auth and Go JWKS foundation proof
+        env:
+          B0_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-b0
+        run: scripts/ci/p84-b0-foundation-proof.sh
+      - name: Upload B0 evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p84-b0-auth-proof-evidence
+          path: artifacts/p84-b0
+          if-no-files-found: warn
+
   persistent-storage:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -257,6 +286,7 @@ jobs:
       - cross-service-integration
       - persistent-storage
       - contracts
+      - p84-b0-auth-proof
       - agent-runtime
     if: always()
     runs-on: ubuntu-latest
@@ -267,17 +297,20 @@ jobs:
           CROSS_SERVICE_RESULT: ${{ needs.cross-service-integration.result }}
           PERSISTENT_STORAGE_RESULT: ${{ needs.persistent-storage.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          P84_B0_RESULT: ${{ needs.p84-b0-auth-proof.result }}
           AGENT_RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
         run: |
           echo "go-api=$GO_API_RESULT"
           echo "cross-service=$CROSS_SERVICE_RESULT"
           echo "persistent-storage=$PERSISTENT_STORAGE_RESULT"
           echo "contracts=$CONTRACTS_RESULT"
+          echo "p84-b0-auth-proof=$P84_B0_RESULT"
           echo "agent-runtime=$AGENT_RUNTIME_RESULT"
           [[ "$GO_API_RESULT" == success ]]
           [[ "$CROSS_SERVICE_RESULT" == success ]]
           [[ "$PERSISTENT_STORAGE_RESULT" == success ]]
           [[ "$CONTRACTS_RESULT" == success ]]
+          [[ "$P84_B0_RESULT" == success ]]
           [[ "$AGENT_RUNTIME_RESULT" == success ]]
 
   frontend:
