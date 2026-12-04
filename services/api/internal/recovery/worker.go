@@ -211,7 +211,8 @@ func (w *Worker) finalize(run conversations.RecoveryRun, snapshot agent_gateway.
 	action := w.action(run, "terminal_import", string(snapshot.Status), string(snapshot.Status))
 	externalRunID := snapshot.RunID
 	sessionID := snapshot.SessionID
-	if snapshot.Status == agent_gateway.ControlCompleted && strings.TrimSpace(content) != "" {
+	truncated := snapshot.Status == agent_gateway.ControlCompleted && dereference(result.ErrorCode) == "OUTPUT_TRUNCATED"
+	if snapshot.Status == agent_gateway.ControlCompleted && strings.TrimSpace(content) != "" && !truncated {
 		ctx, cancel := w.databaseContext()
 		defer cancel()
 		_, err := w.store.CompleteExecution(ctx, conversations.CompleteExecutionParams{
@@ -226,7 +227,7 @@ func (w *Worker) finalize(run conversations.RecoveryRun, snapshot agent_gateway.
 	if code == "ABANDONED_BEFORE_START" {
 		status, code = conversations.ExecutionFailed, "RUNTIME_NOT_STARTED"
 	}
-	if snapshot.Status == agent_gateway.ControlCompleted {
+	if snapshot.Status == agent_gateway.ControlCompleted && strings.TrimSpace(content) == "" {
 		status, code = conversations.ExecutionFailed, "EMPTY_RESPONSE"
 	}
 	ctx, cancel := w.databaseContext()

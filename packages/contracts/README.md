@@ -64,6 +64,8 @@ An intentional retry uses a new key. `retry_of_run_id` may reference a prior fai
 
 Go owns durable end-to-end idempotency and stale-run reconciliation. The Python runtime's process-local `RUN_CONFLICT` guard remains only a secondary collision check. A crashed Go owner loses its PostgreSQL lease. A recovery worker may claim that lease, query the durable ADK run record, and terminalize the existing Go run from an authoritative result. It never submits the original agent request again. A duplicate still resolves the existing run identity and does not invoke ADK.
 
-## P8.3 control compatibility blockers
+## P8.3 control compatibility
 
-The Go client was exercised against Python ADK commit `2719784`. The wire shape matches for authenticated status, cancel, stopping, and terminal snapshots, including omission of `terminal_result` while active. The following committed ADK behaviors still block an unqualified end-to-end recovery verdict: terminal content is capped at 100,000 characters although this contract allows 200,000; detached streams retain supervisor queues and tasks; cancel-before-claim omits `run.started`; and graceful ADK shutdown records `cancelled/CANCELLED` instead of the documented `interrupted/RUNTIME_INTERRUPTED`. The canonical schemas remain unchanged pending ADK remediation.
+The Go client is compatible with Python ADK `fix/p8.3b2-adk-lifecycle-remediation` at `1e57090`. Terminal content is bounded at 200,000 characters, detached stream queues are released without cancelling provider execution, cancel-before-claim emits `run.started` before `run.cancelled`, and graceful shutdown persists `interrupted/RUNTIME_INTERRUPTED`.
+
+When a completed control snapshot carries `terminal_result.error_code=OUTPUT_TRUNCATED`, Go imports the bounded partial content as `failed/OUTPUT_TRUNCATED`. The control schema is unchanged because truncation is expressed through the existing terminal result and error code.

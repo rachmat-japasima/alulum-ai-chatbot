@@ -216,6 +216,25 @@ func TestWorkerRejectsContradictoryPartialContent(t *testing.T) {
 	}
 }
 
+func TestWorkerDoesNotRepresentTruncatedCompletionAsComplete(t *testing.T) {
+	run := recoveryRun()
+	snapshot := controlSnapshot(agent_gateway.ControlCompleted, &agent_gateway.ControlResult{
+		Content:   "bounded partial content",
+		ErrorCode: stringPointer("OUTPUT_TRUNCATED"),
+	})
+	snapshot.RequestID = run.RequestID
+	store := &fakeRecoveryStore{runs: []conversations.RecoveryRun{run}}
+	if err := testWorker(t, store, &fakeControl{status: snapshot}).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.completed != nil {
+		t.Fatalf("truncated output was persisted as completed: %+v", store.completed)
+	}
+	if store.failed == nil || store.failed.Status != conversations.ExecutionFailed || store.failed.ErrorCode != "OUTPUT_TRUNCATED" || store.failed.PartialContent != "bounded partial content" {
+		t.Fatalf("truncated output was not preserved as a failed partial result: %+v", store.failed)
+	}
+}
+
 func TestWorkerDoesNotCallRuntimeWithoutDurableClaim(t *testing.T) {
 	store := &fakeRecoveryStore{claimErr: errors.New("postgres unavailable")}
 	control := &fakeControl{}
