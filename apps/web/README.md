@@ -36,9 +36,15 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 | `BETTER_AUTH_SECRET` | Server-only Better Auth secret of at least 32 characters. |
 | `AUTH_DATABASE_URL` | PostgreSQL URL for the dedicated Better Auth `auth` schema. |
 | `AUTH_TRUSTED_ORIGINS` | Optional comma-separated exact additional origins. |
+| `AUTH_TRUSTED_PROXIES` | Proxy IP addresses or CIDRs allowed to supply client-IP headers. |
+| `AUTH_INGRESS_SECRET` | Ingress-only secret required in production for trusted client-IP headers. |
+| `BETTER_AUTH_SECRETS` | Optional versioned comma-separated secrets during rotation. |
 | `GO_API_INTERNAL_URL` | Private Go API origin used only by Next.js server code. |
 | `AUTH_JWT_ISSUER` | Better Auth JWT issuer. Must match Go. |
 | `AUTH_JWT_AUDIENCE` | Better Auth JWT audience. Must match Go. |
+| `AUTH_EMAIL_WEBHOOK_URL` | HTTPS email-provider webhook used by production security email delivery. |
+| `AUTH_EMAIL_WEBHOOK_SECRET` | Bearer secret for the production email webhook. |
+| `AUTH_EMAIL_FROM` | Sender identity for security notifications. |
 
 Bootstrap values are environment-only and must never be committed. Use
 `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`,
@@ -115,8 +121,9 @@ the Better Auth cookie directly to Go.
   UUID conversation IDs.
 - No UI flow yet to create a conversation or browse server conversations.
 - Dashboard pages beyond conversations are structural foundations only.
-- Staff invitation, password recovery delivery, SMTP, and self-service account
-  management remain pending later P8.4 milestones.
-- Better Auth rate limiting is process-local and assumes one Next.js process.
+- Production email delivery still requires deployment and live provider
+  verification. Local and CI use the explicit capture transport.
+- The PostgreSQL rate-limit table requires every Next.js instance to use the
+  same database. Production ingress limits remain a defense-in-depth task.
 - Queued/running crash survivors are reported as existing state by the backend;
   automatic execution recovery/stale-run reconciliation is not implemented.
