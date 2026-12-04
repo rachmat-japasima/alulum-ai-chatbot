@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookOpenCheck, ShieldCheck, Waypoints } from "lucide-react";
 import { LoginForm } from "@/features/auth/login-form";
@@ -94,7 +95,9 @@ export default async function LoginPage() {
             </div>
             <div>
               <p className="font-semibold leading-tight">Al-Ulum</p>
-              <p className="text-xs text-muted-foreground">Layanan Pendidikan</p>
+              <p className="text-xs text-muted-foreground">
+                Layanan Pendidikan
+              </p>
             </div>
           </div>
 
@@ -108,6 +111,12 @@ export default async function LoginPage() {
           <div className="mt-8">
             <LoginForm />
           </div>
+          <Link
+            href="/login/forgot-password"
+            className="mt-4 block text-center text-sm underline"
+          >
+            Lupa kata sandi
+          </Link>
 
           <p className="mt-6 rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
             Akun hanya dibuat melalui bootstrap atau undangan administrator.

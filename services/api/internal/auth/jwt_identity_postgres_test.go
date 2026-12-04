@@ -22,6 +22,7 @@ func TestPostgresIdentityResolverMapsExactlyOneActiveUser(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	resolver := PostgresIdentityResolver{DB: client.DB}
+	authenticator := &JWTAuthenticator{db: client.DB}
 	subject := uuid.NewString()
 	authSubject := uuid.MustParse(subject)
 	applicationUserID := uuid.New()
@@ -49,6 +50,9 @@ func TestPostgresIdentityResolverMapsExactlyOneActiveUser(t *testing.T) {
 	if resolved != applicationUserID {
 		t.Fatalf("resolved user = %s, want %s", resolved, applicationUserID)
 	}
+	if !authenticator.onboardingComplete(t.Context(), applicationUserID, subject) {
+		t.Fatal("completed onboarding was not accepted")
+	}
 
 	if _, err := client.SQL.ExecContext(t.Context(), `
 		INSERT INTO users (email, display_name, organization_id, auth_user_id, auth_onboarding_completed_at)
@@ -66,7 +70,7 @@ func TestPostgresIdentityResolverMapsExactlyOneActiveUser(t *testing.T) {
 	}{
 		{name: "inactive", status: "inactive", deletedAt: nil, onboarded: time.Now(), want: ErrB0IdentityInactive},
 		{name: "deleted", status: "active", deletedAt: time.Now(), onboarded: time.Now(), want: ErrB0IdentityInactive},
-		{name: "onboarding incomplete", status: "active", deletedAt: nil, onboarded: nil, want: ErrOnboardingRequired},
+		{name: "onboarding incomplete", status: "active", deletedAt: nil, onboarded: nil, want: nil},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if _, err := client.SQL.ExecContext(t.Context(), `
@@ -76,7 +80,15 @@ func TestPostgresIdentityResolverMapsExactlyOneActiveUser(t *testing.T) {
 			`, applicationUserID, testCase.status, testCase.deletedAt, testCase.onboarded); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := resolver.ResolveApplicationUser(t.Context(), subject); !errors.Is(err, testCase.want) {
+			resolved, err := resolver.ResolveApplicationUser(t.Context(), subject)
+			if testCase.want == nil {
+				if err != nil || resolved != applicationUserID {
+					t.Fatalf("pending identity result = %s, error = %v", resolved, err)
+				}
+				if authenticator.onboardingComplete(t.Context(), applicationUserID, subject) {
+					t.Fatal("incomplete onboarding was accepted by application auth")
+				}
+			} else if !errors.Is(err, testCase.want) {
 				t.Fatalf("error = %v, want %v", err, testCase.want)
 			}
 		})

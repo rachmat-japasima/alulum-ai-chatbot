@@ -8,7 +8,13 @@ import { AuthRequestError, postAuth } from "@/lib/auth/client";
 
 type MfaMode = "challenge" | "enroll";
 
-export function MfaForm({ mode }: { mode: MfaMode }) {
+export function MfaForm({
+  mode,
+  onboarding = false,
+}: {
+  mode: MfaMode;
+  onboarding?: boolean;
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +31,21 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
           backupCode
             ? "/api/auth/two-factor/verify-backup-code"
             : "/api/auth/two-factor/verify-totp",
-          { code: String(formData.get("code") ?? "").trim(), trustDevice: false },
+          {
+            code: String(formData.get("code") ?? "").trim(),
+            trustDevice: false,
+          },
         );
+        if (onboarding) {
+          const completion = await fetch("/api/auth/onboarding/complete", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          });
+          if (!completion.ok) throw new Error("ONBOARDING_UNAVAILABLE");
+        }
         router.push("/dashboard");
         router.refresh();
       } catch (requestError) {
@@ -43,14 +62,17 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
     setError(null);
     startTransition(async () => {
       try {
-        const result = await postAuth<{ totpURI: string; backupCodes: string[] }>(
-          "/api/auth/two-factor/enable",
-          {
-            method: "totp",
-            password: String(formData.get("password") ?? ""),
-          },
-        );
-        setEnrollment({ totpURI: result.totpURI, backupCodes: result.backupCodes });
+        const result = await postAuth<{
+          totpURI: string;
+          backupCodes: string[];
+        }>("/api/auth/two-factor/enable", {
+          method: "totp",
+          password: String(formData.get("password") ?? ""),
+        });
+        setEnrollment({
+          totpURI: result.totpURI,
+          backupCodes: result.backupCodes,
+        });
       } catch {
         setError("Pendaftaran MFA membutuhkan sesi dan kata sandi yang valid.");
       }
@@ -61,7 +83,8 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
     return (
       <form action={beginEnrollment} className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          MFA wajib untuk Super Admin dan Administrator sebelum dashboard dapat digunakan.
+          MFA wajib untuk Super Admin dan Administrator sebelum dashboard dapat
+          digunakan.
         </p>
         <label htmlFor="mfa-password" className="text-sm font-medium">
           Konfirmasi kata sandi
@@ -76,7 +99,11 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
         <Button type="submit" className="w-full" disabled={pending}>
           {pending ? "Menyiapkan..." : "Mulai pendaftaran MFA"}
         </Button>
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
       </form>
     );
   }
@@ -85,13 +112,17 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
     <div className="space-y-5">
       {enrollment ? (
         <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
-          <p className="text-sm font-medium">Tambahkan akun ke aplikasi authenticator.</p>
+          <p className="text-sm font-medium">
+            Tambahkan akun ke aplikasi authenticator.
+          </p>
           <code className="block break-all rounded bg-background p-3 text-xs">
             {enrollment.totpURI}
           </code>
           <div>
             <p className="text-sm font-medium">Kode pemulihan</p>
-            <p className="mt-1 text-xs text-muted-foreground">Simpan kode ini sekarang. Kode tidak ditampilkan lagi.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Simpan kode ini sekarang. Kode tidak ditampilkan lagi.
+            </p>
             <code className="mt-2 block whitespace-pre-wrap rounded bg-background p-3 text-xs">
               {enrollment.backupCodes.join("\n")}
             </code>
@@ -99,8 +130,16 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
         </div>
       ) : null}
       <form action={verify} className="space-y-3">
-        <label htmlFor="mfa-code" className="text-sm font-medium">Kode authenticator</label>
-        <Input id="mfa-code" name="code" inputMode="numeric" autoComplete="one-time-code" required />
+        <label htmlFor="mfa-code" className="text-sm font-medium">
+          Kode authenticator
+        </label>
+        <Input
+          id="mfa-code"
+          name="code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          required
+        />
         <Button type="submit" className="w-full" disabled={pending}>
           {pending ? "Memverifikasi..." : "Verifikasi"}
         </Button>
@@ -113,14 +152,30 @@ export function MfaForm({ mode }: { mode: MfaMode }) {
           }}
           className="space-y-3 border-t pt-4"
         >
-          <label htmlFor="backup-code" className="text-sm font-medium">Gunakan kode pemulihan</label>
-          <Input id="backup-code" name="code" autoComplete="one-time-code" required />
-          <Button type="submit" variant="outline" className="w-full" disabled={pending}>
+          <label htmlFor="backup-code" className="text-sm font-medium">
+            Gunakan kode pemulihan
+          </label>
+          <Input
+            id="backup-code"
+            name="code"
+            autoComplete="one-time-code"
+            required
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            className="w-full"
+            disabled={pending}
+          >
             Verifikasi kode pemulihan
           </Button>
         </form>
       ) : null}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

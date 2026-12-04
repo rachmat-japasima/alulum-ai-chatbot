@@ -8,6 +8,7 @@ import { getRequestSession, getServerAuth } from "./server-auth";
 type GoSessionResponse = {
   data: {
     user: { id: string; email: string; display_name: string };
+    roles: Array<{ role_key: string; scope_type: string }>;
     permissions: string[];
   };
 };
@@ -78,6 +79,10 @@ export async function getApplicationSessionState(): Promise<ApplicationSessionSt
         name: body.data.user.display_name,
         email: body.data.user.email,
       },
+      roles: body.data.roles.map(({ role_key, scope_type }) => ({
+        role_key,
+        scope_type,
+      })),
       permissions: body.data.permissions as Session["permissions"],
       dev: false,
       expiresAt: new Date(current.session.expiresAt).getTime(),

@@ -1,15 +1,13 @@
 import "server-only";
 
 import { headers } from "next/headers";
-import {
-  createAppAuth,
-  readAppAuthConfig,
-  type AppAuth,
-} from "./better-auth";
+import { createAppAuth, readAppAuthConfig, type AppAuth } from "./better-auth";
 import { sessionPolicy } from "./session-policy";
+import type { Pool } from "pg";
 
 type ServerAuth = {
   auth: AppAuth;
+  pool: Pool;
   close: () => Promise<void>;
 };
 
@@ -20,11 +18,17 @@ export function getServerAuth(): AppAuth {
   const instance = createAppAuth(readAppAuthConfig());
   serverAuth = {
     auth: instance.auth,
+    pool: instance.pool,
     close: async () => {
       await instance.pool.end();
     },
   };
   return instance.auth;
+}
+
+export function getServerPool(): Pool {
+  getServerAuth();
+  return serverAuth!.pool;
 }
 
 export async function getSessionFromHeaders(

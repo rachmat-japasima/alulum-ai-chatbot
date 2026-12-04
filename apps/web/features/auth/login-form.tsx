@@ -23,7 +23,9 @@ export function LoginForm() {
           twoFactorRedirect?: boolean;
           user?: { twoFactorEnabled?: boolean };
         }>("/api/auth/sign-in/email", {
-          email: String(formData.get("email") ?? "").trim().toLowerCase(),
+          email: String(formData.get("email") ?? "")
+            .trim()
+            .toLowerCase(),
           password: String(formData.get("password") ?? ""),
         });
         if (result.twoFactorRedirect) {
@@ -36,24 +38,29 @@ export function LoginForm() {
           if (access.ok) {
             router.push("/dashboard");
           } else {
-            const body = (await access.json().catch(() => ({}))) as ApplicationAccessError;
+            const body = (await access
+              .json()
+              .catch(() => ({}))) as ApplicationAccessError;
             if (body.error?.code === "MFA_REQUIRED") {
               router.push("/login/mfa-setup");
             } else if (body.error?.code === "ONBOARDING_REQUIRED") {
-              setError("Akun belum menyelesaikan onboarding aplikasi.");
+              router.push("/login/mfa-setup?onboarding=1");
             } else if (access.status === 401) {
               setError("Sesi tidak valid. Silakan masuk kembali.");
             } else if (access.status === 403) {
               setError("Akun ini belum diotorisasi untuk mengakses aplikasi.");
             } else {
-              setError("Layanan autentikasi aplikasi tidak tersedia. Coba lagi.");
+              setError(
+                "Layanan autentikasi aplikasi tidak tersedia. Coba lagi.",
+              );
             }
           }
         }
         router.refresh();
       } catch (requestError) {
         setError(
-          requestError instanceof AuthRequestError && requestError.status === 401
+          requestError instanceof AuthRequestError &&
+            requestError.status === 401
             ? "Email atau kata sandi tidak valid."
             : "Autentikasi tidak dapat diselesaikan. Coba lagi.",
         );

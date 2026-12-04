@@ -14,6 +14,7 @@ func TestJWTAuthenticatorRejectsLifetimeAboveSixtySeconds(t *testing.T) {
 		JWKSURL:         "http://jwks.invalid",
 		JWKSHTTPTimeout: time.Second,
 		JWKSCacheTTL:    time.Minute,
+		JWKSNegativeTTL: 30 * time.Second,
 		MaximumLifetime: 61 * time.Second,
 		ClockSkew:       5 * time.Second,
 	})
@@ -29,6 +30,7 @@ func TestJWTAuthenticatorValidatesJWKSURLAndClockSkew(t *testing.T) {
 		JWKSURL:         "https://auth.example.test/api/auth/jwks",
 		JWKSHTTPTimeout: time.Second,
 		JWKSCacheTTL:    time.Minute,
+		JWKSNegativeTTL: 30 * time.Second,
 		MaximumLifetime: 60 * time.Second,
 		ClockSkew:       5 * time.Second,
 	}
