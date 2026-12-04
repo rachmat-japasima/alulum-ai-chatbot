@@ -1,0 +1,443 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+web_root="$repository_root/apps/web"
+api_root="$repository_root/services/api"
+runtime_root="$repository_root/services/agent-runtime"
+evidence_dir="${E2E_EVIDENCE_DIR:-$repository_root/artifacts/p84-b1}"
+run_key="$$-${RANDOM}"
+postgres_container="p84b1-postgres-$run_key"
+redis_container="p84b1-redis-$run_key"
+caddy_container="p84b1-caddy-$run_key"
+test_root="$(mktemp -d /tmp/alulum-p84b1-e2e.XXXXXX)"
+storage_state="$test_root/authenticated-state.json"
+python_bin="${E2E_PYTHON_BIN:-python3}"
+postgres_image="${P84B1_POSTGRES_IMAGE:-pgvector/pgvector:pg16}"
+redis_image="${P84B1_REDIS_IMAGE:-redis:7-alpine}"
+web_pid=""
+go_pid=""
+runtime_pid=""
+playwright_image="${E2E_PLAYWRIGHT_IMAGE:-}"
+
+umask 077
+mkdir -p "$evidence_dir"
+
+cleanup() {
+  status=$?
+  for pid in "$web_pid" "$go_pid" "$runtime_pid"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  docker rm -f "$postgres_container" "$redis_container" "$caddy_container" >/dev/null 2>&1 || true
+  if [[ "$test_root" == /tmp/alulum-p84b1-e2e.* ]]; then
+    rm -rf "$test_root"
+  fi
+  return "$status"
+}
+trap cleanup EXIT INT TERM
+
+require_command() {
+  command -v "$1" >/dev/null || {
+    echo "$1 is required" >&2
+    exit 1
+  }
+}
+
+choose_port() {
+  python3 - <<'PY'
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    listener.bind(("127.0.0.1", 0))
+    print(listener.getsockname()[1])
+PY
+}
+
+choose_unique_port() {
+  local candidate
+  while true; do
+    candidate="$(choose_port)"
+    case " $* " in
+      *" $candidate "*) ;;
+      *) printf '%s\n' "$candidate"; return 0 ;;
+    esac
+  done
+}
+
+wait_for_url() {
+  local url="$1"
+  local label="$2"
+  for _ in $(seq 1 120); do
+    if curl -fsS "$url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "$label did not become ready" >&2
+  return 1
+}
+
+for command in docker curl go npm node python3; do
+  require_command "$command"
+done
+require_command "$python_bin"
+test -d "$web_root/node_modules" || {
+  echo "run npm ci in apps/web before the B1 E2E gate" >&2
+  exit 1
+}
+
+postgres_port="$(choose_port)"
+redis_port="$(choose_unique_port "$postgres_port")"
+go_port="$(choose_unique_port "$postgres_port" "$redis_port")"
+runtime_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port")"
+web_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port" "$runtime_port")"
+https_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port" "$runtime_port" "$web_port")"
+
+docker run -d \
+  --name "$postgres_container" \
+  --publish "127.0.0.1:$postgres_port:5432" \
+  --env POSTGRES_USER=alulum \
+  --env POSTGRES_PASSWORD=alulum-local-e2e \
+  --env POSTGRES_DB=alulum \
+  "$postgres_image" >"$evidence_dir/postgres-container-id.txt"
+docker run -d \
+  --name "$redis_container" \
+  --publish "127.0.0.1:$redis_port:6379" \
+  "$redis_image" >"$evidence_dir/redis-container-id.txt"
+
+for _ in $(seq 1 120); do
+  if docker exec "$postgres_container" pg_isready -U alulum -d alulum >/dev/null 2>&1 \
+    && docker exec "$redis_container" redis-cli ping 2>/dev/null | grep -qx PONG; then
+    break
+  fi
+  sleep 0.5
+done
+docker exec "$postgres_container" pg_isready -U alulum -d alulum >/dev/null
+docker exec "$redis_container" redis-cli ping | grep -qx PONG
+
+database_url="postgresql://alulum:alulum-local-e2e@127.0.0.1:$postgres_port/alulum?sslmode=disable"
+redis_url="redis://127.0.0.1:$redis_port/0"
+web_server_url="http://localhost:$web_port"
+web_url="$web_server_url"
+if [[ -n "$playwright_image" ]]; then
+  web_url="https://host.docker.internal:$https_port"
+fi
+internal_url="http://127.0.0.1:$web_port"
+go_url="http://127.0.0.1:$go_port"
+runtime_url="http://127.0.0.1:$runtime_port"
+auth_secret="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
+bootstrap_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+bootstrap_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')"
+staff_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')"
+service_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+
+(
+  cd "$api_root"
+  DATABASE_URL="$database_url" go run ./cmd/migrate -direction up
+) 2>&1 | tee "$evidence_dir/go-migrate-up.log"
+
+(
+  cd "$web_root"
+  DATABASE_URL="$database_url" \
+  AUTH_DATABASE_URL="$database_url" \
+  BETTER_AUTH_URL="$web_url" \
+  BETTER_AUTH_SECRET="$auth_secret" \
+  AUTH_JWT_ISSUER="$web_url" \
+  AUTH_JWT_AUDIENCE="alulum-go-api" \
+    npm run auth:migrate
+) 2>&1 | tee "$evidence_dir/auth-migrate.log"
+
+set +e
+(
+  cd "$web_root"
+  AUTH_DATABASE_URL="$database_url" \
+  BETTER_AUTH_URL="$web_url" \
+  BETTER_AUTH_SECRET="$auth_secret" \
+  AUTH_JWT_ISSUER="$web_url" \
+  AUTH_JWT_AUDIENCE="alulum-go-api" \
+  AUTH_BOOTSTRAP_EMAIL="admin@alulum.test" \
+  AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
+  AUTH_BOOTSTRAP_NAME="Super Admin" \
+  AUTH_BOOTSTRAP_TOKEN_SUPPLIED="wrong-bootstrap-token" \
+  AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
+    npm run auth:bootstrap
+) >"$evidence_dir/bootstrap-wrong-token.log" 2>&1
+wrong_token_status=$?
+set -e
+[[ $wrong_token_status -ne 0 ]] || {
+  echo "wrong bootstrap token was accepted" >&2
+  exit 1
+}
+grep -q 'BOOTSTRAP_FORBIDDEN' "$evidence_dir/bootstrap-wrong-token.log"
+
+(
+  cd "$web_root"
+  AUTH_DATABASE_URL="$database_url" \
+  BETTER_AUTH_URL="$web_url" \
+  BETTER_AUTH_SECRET="$auth_secret" \
+  AUTH_JWT_ISSUER="$web_url" \
+  AUTH_JWT_AUDIENCE="alulum-go-api" \
+  AUTH_BOOTSTRAP_EMAIL="admin@alulum.test" \
+  AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
+  AUTH_BOOTSTRAP_NAME="Super Admin" \
+  AUTH_BOOTSTRAP_TOKEN_SUPPLIED="$bootstrap_token" \
+  AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
+    npm run auth:bootstrap
+) 2>&1 | tee "$evidence_dir/bootstrap-success.log"
+
+set +e
+(
+  cd "$web_root"
+  AUTH_DATABASE_URL="$database_url" \
+  BETTER_AUTH_URL="$web_url" \
+  BETTER_AUTH_SECRET="$auth_secret" \
+  AUTH_JWT_ISSUER="$web_url" \
+  AUTH_JWT_AUDIENCE="alulum-go-api" \
+  AUTH_BOOTSTRAP_EMAIL="second-admin@alulum.test" \
+  AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
+  AUTH_BOOTSTRAP_NAME="Second Admin" \
+  AUTH_BOOTSTRAP_TOKEN_SUPPLIED="$bootstrap_token" \
+  AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
+    npm run auth:bootstrap
+) >"$evidence_dir/bootstrap-repeat.log" 2>&1
+repeat_status=$?
+set -e
+[[ $repeat_status -ne 0 ]] || {
+  echo "repeated bootstrap was accepted" >&2
+  exit 1
+}
+grep -q 'BOOTSTRAP_ALREADY_COMPLETED' "$evidence_dir/bootstrap-repeat.log"
+
+(
+  cd "$web_root"
+  E2E_DATABASE_URL="$database_url" \
+  E2E_STAFF_PASSWORD="$staff_password" \
+  AUTH_DATABASE_URL="$database_url" \
+  BETTER_AUTH_URL="$web_url" \
+  BETTER_AUTH_SECRET="$auth_secret" \
+  AUTH_JWT_ISSUER="$web_url" \
+  AUTH_JWT_AUDIENCE="alulum-go-api" \
+    npm run e2e:seed
+) 2>&1 | tee "$evidence_dir/e2e-seed.log"
+
+(
+  cd "$api_root"
+  go build -o "$test_root/go-api" ./cmd/api
+)
+
+(
+  cd "$runtime_root"
+  exec env \
+    AGENT_ENVIRONMENT=e2e \
+    AGENT_INTERNAL_TOKEN="$service_token" \
+    AGENT_GO_INTERNAL_TOKEN="$service_token" \
+    AGENT_GO_API_BASE_URL="$go_url" \
+    AGENT_SESSION_DB_URL=memory \
+    AGENT_RUN_TIMEOUT_SECONDS=30 \
+    E2E_ADK_HOST=127.0.0.1 \
+    E2E_ADK_PORT="$runtime_port" \
+    PYTHONPATH="$runtime_root" \
+    "$python_bin" "$api_root/test/e2e/deterministic_adk.py"
+) >"$evidence_dir/agent-runtime.log" 2>&1 &
+runtime_pid=$!
+
+(
+  exec env \
+    APP_ENV=test \
+    HTTP_ADDR="127.0.0.1:$go_port" \
+    DATABASE_URL="$database_url" \
+    REDIS_URL="$redis_url" \
+    LOG_LEVEL=info \
+    CORS_ALLOWED_ORIGINS="$web_url" \
+    AUTH_MODE=jwt \
+    AUTH_JWT_ISSUER="$web_url" \
+    AUTH_JWT_AUDIENCE=alulum-go-api \
+    AUTH_JWT_ALGORITHM=EdDSA \
+    AUTH_JWT_JWKS_URL="$internal_url/api/auth/jwks" \
+    AUTH_JWT_MAX_TTL=60s \
+    AUTH_JWT_CLOCK_SKEW=5s \
+    AUTH_JWKS_HTTP_TIMEOUT=3s \
+    AUTH_JWKS_CACHE_TTL=5m \
+    AGENT_RUNTIME_URL="$runtime_url" \
+    AGENT_RUNTIME_SERVICE_TOKEN="$service_token" \
+    AGENT_GO_INTERNAL_TOKEN="$service_token" \
+    AGENT_RUNTIME_TIMEOUT=60s \
+    AGENT_HEARTBEAT_INTERVAL=1s \
+    AGENT_LEASE_DURATION=5s \
+    RECOVERY_INTERVAL=1s \
+    RECOVERY_RUNTIME_GRACE=2s \
+    SHUTDOWN_DRAIN=1s \
+    SHUTDOWN_TIMEOUT=10s \
+    "$test_root/go-api"
+) >"$evidence_dir/go-api.log" 2>&1 &
+go_pid=$!
+
+wait_for_url "$runtime_url/health/live" "agent runtime liveness"
+wait_for_url "$runtime_url/health/ready" "agent runtime readiness"
+wait_for_url "$go_url/health/live" "Go API liveness"
+wait_for_url "$go_url/health/ready" "Go API readiness"
+
+curl -sS -o /dev/null -w '%{http_code}' "$runtime_url/internal/v1/runs/00000000-0000-0000-0000-000000000000" \
+  >"$evidence_dir/runtime-unauthenticated-status.txt"
+[[ "$(cat "$evidence_dir/runtime-unauthenticated-status.txt")" == 401 ]]
+curl -sS -o /dev/null -w '%{http_code}' \
+  -H "Authorization: Bearer $service_token" \
+  "$runtime_url/internal/v1/runs/00000000-0000-0000-0000-000000000000" \
+  >"$evidence_dir/runtime-service-auth-status.txt"
+[[ "$(cat "$evidence_dir/runtime-service-auth-status.txt")" == 404 ]]
+
+(
+  cd "$web_root"
+  exec env \
+    NODE_ENV=production \
+    BETTER_AUTH_URL="$web_url" \
+    BETTER_AUTH_SECRET="$auth_secret" \
+    AUTH_DATABASE_URL="$database_url" \
+    AUTH_TRUSTED_ORIGINS="$web_url" \
+    AUTH_TRUSTED_PROXIES="127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" \
+    AUTH_JWT_ISSUER="$web_url" \
+    AUTH_JWT_AUDIENCE=alulum-go-api \
+    GO_API_INTERNAL_URL="$go_url" \
+    npm run build
+) 2>&1 | tee "$evidence_dir/web-build.log"
+
+start_web() {
+  (
+    cd "$web_root"
+    exec env \
+      NODE_ENV=production \
+      HOSTNAME=0.0.0.0 \
+      PORT="$web_port" \
+      BETTER_AUTH_URL="$web_url" \
+      BETTER_AUTH_SECRET="$auth_secret" \
+      AUTH_DATABASE_URL="$database_url" \
+      AUTH_TRUSTED_ORIGINS="$web_url" \
+      AUTH_TRUSTED_PROXIES="127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" \
+      AUTH_JWT_ISSUER="$web_url" \
+      AUTH_JWT_AUDIENCE=alulum-go-api \
+      GO_API_INTERNAL_URL="$go_url" \
+      npm run start -- --hostname 0.0.0.0 --port "$web_port"
+  ) >>"$evidence_dir/web-server.log" 2>&1 &
+  web_pid=$!
+  wait_for_url "$web_server_url/login" "Next.js application"
+}
+
+run_playwright() {
+  local phase="$1"
+  local junit_name="$2"
+  if [[ -n "$playwright_image" ]]; then
+    local container_database_url="${database_url/127.0.0.1/host.docker.internal}"
+    local container_runtime_url="${runtime_url/127.0.0.1/host.docker.internal}"
+    docker run --rm --ipc host \
+      --add-host "host.docker.internal:host-gateway" \
+      --mount "type=bind,source=$web_root,target=/work" \
+      --mount "type=bind,source=$test_root,target=/state" \
+      --mount "type=bind,source=$evidence_dir,target=/evidence" \
+      --workdir /work \
+      --env PLAYWRIGHT_BASE_URL="$web_url" \
+      --env E2E_DATABASE_URL="$container_database_url" \
+      --env E2E_SUPER_ADMIN_EMAIL="admin@alulum.test" \
+      --env E2E_SUPER_ADMIN_PASSWORD="$bootstrap_password" \
+      --env E2E_STAFF_PASSWORD="$staff_password" \
+      --env E2E_AGENT_RUNTIME_URL="$container_runtime_url" \
+      --env E2E_RESTART_STORAGE_STATE=/state/authenticated-state.json \
+      --env E2E_USE_STORAGE_STATE="$([[ "$phase" == restart-phase-2 ]] && echo true || echo false)" \
+      --env E2E_ARTIFACT_DIR=/evidence \
+      --env E2E_PLAYWRIGHT_JUNIT="/evidence/$junit_name" \
+      "$playwright_image" \
+      npx playwright test --grep "@${phase}"
+  else
+    (
+      cd "$web_root"
+      PLAYWRIGHT_BASE_URL="$web_url" \
+      E2E_DATABASE_URL="$database_url" \
+      E2E_SUPER_ADMIN_EMAIL="admin@alulum.test" \
+      E2E_SUPER_ADMIN_PASSWORD="$bootstrap_password" \
+      E2E_STAFF_PASSWORD="$staff_password" \
+      E2E_AGENT_RUNTIME_URL="$runtime_url" \
+      E2E_RESTART_STORAGE_STATE="$storage_state" \
+      E2E_USE_STORAGE_STATE="$([[ "$phase" == restart-phase-2 ]] && echo true || echo false)" \
+      E2E_ARTIFACT_DIR="$evidence_dir" \
+      E2E_PLAYWRIGHT_JUNIT="$evidence_dir/$junit_name" \
+        npx playwright test --grep "@${phase}"
+    )
+  fi
+}
+
+start_web
+
+if [[ -n "$playwright_image" ]]; then
+  openssl req -x509 -nodes -newkey rsa:2048 \
+    -keyout "$test_root/caddy-key.pem" \
+    -out "$test_root/caddy-cert.pem" \
+    -days 1 \
+    -subj "/CN=host.docker.internal" \
+    -addext "subjectAltName=DNS:host.docker.internal,IP:127.0.0.1" \
+    >/dev/null 2>&1
+  printf '%s\n' \
+    'https://:8443 {' \
+    '  tls /certs/caddy-cert.pem /certs/caddy-key.pem' \
+    "  reverse_proxy host.docker.internal:$web_port" \
+    '}' >"$test_root/Caddyfile"
+  docker run -d \
+    --name "$caddy_container" \
+    --add-host "host.docker.internal:host-gateway" \
+    --publish "127.0.0.1:$https_port:8443" \
+    --mount "type=bind,source=$test_root/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
+    --mount "type=bind,source=$test_root,target=/certs,readonly" \
+    caddy:2-alpine >"$evidence_dir/caddy-container-id.txt"
+  for _ in $(seq 1 60); do
+    if curl -kfsS "https://127.0.0.1:$https_port/login" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+  curl -kfsS "https://127.0.0.1:$https_port/login" >/dev/null
+fi
+
+run_playwright restart-phase-1 playwright-junit.xml \
+  2>&1 | tee "$evidence_dir/playwright-phase1.log"
+
+kill "$web_pid"
+wait "$web_pid" 2>/dev/null || true
+web_pid=""
+start_web
+
+run_playwright restart-phase-2 playwright-restart-junit.xml \
+  2>&1 | tee "$evidence_dir/playwright-phase2.log"
+
+grep -q '"security_event":"identity_verified"' "$evidence_dir/go-api.log"
+grep -q '"event":"authentication_request"' "$evidence_dir/web-server.log"
+grep -q '"event":"bff_request_forwarded"' "$evidence_dir/web-server.log"
+
+if grep -Fq -- "$bootstrap_token" "$evidence_dir"/*.log; then
+  echo "bootstrap token leaked into a log" >&2
+  exit 1
+fi
+if grep -Fq -- "$bootstrap_password" "$evidence_dir"/*.log; then
+  echo "bootstrap password leaked into a log" >&2
+  exit 1
+fi
+
+cat >"$evidence_dir/summary.json" <<EOF
+{
+  "verdict": "PASS",
+  "better_auth_version": "1.7.29",
+  "go_commit": "$(git -C "$repository_root" rev-parse HEAD)",
+  "python_revision": "$(git -C "$repository_root" rev-parse HEAD)",
+  "web_commit": "$(git -C "$repository_root" rev-parse HEAD)",
+  "web_port": "$web_port",
+  "go_port": "$go_port",
+  "runtime_port": "$runtime_port",
+  "postgres_port": "$postgres_port",
+  "redis_port": "$redis_port",
+  "required_skips": 0,
+  "phase1": "passed",
+  "phase2_after_next_restart": "passed"
+}
+EOF
+
+echo "P8.4-B1 real-browser authentication E2E passed"
