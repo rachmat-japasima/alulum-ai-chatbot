@@ -111,6 +111,18 @@ try {
     );
   }
 
+  await client.query(
+    `INSERT INTO security_audit_events (
+	       event_type, outcome, actor_user_id, actor_auth_subject, organization_id, metadata
+	     ) VALUES ('system.bootstrap_super_admin', 'success', $1, $2, $3, $4::jsonb)`,
+    [
+      applicationUserId,
+      authUserId,
+      organizationId,
+      JSON.stringify({ bootstrap: true }),
+    ],
+  );
+
   await client.query("COMMIT");
   process.stdout.write(
     `bootstrap_completed=true application_user_id=${applicationUserId} auth_user_id=${authUserId}\n`,
@@ -119,9 +131,9 @@ try {
   await client.query("ROLLBACK").catch(() => undefined);
   throw error;
 } finally {
-  await client.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]).catch(
-    () => undefined,
-  );
+  await client
+    .query("SELECT pg_advisory_unlock($1)", [LOCK_KEY])
+    .catch(() => undefined);
   client.release();
   await pool.end();
 }

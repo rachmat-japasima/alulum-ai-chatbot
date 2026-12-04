@@ -17,7 +17,9 @@
     "e2e:seed": "node --experimental-strip-types e2e/setup.ts",
     "b0:foundation": "node --experimental-strip-types --test b0-proof/foundation.test.ts",
     "auth:migrate": "node --experimental-strip-types scripts/auth-migrate.ts",
-    "auth:bootstrap": "node --experimental-strip-types scripts/bootstrap-super-admin.ts"
+    "auth:bootstrap": "node --experimental-strip-types scripts/bootstrap-super-admin.ts",
+    "auth:reconcile": "node --experimental-strip-types scripts/auth-reconcile.ts",
+    "auth:recover-super-admin": "node --experimental-strip-types scripts/recover-super-admin-mfa.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "4.0.193",

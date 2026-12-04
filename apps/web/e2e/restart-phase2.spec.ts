@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { Pool } from "pg";
 
 const origin = process.env.PLAYWRIGHT_BASE_URL;
 if (!origin) throw new Error("PLAYWRIGHT_BASE_URL is required");
@@ -16,7 +17,9 @@ test("session and terminal data survive a Next.js restart @restart-phase-2", asy
   expect(response.body.data.user.email).toBe("staff-b@alulum.test");
 });
 
-test("failed sign-ins are rate limited @restart-phase-2", async ({ browser }) => {
+test("failed sign-ins are rate limited @restart-phase-2", async ({
+  browser,
+}) => {
   const context = await browser.newContext();
   const request = context.request;
   const statuses: number[] = [];
@@ -35,5 +38,16 @@ test("failed sign-ins are rate limited @restart-phase-2", async ({ browser }) =>
   }
   expect(statuses).toContain(429);
   expect(statuses.at(-1)).toBe(429);
+  const databaseURL = process.env.E2E_DATABASE_URL;
+  if (!databaseURL) throw new Error("E2E_DATABASE_URL is required");
+  const db = new Pool({ connectionString: databaseURL, max: 1 });
+  try {
+    const audit = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM security_audit_events WHERE event_type = 'security.rate_limit.denied'`,
+    );
+    expect(audit.rows[0]?.count ?? 0).toBeGreaterThan(0);
+  } finally {
+    await db.end();
+  }
   await context.close();
 });
