@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -31,13 +33,44 @@ type Service struct {
 	store          Store
 	runtime        Runtime
 	runtimeTimeout time.Duration
+	leaseDuration  time.Duration
+	heartbeat      time.Duration
+	detached       bool
+	instanceID     string
+	mu             sync.Mutex
+	shuttingDown   bool
+	activeRuns     map[uuid.UUID]context.CancelFunc
+	activeWG       sync.WaitGroup
 }
 
 func NewService(store Store, runtime Runtime, runtimeTimeout time.Duration) *Service {
+	return NewServiceWithOptions(store, runtime, ServiceOptions{RuntimeTimeout: runtimeTimeout})
+}
+
+type ServiceOptions struct {
+	RuntimeTimeout    time.Duration
+	LeaseDuration     time.Duration
+	HeartbeatInterval time.Duration
+	DetachedExecution bool
+}
+
+func NewServiceWithOptions(store Store, runtime Runtime, options ServiceOptions) *Service {
+	runtimeTimeout := options.RuntimeTimeout
 	if runtimeTimeout <= 0 {
 		runtimeTimeout = defaultAgentTimeout
 	}
-	return &Service{store: store, runtime: runtime, runtimeTimeout: runtimeTimeout}
+	if options.LeaseDuration <= 0 {
+		options.LeaseDuration = 20 * time.Second
+	}
+	if options.HeartbeatInterval <= 0 {
+		options.HeartbeatInterval = 5 * time.Second
+	}
+	return &Service{
+		store: store, runtime: runtime, runtimeTimeout: runtimeTimeout,
+		leaseDuration: options.LeaseDuration, heartbeat: options.HeartbeatInterval,
+		detached:   options.DetachedExecution,
+		instanceID: uuid.NewString(), activeRuns: make(map[uuid.UUID]context.CancelFunc),
+	}
 }
 
 func (s *Service) Create(ctx context.Context, principal access.Principal, educationUnitID uuid.UUID, title string) (Conversation, error) {
@@ -78,6 +111,9 @@ func (s *Service) Messages(ctx context.Context, principal access.Principal, conv
 }
 
 func (s *Service) Submit(ctx context.Context, principal access.Principal, params SubmitMessageParams) (Submission, error) {
+	if s.isShuttingDown() {
+		return Submission{}, ErrShuttingDown
+	}
 	conversation, err := s.authorizeConversation(ctx, principal, params.ConversationID, PermissionReply)
 	if err != nil {
 		return Submission{}, err
@@ -115,6 +151,7 @@ func (s *Service) Submit(ctx context.Context, principal access.Principal, params
 		IdempotencyKey:     params.IdempotencyKey,
 		RequestFingerprint: fingerprint,
 		RetryOfRunID:       params.RetryOfRunID,
+		LeaseExpiresAt:     time.Now().UTC().Add(s.leaseDuration),
 	})
 	if err != nil {
 		return Submission{}, err
@@ -162,11 +199,45 @@ func submissionFingerprint(ownerUserID, conversationID, educationUnitID uuid.UUI
 }
 
 func (s *Service) Run(parent context.Context, pending PendingExecution, emit func(agent_gateway.FrontendEvent) error) error {
-	runCtx, cancel := context.WithTimeout(parent, s.runtimeTimeout)
+	base := parent
+	if s.detached {
+		base = context.WithoutCancel(parent)
+	}
+	runCtx, cancel := context.WithTimeout(base, s.runtimeTimeout)
 	defer cancel()
-	if err := s.store.MarkRunning(runCtx, pending.RunID); err != nil {
+	now := time.Now().UTC()
+	lease, err := s.store.ClaimRunning(runCtx, ClaimRunningParams{
+		RunID: pending.RunID, OwnerID: s.instanceID,
+		LeaseExpiresAt: now.Add(s.leaseDuration), Deadline: now.Add(s.runtimeTimeout),
+	})
+	if err != nil {
 		return fmt.Errorf("mark execution running: %w", err)
 	}
+	if !s.beginRun(pending.RunID, cancel) {
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(parent), persistenceTimeout)
+		defer persistCancel()
+		persistErr := s.store.FailExecution(persistCtx, FailExecutionParams{
+			RunID: pending.RunID, InputMessageID: pending.InputMessageID, ConversationID: pending.ConversationID,
+			Status: ExecutionCancelled, ErrorCode: "GO_API_SHUTDOWN", FencingGeneration: lease.Generation, OwnerID: lease.OwnerID,
+		})
+		return errors.Join(ErrShuttingDown, persistErr)
+	}
+	defer s.endRun(pending.RunID)
+
+	var leaseLost atomic.Bool
+	heartbeatCtx, heartbeatCancel := context.WithCancel(context.Background())
+	heartbeatDone := make(chan struct{})
+	go s.heartbeatLoop(heartbeatCtx, runCtx, lease, &leaseLost, cancel, heartbeatDone)
+	heartbeatStopped := false
+	stopHeartbeat := func() {
+		if heartbeatStopped {
+			return
+		}
+		heartbeatCancel()
+		<-heartbeatDone
+		heartbeatStopped = true
+	}
+	defer stopHeartbeat()
 
 	translator := agent_gateway.NewFrontendTranslator(pending.RunID.String())
 	var content strings.Builder
@@ -174,6 +245,7 @@ func (s *Service) Run(parent context.Context, pending PendingExecution, emit fun
 	var finalized bool
 	var emitFailure error
 	var lastExternalRunID, lastSessionID string
+	var eventSequence int
 
 	runtimeErr := s.runtime.Stream(runCtx, agent_gateway.ExecutionRequest{
 		ContractVersion: agent_gateway.ContractVersion,
@@ -189,7 +261,10 @@ func (s *Service) Run(parent context.Context, pending PendingExecution, emit fun
 		TimeoutMS:       s.runtimeTimeout.Milliseconds(),
 	}, func(event agent_gateway.Event) error {
 		if event.RunID != lastExternalRunID || event.SessionID != lastSessionID {
-			if err := s.store.RecordRuntimeReference(runCtx, pending.RunID, event.RunID, event.SessionID); err != nil {
+			if err := s.store.RecordRuntimeReference(runCtx, pending.RunID, lease.Generation, lease.OwnerID, event.RunID, event.SessionID); err != nil {
+				if errors.Is(err, ErrLeaseLost) {
+					leaseLost.Store(true)
+				}
 				return fmt.Errorf("record runtime reference: %w", err)
 			}
 			lastExternalRunID, lastSessionID = event.RunID, event.SessionID
@@ -201,34 +276,69 @@ func (s *Service) Run(parent context.Context, pending PendingExecution, emit fun
 			}
 			content.WriteString(event.ContentDelta)
 		}
+		if event.EventType == "run.completed" && strings.TrimSpace(content.String()) == "" {
+			return ErrEmptyResponse
+		}
+		payload, err := json.Marshal(durableEvent(event))
+		if err != nil {
+			return fmt.Errorf("encode durable execution event: %w", err)
+		}
+		eventSequence++
+		if err := s.store.AppendRunEvent(runCtx, AppendRunEventParams{
+			RunID: pending.RunID, FencingGeneration: lease.Generation, OwnerID: lease.OwnerID,
+			Sequence: eventSequence, EventType: event.EventType, Payload: payload,
+		}); err != nil {
+			if errors.Is(err, ErrLeaseLost) {
+				leaseLost.Store(true)
+			}
+			return fmt.Errorf("persist execution event: %w", err)
+		}
 
 		metadata := executionMetadata(evidence, event.Usage)
 		switch event.EventType {
 		case "run.completed":
-			if strings.TrimSpace(content.String()) == "" {
-				return ErrEmptyResponse
-			}
-			if err := s.complete(parent, pending, content.String(), metadata); err != nil {
+			if err := s.complete(parent, pending, lease, content.String(), metadata, lastExternalRunID, lastSessionID); err != nil {
+				if errors.Is(err, ErrLeaseLost) {
+					leaseLost.Store(true)
+				}
 				return fmt.Errorf("complete execution: %w", err)
 			}
 			finalized = true
 		case "run.failed":
-			if err := s.fail(parent, pending, ExecutionFailed, defaultErrorCode(event.ErrorCode, "RUNTIME_FAILED"), content.String(), metadata); err != nil {
+			status := ExecutionFailed
+			if event.Status == string(ExecutionTimedOut) {
+				status = ExecutionTimedOut
+			}
+			if err := s.fail(parent, pending, lease, status, defaultErrorCode(event.ErrorCode, "RUNTIME_FAILED"), content.String(), metadata, lastExternalRunID, lastSessionID); err != nil {
+				if errors.Is(err, ErrLeaseLost) {
+					leaseLost.Store(true)
+				}
 				return fmt.Errorf("record failed execution: %w", err)
 			}
 			finalized = true
 		case "run.cancelled":
-			if err := s.fail(parent, pending, ExecutionCancelled, defaultErrorCode(event.ErrorCode, "RUNTIME_CANCELLED"), content.String(), metadata); err != nil {
+			if err := s.fail(parent, pending, lease, ExecutionCancelled, defaultErrorCode(event.ErrorCode, "RUNTIME_CANCELLED"), content.String(), metadata, lastExternalRunID, lastSessionID); err != nil {
+				if errors.Is(err, ErrLeaseLost) {
+					leaseLost.Store(true)
+				}
 				return fmt.Errorf("record cancelled execution: %w", err)
 			}
 			finalized = true
 		}
+		if finalized {
+			stopHeartbeat()
+		}
 
-		for _, frontendEvent := range translator.Translate(event) {
-			if err := emit(frontendEvent); err != nil {
-				emitFailure = err
-				cancel()
-				return err
+		if emitFailure == nil {
+			for _, frontendEvent := range translator.Translate(event) {
+				if err := emit(frontendEvent); err != nil {
+					emitFailure = err
+					if !s.detached {
+						cancel()
+						return err
+					}
+					break
+				}
 			}
 		}
 		return nil
@@ -236,7 +346,15 @@ func (s *Service) Run(parent context.Context, pending PendingExecution, emit fun
 
 	if emitFailure != nil {
 		if !finalized {
-			if err := s.fail(parent, pending, ExecutionCancelled, "CLIENT_DISCONNECTED", content.String(), nil); err != nil {
+			if s.detached {
+				stopHeartbeat()
+				return errors.Join(emitFailure, s.releaseLease(parent, lease))
+			}
+			errorCode := "CLIENT_DISCONNECTED"
+			if s.isShuttingDown() {
+				errorCode = "GO_API_SHUTDOWN"
+			}
+			if err := s.fail(parent, pending, lease, ExecutionCancelled, errorCode, content.String(), nil, lastExternalRunID, lastSessionID); err != nil {
 				return errors.Join(emitFailure, err)
 			}
 		}
@@ -245,7 +363,34 @@ func (s *Service) Run(parent context.Context, pending PendingExecution, emit fun
 	if runtimeErr == nil && finalized {
 		return nil
 	}
-	return s.finishRuntimeFailure(parent, runCtx, pending, runtimeErr, finalized, content.String(), executionMetadata(evidence, nil), translator, emit)
+	if s.detached && !finalized && !leaseLost.Load() {
+		stopHeartbeat()
+		return errors.Join(runtimeErr, s.releaseLease(parent, lease))
+	}
+	return s.finishRuntimeFailure(parent, runCtx, pending, lease, runtimeErr, finalized, content.String(), executionMetadata(evidence, nil), translator, emit, leaseLost.Load())
+}
+
+func durableEvent(event agent_gateway.Event) map[string]any {
+	payload := map[string]any{
+		"event_type": event.EventType,
+		"status":     event.Status,
+	}
+	if event.ContentDelta != "" {
+		payload["content_delta"] = event.ContentDelta
+	}
+	if event.ToolName != "" {
+		payload["tool_name"] = event.ToolName
+	}
+	if len(event.Evidence) > 0 {
+		payload["evidence"] = event.Evidence
+	}
+	if event.Usage != nil {
+		payload["usage"] = event.Usage
+	}
+	if event.ErrorCode != "" {
+		payload["error_code"] = event.ErrorCode
+	}
+	return payload
 }
 
 func (s *Service) GetExecution(ctx context.Context, principal access.Principal, runID uuid.UUID) (Execution, error) {
@@ -270,33 +415,52 @@ func (s *Service) authorizeConversation(ctx context.Context, principal access.Pr
 	return conversation, nil
 }
 
-func (s *Service) complete(parent context.Context, pending PendingExecution, content string, metadata []byte) error {
+func (s *Service) complete(parent context.Context, pending PendingExecution, lease RunLease, content string, metadata []byte, externalRunID, sessionID string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), persistenceTimeout)
 	defer cancel()
 	_, err := s.store.CompleteExecution(ctx, CompleteExecutionParams{
 		RunID: pending.RunID, InputMessageID: pending.InputMessageID, ConversationID: pending.ConversationID,
-		Content: content, Metadata: metadata,
+		Content: content, Metadata: metadata, FencingGeneration: lease.Generation, OwnerID: lease.OwnerID,
+		ExternalRunID: externalRunID, SessionID: sessionID,
 	})
 	return err
 }
 
-func (s *Service) fail(parent context.Context, pending PendingExecution, status ExecutionStatus, errorCode, partialContent string, metadata []byte) error {
+func (s *Service) fail(parent context.Context, pending PendingExecution, lease RunLease, status ExecutionStatus, errorCode, partialContent string, metadata []byte, externalRunID, sessionID string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), persistenceTimeout)
 	defer cancel()
 	return s.store.FailExecution(ctx, FailExecutionParams{
 		RunID: pending.RunID, InputMessageID: pending.InputMessageID, ConversationID: pending.ConversationID,
 		Status: status, ErrorCode: errorCode, PartialContent: partialContent, Metadata: metadata,
+		FencingGeneration: lease.Generation, OwnerID: lease.OwnerID,
+		ExternalRunID: externalRunID, SessionID: sessionID,
 	})
 }
 
-func (s *Service) finishRuntimeFailure(parent, runCtx context.Context, pending PendingExecution, runtimeErr error, alreadyFinalized bool, partial string, metadata []byte, translator *agent_gateway.FrontendTranslator, emit func(agent_gateway.FrontendEvent) error) error {
+func (s *Service) releaseLease(parent context.Context, lease RunLease) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), persistenceTimeout)
+	defer cancel()
+	return s.store.ReleaseExecutionLease(ctx, lease.RunID, lease.Generation, lease.OwnerID)
+}
+
+func (s *Service) finishRuntimeFailure(parent, runCtx context.Context, pending PendingExecution, lease RunLease, runtimeErr error, alreadyFinalized bool, partial string, metadata []byte, translator *agent_gateway.FrontendTranslator, emit func(agent_gateway.FrontendEvent) error, leaseLost bool) error {
 	if alreadyFinalized {
 		return runtimeErr
+	}
+	if leaseLost {
+		for _, event := range translator.Fail("The assistant request was interrupted and will be recovered.") {
+			_ = emit(event)
+		}
+		return errors.Join(ErrLeaseLost, runtimeErr)
 	}
 	status := ExecutionFailed
 	errorCode := "RUNTIME_FAILED"
 	message := "The assistant could not complete this request. Please try again."
 	switch {
+	case s.isShuttingDown():
+		status = ExecutionCancelled
+		errorCode = "GO_API_SHUTDOWN"
+		message = "The assistant request was cancelled during API shutdown. Retry with a new idempotency key."
 	case runCtx.Err() == context.Canceled || errors.Is(runtimeErr, context.Canceled):
 		status = ExecutionCancelled
 		errorCode = "CLIENT_DISCONNECTED"
@@ -316,7 +480,7 @@ func (s *Service) finishRuntimeFailure(parent, runCtx context.Context, pending P
 		errorCode = "RUNTIME_UNAVAILABLE"
 	}
 
-	persistErr := s.fail(parent, pending, status, errorCode, partial, metadata)
+	persistErr := s.fail(parent, pending, lease, status, errorCode, partial, metadata, "", "")
 	if status != ExecutionCancelled {
 		for _, event := range translator.Fail(message) {
 			if err := emit(event); err != nil {

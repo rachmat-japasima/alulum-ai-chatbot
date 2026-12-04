@@ -7,6 +7,7 @@ The request/event shapes follow canonical contract v1.1.
 import asyncio
 import json
 import os
+import uuid
 from pathlib import Path
 
 import pytest
@@ -18,10 +19,16 @@ from runtime.engine import AgentEngine
 from runtime.server import create_app
 
 CONVERSATION_ID = "3f6c2b1a-9d8e-4c7b-8a6f-1e2d3c4b5a69"
+
+
+def rid(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+
 UNIT_ID = "9b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"
 HEADERS = {
     "Authorization": "Bearer test-internal-token",
-    "Idempotency-Key": "request-integration-1",
+    "Idempotency-Key": rid("request-integration-1"),
 }
 EVENT_KEYS = {
     "contract_version",
@@ -53,7 +60,7 @@ TERMINAL = {"run.completed", "run.failed", "run.cancelled"}
 def payload(**overrides):
     body = {
         "contract_version": "1.1",
-        "request_id": "request-integration-1",
+        "request_id": rid("request-integration-1"),
         "trace_id": "trace-integration-1",
         "conversation_id": CONVERSATION_ID,
         "channel": "web",
@@ -197,7 +204,7 @@ def test_go_request_lifecycle_emits_canonical_events(config):
     assert "HIDDEN CHAIN OF THOUGHT" not in response.text
 
     assert runner.kwargs["session_id"] == CONVERSATION_ID
-    assert runner.kwargs["state_delta"]["request_id"] == "request-integration-1"
+    assert runner.kwargs["state_delta"]["request_id"] == rid("request-integration-1")
     assert runner.kwargs["state_delta"]["validated_scope"] == {
         "type": "unit",
         "education_unit_ids": [UNIT_ID],
@@ -239,8 +246,8 @@ def test_timeout_budget_produces_timed_out_terminal_event(config):
     with make_client(config, runner) as client:
         response = client.post(
             "/internal/v1/runs",
-            json=payload(request_id="request-timeout", timeout_ms=10),
-            headers={**HEADERS, "Idempotency-Key": "request-timeout"},
+            json=payload(request_id=rid("request-timeout"), timeout_ms=10),
+            headers={**HEADERS, "Idempotency-Key": rid("request-timeout")},
         )
 
     events = parsed_events(response)
@@ -253,8 +260,8 @@ def test_provider_failure_is_sanitized(config):
     with make_client(config, ExplodingRunner()) as client:
         response = client.post(
             "/internal/v1/runs",
-            json=payload(request_id="request-failure"),
-            headers={**HEADERS, "Idempotency-Key": "request-failure"},
+            json=payload(request_id=rid("request-failure")),
+            headers={**HEADERS, "Idempotency-Key": rid("request-failure")},
         )
 
     events = parsed_events(response)
@@ -271,13 +278,30 @@ def _canonical_contracts_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "packages" / "contracts"
 
 
+def _contract_schemas_required() -> bool:
+    return os.environ.get("AGENT_REQUIRE_CONTRACT_SCHEMAS", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 @pytest.mark.skipif(
-    not (_canonical_contracts_dir() / "events" / "agent-runtime.event.v1.schema.json").exists(),
+    not (_canonical_contracts_dir() / "events" / "agent-runtime.event.v1.schema.json").exists()
+    and not _contract_schemas_required(),
     reason="canonical v1.1 schemas are not present in this worktree",
 )
 def test_events_and_request_match_canonical_schemas(config):
-    jsonschema = pytest.importorskip("jsonschema")
     contracts = _canonical_contracts_dir()
+    if _contract_schemas_required():
+        for relative in (
+            "events/agent-runtime.event.v1.schema.json",
+            "events/agent-runtime.request.v1.schema.json",
+            "schemas/error-response.v1.schema.json",
+        ):
+            assert (contracts / relative).is_file(), f"required contract schema missing: {relative}"
+    jsonschema = pytest.importorskip("jsonschema")
     request_schema = json.loads(
         (contracts / "events" / "agent-runtime.request.v1.schema.json").read_text()
     )

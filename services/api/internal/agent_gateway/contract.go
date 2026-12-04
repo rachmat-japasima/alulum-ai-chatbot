@@ -69,14 +69,14 @@ func (r ExecutionRequest) Validate() error {
 	if r.ContractVersion != ContractVersion {
 		return fmt.Errorf("contract_version must be %q", ContractVersion)
 	}
-	if r.RequestID == "" || r.TraceID == "" || r.ConversationID == "" || r.UserMessage == "" {
-		return fmt.Errorf("request_id, trace_id, conversation_id, and user_message are required")
+	if err := validateRunRequestID(r.RequestID); err != nil {
+		return err
 	}
-	if len(r.RequestID) > 128 || len(r.TraceID) > 64 {
-		return fmt.Errorf("request identifiers exceed contract limits")
+	if r.TraceID == "" || r.ConversationID == "" || r.UserMessage == "" {
+		return fmt.Errorf("trace_id, conversation_id, and user_message are required")
 	}
-	if strings.TrimSpace(r.RequestID) != r.RequestID || strings.TrimSpace(r.TraceID) != r.TraceID {
-		return fmt.Errorf("request_id and trace_id must not contain surrounding whitespace")
+	if len(r.TraceID) > 64 || strings.TrimSpace(r.TraceID) != r.TraceID {
+		return fmt.Errorf("trace_id exceeds contract limits or contains surrounding whitespace")
 	}
 	if utf8.RuneCountInString(r.UserMessage) > 20000 {
 		return fmt.Errorf("user_message must not exceed 20000 characters")
@@ -139,6 +139,14 @@ func (r ExecutionRequest) Validate() error {
 			return fmt.Errorf("allowed_tools must be unique")
 		}
 		seenTools[tool] = struct{}{}
+	}
+	return nil
+}
+
+func validateRunRequestID(value string) error {
+	parsed, err := uuid.Parse(value)
+	if err != nil || parsed.String() != value {
+		return fmt.Errorf("%w: must use canonical lowercase 8-4-4-4-12 UUID format", ErrInvalidRequestID)
 	}
 	return nil
 }

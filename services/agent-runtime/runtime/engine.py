@@ -115,9 +115,15 @@ class AgentEngine:
             await self._http.aclose()
             self._http = None
 
-    async def run(self, request: Any) -> AsyncIterator[dict[str, Any]]:
+    async def run(
+        self,
+        request: Any,
+        *,
+        run_id: str | None = None,
+        abort_signal: asyncio.Event | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
         """Yield normalized contract events for one execution request."""
-        run_id = uuid.uuid4().hex
+        run_id = run_id or uuid.uuid4().hex
         started = time.monotonic()
         meta = {
             "request_id": request.request_id,
@@ -181,6 +187,7 @@ class AgentEngine:
                         StreamingMode.SSE if self.config.llm_streaming else StreamingMode.NONE
                     )
                 ),
+                abort_signal=abort_signal,
             )
 
             while True:
@@ -206,12 +213,7 @@ class AgentEngine:
             yield translator.run_failed("TIMEOUT", status="timed_out")
         except asyncio.CancelledError:
             status, error_code = "cancelled", "CANCELLED"
-            # Best effort: the HTTP client may already be gone. Go also records
-            # cancellation from the request context.
-            try:
-                yield translator.run_cancelled("CANCELLED")
-            except (asyncio.CancelledError, GeneratorExit):
-                pass
+            # The supervisor owns durable cancellation state and the final event.
             raise
         except Exception as exc:  # noqa: BLE001 - provider/session failure, sanitized
             status, error_code = "failed", "PROVIDER_ERROR"

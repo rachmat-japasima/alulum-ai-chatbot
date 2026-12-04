@@ -67,14 +67,18 @@ def _normalize(data: Any) -> dict[str, Any]:
     for item in results[:MAX_RESULTS]:
         if not isinstance(item, dict):
             continue
-        content = item.get("content")
-        if not isinstance(content, str) or not content.strip():
+        if any(
+            not isinstance(item.get(key), str) or not item.get(key)
+            for key in ("chunk_id", "document_id", "title", "content", "education_unit_id")
+        ):
             continue
-        entry: dict[str, Any] = {"content": content[:MAX_CONTENT_CHARS]}
-        for key in ("chunk_id", "document_id", "title", "education_unit_id"):
-            value = item.get(key)
-            if isinstance(value, str):
-                entry[key] = value[:256]
+        entry: dict[str, Any] = {
+            "chunk_id": item["chunk_id"][:256],
+            "document_id": item["document_id"][:256],
+            "title": item["title"][:300],
+            "content": item["content"][:MAX_CONTENT_CHARS],
+            "education_unit_id": item["education_unit_id"][:256],
+        }
         score = item.get("score")
         if isinstance(score, (int, float)) and not isinstance(score, bool):
             entry["score"] = score

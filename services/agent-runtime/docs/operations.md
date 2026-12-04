@@ -8,7 +8,7 @@ owned by the Go backend; this service only implements them.
 
 `AGENT_SESSION_DB_URL` selects the ADK session backend.
 
-- `sqlite+aiosqlite:///./adk_sessions.db` (default): durable across process
+- `sqlite+aiosqlite:///<AGENT_DATA_DIR>/adk_sessions.db` (default): durable across process
   restarts on one container, but **single-replica only**. Two containers using
   the same SQLite file will corrupt or lock it.
 - `memory`: tests/local development only; state is lost on restart.
@@ -21,9 +21,12 @@ owned by the Go backend; this service only implements them.
 - Multi-replica deployments require a shared session backend and shared
   idempotency storage (Redis) before scaling horizontally.
 
-The SQLite file lives in the container filesystem unless a volume is mounted;
-mount `/app` or a dedicated data directory in Compose if restart durability is
-required.
+The registry and default session database live under `AGENT_DATA_DIR`, which
+defaults to `/data` in the container image. The image also enforces a real mount
+at that path, so an unmounted ephemeral container filesystem causes startup to
+fail. Start with a named local volume and grant the image user write access to
+the mount root. Never place this SQLite volume on NFS, SMB, or another
+multi-host network filesystem.
 
 ## Service-to-service token
 
@@ -59,31 +62,44 @@ the private Docker network.
 
 ## Cancellation
 
-- Go cancels the HTTP request context when the caller disconnects or the
-  frontend cancels. The runtime observes client disconnect between events,
-  stops iterating, and closes the ADK run generator.
-- The engine makes a best-effort `run.cancelled` emission with error code
-  `CANCELLED` before unwinding. The HTTP client is usually already gone, so Go
-  should also persist `cancelled` from its request context.
-- There is no explicit `DELETE /runs/{id}` endpoint. Adding one requires a run
-  registry and an `abort_signal`; it is not part of the MVP.
-- Provider cancellation depends on LiteLLM/ADK propagating the cancelled
-  coroutine. Verify during the provider spike.
-- Timeout is a separate terminal event: `run.failed`, status `timed_out`,
-  error code `TIMEOUT`, based on the request's `timeout_ms` budget (capped by
-  `AGENT_RUN_TIMEOUT_SECONDS`).
+- Go uses `POST /internal/v1/runs/{request_id}/cancel`; cancelling the original
+  HTTP stream does **not** stop execution. The execution task continues and
+  persists its terminal result.
+- Active cancellation sets `cancel_requested`, requests the ADK abort signal,
+  and returns `202 cancelling`. A watchdog force-cancels after
+  `AGENT_CANCEL_GRACE_SECONDS`; the runtime then persists `cancelled` with
+  `error_code=CANCELLED` and bounded partial content.
+- Unknown request IDs create a durable cancellation tombstone
+  (`ABANDONED_BEFORE_START`). A later admission for that request ID returns
+  `409 RUN_CONFLICT` and never invokes the model.
+- Cancellation is idempotent: active → `202`, terminal → `200` unchanged.
+- On restart, active records owned by the prior instance become `interrupted`
+  with `RUNTIME_INTERRUPTED` and their partial content preserved.
+- Provider abort behavior depends on ADK/LiteLLM; verify during the live
+  provider spike. The grace watchdog is the fallback.
+- Timeout remains `run.failed`, status `timed_out`, error code `TIMEOUT`.
 
-## Idempotency
+## Durable run registry and admission
 
+- `AGENT_DATA_DIR` (container default `/data`) is the persistent runtime data root
+  and contains `adk_runs.db`, `adk_runs.db-wal`, and `adk_runs.db-shm`.
+- `AGENT_REQUIRE_PERSISTENT_STORAGE` (container default `true`) rejects startup if
+  the data root is not a mount.
+- `AGENT_RUN_REGISTRY_DB` (default `<AGENT_DATA_DIR>/adk_runs.db`) stores one record per Go
+  `request_id`: status, runtime/session identity, bounded partial/final content,
+  evidence, usage, error code, cancellation flag, and retention deadline.
+- Admission is atomic: a duplicate POST returns `409 RUN_CONFLICT` with the
+  existing snapshot and cannot create a second engine invocation.
+- Terminal states are immutable; duplicate or delayed completion is ignored.
+- Terminal results are retained for `AGENT_RUN_RETENTION_SECONDS` (7 days by
+  default), then the status endpoint returns `RUN_NOT_FOUND`.
+- SQLite is a single-replica store. Keep the complete data directory on one
+  local persistent volume. A shared PostgreSQL store and distributed execution
+  ownership are required before multiple runtime replicas.
 - `Idempotency-Key` must equal `request_id` when supplied; a mismatch is
   `400 INVALID_REQUEST`.
-- Duplicate `request_id` values within `AGENT_IDEMPOTENCY_TTL_SECONDS`
-  (default 600) return `409 RUN_CONFLICT` and do not start another execution.
-- The guard is per-process memory, bounded to 10,000 entries. Before running
-  multiple replicas, move it to Redis or another shared store.
-- The Go client currently treats non-2xx as `RuntimeError` and does not replay;
-  `RUN_CONFLICT` therefore surfaces as a failure. If replay is needed later,
-  Go can recover via `GET /api/v1/ai/runs/{id}`.
+- The Go client treats non-2xx as `RuntimeError`; recovery should use the
+  status endpoint rather than replay the run POST.
 
 ## Dependencies
 
