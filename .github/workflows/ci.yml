@@ -7,13 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       go_ref:
-        description: Go durable-recovery revision to test
+        description: Optional exact Go revision; must be supplied with python_ref
         required: false
-        default: 6bc2b183ed041dead3b57e286b4754288bd194e2
       python_ref:
-        description: Python ADK strict-UUID revision to test
+        description: Optional exact Python revision; must be supplied with go_ref
         required: false
-        default: 6d679c463cf1a9826ef53ce5f3778d8cc7842aaa
 
 permissions:
   contents: read
@@ -30,6 +28,8 @@ jobs:
       python_ref: ${{ steps.refs.outputs.python_ref }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Resolve exact cross-service revisions
         id: refs
         shell: bash
@@ -38,22 +38,27 @@ jobs:
           INPUT_PYTHON_REF: ${{ inputs.python_ref }}
           EVENT_GO_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          pinned_go=6bc2b183ed041dead3b57e286b4754288bd194e2
-          pinned_python=6d679c463cf1a9826ef53ce5f3778d8cc7842aaa
-          if [[ -n "$INPUT_GO_REF" && -n "$INPUT_PYTHON_REF" ]]; then
+          if [[ -n "$INPUT_GO_REF" || -n "$INPUT_PYTHON_REF" ]]; then
+            [[ -n "$INPUT_GO_REF" && -n "$INPUT_PYTHON_REF" ]] \
+              || { echo "go_ref and python_ref must be supplied together" >&2; exit 1; }
             go_ref="$INPUT_GO_REF"
             python_ref="$INPUT_PYTHON_REF"
             source=dispatch
-          elif [[ -d services/api/internal/recovery ]] \
+          elif git merge-base --is-ancestor 0d18f9ca82a2b2f4b23c87e9094c28417f015348 HEAD \
+            && git merge-base --is-ancestor 37d943f29b31765ae6b51f9ec02f90e27c4490e9 HEAD \
+            && git merge-base --is-ancestor 2257f4aaa58caa223bf25d9a48a35b118bb68e8a HEAD \
+            && [[ -d services/api/internal/recovery ]] \
+            && [[ -f services/api/internal/platform/database/migration.go ]] \
             && grep -Fq '"pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"' packages/contracts/events/agent-runtime.request.v1.schema.json \
+            && [[ -f services/agent-runtime/runtime/storage.py ]] \
+            && grep -Fq 'AGENT_REQUIRE_PERSISTENT_STORAGE=true' services/agent-runtime/Dockerfile \
             && grep -Fq 'def canonical_uuid' services/agent-runtime/runtime/server.py; then
             go_ref="$EVENT_GO_REF"
             python_ref="$EVENT_GO_REF"
             source=integration-checkout
           else
-            go_ref="$pinned_go"
-            python_ref="$pinned_python"
-            source=pinned-candidates
+            echo "workflow must run on the integrated source tree or receive both exact revisions" >&2
+            exit 1
           fi
           echo "go_ref=$go_ref" >> "$GITHUB_OUTPUT"
           echo "python_ref=$python_ref" >> "$GITHUB_OUTPUT"
@@ -158,6 +163,8 @@ jobs:
       EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p83-cross-service-evidence
       GO_SOURCE: ${{ github.workspace }}/.ci/go
       PYTHON_SOURCE: ${{ github.workspace }}/.ci/python
+      CROSS_SERVICE_RUNTIME_MODE: docker
+      DOCKER_BUILD_NETWORK: host
     steps:
       - name: Check out workflow controller
         uses: actions/checkout@v7
@@ -191,12 +198,20 @@ jobs:
         env:
           PYTHON_BIN: python
         run: .ci/control/scripts/ci/cross-service-integration.sh "$GO_SOURCE" "$PYTHON_SOURCE"
+      - name: Verify stale listener cannot own runtime readiness
+        env:
+          EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p83i-port-ownership
+        run: >-
+          .ci/control/scripts/ci/test-cross-service-port-ownership.sh
+          "$GO_SOURCE" "$PYTHON_SOURCE"
       - name: Upload cross-service evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: p83-cross-service-evidence
-          path: ${{ github.workspace }}/artifacts/p83-cross-service-evidence
+          path: |
+            ${{ github.workspace }}/artifacts/p83-cross-service-evidence
+            ${{ github.workspace }}/artifacts/p83i-port-ownership
           if-no-files-found: warn
 
   contracts:
@@ -212,6 +227,58 @@ jobs:
           npx --yes @redocly/cli@2.87.0 lint
           packages/contracts/openapi/openapi.yaml
           --skip-rule no-empty-servers
+
+  persistent-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOCKER_BUILD_NETWORK: host
+      RUNTIME_IMAGE: alulum-agent-runtime:p83i-ci
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run persistent runtime lifecycle gate
+        shell: bash
+        run: |
+          mkdir -p artifacts/p83i-persistent-storage
+          set -o pipefail
+          bash services/agent-runtime/scripts/test_persistent_storage.sh \
+            2>&1 | tee artifacts/p83i-persistent-storage/lifecycle.log
+      - name: Upload persistent-storage evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p83i-persistent-storage-evidence
+          path: artifacts/p83i-persistent-storage
+          if-no-files-found: warn
+
+  integration-required:
+    needs:
+      - go-api
+      - cross-service-integration
+      - persistent-storage
+      - contracts
+      - agent-runtime
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all integration gates
+        env:
+          GO_API_RESULT: ${{ needs.go-api.result }}
+          CROSS_SERVICE_RESULT: ${{ needs.cross-service-integration.result }}
+          PERSISTENT_STORAGE_RESULT: ${{ needs.persistent-storage.result }}
+          CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          AGENT_RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
+        run: |
+          echo "go-api=$GO_API_RESULT"
+          echo "cross-service=$CROSS_SERVICE_RESULT"
+          echo "persistent-storage=$PERSISTENT_STORAGE_RESULT"
+          echo "contracts=$CONTRACTS_RESULT"
+          echo "agent-runtime=$AGENT_RUNTIME_RESULT"
+          [[ "$GO_API_RESULT" == success ]]
+          [[ "$CROSS_SERVICE_RESULT" == success ]]
+          [[ "$PERSISTENT_STORAGE_RESULT" == success ]]
+          [[ "$CONTRACTS_RESULT" == success ]]
+          [[ "$AGENT_RUNTIME_RESULT" == success ]]
 
   frontend:
     needs: detect-services
@@ -244,6 +311,8 @@ jobs:
         working-directory: services/agent-runtime
     env:
       AGENT_CONTRACTS_DIR: ${{ github.workspace }}/packages/contracts
+      AGENT_CONTROL_SCHEMA: ${{ github.workspace }}/packages/contracts/events/agent-runtime.control.v1.schema.json
+      AGENT_REQUIRE_CONTRACT_SCHEMAS: "true"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -253,6 +322,28 @@ jobs:
           cache-dependency-path: services/agent-runtime/pyproject.toml
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q
+      - name: Verify required contract schemas exist and parse
+        run: |
+          test -n "$AGENT_CONTROL_SCHEMA"
+          test -s "$AGENT_CONTROL_SCHEMA"
+          python -m json.tool "$AGENT_CONTROL_SCHEMA" >/dev/null
+          test -s "$AGENT_CONTRACTS_DIR/events/agent-runtime.request.v1.schema.json"
+          python -m json.tool "$AGENT_CONTRACTS_DIR/events/agent-runtime.request.v1.schema.json" >/dev/null
+      - name: Run Python tests
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/agent-runtime"
+          python -m pytest -q \
+            --junitxml="$GITHUB_WORKSPACE/artifacts/agent-runtime/junit.xml"
+      - name: Require schema-dependent tests with zero skips
+        run: >-
+          python "$GITHUB_WORKSPACE/scripts/ci/assert-python-contract-junit.py"
+          "$GITHUB_WORKSPACE/artifacts/agent-runtime/junit.xml"
       - run: ruff check .
       - run: ruff format --check .
+      - name: Upload Python test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p83i-agent-runtime-evidence
+          path: ${{ github.workspace }}/artifacts/agent-runtime
+          if-no-files-found: warn

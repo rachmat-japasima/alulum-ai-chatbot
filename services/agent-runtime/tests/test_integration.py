@@ -278,13 +278,30 @@ def _canonical_contracts_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "packages" / "contracts"
 
 
+def _contract_schemas_required() -> bool:
+    return os.environ.get("AGENT_REQUIRE_CONTRACT_SCHEMAS", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 @pytest.mark.skipif(
-    not (_canonical_contracts_dir() / "events" / "agent-runtime.event.v1.schema.json").exists(),
+    not (_canonical_contracts_dir() / "events" / "agent-runtime.event.v1.schema.json").exists()
+    and not _contract_schemas_required(),
     reason="canonical v1.1 schemas are not present in this worktree",
 )
 def test_events_and_request_match_canonical_schemas(config):
-    jsonschema = pytest.importorskip("jsonschema")
     contracts = _canonical_contracts_dir()
+    if _contract_schemas_required():
+        for relative in (
+            "events/agent-runtime.event.v1.schema.json",
+            "events/agent-runtime.request.v1.schema.json",
+            "schemas/error-response.v1.schema.json",
+        ):
+            assert (contracts / relative).is_file(), f"required contract schema missing: {relative}"
+    jsonschema = pytest.importorskip("jsonschema")
     request_schema = json.loads(
         (contracts / "events" / "agent-runtime.request.v1.schema.json").read_text()
     )

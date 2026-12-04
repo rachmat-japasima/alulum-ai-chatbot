@@ -97,22 +97,15 @@ class CrossServiceRunner:
 
 
 runner = CrossServiceRunner()
-config = Config(
-    environment="e2e",
-    internal_token=os.environ["AGENT_INTERNAL_TOKEN"],
-    llm_api_key="deterministic-unused",
-    llm_model="deterministic/test",
-    go_api_base_url=os.environ.get("AGENT_GO_API_BASE_URL", "http://127.0.0.1:18080"),
-    go_internal_token=os.environ["AGENT_GO_INTERNAL_TOKEN"],
-    session_db_url="memory",
-    run_timeout_seconds=30,
-)
+config = Config.from_env()
+if config.environment != "e2e":
+    raise RuntimeError("cross-service runtime must use AGENT_ENVIRONMENT=e2e")
 app = create_app(config, AgentEngine(config, runner=runner))
 
 
 if __name__ == "__main__":
     uvicorn.run(
         app,
-        host="127.0.0.1",
+        host=os.environ.get("E2E_ADK_HOST", "127.0.0.1"),
         port=int(os.environ.get("E2E_ADK_PORT", "18081")),
     )

@@ -57,6 +57,14 @@ def canonical_contracts_dir() -> Path:
 def canonical_request_schema():
     path = canonical_contracts_dir() / "events" / "agent-runtime.request.v1.schema.json"
     if not path.exists():
+        required = os.environ.get("AGENT_REQUIRE_CONTRACT_SCHEMAS", "").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if required:
+            pytest.fail(f"required request schema is missing: {path}")
         return None
     return json.loads(path.read_text())
 

@@ -43,6 +43,13 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
 | `AGENT_GO_INTERNAL_TOKEN` | with runtime URL | none | Bearer token Python presents to the Go knowledge endpoint |
 | `AGENT_RUNTIME_TIMEOUT` | no | `60s` | Whole agent-run timeout |
+| `AGENT_HEARTBEAT_INTERVAL` | no | `5s` | Active-run lease renewal interval |
+| `AGENT_LEASE_DURATION` | no | `20s` | Durable execution lease duration |
+| `RECOVERY_INTERVAL` | no | `5s` | Expired-run scan interval |
+| `RECOVERY_RUNTIME_GRACE` | no | `15s` | Delay before cancelling an expired runtime actor |
+| `RECOVERY_BATCH_SIZE` | no | `20` | Maximum expired runs processed per scan |
+| `SHUTDOWN_TIMEOUT` | no | `15s` | Maximum graceful shutdown duration |
+| `SHUTDOWN_DRAIN` | no | `5s` | Time allowed for request draining after readiness turns 503 |
 | `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
 | `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
 
@@ -64,6 +71,8 @@ go run ./cmd/api
 ```
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment. It remains live when migration metadata is missing, dirty, or incompatible, but `/health/ready` returns `503` until the exact embedded migration version is present. Use `go run ./cmd/migrate -direction verify` or `go run ./cmd/schemaverify -expected <version>` as a deployment preflight.
+
+During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart.
 
 Current migration version is 5. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation. Migration 5 adds PostgreSQL execution leases, heartbeats, fencing generations, durable event prefixes, and recovery audit records. Existing active rows at migration time are marked for manual review instead of being assumed dead.
 

@@ -68,3 +68,22 @@ MVP may use controlled restart deployment. Blue/green or rolling deployment can 
 - Roll back application containers independently.
 - Database rollback requires explicit migration safety assessment.
 - Verify service health and message processing after rollback.
+
+## 9. P8.3 integration gate
+
+The backend integration workflow accepts an exact integrated checkout only when
+the source contains Go durable recovery/migration preflight, strict shared UUID
+schemas, Python canonical request handling, and persistent runtime storage. A
+manual dispatch may instead supply both exact `go_ref` and `python_ref` inputs.
+Supplying one revision without the other fails the workflow.
+
+The cross-service job runs the Python runtime in Docker with a named volume at
+`/data`, `AGENT_REQUIRE_PERSISTENT_STORAGE=true`, the Go contract schemas, real
+PostgreSQL migration version 5, and zero-skip assertions for required Go and
+Python tests. A separate job runs the persistent-storage lifecycle matrix.
+
+`integration-required` is the aggregate backend status for branch protection. It
+requires `go-api`, `contracts`, `agent-runtime`, `cross-service-integration`, and
+`persistent-storage` to succeed. Repository rules must add this exact check after
+the workflow exists on the target branch. Defining the job does not configure
+branch protection.

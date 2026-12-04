@@ -318,6 +318,16 @@ async def test_disconnect_releases_detached_stream_bookkeeping(config):
 
 async def test_control_snapshots_match_go_schema_when_available(config):
     schema_path = os.environ.get("AGENT_CONTROL_SCHEMA")
+    required = os.environ.get("AGENT_REQUIRE_CONTRACT_SCHEMAS", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if not schema_path and required:
+        pytest.fail("AGENT_CONTROL_SCHEMA is required but was not configured")
+    if schema_path and not Path(schema_path).is_file() and required:
+        pytest.fail(f"AGENT_CONTROL_SCHEMA does not exist: {schema_path}")
     if not schema_path or not Path(schema_path).exists():
         pytest.skip("AGENT_CONTROL_SCHEMA is not set")
     jsonschema = pytest.importorskip("jsonschema")

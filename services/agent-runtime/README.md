@@ -124,6 +124,12 @@ Without that variable, the schema test skips and the suite still checks the
 canonical field/status sets directly. Tests use scripted ADK runners and
 mocked HTTP — no LLM or network calls.
 
+CI sets `AGENT_CONTROL_SCHEMA`, `AGENT_CONTRACTS_DIR`, and
+`AGENT_REQUIRE_CONTRACT_SCHEMAS=true`. In that mode a missing or invalid schema
+fails the suite, and CI additionally rejects JUnit output containing any skipped
+test. The optional skip is retained only for standalone local runs where the
+backend contract checkout is unavailable.
+
 Type checking is not configured yet; no mypy/pyright baseline exists in the
 repository.
 
