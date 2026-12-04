@@ -53,12 +53,28 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 
 	accessService := access.NewService(access.NewPostgresRepository(db.DB))
 	var authenticator auth.Authenticator
-	if cfg.DevAuthBearerToken != "" {
+	if cfg.AuthMode == "development" {
 		authenticator, err = auth.NewDevelopmentAuthenticator(cfg.DevAuthBearerToken, cfg.DevAuthUserID, accessService)
 		if err != nil {
 			_ = redisClient.Close()
 			_ = db.Close()
 			return nil, fmt.Errorf("configure development authentication: %w", err)
+		}
+	} else if cfg.AuthMode == "jwt" {
+		authenticator, err = auth.NewJWTAuthenticator(db.DB, accessService, auth.JWTAuthenticatorConfig{
+			Issuer:          cfg.JWTIssuer,
+			Audience:        cfg.JWTAudience,
+			JWKSURL:         cfg.JWKSURL,
+			JWKSHTTPTimeout: cfg.JWKSHTTPTimeout,
+			JWKSCacheTTL:    cfg.JWKSCacheTTL,
+			MaximumLifetime: cfg.JWTMaximumLifetime,
+			ClockSkew:       cfg.JWTClockSkew,
+			Logger:          logger,
+		})
+		if err != nil {
+			_ = redisClient.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("configure JWT authentication: %w", err)
 		}
 	}
 	var agentClient *agent_gateway.Client

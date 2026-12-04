@@ -10,6 +10,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 )
 
 type pingCheckerFunc func(context.Context) error
@@ -19,6 +22,14 @@ func (f pingCheckerFunc) Ping(ctx context.Context) error { return f(ctx) }
 type schemaCheckerFunc func(context.Context) error
 
 func (f schemaCheckerFunc) Check(ctx context.Context) error { return f(ctx) }
+
+type failingAuthenticator struct {
+	err error
+}
+
+func (a failingAuthenticator) Authenticate(context.Context, string) (access.Principal, error) {
+	return access.Principal{}, a.err
+}
 
 func TestHealthAndAuthenticationEnvelopes(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -52,6 +63,38 @@ func TestHealthAndAuthenticationEnvelopes(t *testing.T) {
 	}
 	if response.Error.Code != "AUTH_UNAVAILABLE" || response.Error.RequestID == "" {
 		t.Fatalf("unexpected error envelope: %+v", response)
+	}
+}
+
+func TestAuthenticationErrorClassification(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, testCase := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{name: "invalid token", err: auth.ErrB0InvalidToken, status: http.StatusUnauthorized, code: "UNAUTHENTICATED"},
+		{name: "unknown key", err: auth.ErrB0UnknownKey, status: http.StatusUnauthorized, code: "UNAUTHENTICATED"},
+		{name: "mfa required", err: auth.ErrMFARequired, status: http.StatusForbidden, code: "MFA_REQUIRED"},
+		{name: "onboarding required", err: auth.ErrOnboardingRequired, status: http.StatusForbidden, code: "ONBOARDING_REQUIRED"},
+		{name: "identity missing", err: auth.ErrB0IdentityMissing, status: http.StatusForbidden, code: "FORBIDDEN"},
+		{name: "identity inactive", err: auth.ErrB0IdentityInactive, status: http.StatusForbidden, code: "FORBIDDEN"},
+		{name: "dependency failed", err: errors.New("jwks unavailable"), status: http.StatusServiceUnavailable, code: "AUTH_UNAVAILABLE"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			router := NewRouter(Dependencies{
+				Logger: logger, Environment: "test",
+				Authenticator: failingAuthenticator{err: testCase.err},
+			})
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+			request.Header.Set("Authorization", "Bearer test-token")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			if recorder.Code != testCase.status || !strings.Contains(recorder.Body.String(), `"code":"`+testCase.code+`"`) {
+				t.Fatalf("response = %d %s", recorder.Code, recorder.Body.String())
+			}
+		})
 	}
 }
 

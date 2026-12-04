@@ -141,9 +141,16 @@ func requireAuthentication(authenticator auth.Authenticator, logger *slog.Logger
 		}
 		principal, err := authenticator.Authenticate(c.Request.Context(), token)
 		if err != nil {
-			if errors.Is(err, auth.ErrUnauthenticated) || errors.Is(err, access.ErrUserNotFound) || errors.Is(err, access.ErrInactiveUser) {
+			switch {
+			case errors.Is(err, auth.ErrUnauthenticated), errors.Is(err, auth.ErrB0InvalidToken), errors.Is(err, auth.ErrB0UnknownKey):
 				writeError(c, http.StatusUnauthorized, "UNAUTHENTICATED", "A valid bearer token is required.", nil)
-			} else {
+			case errors.Is(err, auth.ErrMFARequired):
+				writeError(c, http.StatusForbidden, "MFA_REQUIRED", "MFA enrollment is required.", nil)
+			case errors.Is(err, auth.ErrOnboardingRequired):
+				writeError(c, http.StatusForbidden, "ONBOARDING_REQUIRED", "Application onboarding is incomplete.", nil)
+			case errors.Is(err, auth.ErrB0IdentityMissing), errors.Is(err, auth.ErrB0IdentityInactive), errors.Is(err, access.ErrUserNotFound), errors.Is(err, access.ErrInactiveUser):
+				writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
+			default:
 				logger.ErrorContext(c.Request.Context(), "authentication_error", "request_id", c.GetString(requestIDKey), "error", err)
 				writeError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication is currently unavailable.", nil)
 			}

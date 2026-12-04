@@ -1,8 +1,4 @@
-//go:build b0proof
-
-// Package auth contains the P8.4-B0 proof verifier. This API is not wired into
-// the application router and remains temporary until the approved auth
-// implementation milestone replaces it with the production authenticator.
+// Package auth contains JWT verification and application authentication.
 package auth
 
 import (
@@ -38,7 +34,8 @@ const (
 )
 
 // B0IdentityResolver maps an authenticated Better Auth subject to the durable
-// application identity used by Go authorization.
+// application identity used by Go authorization. The B0 prefix preserves the
+// proof provenance while B1 wires the verifier into the application.
 type B0IdentityResolver interface {
 	ResolveApplicationUser(ctx context.Context, subject string) (uuid.UUID, error)
 }

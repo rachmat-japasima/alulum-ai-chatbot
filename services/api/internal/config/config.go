@@ -34,6 +34,15 @@ type Config struct {
 	KnowledgeServiceToken string
 	DevAuthBearerToken    string
 	DevAuthUserID         string
+	AuthMode              string
+	JWTIssuer             string
+	JWTAudience           string
+	JWTAlgorithm          string
+	JWKSURL               string
+	JWKSHTTPTimeout       time.Duration
+	JWKSCacheTTL          time.Duration
+	JWTMaximumLifetime    time.Duration
+	JWTClockSkew          time.Duration
 }
 
 func Load() (Config, error) {
@@ -49,6 +58,11 @@ func Load() (Config, error) {
 		KnowledgeServiceToken: strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
 		DevAuthBearerToken:    strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
 		DevAuthUserID:         strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
+		AuthMode:              strings.ToLower(env("AUTH_MODE", "disabled")),
+		JWTIssuer:             strings.TrimSpace(os.Getenv("AUTH_JWT_ISSUER")),
+		JWTAudience:           strings.TrimSpace(os.Getenv("AUTH_JWT_AUDIENCE")),
+		JWTAlgorithm:          strings.TrimSpace(env("AUTH_JWT_ALGORITHM", "EdDSA")),
+		JWKSURL:               strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
 	}
 
 	var err error
@@ -71,6 +85,18 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", 15*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.JWKSHTTPTimeout, err = durationEnv("AUTH_JWKS_HTTP_TIMEOUT", 3*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.JWKSCacheTTL, err = durationEnv("AUTH_JWKS_CACHE_TTL", 5*time.Minute); err != nil {
+		return Config{}, err
+	}
+	if cfg.JWTMaximumLifetime, err = durationEnv("AUTH_JWT_MAX_TTL", 60*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.JWTClockSkew, err = durationEnvAllowZero("AUTH_JWT_CLOCK_SKEW", 5*time.Second); err != nil {
 		return Config{}, err
 	}
 	cfg.RecoveryBatchSize = 20
@@ -120,6 +146,37 @@ func Load() (Config, error) {
 			return Config{}, errors.New("AUTH_DEV_USER_ID is required when AUTH_DEV_BEARER_TOKEN is set")
 		}
 	}
+	switch cfg.AuthMode {
+	case "disabled", "development":
+	case "jwt":
+		if cfg.JWTIssuer == "" || cfg.JWTAudience == "" || cfg.JWKSURL == "" {
+			return Config{}, errors.New("AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE, and AUTH_JWT_JWKS_URL are required when AUTH_MODE=jwt")
+		}
+		jwksURL, parseErr := url.ParseRequestURI(cfg.JWKSURL)
+		if parseErr != nil || jwksURL.Host == "" {
+			return Config{}, errors.New("AUTH_JWT_JWKS_URL must be an absolute URL")
+		}
+		if cfg.JWTMaximumLifetime > 60*time.Second {
+			return Config{}, errors.New("AUTH_JWT_MAX_TTL must not exceed 60s")
+		}
+		if cfg.JWTAlgorithm != "EdDSA" {
+			return Config{}, errors.New("AUTH_JWT_ALGORITHM must be EdDSA")
+		}
+		if cfg.JWTClockSkew > 5*time.Second {
+			return Config{}, errors.New("AUTH_JWT_CLOCK_SKEW must not exceed 5s")
+		}
+	default:
+		return Config{}, errors.New("AUTH_MODE must be disabled, development, or jwt")
+	}
+	if cfg.AuthMode == "development" && cfg.DevAuthBearerToken == "" {
+		return Config{}, errors.New("AUTH_MODE=development requires AUTH_DEV_BEARER_TOKEN")
+	}
+	if cfg.AuthMode == "jwt" && cfg.DevAuthBearerToken != "" {
+		return Config{}, errors.New("development authentication cannot be enabled with AUTH_MODE=jwt")
+	}
+	if cfg.Environment == "production" && cfg.AuthMode != "jwt" {
+		return Config{}, errors.New("production requires AUTH_MODE=jwt")
+	}
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return Config{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
@@ -161,6 +218,18 @@ func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
 	parsed, err := time.ParseDuration(raw)
 	if err != nil || parsed <= 0 {
 		return 0, fmt.Errorf("%s must be a positive duration", key)
+	}
+	return parsed, nil
+}
+
+func durationEnvAllowZero(key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative duration", key)
 	}
 	return parsed, nil
 }
