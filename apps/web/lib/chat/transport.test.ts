@@ -99,7 +99,6 @@ test("new submission sends Idempotency-Key and the Go message body", async (t) =
   const transport = new AlulumChatTransport({
     api: "http://api.test/api/v1/conversations/conv-1/messages",
     getSubmission: () => tracker.pending,
-    getToken: async () => "dev-token",
     onMeta: (value) => meta.push(value),
     onTerminal: (kind, errorText) => terminals.push([kind, errorText]),
   });
@@ -109,7 +108,7 @@ test("new submission sends Idempotency-Key and the Go message body", async (t) =
   assert.ok(captured.input);
   const headers = new Headers(captured.init?.headers);
   assert.equal(headers.get("Idempotency-Key"), submission.key);
-  assert.equal(headers.get("Authorization"), "Bearer dev-token");
+  assert.equal(headers.get("Authorization"), null);
   assert.deepEqual(JSON.parse(String(captured.init?.body)), {
     message: "Halo",
   });
@@ -163,7 +162,6 @@ test("ACTIVE_EXECUTION rejects with the supplied X-Run-ID", async (t) => {
   const transport = new AlulumChatTransport({
     api: "http://api.test/api/v1/conversations/conv-1/messages",
     getSubmission: () => tracker.pending,
-    getToken: async () => null,
   });
 
   await assert.rejects(transport.sendMessages(sendOptions), (error: unknown) => {
@@ -197,7 +195,6 @@ test("IDEMPOTENCY_KEY_REUSED surfaces a safe non-retryable error", async (t) => 
   const transport = new AlulumChatTransport({
     api: "http://api.test/api/v1/conversations/conv-1/messages",
     getSubmission: () => tracker.pending,
-    getToken: async () => null,
   });
 
   await assert.rejects(transport.sendMessages(sendOptions), (error: unknown) => {
@@ -227,7 +224,6 @@ test("failed replay keeps partial text and reports the terminal error", async (t
   const transport = new AlulumChatTransport({
     api: "http://api.test/api/v1/conversations/conv-1/messages",
     getSubmission: () => tracker.pending,
-    getToken: async () => null,
     onTerminal: (kind, errorText) => terminals.push([kind, errorText]),
   });
 
@@ -258,7 +254,6 @@ test("transport network failures are retryable", async (t) => {
   const transport = new AlulumChatTransport({
     api: "http://api.test/api/v1/conversations/conv-1/messages",
     getSubmission: () => tracker.pending,
-    getToken: async () => null,
   });
 
   await assert.rejects(transport.sendMessages(sendOptions), (error: unknown) => {

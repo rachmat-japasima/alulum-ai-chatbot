@@ -88,7 +88,7 @@ function messageForCode(code: string | undefined): string {
     case "INVALID_RETRY_REFERENCE":
       return "Percobaan ulang tidak valid. Muat ulang percakapan lalu coba lagi.";
     case "UNAUTHENTICATED":
-      return "Sesi pengembangan tidak diotorisasi oleh API. Periksa token pengembangan.";
+      return "Sesi tidak diotorisasi oleh API. Silakan masuk kembali.";
     case "AUTH_UNAVAILABLE":
     case "INTERNAL_AUTH_UNAVAILABLE":
       return "Autentikasi API belum dikonfigurasi.";

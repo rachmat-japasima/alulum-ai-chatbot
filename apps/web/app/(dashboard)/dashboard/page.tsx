@@ -24,7 +24,7 @@ import {
   formatDemoTime,
 } from "@/lib/mock/data";
 import { can } from "@/lib/auth/permissions";
-import { requireSession } from "@/lib/auth/session";
+import { requireApplicationSession } from "@/lib/auth/application-session";
 
 export const metadata: Metadata = { title: "Ringkasan" };
 
@@ -52,7 +52,7 @@ const services = [
 ];
 
 export default async function OverviewPage() {
-  const session = await requireSession();
+  const session = await requireApplicationSession();
   const canReadConversations = can(session, "conversations.read");
 
   return (

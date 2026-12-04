@@ -24,14 +24,26 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript (`tsc --noEmit`) |
 | `npm test` | Node test runner over `lib/` |
+| `npm run test:e2e` | Playwright browser authentication and BFF E2E |
+| `npm run auth:migrate` | Apply Better Auth PostgreSQL schema migrations |
+| `npm run auth:bootstrap` | Create the one-time initial Super Admin |
 
 ## Environment
 
 | Variable | Meaning |
 |---|---|
-| `NEXT_PUBLIC_API_BASE_URL` | Go API origin. The client appends `/api/v1`. Unset/empty = same-origin; set it explicitly for local Go development. |
-| `ALULUM_DEV_AUTH` | Explicit opt-in for the local login stub and bearer bridge. Disabled when unset; always disabled in production. |
-| `ALULUM_API_DEV_TOKEN` | Must match the Go API's `AUTH_DEV_BEARER_TOKEN`. Served only by the dev-only `/api/dev-token` route; never in production. |
+| `BETTER_AUTH_URL` | Exact public application origin. Production requires HTTPS. |
+| `BETTER_AUTH_SECRET` | Server-only Better Auth secret of at least 32 characters. |
+| `AUTH_DATABASE_URL` | PostgreSQL URL for the dedicated Better Auth `auth` schema. |
+| `AUTH_TRUSTED_ORIGINS` | Optional comma-separated exact additional origins. |
+| `GO_API_INTERNAL_URL` | Private Go API origin used only by Next.js server code. |
+| `AUTH_JWT_ISSUER` | Better Auth JWT issuer. Must match Go. |
+| `AUTH_JWT_AUDIENCE` | Better Auth JWT audience. Must match Go. |
+
+Bootstrap values are environment-only and must never be committed. Use
+`AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`,
+`AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, and optional
+`AUTH_BOOTSTRAP_NAME` only for the one-time bootstrap command.
 
 ## Structure
 
@@ -39,24 +51,24 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 - `components/` — shell, navigation, and shadcn-style UI primitives.
 - `features/` — feature components (auth form, chat).
 - `lib/api/` — Go API client and endpoint paths.
-- `lib/auth/` — session types, permission checks, local dev session.
+- `lib/auth/` — Better Auth configuration, session policy, and frontend permission checks.
+- `lib/bff/` — same-origin session-authenticated proxy to Go.
 - `lib/chat/` — idempotency lifecycle, UI stream transport, replay recovery, history mapping.
 - `lib/mock/` — temporary UI fixtures, always shown with a visible notice.
 
 ## Auth status
 
-Production authentication is **not implemented**: ADR-008 is still open. The
-login form establishes an unsigned local session only when dev auth is enabled.
-`getSession()` fails closed: unless `devAuthEnabled()` is true, it returns
-`null` before reading the cookie, so production builds reject every
-`alulum_session` cookie, including forged ones. Development auth requires
-`ALULUM_DEV_AUTH=true` explicitly; an unset value is disabled. There is currently
-no production login path. Do not deploy this app to production.
+Better Auth owns staff authentication and PostgreSQL-backed browser sessions.
+The browser sends only the Better Auth session cookie to same-origin Next.js
+routes. The BFF validates the authoritative session, obtains a short-lived
+signed identity assertion server-side, and forwards it to the private Go API.
+The browser never receives the Go assertion or Better Auth session token in
+JSON, URLs, headers, or browser storage.
 
-The Go API currently accepts only a development bearer credential. The
-dev-only `/api/dev-token` route exposes that credential to the browser only
-while `devAuthEnabled()` is true; production builds return 404. The token is
-kept in memory and is never written to browser storage.
+Go remains the sole application authorization authority. It verifies the
+Better Auth EdDSA JWT through JWKS, maps the subject to one active application
+user, reloads roles and education-unit scopes from PostgreSQL, and rejects
+missing, inactive, unprovisioned, or MFA-ineligible identities.
 
 ## Message submission integration
 
@@ -91,10 +103,10 @@ Interrupted submissions store only `{ runId, conversationId, savedAt }` in
 `sessionStorage`; message content and credentials are never persisted there.
 On reload, the run is polled and persisted history is restored.
 
-CORS: the Go API allows `Authorization` and `Idempotency-Key`, and exposes
-`X-Run-ID`, `X-Conversation-ID`, `X-Idempotency-Replay`, `X-Run-Status`, and
-`X-Run-Error-Code`. The client uses `credentials: "same-origin"` because the
-backend CORS policy does not allow credentialed cross-origin requests.
+CORS: browser traffic uses same-origin `/api/v1` BFF routes. Next.js strips
+browser cookies and authorization headers, adds the server-only Go assertion,
+and streams the Go response body without buffering. The browser does not send
+the Better Auth cookie directly to Go.
 
 ## Known limitations
 
@@ -103,6 +115,8 @@ backend CORS policy does not allow credentialed cross-origin requests.
   UUID conversation IDs.
 - No UI flow yet to create a conversation or browse server conversations.
 - Dashboard pages beyond conversations are structural foundations only.
-- No production authentication, knowledge upload, or user management flows.
+- Staff invitation, password recovery delivery, SMTP, and self-service account
+  management remain pending later P8.4 milestones.
+- Better Auth rate limiting is process-local and assumes one Next.js process.
 - Queued/running crash survivors are reported as existing state by the backend;
   automatic execution recovery/stale-run reconciliation is not implemented.

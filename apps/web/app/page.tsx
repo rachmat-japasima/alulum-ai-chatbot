@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth/session";
+import { getApplicationSession } from "@/lib/auth/application-session";
 
 export default async function Home() {
-  const session = await getSession();
+  const session = await getApplicationSession();
   redirect(session ? "/dashboard" : "/login");
 }

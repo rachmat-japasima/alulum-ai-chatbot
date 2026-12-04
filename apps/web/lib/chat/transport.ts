@@ -88,7 +88,6 @@ export function tapUIMessageStream(
 type TransportOptions = {
   api: string;
   getSubmission: () => Submission | null;
-  getToken: () => Promise<string | null>;
   onMeta?: (meta: StreamMeta) => void;
   onTerminal?: (kind: TerminalKind, errorText?: string) => void;
 };
@@ -111,8 +110,8 @@ export class AlulumChatTransport<
   constructor(options: TransportOptions) {
     super({
       api: options.api,
-      // Bearer auth only. The backend CORS config does not allow credentials,
-      // so cross-origin cookie mode must not be used.
+      // The same-origin BFF validates the Better Auth session and adds the
+      // private Go identity assertion server-side.
       credentials: "same-origin",
       prepareSendMessagesRequest: async ({ messages }) => {
         const submission = options.getSubmission();
@@ -123,14 +122,10 @@ export class AlulumChatTransport<
           });
         }
 
-        // Returning `headers` here replaces the transport base headers, so
-        // the bearer token must be included alongside the idempotency key.
-        const token = await options.getToken();
         return {
           body: buildSubmissionBody(messages, submission),
           headers: {
             "Idempotency-Key": submission.key,
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
         };
       },

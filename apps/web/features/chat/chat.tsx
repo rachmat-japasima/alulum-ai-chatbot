@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { apiUrl, getApiToken } from "@/lib/api/client";
+import { apiUrl } from "@/lib/api/client";
 import { endpoints } from "@/lib/api/endpoints";
 import {
   HistorySyncGuard,
@@ -293,7 +293,6 @@ export function Chat({
       new AlulumChatTransport<AlulumMessage>({
         api: apiUrl(endpoints.conversations.messages(conversationId)),
         getSubmission: () => tracker.pending,
-        getToken: getApiToken,
         onMeta: handleMeta,
         onTerminal: handleTerminal,
       }),
