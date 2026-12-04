@@ -82,7 +82,7 @@ async function completeTotpChallenge(page: Page, uriText: string) {
 
 async function logout(page: Page) {
   await page.getByRole("button", { name: "Keluar" }).click();
-  await page.waitForURL("**/login");
+  await page.waitForURL("**/login*");
 }
 
 function reconcileSecurityAudit(): void {
