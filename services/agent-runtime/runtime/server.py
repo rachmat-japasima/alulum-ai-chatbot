@@ -175,7 +175,24 @@ def request_id_from(request: Request) -> str:
 
 
 def valid_identifier(value: str) -> bool:
-    return bool(re.fullmatch(IDENTIFIER, value))
+    return 1 <= len(value) <= 128 and bool(re.fullmatch(IDENTIFIER, value))
+
+
+def validate_control_request_id(value: str) -> None:
+    if not valid_identifier(value):
+        raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
+
+
+def validate_idempotency_key(header: str | None, request_id: str) -> None:
+    """When present, the key must equal the request identity.
+
+    Missing is allowed for direct/legacy callers; empty or mismatched is a
+    malformed request. The path/body request_id remains the idempotency scope.
+    """
+    if header is None:
+        return
+    if not header or header != request_id:
+        raise ApiError(400, "INVALID_REQUEST", "Idempotency-Key must match request_id.")
 
 
 class BodySizeLimitMiddleware:
@@ -331,12 +348,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(require_service_token(config)),
     ):
-        if idempotency_key is not None and idempotency_key != run_request.request_id:
-            raise ApiError(
-                400,
-                "INVALID_REQUEST",
-                "Idempotency-Key must match request_id.",
-            )
+        validate_idempotency_key(idempotency_key, run_request.request_id)
         if len(run_request.user_message) > config.max_message_chars:
             raise ApiError(
                 422,
@@ -376,7 +388,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         _: None = Depends(require_service_token(config)),
     ):
         if not valid_identifier(request_id):
-            raise ApiError(422, "INVALID_REQUEST", "Invalid request_id.")
+            raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
         record = registry.get(request_id)
         if record is None:
             raise ApiError(404, "RUN_NOT_FOUND", "The execution could not be resolved.")
@@ -385,10 +397,12 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
     @app.post("/internal/v1/runs/{request_id}/cancel")
     async def cancel_run(
         request_id: str,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(require_service_token(config)),
     ):
         if not valid_identifier(request_id):
-            raise ApiError(422, "INVALID_REQUEST", "Invalid request_id.")
+            raise ApiError(400, "INVALID_REQUEST", "Invalid request_id.")
+        validate_idempotency_key(idempotency_key, request_id)
         record, status_code = supervisor.cancel(request_id)
         return JSONResponse(status_code=status_code, content=record.snapshot())
 

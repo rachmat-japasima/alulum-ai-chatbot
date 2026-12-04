@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import uuid
 from pathlib import Path
 
 import httpx
@@ -331,6 +332,137 @@ async def test_control_snapshots_match_go_schema_when_available(config):
     assert completed.status_code == 200
     jsonschema.validate(completed_status.json(), schema)
     jsonschema.validate(tombstone.json(), schema)
+
+
+async def test_idempotency_key_header_contract(config):
+    runner = CountingQuickRunner()
+    app = make_app(config, runner)
+    async with client_for(app) as client:
+        missing = await client.post(
+            "/internal/v1/runs", json=payload("req-header-missing"), headers=AUTH
+        )
+        empty = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-header-empty"),
+            headers={**AUTH, "Idempotency-Key": ""},
+        )
+        mismatch = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-header-mismatch"),
+            headers={**AUTH, "Idempotency-Key": "other"},
+        )
+        missing_cancel = await client.post(
+            "/internal/v1/runs/req-header-unknown/cancel", headers=AUTH
+        )
+        empty_cancel = await client.post(
+            "/internal/v1/runs/req-header-unknown/cancel",
+            headers={**AUTH, "Idempotency-Key": ""},
+        )
+        mismatch_cancel = await client.post(
+            "/internal/v1/runs/req-header-unknown/cancel",
+            headers={**AUTH, "Idempotency-Key": "other"},
+        )
+        first_cancel = await client.post(
+            "/internal/v1/runs/req-header-unknown/cancel",
+            headers={**AUTH, "Idempotency-Key": "req-header-unknown"},
+        )
+        repeated_cancel = await client.post(
+            "/internal/v1/runs/req-header-unknown/cancel",
+            headers={**AUTH, "Idempotency-Key": "req-header-unknown"},
+        )
+
+    assert missing.status_code == 200
+    assert empty.status_code == 400
+    assert mismatch.status_code == 400
+    assert missing_cancel.status_code == 200
+    assert empty_cancel.status_code == 400
+    assert mismatch_cancel.status_code == 400
+    assert first_cancel.status_code == 200
+    assert repeated_cancel.status_code == 200
+    assert repeated_cancel.json()["status"] == "cancelled"
+
+
+async def test_same_key_conflicting_payload_does_not_execute_twice(config):
+    runner = CountingQuickRunner()
+    app = make_app(config, runner)
+    async with client_for(app) as client:
+        first = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-conflict", user_message="first payload"),
+            headers={**AUTH, "Idempotency-Key": "req-conflict"},
+        )
+        second = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-conflict", user_message="different payload"),
+            headers={**AUTH, "Idempotency-Key": "req-conflict"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "RUN_CONFLICT"
+    assert runner.calls == 1
+
+
+async def test_distinct_keys_and_request_ids_execute_separately(config):
+    runner = CountingQuickRunner()
+    app = make_app(config, runner)
+    async with client_for(app) as client:
+        first = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-distinct-1"),
+            headers={**AUTH, "Idempotency-Key": "req-distinct-1"},
+        )
+        second = await client.post(
+            "/internal/v1/runs",
+            json=payload("req-distinct-2"),
+            headers={**AUTH, "Idempotency-Key": "req-distinct-2"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert runner.calls == 2
+
+
+async def test_malformed_control_request_id_returns_400(config):
+    runner = CountingQuickRunner()
+    app = make_app(config, runner)
+    invalid = "x" * 129
+    valid_unknown = str(uuid.uuid4())
+    async with client_for(app) as client:
+        status = await client.get(f"/internal/v1/runs/{invalid}", headers=AUTH)
+        cancel = await client.post(f"/internal/v1/runs/{invalid}/cancel", headers=AUTH)
+        valid_status = await client.get(f"/internal/v1/runs/{valid_unknown}", headers=AUTH)
+        valid_cancel = await client.post(f"/internal/v1/runs/{valid_unknown}/cancel", headers=AUTH)
+
+    assert status.status_code == 400
+    assert cancel.status_code == 400
+    assert valid_status.status_code == 404
+    assert valid_status.json()["error"]["code"] == "RUN_NOT_FOUND"
+    assert valid_cancel.status_code == 200
+    assert valid_cancel.json()["status"] == "cancelled"
+
+
+async def test_valid_uuid_cancel_flow(config):
+    runner = BarrierRunner()
+    app = make_app(config, runner)
+    request_id = str(uuid.uuid4())
+    async with client_for(app) as client:
+        first_task = asyncio.create_task(
+            client.post(
+                "/internal/v1/runs",
+                json=payload(request_id),
+                headers={**AUTH, "Idempotency-Key": request_id},
+            )
+        )
+        await asyncio.wait_for(runner.started.wait(), timeout=2)
+        cancel = await client.post(
+            f"/internal/v1/runs/{request_id}/cancel",
+            headers={**AUTH, "Idempotency-Key": request_id},
+        )
+        stream = await first_task
+
+    assert cancel.status_code == 202
+    assert "event: run.cancelled" in stream.text
 
 
 async def test_shutdown_after_cancel_requested_is_interrupted(config):

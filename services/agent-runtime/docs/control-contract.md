@@ -18,7 +18,7 @@ shared error envelope:
 
 - `200`: bounded snapshot.
 - `404 RUN_NOT_FOUND`: unknown or retention-expired record. Never creates a run.
-- `422 INVALID_REQUEST`: malformed `request_id`.
+- `400 INVALID_REQUEST`: malformed control-path `request_id` or malformed/empty/mismatched `Idempotency-Key`.
 - `401 UNAUTHORIZED`.
 
 ```json
@@ -94,6 +94,36 @@ admission aid, not a field Go recovery depends on.
 
 The stream is not resumed for a duplicate. Go recovery uses
 `GET /internal/v1/runs/{request_id}` and the terminal result.
+
+## Idempotency-Key
+
+The idempotency scope is the Go `request_id`. The ADK does not maintain a
+separate conversation-level key scope; Go owns conversation idempotency.
+
+| Endpoint | Header behavior |
+|---|---|
+| `POST /internal/v1/runs` | Optional. If present it must equal the body `request_id`. Missing is accepted for direct/legacy callers. Empty or mismatched → `400 INVALID_REQUEST`. |
+| `POST /internal/v1/runs/{request_id}/cancel` | Optional. If present it must equal the path `request_id`. Go always sends it. Empty or mismatched → `400 INVALID_REQUEST`. |
+| `GET /internal/v1/runs/{request_id}` | Read-only; no idempotency key required or consumed; only `X-Request-ID` is used for error identity. |
+
+Repeated behavior:
+
+- Same key + same `request_id` admission: duplicate admission returns
+  `409 RUN_CONFLICT` with the existing snapshot; no second engine invocation.
+- Same key + same `request_id` cancel: idempotent; active → `202`, terminal →
+  `200`, unknown → `200` tombstone.
+- Same `request_id` with a different request payload: the request ID remains
+  authoritative. The ADK does not fingerprint payloads; the duplicate is
+  rejected with `409` and is never merged with or executed as the original.
+- Distinct keys with distinct `request_id` values are independent executions.
+
+Malformed control-path `request_id` (outside 1–128 characters or the canonical
+non-whitespace shape) returns `400 INVALID_REQUEST` on status and cancel. This
+does not affect body validation for a new run, which remains schema-driven.
+
+Malformed control-path request IDs are documented by Go as HTTP `400`; Python
+matches that status. Unknown but valid IDs keep `404 RUN_NOT_FOUND` for status
+and the `200` tombstone for cancel.
 
 ## Durable storage and restart
 
