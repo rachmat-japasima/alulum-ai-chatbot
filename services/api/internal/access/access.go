@@ -34,10 +34,20 @@ type Assignment struct {
 }
 
 type Principal struct {
-	UserID      uuid.UUID
-	Email       string
-	DisplayName string
-	Assignments []Assignment
+	UserID         uuid.UUID
+	OrganizationID uuid.UUID
+	Email          string
+	DisplayName    string
+	Assignments    []Assignment
+}
+
+func (p Principal) HasSystemRole(roleKey string) bool {
+	for _, assignment := range p.Assignments {
+		if assignment.Scope.Type == ScopeSystem && assignment.RoleKey == roleKey {
+			return true
+		}
+	}
+	return false
 }
 
 func (p Principal) PermissionSet() []string {

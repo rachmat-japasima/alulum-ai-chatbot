@@ -23,9 +23,9 @@ func (r *PostgresRepository) LoadPrincipal(ctx context.Context, userID uuid.UUID
 	var status string
 	err := r.db.WithContext(ctx).
 		Table("users").
-		Select("id, email, display_name, status").
+		Select("id, organization_id, email, display_name, status").
 		Where("id = ? AND deleted_at IS NULL", userID).
-		Row().Scan(&principal.UserID, &principal.Email, &principal.DisplayName, &status)
+		Row().Scan(&principal.UserID, &principal.OrganizationID, &principal.Email, &principal.DisplayName, &status)
 	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, sql.ErrNoRows) || (err == nil && principal.UserID == uuid.Nil) {
 		return Principal{}, ErrUserNotFound
 	}

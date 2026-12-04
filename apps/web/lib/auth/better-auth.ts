@@ -1,8 +1,9 @@
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
-import { admin, jwt, twoFactor } from "better-auth/plugins";
+import { admin, jwt, magicLink, twoFactor } from "better-auth/plugins";
 import { PostgresDialect } from "kysely";
 import { Pool } from "pg";
+import { sendSecurityEmail, validateEmailConfiguration } from "./email.ts";
 
 export const SESSION_IDLE_SECONDS = 30 * 60;
 export const SESSION_ABSOLUTE_SECONDS = 12 * 60 * 60;
@@ -13,22 +14,26 @@ export const YAYASAN_AL_ULUM_ORGANIZATION_ID =
 export type AppAuthEnvironment = {
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;
+  BETTER_AUTH_SECRETS?: string;
   AUTH_DATABASE_URL?: string;
   AUTH_TRUSTED_ORIGINS?: string;
   AUTH_JWT_ISSUER?: string;
   AUTH_JWT_AUDIENCE?: string;
   AUTH_TRUSTED_PROXIES?: string;
+  AUTH_INGRESS_SECRET?: string;
   [key: string]: string | undefined;
 };
 
 export type AppAuthConfig = {
   baseURL: string;
   secret: string;
+  secrets?: Array<{ version: number; value: string }>;
   databaseURL: string;
   trustedOrigins: string[];
   trustedProxies: string[];
   issuer: string;
   audience: string;
+  ingressSecret: string;
 };
 
 function required(value: string | undefined, name: string): string {
@@ -42,11 +47,42 @@ export function readAppAuthConfig(
 ): AppAuthConfig {
   const baseURL = required(environment.BETTER_AUTH_URL, "BETTER_AUTH_URL");
   const secret = required(environment.BETTER_AUTH_SECRET, "BETTER_AUTH_SECRET");
-  const databaseURL = required(environment.AUTH_DATABASE_URL, "AUTH_DATABASE_URL");
+  const versionedSecrets = (environment.BETTER_AUTH_SECRETS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const separator = entry.indexOf(":");
+      const version = Number(entry.slice(0, separator));
+      const value = separator > 0 ? entry.slice(separator + 1) : "";
+      if (!Number.isSafeInteger(version) || version <= 0 || value.length < 32) {
+        throw new Error(
+          "BETTER_AUTH_SECRETS must contain valid versioned secrets",
+        );
+      }
+      return { version, value };
+    });
+  if (
+    new Set(versionedSecrets.map(({ version }) => version)).size !==
+    versionedSecrets.length
+  ) {
+    throw new Error("BETTER_AUTH_SECRETS versions must be unique");
+  }
+  const databaseURL = required(
+    environment.AUTH_DATABASE_URL,
+    "AUTH_DATABASE_URL",
+  );
   const issuer = required(environment.AUTH_JWT_ISSUER, "AUTH_JWT_ISSUER");
   const audience = required(environment.AUTH_JWT_AUDIENCE, "AUTH_JWT_AUDIENCE");
+  const ingressSecret = environment.AUTH_INGRESS_SECRET?.trim() ?? "";
   if (secret.length < 32) {
     throw new Error("BETTER_AUTH_SECRET must be at least 32 characters");
+  }
+  validateEmailConfiguration(environment);
+  if (environment.NODE_ENV === "production" && ingressSecret.length < 32) {
+    throw new Error(
+      "AUTH_INGRESS_SECRET must have at least 32 characters in production",
+    );
   }
 
   const base = new URL(baseURL);
@@ -59,7 +95,11 @@ export function readAppAuthConfig(
   const localTestOrigin =
     environment.AUTH_E2E_ALLOW_INSECURE_HTTP === "true" &&
     (base.hostname === "localhost" || base.hostname === "host.docker.internal");
-  if (environment.NODE_ENV === "production" && base.protocol !== "https:" && !localTestOrigin) {
+  if (
+    environment.NODE_ENV === "production" &&
+    base.protocol !== "https:" &&
+    !localTestOrigin
+  ) {
     throw new Error("BETTER_AUTH_URL must use HTTPS in production");
   }
 
@@ -72,16 +112,29 @@ export function readAppAuthConfig(
   );
   for (const origin of trustedOrigins) {
     const parsed = new URL(origin);
-    if (parsed.pathname !== "/" || parsed.search || parsed.hash || parsed.username || parsed.password) {
+    if (
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.username ||
+      parsed.password
+    ) {
       throw new Error("AUTH_TRUSTED_ORIGINS entries must be exact origins");
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       throw new Error("AUTH_TRUSTED_ORIGINS entries must use HTTP or HTTPS");
     }
-    if (environment.NODE_ENV === "production" && parsed.protocol !== "https:" && !localTestOrigin) {
-      throw new Error("AUTH_TRUSTED_ORIGINS entries must use HTTPS in production");
+    if (
+      environment.NODE_ENV === "production" &&
+      parsed.protocol !== "https:" &&
+      !localTestOrigin
+    ) {
+      throw new Error(
+        "AUTH_TRUSTED_ORIGINS entries must use HTTPS in production",
+      );
     }
-    if (origin === "*") throw new Error("AUTH_TRUSTED_ORIGINS cannot contain a wildcard");
+    if (origin === "*")
+      throw new Error("AUTH_TRUSTED_ORIGINS cannot contain a wildcard");
   }
   const trustedProxies = (environment.AUTH_TRUSTED_PROXIES ?? "127.0.0.1,::1")
     .split(",")
@@ -91,11 +144,13 @@ export function readAppAuthConfig(
   return {
     baseURL,
     secret,
+    secrets: versionedSecrets.length > 0 ? versionedSecrets : undefined,
     databaseURL,
     trustedOrigins,
     trustedProxies,
     issuer,
     audience,
+    ingressSecret,
   };
 }
 
@@ -108,11 +163,13 @@ export function createAppAuth(config: AppAuthConfig) {
     appName: "Al-Ulum",
     baseURL: config.baseURL,
     secret: config.secret,
+    secrets: config.secrets,
     trustedOrigins: config.trustedOrigins,
     database: {
       dialect: new PostgresDialect({ pool }),
       type: "postgres",
       schemaName: "auth",
+      transaction: true,
     },
     emailAndPassword: {
       enabled: true,
@@ -121,6 +178,38 @@ export function createAppAuth(config: AppAuthConfig) {
       minPasswordLength: 12,
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
+      resetPasswordTokenExpiresIn: 30 * 60,
+      sendResetPassword: async ({ user, token }) => {
+        const resetURL = new URL("/reset-password", config.baseURL);
+        resetURL.searchParams.set("token", token);
+        await sendSecurityEmail({
+          to: user.email,
+          subject: "Reset kata sandi Al-Ulum",
+          text: `Gunakan tautan berikut untuk mengatur ulang kata sandi. Tautan kedaluwarsa dalam 30 menit.\n\n${resetURL.toString()}`,
+          category: "password_reset",
+        });
+      },
+      onPasswordReset: async ({ user }) => {
+        await sendSecurityEmail({
+          to: user.email,
+          subject: "Kata sandi Al-Ulum telah diubah",
+          text: "Kata sandi akun Anda baru saja diubah. Semua sesi sebelumnya telah dicabut.",
+          category: "password_reset_completed",
+        });
+      },
+    },
+    emailVerification: {
+      expiresIn: 60 * 60,
+      sendOnSignUp: false,
+      autoSignInAfterVerification: false,
+      sendVerificationEmail: async ({ user, url }) => {
+        await sendSecurityEmail({
+          to: user.email,
+          subject: "Verifikasi email Al-Ulum",
+          text: `Verifikasi alamat email akun Anda dengan tautan berikut. Tautan kedaluwarsa dalam 60 menit.\n\n${url}`,
+          category: "email_verification",
+        });
+      },
     },
     session: {
       expiresIn: SESSION_ABSOLUTE_SECONDS,
@@ -152,11 +241,11 @@ export function createAppAuth(config: AppAuthConfig) {
     rateLimit: {
       enabled: true,
       window: 60,
-      max: 20,
+      max: 60,
       customRules: {
-        "/sign-in/email": { window: 60, max: 10 },
-        "/two-factor/verify-totp": { window: 60, max: 12 },
-        "/two-factor/verify-backup-code": { window: 60, max: 12 },
+        "/sign-in/email": { window: 60, max: 20 },
+        "/two-factor/verify-totp": { window: 60, max: 20 },
+        "/two-factor/verify-backup-code": { window: 60, max: 20 },
       },
     },
     plugins: [
@@ -187,6 +276,20 @@ export function createAppAuth(config: AppAuthConfig) {
           durationSeconds: 900,
         },
       }),
+      magicLink({
+        expiresIn: 24 * 60 * 60,
+        allowedAttempts: 1,
+        storeToken: "hashed",
+        disableSignUp: true,
+        sendMagicLink: async ({ email, url }) => {
+          await sendSecurityEmail({
+            to: email,
+            subject: "Undangan akses Al-Ulum",
+            text: `Anda diundang ke dashboard Al-Ulum. Tautan ini hanya dapat digunakan sekali dan kedaluwarsa dalam 24 jam.\n\n${url}`,
+            category: "staff_invitation",
+          });
+        },
+      }),
       jwt({
         disableSettingJwtHeader: true,
         jwt: {
@@ -211,7 +314,6 @@ export function createAppAuth(config: AppAuthConfig) {
       "/sign-up/email",
       "/sign-in/magic-link",
       "/sign-in/social",
-      "/magic-link/verify",
       "/change-email",
       "/update-session",
       "/get-session",

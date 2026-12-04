@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/authrecovery"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
@@ -21,6 +23,8 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	redisplatform "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/recovery"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations"
 )
 
@@ -67,6 +71,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			JWKSURL:         cfg.JWKSURL,
 			JWKSHTTPTimeout: cfg.JWKSHTTPTimeout,
 			JWKSCacheTTL:    cfg.JWKSCacheTTL,
+			JWKSNegativeTTL: cfg.JWKSNegativeTTL,
 			MaximumLifetime: cfg.JWTMaximumLifetime,
 			ClockSkew:       cfg.JWTClockSkew,
 			Logger:          logger,
@@ -110,6 +115,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	draining := &atomic.Bool{}
+	auditService := audit.NewService(db.DB)
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:                logger,
 		Environment:           cfg.Environment,
@@ -118,6 +124,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Education:             education.NewService(education.NewPostgresRepository(db.DB)),
 		Conversations:         conversationService,
 		Knowledge:             knowledge.NewService(knowledge.NewPostgresStore(db.DB), accessService),
+		StaffInvitations:      staffinvitation.NewService(db.DB, auditService),
+		AuthRecovery:          authrecovery.NewService(db.DB, auditService),
+		Audit:                 auditService,
+		StaffAdmin:            staffadmin.NewService(db.DB, auditService),
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
 		Database:              db,
 		Schema:                database.NewSchemaChecker(db.SQL, expectedMigration),

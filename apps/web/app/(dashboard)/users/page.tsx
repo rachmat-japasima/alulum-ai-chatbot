@@ -9,6 +9,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { StaffInviteForm } from "@/features/auth/staff-invite-form";
+import { MfaRecoveryForm } from "@/features/auth/mfa-recovery-form";
+import { StaffStatusForm } from "@/features/auth/staff-status-form";
+import { requireApplicationSession } from "@/lib/auth/application-session";
 
 export const metadata: Metadata = { title: "Pengguna & Peran" };
 
@@ -30,7 +34,11 @@ const concepts = [
   },
 ];
 
-export default function UsersPage() {
+export default async function UsersPage() {
+  const session = await requireApplicationSession();
+  const canInvite = session.roles.some(
+    (role) => role.role_key === "super_admin" && role.scope_type === "system",
+  );
   return (
     <PermissionGate permission="users.read">
       <div className="space-y-6">
@@ -38,6 +46,9 @@ export default function UsersPage() {
           title="Pengguna & Peran"
           description="Kelola akses berdasarkan peran, izin, dan cakupan unit. Penegakan otorisasi tetap di Go API."
         />
+        {canInvite ? <StaffInviteForm /> : null}
+        {canInvite ? <MfaRecoveryForm /> : null}
+        {canInvite ? <StaffStatusForm /> : null}
 
         <div className="grid gap-4 md:grid-cols-3">
           {concepts.map((concept) => (

@@ -14,15 +14,23 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/authrecovery"
 	conversationapp "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 )
 
 type handlers struct {
-	education     *education.Service
-	conversations *conversationapp.Service
-	knowledge     knowledge.Searcher
+	education        *education.Service
+	conversations    *conversationapp.Service
+	knowledge        knowledge.Searcher
+	staffInvitations *staffinvitation.Service
+	authRecovery     *authrecovery.Service
+	audit            *audit.Service
+	staffAdmin       *staffadmin.Service
 }
 
 func (h handlers) me(c *gin.Context) {

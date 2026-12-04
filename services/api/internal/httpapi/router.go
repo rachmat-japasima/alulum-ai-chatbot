@@ -6,10 +6,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/authrecovery"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 	"log/slog"
 )
 
@@ -29,6 +33,10 @@ type Dependencies struct {
 	Education             *education.Service
 	Conversations         *conversations.Service
 	Knowledge             knowledge.Searcher
+	StaffInvitations      *staffinvitation.Service
+	AuthRecovery          *authrecovery.Service
+	Audit                 *audit.Service
+	StaffAdmin            *staffadmin.Service
 	KnowledgeServiceToken string
 	Database              PingChecker
 	Schema                SchemaChecker
@@ -41,7 +49,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := gin.New()
-	router.Use(requestContext(), securityHeaders(), requestSizeLimit(1<<20), accessLog(deps.Logger), recovery(deps.Logger), cors(deps.AllowedOrigins))
+	router.Use(requestContext(), securityHeaders(), requestSizeLimit(1<<20), accessLog(deps.Logger), auditRequestOutcome(deps.Audit, deps.Logger), recovery(deps.Logger), cors(deps.AllowedOrigins))
 	router.NoRoute(func(c *gin.Context) {
 		writeError(c, http.StatusNotFound, "NOT_FOUND", "The requested resource was not found.", nil)
 	})
@@ -52,10 +60,11 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.Redis))
 
-	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin}
+	router.POST("/api/v1/auth/onboarding/complete", requirePendingOnboarding(deps.Authenticator, deps.Logger), handlers.completeOnboarding)
 	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
 	v1 := router.Group("/api/v1")
-	v1.Use(requireAuthentication(deps.Authenticator, deps.Logger))
+	v1.Use(requireAuthentication(deps.Authenticator, deps.Audit, deps.Logger))
 	{
 		v1.GET("/auth/me", handlers.me)
 		v1.GET("/education-units", handlers.listEducationUnits)
@@ -65,6 +74,13 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		v1.GET("/conversations/:id/messages", handlers.listConversationMessages)
 		v1.POST("/conversations/:id/messages", handlers.streamConversationMessage)
 		v1.GET("/ai/runs/:id", handlers.getExecution)
+		v1.POST("/staff-invitations", handlers.prepareStaffInvitation)
+		v1.POST("/staff-invitations/:id/link", handlers.linkStaffInvitation)
+		v1.POST("/staff-invitations/:id/sent", handlers.markStaffInvitationSent)
+		v1.POST("/staff-invitations/:id/fail", handlers.failStaffInvitation)
+		v1.POST("/auth/recovery/mfa", handlers.prepareMFARecovery)
+		v1.POST("/auth/recovery/mfa/:id/transition", handlers.transitionMFARecovery)
+		v1.POST("/staff/:id/status", handlers.setStaffStatus)
 	}
 	return router
 }

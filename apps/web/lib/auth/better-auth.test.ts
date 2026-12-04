@@ -9,6 +9,7 @@ const validEnvironment = {
     "postgres://alulum:alulum@postgres.test:5432/alulum?sslmode=disable",
   AUTH_JWT_ISSUER: "https://auth.alulum.test",
   AUTH_JWT_AUDIENCE: "alulum-go-api",
+  AUTH_INGRESS_SECRET: "a-secure-ingress-secret-with-32-characters",
 };
 
 test("auth configuration requires exact origins and a strong secret", () => {
@@ -16,7 +17,8 @@ test("auth configuration requires exact origins and a strong secret", () => {
   assert.deepEqual(config.trustedOrigins, ["https://auth.alulum.test"]);
 
   assert.throws(
-    () => readAppAuthConfig({ ...validEnvironment, BETTER_AUTH_SECRET: "short" }),
+    () =>
+      readAppAuthConfig({ ...validEnvironment, BETTER_AUTH_SECRET: "short" }),
     /at least 32 characters/u,
   );
   assert.throws(
@@ -43,6 +45,8 @@ test("production auth configuration requires HTTPS", () => {
       readAppAuthConfig({
         ...validEnvironment,
         NODE_ENV: "production",
+        AUTH_E2E_TEST_MODE: "true",
+        AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/alulum-auth-email-test.ndjson",
         BETTER_AUTH_URL: "http://auth.alulum.test",
         AUTH_JWT_ISSUER: "http://auth.alulum.test",
       }),
@@ -53,7 +57,10 @@ test("production auth configuration requires HTTPS", () => {
       readAppAuthConfig({
         ...validEnvironment,
         NODE_ENV: "production",
-        AUTH_TRUSTED_ORIGINS: "https://auth.alulum.test,http://insecure.example.test",
+        AUTH_E2E_TEST_MODE: "true",
+        AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/alulum-auth-email-test.ndjson",
+        AUTH_TRUSTED_ORIGINS:
+          "https://auth.alulum.test,http://insecure.example.test",
       }),
     /AUTH_TRUSTED_ORIGINS entries must use HTTPS in production/u,
   );
@@ -65,4 +72,24 @@ test("auth proxy allowlist is parsed explicitly", () => {
     AUTH_TRUSTED_PROXIES: "127.0.0.1, 10.0.0.0/8",
   });
   assert.deepEqual(config.trustedProxies, ["127.0.0.1", "10.0.0.0/8"]);
+});
+
+test("versioned Better Auth secrets preserve the current first key for rotation", () => {
+  const config = readAppAuthConfig({
+    ...validEnvironment,
+    BETTER_AUTH_SECRETS:
+      "2:new-secret-with-more-than-thirty-two-characters,1:old-secret-with-more-than-thirty-two-characters",
+  });
+  assert.deepEqual(
+    config.secrets?.map(({ version }) => version),
+    [2, 1],
+  );
+  assert.throws(
+    () =>
+      readAppAuthConfig({
+        ...validEnvironment,
+        BETTER_AUTH_SECRETS: "2:short",
+      }),
+    /valid versioned secrets/u,
+  );
 });
