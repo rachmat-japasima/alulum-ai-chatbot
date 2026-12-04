@@ -1,0 +1,40 @@
+services:
+  agent-runtime:
+    build:
+      context: ..
+    image: alulum-agent-runtime:local
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      AGENT_ENVIRONMENT: production
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?AGENT_INTERNAL_TOKEN is required}
+      AGENT_GO_INTERNAL_TOKEN: ${AGENT_GO_INTERNAL_TOKEN:?AGENT_GO_INTERNAL_TOKEN is required}
+      AGENT_LLM_API_KEY: ${AGENT_LLM_API_KEY:?AGENT_LLM_API_KEY is required}
+      AGENT_DATA_DIR: /data
+      AGENT_RUN_REGISTRY_DB: /data/adk_runs.db
+      AGENT_SESSION_DB_URL: sqlite+aiosqlite:////data/adk_sessions.db
+      AGENT_REQUIRE_PERSISTENT_STORAGE: "true"
+    volumes:
+      - agent-runtime-data:/data
+    expose:
+      - "8081"
+    networks:
+      - internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health/live', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  agent-runtime-data:
+    name: alulum-agent-runtime-data
+
+networks:
+  internal:
+    internal: true

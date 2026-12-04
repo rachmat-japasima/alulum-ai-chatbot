@@ -8,7 +8,7 @@ owned by the Go backend; this service only implements them.
 
 `AGENT_SESSION_DB_URL` selects the ADK session backend.
 
-- `sqlite+aiosqlite:///./adk_sessions.db` (default): durable across process
+- `sqlite+aiosqlite:///<AGENT_DATA_DIR>/adk_sessions.db` (default): durable across process
   restarts on one container, but **single-replica only**. Two containers using
   the same SQLite file will corrupt or lock it.
 - `memory`: tests/local development only; state is lost on restart.
@@ -21,9 +21,12 @@ owned by the Go backend; this service only implements them.
 - Multi-replica deployments require a shared session backend and shared
   idempotency storage (Redis) before scaling horizontally.
 
-The SQLite file lives in the container filesystem unless a volume is mounted;
-mount `/app` or a dedicated data directory in Compose if restart durability is
-required.
+The registry and default session database live under `AGENT_DATA_DIR`, which
+defaults to `/data` in the container image. The image also enforces a real mount
+at that path, so an unmounted ephemeral container filesystem causes startup to
+fail. Start with a named local volume and grant the image user write access to
+the mount root. Never place this SQLite volume on NFS, SMB, or another
+multi-host network filesystem.
 
 ## Service-to-service token
 
@@ -78,7 +81,11 @@ the private Docker network.
 
 ## Durable run registry and admission
 
-- `AGENT_RUN_REGISTRY_DB` (default `./adk_runs.db`) stores one record per Go
+- `AGENT_DATA_DIR` (container default `/data`) is the persistent runtime data root
+  and contains `adk_runs.db`, `adk_runs.db-wal`, and `adk_runs.db-shm`.
+- `AGENT_REQUIRE_PERSISTENT_STORAGE` (container default `true`) rejects startup if
+  the data root is not a mount.
+- `AGENT_RUN_REGISTRY_DB` (default `<AGENT_DATA_DIR>/adk_runs.db`) stores one record per Go
   `request_id`: status, runtime/session identity, bounded partial/final content,
   evidence, usage, error code, cancellation flag, and retention deadline.
 - Admission is atomic: a duplicate POST returns `409 RUN_CONFLICT` with the
@@ -86,8 +93,9 @@ the private Docker network.
 - Terminal states are immutable; duplicate or delayed completion is ignored.
 - Terminal results are retained for `AGENT_RUN_RETENTION_SECONDS` (7 days by
   default), then the status endpoint returns `RUN_NOT_FOUND`.
-- SQLite is a single-replica store. Mount it on a persistent volume. A shared
-  PostgreSQL registry is required before running multiple runtime replicas.
+- SQLite is a single-replica store. Keep the complete data directory on one
+  local persistent volume. A shared PostgreSQL store and distributed execution
+  ownership are required before multiple runtime replicas.
 - `Idempotency-Key` must equal `request_id` when supplied; a mismatch is
   `400 INVALID_REQUEST`.
 - The Go client treats non-2xx as `RuntimeError`; recovery should use the

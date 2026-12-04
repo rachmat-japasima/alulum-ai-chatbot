@@ -4,7 +4,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+data/
 *.db
+*.db-shm
+*.db-wal
 tests/
 docs/
 README.md
