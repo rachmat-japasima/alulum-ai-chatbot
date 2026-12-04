@@ -8,6 +8,13 @@ test("session policy enforces idle and absolute expiry", () => {
   assert.equal(
     sessionPolicy(
       { createdAt, lastActivityAt: new Date("2026-12-04T00:30:00Z") },
+      Date.parse("2026-12-04T00:59:59.999Z"),
+    ).valid,
+    true,
+  );
+  assert.equal(
+    sessionPolicy(
+      { createdAt, lastActivityAt: new Date("2026-12-04T00:30:00Z") },
       Date.parse("2026-12-04T00:59:59Z"),
     ).valid,
     true,
@@ -16,6 +23,20 @@ test("session policy enforces idle and absolute expiry", () => {
     sessionPolicy(
       { createdAt, lastActivityAt: new Date("2026-12-04T00:00:00Z") },
       Date.parse("2026-12-04T00:30:00Z"),
+    ).idleExpired,
+    true,
+  );
+  assert.equal(
+    sessionPolicy(
+      { createdAt, lastActivityAt: new Date("2026-12-04T11:30:01Z") },
+      Date.parse("2026-12-04T11:59:00Z"),
+    ).valid,
+    true,
+  );
+  assert.equal(
+    sessionPolicy(
+      { createdAt, lastActivityAt: new Date("2026-12-04T11:29:00Z") },
+      Date.parse("2026-12-04T11:59:00Z"),
     ).idleExpired,
     true,
   );

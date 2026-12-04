@@ -1,7 +1,11 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
-import { getServerAuth, getServerPool } from "./server-auth";
+import {
+  getServerAuth,
+  getServerPool,
+  getSessionFromHeaders,
+} from "./server-auth";
 import { sendSecurityEmail } from "./email";
 import { isTrustedBFFMutation } from "../bff/policy";
 
@@ -51,7 +55,7 @@ export async function resetStaffMFA(
 ): Promise<void> {
   if (!isTrustedBFFMutation(request)) throw new Error("ORIGIN_FORBIDDEN");
   const auth = getServerAuth();
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await getSessionFromHeaders(request.headers);
   if (!session) throw new Error("UNAUTHENTICATED");
   await auth.api
     .verifyPassword({

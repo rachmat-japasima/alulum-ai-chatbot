@@ -242,6 +242,74 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     );
   });
 
+  await test.step("idle-expired sessions cannot invoke authenticated custom routes directly", async () => {
+    const authUser = await db.query<{ id: string; app_user_id: string }>(
+      `SELECT auth_user.id, users.id AS app_user_id
+       FROM auth."user" auth_user
+       JOIN users ON users.auth_user_id = auth_user.id
+       WHERE lower(auth_user.email) = lower($1)`,
+      [superAdminEmail],
+    );
+    const target = await db.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(email) = 'staff-a@alulum.test'`,
+    );
+    const authUserID = authUser.rows[0]?.id;
+    const targetUserID = target.rows[0]?.id;
+    expect(authUserID).toBeTruthy();
+    expect(targetUserID).toBeTruthy();
+
+    await db.query(
+      `UPDATE auth.session
+       SET "lastActivityAt" = now() - interval '31 minutes'
+       WHERE "userId" = $1`,
+      [authUserID],
+    );
+
+    const statuses = await page.evaluate(
+      async ({ targetUserID, password }) => {
+        const post = (path: string, body: unknown) =>
+          fetch(path, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }).then((response) => response.status);
+        return Promise.all([
+          fetch("/api/v1/auth/me").then((response) => response.status),
+          fetch("/api/auth/sessions").then((response) => response.status),
+          post("/api/auth/staff/invitations", {
+            email: `idle-${Date.now()}@alulum.test`,
+            display_name: "Idle Staff",
+            role_key: "authorized_staff",
+            scope_type: "unit",
+            education_unit_ids: ["21000000-0000-4000-8000-000000000001"],
+          }),
+          post("/api/auth/recovery/mfa", {
+            target_user_id: targetUserID,
+            current_password: password,
+            reason: "Idle-session boundary regression check",
+          }),
+          post("/api/auth/staff/status", {
+            target_user_id: targetUserID,
+            status: "inactive",
+            current_password: password,
+          }),
+          post("/api/auth/onboarding/password", {
+            new_password: "Idle-password-2026!",
+          }),
+          post("/api/auth/onboarding/complete", {}),
+          post("/api/auth/change-password", {}),
+          post("/api/auth/two-factor/enable", {}),
+        ]);
+      },
+      { targetUserID, password: superAdminPassword },
+    );
+    expect(statuses).toEqual(Array.from({ length: 9 }, () => 401));
+
+    await login(page, superAdminEmail, superAdminPassword);
+    await page.waitForURL("**/login/two-factor");
+    await completeTotpChallenge(page, totpURI);
+  });
+
   await test.step("logout revokes the server-side session", async () => {
     await logout(page);
     const revokedContext = await browser.newContext({ baseURL: webBaseURL });

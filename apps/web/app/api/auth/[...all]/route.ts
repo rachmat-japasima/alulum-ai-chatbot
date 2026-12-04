@@ -1,5 +1,5 @@
 import { toNextJsHandler } from "better-auth/next-js";
-import { getServerAuth } from "@/lib/auth/server-auth";
+import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
 import { recordSecurityEvent, trustedClientIP } from "@/lib/auth/audit";
 import {
   authRateLimitAction,
@@ -26,6 +26,11 @@ const GET_PATHS = new Set([
   "/api/auth/jwks",
   "/api/auth/magic-link/verify",
   "/api/auth/verify-email",
+]);
+
+const AUTHENTICATED_POST_PATHS = new Set([
+  "/api/auth/change-password",
+  "/api/auth/two-factor/enable",
 ]);
 
 function errorResponse(status: number, code: string): Response {
@@ -126,6 +131,12 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (!POST_PATHS.has(path)) return errorResponse(404, "NOT_FOUND");
+  if (AUTHENTICATED_POST_PATHS.has(path)) {
+    const session = await getSessionFromHeaders(request.headers).catch(
+      () => null,
+    );
+    if (!session) return errorResponse(401, "UNAUTHENTICATED");
+  }
   const requestBody = (await request
     .clone()
     .json()

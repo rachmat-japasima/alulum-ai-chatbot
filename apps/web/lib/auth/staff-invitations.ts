@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getServerAuth } from "./server-auth";
+import { getServerAuth, getSessionFromHeaders } from "./server-auth";
 import { isTrustedBFFMutation } from "../bff/policy";
 
 type InviteRequest = {
@@ -49,7 +49,7 @@ export async function createStaffInvitation(
   if (!isTrustedBFFMutation(request)) throw new Error("ORIGIN_FORBIDDEN");
   const requestHeaders = new Headers(request.headers);
   const auth = getServerAuth();
-  const session = await auth.api.getSession({ headers: requestHeaders });
+  const session = await getSessionFromHeaders(requestHeaders);
   if (!session) throw new Error("UNAUTHENTICATED");
   const assertion = await auth.api.getToken({ headers: requestHeaders });
 

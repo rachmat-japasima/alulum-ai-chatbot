@@ -1,6 +1,10 @@
 import "server-only";
 
-import { getServerAuth, getServerPool } from "./server-auth";
+import {
+  getServerAuth,
+  getServerPool,
+  getSessionFromHeaders,
+} from "./server-auth";
 import { isTrustedBFFMutation } from "../bff/policy";
 
 async function activeInvitation(authUserID: string): Promise<boolean> {
@@ -20,7 +24,7 @@ export async function setInvitationPassword(
   if (!isTrustedBFFMutation(request)) throw new Error("ORIGIN_FORBIDDEN");
   if (typeof newPassword !== "string") throw new Error("INVALID_PASSWORD");
   const auth = getServerAuth();
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await getSessionFromHeaders(request.headers);
   if (!session) throw new Error("UNAUTHENTICATED");
   if (
     !session.user.emailVerified ||
@@ -39,7 +43,7 @@ export async function completeInvitationOnboarding(
 ): Promise<void> {
   if (!isTrustedBFFMutation(request)) throw new Error("ORIGIN_FORBIDDEN");
   const auth = getServerAuth();
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await getSessionFromHeaders(request.headers);
   if (!session) throw new Error("UNAUTHENTICATED");
   if (!session.user.emailVerified || !session.user.twoFactorEnabled) {
     throw new Error("ONBOARDING_INCOMPLETE");

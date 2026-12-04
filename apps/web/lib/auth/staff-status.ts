@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getServerAuth } from "./server-auth";
+import { getServerAuth, getSessionFromHeaders } from "./server-auth";
 import { sendSecurityEmail } from "./email";
 import { isTrustedBFFMutation } from "../bff/policy";
 
@@ -31,7 +31,7 @@ export async function setStaffStatus(
 ): Promise<void> {
   if (!isTrustedBFFMutation(request)) throw new Error("ORIGIN_FORBIDDEN");
   const auth = getServerAuth();
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await getSessionFromHeaders(request.headers);
   if (!session) throw new Error("UNAUTHENTICATED");
   await auth.api
     .verifyPassword({
