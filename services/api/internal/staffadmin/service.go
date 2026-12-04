@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	ErrForbidden      = errors.New("staff status change is forbidden")
-	ErrTargetNotFound = errors.New("staff target was not found")
-	ErrLastSuperAdmin = errors.New("the last active Super Admin cannot be deactivated")
+	ErrForbidden        = errors.New("staff status change is forbidden")
+	ErrTargetNotFound   = errors.New("staff target was not found")
+	ErrLastSuperAdmin   = errors.New("the last active Super Admin cannot be deactivated")
+	ErrAuditUnavailable = errors.New("security audit is unavailable")
 )
 
 type Result struct {
@@ -35,6 +36,9 @@ func NewService(db *gorm.DB, auditRecorder *audit.Service) *Service {
 }
 
 func (s *Service) SetStatus(ctx context.Context, principal access.Principal, targetID uuid.UUID, status string) (Result, error) {
+	if s.audit == nil {
+		return Result{}, ErrAuditUnavailable
+	}
 	if !principal.HasSystemRole("super_admin") || !principal.AllowsSystem("users.manage") {
 		return Result{}, ErrForbidden
 	}
@@ -43,6 +47,34 @@ func (s *Service) SetStatus(ctx context.Context, principal access.Principal, tar
 	}
 	var result Result
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(
+			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+			principal.OrganizationID.String(),
+		).Error; err != nil {
+			return fmt.Errorf("serialize organization staff administration: %w", err)
+		}
+		var actorAuthorized bool
+		if err := tx.Raw(`
+			SELECT EXISTS (
+				SELECT 1
+				FROM users
+				JOIN user_role_assignments AS assignments ON assignments.user_id = users.id
+				JOIN roles ON roles.id = assignments.role_id
+				JOIN role_permissions ON role_permissions.role_id = roles.id
+				JOIN permissions ON permissions.id = role_permissions.permission_id
+				WHERE users.id = ? AND users.organization_id = ?
+				  AND users.status = 'active' AND users.deleted_at IS NULL
+				  AND assignments.status = 'active'
+				  AND assignments.scope_type = 'system'
+				  AND roles.key = 'super_admin'
+				  AND permissions.key = 'users.manage'
+			)
+		`, principal.UserID, principal.OrganizationID).Row().Scan(&actorAuthorized); err != nil {
+			return fmt.Errorf("revalidate staff administrator: %w", err)
+		}
+		if !actorAuthorized {
+			return ErrForbidden
+		}
 		var target struct {
 			AuthUserID   uuid.UUID
 			Email        string
