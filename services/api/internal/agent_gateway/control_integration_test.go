@@ -95,6 +95,7 @@ func TestControlClientAgainstDeterministicRuntime(t *testing.T) {
 
 	completedID := uuid.NewString()
 	requestBody["request_id"] = completedID
+	requestBody["user_message"] = "deterministic complete"
 	body, _ = json.Marshal(requestBody)
 	req, _ = http.NewRequest(http.MethodPost, baseURL+"/internal/v1/runs", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)

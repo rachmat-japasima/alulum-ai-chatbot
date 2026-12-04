@@ -18,9 +18,6 @@ from runtime.server import create_app
 
 
 class CrossServiceRunner:
-    def __init__(self) -> None:
-        self.slow_runs = 0
-
     @staticmethod
     def usage(
         prompt: int = 1, candidates: int = 1
@@ -69,21 +66,20 @@ class CrossServiceRunner:
             return
 
         if "slow integration cancellation" in lowered:
-            self.slow_runs += 1
-            if self.slow_runs == 1:
-                yield Event(
-                    author="customer_service_agent",
-                    content=types.Content(
-                        role="model", parts=[types.Part(text="cancellable partial")]
-                    ),
-                    partial=True,
-                    turn_complete=False,
-                )
-                abort_signal = kwargs.get("abort_signal")
-                if abort_signal is not None:
-                    await abort_signal.wait()
-                else:
-                    await asyncio.sleep(30)
+            yield Event(
+                author="customer_service_agent",
+                content=types.Content(
+                    role="model", parts=[types.Part(text="cancellable partial")]
+                ),
+                partial=True,
+                turn_complete=False,
+            )
+            abort_signal = kwargs.get("abort_signal")
+            if abort_signal is not None:
+                await abort_signal.wait()
+            else:
+                await asyncio.sleep(30)
+            return
 
         yield Event(
             author="customer_service_agent",
