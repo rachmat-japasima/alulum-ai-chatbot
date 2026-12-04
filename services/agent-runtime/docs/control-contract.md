@@ -48,6 +48,14 @@ runtime `run_id` and `session_id` are returned even if Go missed the original
 `run.started` event. Content is capped at the canonical 200,000 characters;
 evidence metadata at 256 characters each; `error_code` at 80 characters.
 
+If content exceeds 200,000 characters, the runtime keeps the first
+`200000 - len(marker)` characters, appends
+`[response truncated at 200000 characters]`, and sets
+`terminal_result.error_code="OUTPUT_TRUNCATED"` (unless another terminal code
+already applies). Content at or below the limit is unchanged. Truncation is
+therefore visible in both the answer text and the control result; it cannot
+silently appear complete.
+
 ## Cancel / abandon
 
 `POST /internal/v1/runs/{request_id}/cancel`

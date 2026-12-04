@@ -18,6 +18,7 @@ from typing import Any
 
 CONTROL_VERSION = "1"
 MAX_RESULT_CHARS = 200_000
+TRUNCATION_MARKER = "\n\n[response truncated at 200000 characters]"
 
 ACTIVE_STATUSES = ("accepted", "running", "cancelling")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "timed_out", "interrupted")
@@ -186,7 +187,9 @@ class RunRegistry:
             if event_type == "message.delta":
                 delta = event.get("content_delta")
                 if isinstance(delta, str):
-                    content = (content + delta)[: self._max_result_chars]
+                    content, truncated = _bound_content(content + delta, self._max_result_chars)
+                    if truncated and not error_code:
+                        error_code = "OUTPUT_TRUNCATED"
             elif event_type == "message.completed":
                 evidence = _merge_evidence(evidence, event.get("evidence"))
             elif event_type == "run.completed":
@@ -230,10 +233,16 @@ class RunRegistry:
                 final_status, final_error = "cancelled", "CANCELLED"
             if final_status == "interrupted" and not final_error:
                 final_error = "RUNTIME_INTERRUPTED"
+            bounded_content, truncated = _bound_content(
+                content if content is not None else row.content,
+                self._max_result_chars,
+            )
+            if truncated and not final_error:
+                final_error = "OUTPUT_TRUNCATED"
             self._update(
                 request_id,
                 status=final_status,
-                content=(content if content is not None else row.content)[: self._max_result_chars],
+                content=bounded_content,
                 evidence=evidence if evidence is not None else row.evidence,
                 usage=usage if usage is not None else row.usage,
                 error_code=final_error[:80] if final_error else None,
@@ -365,6 +374,15 @@ class RunRegistry:
             "AND retention_until IS NOT NULL AND retention_until < ?",
             (now,),
         )
+
+
+def _bound_content(value: str, max_chars: int) -> tuple[str, bool]:
+    if len(value) <= max_chars:
+        return value, False
+    marker = TRUNCATION_MARKER
+    if len(marker) >= max_chars:
+        return value[:max_chars], True
+    return value[: max_chars - len(marker)] + marker, True
 
 
 def _to_record(row: dict[str, Any]) -> RunRecord:

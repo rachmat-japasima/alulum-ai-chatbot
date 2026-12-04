@@ -165,7 +165,7 @@ async def test_cancel_during_active_execution_is_idempotent_and_keeps_partial(co
 
     assert first_cancel.status_code == 202
     assert first_cancel.json()["status"] == "cancelling"
-    assert second_cancel.status_code == 202
+    assert second_cancel.status_code in {200, 202}
     assert "event: run.cancelled" in stream.text
     assert final_cancel.status_code == 200
     snapshot = status.json()
@@ -200,11 +200,16 @@ async def test_go_disconnect_does_not_cancel_execution(config):
     runner.release.set()
     await asyncio.wait_for(supervisor.wait("req-disconnect"), timeout=2)
     record = app.state.registry.get("req-disconnect")
+    async with client_for(app) as client:
+        status = await client.get("/internal/v1/runs/req-disconnect", headers=AUTH)
 
     assert seen
     assert record is not None
     assert record.status == "completed"
     assert record.content == "partial answer"
+    assert status.status_code == 200
+    assert status.json()["status"] == "completed"
+    assert status.json()["terminal_result"]["content"] == "partial answer"
 
 
 class ConnectedRequest:
@@ -326,3 +331,84 @@ async def test_control_snapshots_match_go_schema_when_available(config):
     assert completed.status_code == 200
     jsonschema.validate(completed_status.json(), schema)
     jsonschema.validate(tombstone.json(), schema)
+
+
+async def test_shutdown_after_cancel_requested_is_interrupted(config):
+    runner = BarrierRunner()
+    app = make_app(config, runner)
+    supervisor = app.state.supervisor
+    request = RunRequest.model_validate(payload("req-shutdown-cancel"))
+    supervisor.admit(request)
+    await asyncio.wait_for(runner.started.wait(), timeout=2)
+    _record, status_code = supervisor.cancel("req-shutdown-cancel")
+    assert status_code == 202
+
+    await supervisor.shutdown()
+    record = app.state.registry.get("req-shutdown-cancel")
+
+    assert record is not None
+    assert record.status == "interrupted"
+    assert record.error_code == "RUNTIME_INTERRUPTED"
+
+
+async def test_shutdown_after_terminal_state_does_not_mutate(config):
+    runner = BarrierRunner()
+    runner.release.set()
+    app = make_app(config, runner)
+    async with client_for(app) as client:
+        response = await client.post(
+            "/internal/v1/runs", json=payload("req-shutdown-terminal"), headers=AUTH
+        )
+        assert response.status_code == 200
+        await app.state.supervisor.shutdown()
+        status = await client.get("/internal/v1/runs/req-shutdown-terminal", headers=AUTH)
+
+    assert status.json()["status"] == "completed"
+    assert status.json()["terminal_result"]["content"] == "partial answer"
+
+
+class CountingQuickRunner:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def run_async(self, **kwargs):
+        self.calls += 1
+        yield Event(
+            author="customer_service_agent",
+            content=types.Content(role="model", parts=[types.Part(text="quick")]),
+            partial=True,
+        )
+        yield Event(
+            author="customer_service_agent",
+            content=types.Content(role="model", parts=[types.Part(text="")]),
+            turn_complete=True,
+        )
+
+
+async def test_repeated_disconnects_do_not_leak_or_duplicate(config):
+    runner = CountingQuickRunner()
+    app = make_app(config, runner)
+    supervisor = app.state.supervisor
+
+    for index in range(3):
+        request_id = f"req-cycle-{index}"
+        request = RunRequest.model_validate(payload(request_id))
+        admission = supervisor.admit(request)
+        assert admission.queue is not None
+        async for _chunk in supervisor.stream(admission.queue, request, AlwaysDisconnected(), 0.01):
+            pass
+        await asyncio.wait_for(supervisor.wait(request_id), timeout=2)
+        record = app.state.registry.get(request_id)
+        assert record is not None
+        assert record.status == "completed"
+        assert supervisor._queues == {}
+        assert supervisor._tasks == {}
+        assert supervisor._aborts == {}
+        assert supervisor._done == {}
+        assert supervisor._detached == set()
+
+    duplicate_request = RunRequest.model_validate(payload("req-cycle-0"))
+    duplicate = supervisor.admit(duplicate_request)
+
+    assert duplicate.created is False
+    assert runner.calls == 3

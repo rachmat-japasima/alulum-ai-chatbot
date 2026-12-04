@@ -46,6 +46,7 @@ class RunSupervisor:
         self._queues: dict[str, asyncio.Queue] = {}
         self._aborts: dict[str, asyncio.Event] = {}
         self._done: dict[str, asyncio.Event] = {}
+        self._cancels: dict[str, asyncio.Task] = {}
         self._detached: set[str] = set()
         self._shutting_down = False
 
@@ -81,7 +82,11 @@ class RunSupervisor:
             abort.set()
         task = self._tasks.get(request_id)
         if task is not None and not task.done():
-            asyncio.create_task(self._force_cancel(task, request_id))
+            existing = self._cancels.get(request_id)
+            if existing is None or existing.done():
+                self._cancels[request_id] = asyncio.create_task(
+                    self._force_cancel(task, request_id)
+                )
         return record, 202
 
     async def wait(self, request_id: str) -> None:
@@ -146,11 +151,14 @@ class RunSupervisor:
 
     async def shutdown(self) -> None:
         self._shutting_down = True
+        force_cancels = [task for task in self._cancels.values() if not task.done()]
+        for task in force_cancels:
+            task.cancel()
         tasks = [task for task in self._tasks.values() if not task.done()]
         for task in tasks:
             task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks or force_cancels:
+            await asyncio.gather(*tasks, *force_cancels, return_exceptions=True)
         self._registry.interrupt_instance(self._instance_id)
 
     async def _execute(
@@ -345,6 +353,9 @@ class RunSupervisor:
         done = self._done.pop(request_id, None)
         if done is not None:
             done.set()
+        cancel_task = self._cancels.pop(request_id, None)
+        if cancel_task is not None and not cancel_task.done():
+            cancel_task.cancel()
         self._tasks.pop(request_id, None)
         self._queues.pop(request_id, None)
         self._aborts.pop(request_id, None)

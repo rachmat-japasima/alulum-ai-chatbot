@@ -65,15 +65,26 @@ def test_terminal_status_and_result_survive_reopen(tmp_path):
     reopened.close()
 
 
-def test_terminal_content_is_bounded_to_canonical_limit(tmp_path):
+def test_terminal_content_boundaries_are_explicit(tmp_path):
     registry = RunRegistry(str(tmp_path / "runs.db"))
-    admit(registry)
-    registry.claim(REQUEST)
-    registry.finish(REQUEST, status="completed", content="x" * 250_000)
-    record = registry.get(REQUEST)
 
-    assert record is not None
-    assert len(record.content) == 200_000
+    for request_id, size, expected_error in (
+        ("req-below", 199_999, None),
+        ("req-exact", 200_000, None),
+        ("req-above", 200_001, "OUTPUT_TRUNCATED"),
+    ):
+        admit(registry, request_id=request_id)
+        registry.claim(request_id)
+        registry.finish(request_id, status="completed", content="x" * size)
+        record = registry.get(request_id)
+        assert record is not None
+        assert len(record.content) <= 200_000
+        assert record.error_code == expected_error
+        if expected_error:
+            assert record.content.endswith("[response truncated at 200000 characters]")
+        else:
+            assert record.content == "x" * size
+
     registry.close()
 
 
@@ -163,6 +174,52 @@ def test_delayed_events_after_terminal_are_ignored(tmp_path):
     assert record.status == "completed"
     assert record.content == "answer"
     assert record.error_code is None
+    registry.close()
+
+
+def test_shutdown_interruption_preserves_partial_and_survives_restart(tmp_path):
+    path = str(tmp_path / "runs.db")
+    registry = RunRegistry(path)
+    admit(registry, instance="shutdown-instance")
+    registry.claim(REQUEST)
+    registry.record_event(
+        REQUEST, {"event_type": "message.delta", "content_delta": "durable partial"}
+    )
+
+    interrupted = registry.interrupt_instance("shutdown-instance")
+    record = registry.get(REQUEST)
+    assert interrupted == 1
+    assert record.status == "interrupted"
+    assert record.content == "durable partial"
+    assert record.error_code == "RUNTIME_INTERRUPTED"
+    registry.close()
+
+    reopened = RunRegistry(path)
+    reopened.reconcile("new-instance")
+    after_restart = reopened.get(REQUEST)
+    assert after_restart.status == "interrupted"
+    assert after_restart.content == "durable partial"
+    assert after_restart.error_code == "RUNTIME_INTERRUPTED"
+    reopened.close()
+
+
+def test_terminal_states_remain_distinct(tmp_path):
+    registry = RunRegistry(str(tmp_path / "runs.db"))
+    cases = [
+        ("req-completed", "completed", None),
+        ("req-failed", "failed", "PROVIDER_ERROR"),
+        ("req-cancelled", "cancelled", "CANCELLED"),
+        ("req-timeout", "timed_out", "TIMEOUT"),
+        ("req-interrupted", "interrupted", "RUNTIME_INTERRUPTED"),
+    ]
+    for request_id, status, code in cases:
+        admit(registry, request_id=request_id)
+        registry.claim(request_id)
+        registry.finish(request_id, status=status, error_code=code, content="answer")
+        record = registry.get(request_id)
+        assert record is not None
+        assert record.status == status
+        assert record.error_code == code
     registry.close()
 
 
