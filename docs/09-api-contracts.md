@@ -48,7 +48,7 @@ Contoh error envelope:
 
 `POST /conversations/{id}/messages` wajib menerima `Idempotency-Key`. Key disimpan di PostgreSQL dengan scope conversation, memiliki masa simpan selama conversation, dan terikat pada fingerprint request kanonik. Duplikat identik mengembalikan execution yang sama. Duplikat berbeda payload menghasilkan `409 IDEMPOTENCY_KEY_REUSED`. Retry yang disengaja memakai key baru dan dapat mengirim `retry_of_run_id` untuk run terminal yang gagal, batal, atau timeout.
 
-Run yang masih queued atau running dikembalikan sebagai `409 ACTIVE_EXECUTION` beserta identity dan statusnya. Hasil terminal direplay dari pesan yang tersimpan melalui format SSE yang sama. Go tidak menjalankan ulang ADK. Automatic recovery setelah process crash belum disediakan.
+Run yang masih queued atau running dikembalikan sebagai `409 ACTIVE_EXECUTION` beserta identity dan statusnya. Hasil terminal direplay dari pesan yang tersimpan melalui format SSE yang sama. Go tidak menjalankan ulang ADK. Setelah process crash, recovery worker Go memakai lease PostgreSQL dan endpoint kontrol ADK privat untuk mengambil status terminal dan hasil yang tersimpan; lease yang kedaluwarsa tidak mengizinkan pengiriman ulang request agent.
 
 ### Knowledge
 - `/knowledge/documents`

@@ -1,13 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+type healthyPing struct{}
+
+func (healthyPing) Ping(context.Context) error { return nil }
 
 func TestHealthAndAuthenticationEnvelopes(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -41,5 +47,18 @@ func TestHealthAndAuthenticationEnvelopes(t *testing.T) {
 	}
 	if response.Error.Code != "AUTH_UNAVAILABLE" || response.Error.RequestID == "" {
 		t.Fatalf("unexpected error envelope: %+v", response)
+	}
+}
+
+func TestReadinessReportsDrainingBeforeProcessStop(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := NewRouter(Dependencies{
+		Logger: logger, Environment: "test", Database: healthyPing{}, Redis: healthyPing{},
+		Draining: func() bool { return true },
+	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"draining"`) {
+		t.Fatalf("unexpected draining readiness response: %d %s", recorder.Code, recorder.Body.String())
 	}
 }

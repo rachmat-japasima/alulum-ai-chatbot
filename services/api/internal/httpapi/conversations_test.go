@@ -69,9 +69,26 @@ func (s *streamStore) StartExecution(_ context.Context, params conversationapp.S
 	return conversationapp.Submission{Pending: &s.pending}, nil
 }
 
-func (s *streamStore) MarkRunning(context.Context, uuid.UUID) error { return nil }
+func (s *streamStore) ClaimRunning(_ context.Context, params conversationapp.ClaimRunningParams) (conversationapp.RunLease, error) {
+	return conversationapp.RunLease{
+		RunID: params.RunID, OwnerID: params.OwnerID, Generation: 2,
+		ExpiresAt: params.LeaseExpiresAt, Deadline: params.Deadline,
+	}, nil
+}
 
-func (s *streamStore) RecordRuntimeReference(context.Context, uuid.UUID, string, string) error {
+func (s *streamStore) RenewLease(context.Context, uuid.UUID, int64, string, time.Time) error {
+	return nil
+}
+
+func (s *streamStore) ReleaseExecutionLease(context.Context, uuid.UUID, int64, string) error {
+	return nil
+}
+
+func (s *streamStore) RecordRuntimeReference(context.Context, uuid.UUID, int64, string, string, string) error {
+	return nil
+}
+
+func (s *streamStore) AppendRunEvent(context.Context, conversationapp.AppendRunEventParams) error {
 	return nil
 }
 

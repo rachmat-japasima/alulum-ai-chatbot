@@ -22,6 +22,12 @@ type Config struct {
 	LogLevel              string
 	CORSAllowedOrigins    []string
 	AgentTimeout          time.Duration
+	AgentHeartbeat        time.Duration
+	AgentLease            time.Duration
+	RecoveryInterval      time.Duration
+	RecoveryGrace         time.Duration
+	RecoveryBatchSize     int
+	ShutdownDrain         time.Duration
 	ShutdownTimeout       time.Duration
 	AgentRuntimeURL       string
 	AgentRuntimeToken     string
@@ -49,11 +55,40 @@ func Load() (Config, error) {
 	if cfg.AgentTimeout, err = durationEnv("AGENT_RUNTIME_TIMEOUT", defaultAgentTimeout); err != nil {
 		return Config{}, err
 	}
+	if cfg.AgentHeartbeat, err = durationEnv("AGENT_HEARTBEAT_INTERVAL", 5*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.AgentLease, err = durationEnv("AGENT_LEASE_DURATION", 20*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.RecoveryInterval, err = durationEnv("RECOVERY_INTERVAL", 5*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.RecoveryGrace, err = durationEnv("RECOVERY_RUNTIME_GRACE", 15*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.ShutdownDrain, err = durationEnv("SHUTDOWN_DRAIN", 5*time.Second); err != nil {
+		return Config{}, err
+	}
 	if cfg.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", 15*time.Second); err != nil {
 		return Config{}, err
 	}
+	cfg.RecoveryBatchSize = 20
+	if raw := strings.TrimSpace(os.Getenv("RECOVERY_BATCH_SIZE")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 1 || parsed > 100 {
+			return Config{}, errors.New("RECOVERY_BATCH_SIZE must be an integer between 1 and 100")
+		}
+		cfg.RecoveryBatchSize = parsed
+	}
 	if cfg.AgentTimeout > 5*time.Minute {
 		return Config{}, errors.New("AGENT_RUNTIME_TIMEOUT must not exceed 5m")
+	}
+	if cfg.AgentHeartbeat >= cfg.AgentLease {
+		return Config{}, errors.New("AGENT_HEARTBEAT_INTERVAL must be shorter than AGENT_LEASE_DURATION")
+	}
+	if cfg.ShutdownDrain >= cfg.ShutdownTimeout {
+		return Config{}, errors.New("SHUTDOWN_DRAIN must be shorter than SHUTDOWN_TIMEOUT")
 	}
 
 	if cfg.DatabaseURL == "" {

@@ -435,6 +435,8 @@ func (h handlers) writeConversationError(c *gin.Context, err error) bool {
 		writeError(c, http.StatusConflict, "INVALID_EXECUTION_STATE", "The execution is not in a valid state for this action.", nil)
 	case errors.Is(err, conversationapp.ErrRuntimeUnavailable):
 		writeError(c, http.StatusServiceUnavailable, "AGENT_RUNTIME_UNAVAILABLE", "The agent runtime is not configured.", nil)
+	case errors.Is(err, conversationapp.ErrShuttingDown):
+		writeError(c, http.StatusServiceUnavailable, "API_SHUTTING_DOWN", "The API is shutting down.", nil)
 	case errors.Is(err, conversationapp.ErrUnitNotFound):
 		writeError(c, http.StatusUnprocessableEntity, "EDUCATION_UNIT_UNAVAILABLE", "The education unit is not active.", nil)
 	case errors.Is(err, conversationapp.ErrValidation):

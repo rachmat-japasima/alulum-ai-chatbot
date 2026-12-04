@@ -72,7 +72,7 @@ jobs:
         working-directory: services/api
         run: |
           go run ./cmd/migrate -direction up
-          go run ./cmd/migrate -direction down -steps 4
+          go run ./cmd/migrate -direction down -steps 5
           go run ./cmd/migrate -direction up
       - name: Test with PostgreSQL
         working-directory: services/api
