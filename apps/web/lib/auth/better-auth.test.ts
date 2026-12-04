@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readAppAuthConfig } from "./better-auth.ts";
+
+const validEnvironment = {
+  BETTER_AUTH_URL: "https://auth.alulum.test",
+  BETTER_AUTH_SECRET: "a-secure-local-secret-with-32-characters",
+  AUTH_DATABASE_URL:
+    "postgres://alulum:alulum@postgres.test:5432/alulum?sslmode=disable",
+  AUTH_JWT_ISSUER: "https://auth.alulum.test",
+  AUTH_JWT_AUDIENCE: "alulum-go-api",
+};
+
+test("auth configuration requires exact origins and a strong secret", () => {
+  const config = readAppAuthConfig(validEnvironment);
+  assert.deepEqual(config.trustedOrigins, ["https://auth.alulum.test"]);
+
+  assert.throws(
+    () => readAppAuthConfig({ ...validEnvironment, BETTER_AUTH_SECRET: "short" }),
+    /at least 32 characters/u,
+  );
+  assert.throws(
+    () =>
+      readAppAuthConfig({
+        ...validEnvironment,
+        AUTH_TRUSTED_ORIGINS: "https://auth.alulum.test/path",
+      }),
+    /exact origins/u,
+  );
+  assert.throws(
+    () =>
+      readAppAuthConfig({
+        ...validEnvironment,
+        BETTER_AUTH_URL: "https://auth.alulum.test/path",
+      }),
+    /must not contain a path/u,
+  );
+});
+
+test("production auth configuration requires HTTPS", () => {
+  assert.throws(
+    () =>
+      readAppAuthConfig({
+        ...validEnvironment,
+        NODE_ENV: "production",
+        BETTER_AUTH_URL: "http://auth.alulum.test",
+        AUTH_JWT_ISSUER: "http://auth.alulum.test",
+      }),
+    /must use HTTPS in production/u,
+  );
+  assert.throws(
+    () =>
+      readAppAuthConfig({
+        ...validEnvironment,
+        NODE_ENV: "production",
+        AUTH_TRUSTED_ORIGINS: "https://auth.alulum.test,http://insecure.example.test",
+      }),
+    /AUTH_TRUSTED_ORIGINS entries must use HTTPS in production/u,
+  );
+});
+
+test("auth proxy allowlist is parsed explicitly", () => {
+  const config = readAppAuthConfig({
+    ...validEnvironment,
+    AUTH_TRUSTED_PROXIES: "127.0.0.1, 10.0.0.0/8",
+  });
+  assert.deepEqual(config.trustedProxies, ["127.0.0.1", "10.0.0.0/8"]);
+});
