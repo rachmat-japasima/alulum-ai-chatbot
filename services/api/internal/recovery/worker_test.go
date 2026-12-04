@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,6 +246,32 @@ func TestWorkerDoesNotCallRuntimeWithoutDurableClaim(t *testing.T) {
 	}
 	if control.statusCalls != 0 || control.cancelCalls != 0 {
 		t.Fatalf("runtime was called without a durable claim: status=%d cancel=%d", control.statusCalls, control.cancelCalls)
+	}
+}
+
+func TestWorkerRejectsInvalidRequestIDBeforeControlRequest(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	client, err := agent_gateway.NewClient(server.URL, "token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := recoveryRun()
+	run.RequestID = "req-non-uuid-e2"
+	store := &fakeRecoveryStore{runs: []conversations.RecoveryRun{run}}
+	worker := testWorker(t, store, client)
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("recovery sent an invalid request ID: calls=%d", calls.Load())
+	}
+	if store.manual == nil || store.manual.Outcome != "INVALID_CONTROL_RESPONSE" {
+		t.Fatalf("invalid recovery identity was not sent to manual review: %+v", store.manual)
 	}
 }
 

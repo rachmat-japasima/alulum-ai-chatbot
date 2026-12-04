@@ -66,8 +66,8 @@ func (c *Client) Cancel(ctx context.Context, requestID string) (ControlSnapshot,
 }
 
 func (c *Client) control(ctx context.Context, method, requestID string, cancel bool) (ControlSnapshot, error) {
-	if strings.TrimSpace(requestID) == "" {
-		return ControlSnapshot{}, errors.New("request_id is required")
+	if err := validateRunRequestID(requestID); err != nil {
+		return ControlSnapshot{}, err
 	}
 	endpoint := strings.TrimRight(c.baseURL.Path, "/") + "/internal/v1/runs/" + requestID
 	if cancel {
@@ -111,8 +111,8 @@ func (c *Client) control(ctx context.Context, method, requestID string, cancel b
 }
 
 func (s ControlSnapshot) Validate(requestID string) error {
-	if len(requestID) < 1 || len(requestID) > 128 || strings.TrimSpace(requestID) != requestID {
-		return fmt.Errorf("%w: request_id violates the control contract", ErrInvalidEvent)
+	if err := validateRunRequestID(requestID); err != nil {
+		return err
 	}
 	if s.ControlVersion != ControlVersion || s.RequestID != requestID {
 		return fmt.Errorf("%w: control identity mismatch", ErrInvalidEvent)

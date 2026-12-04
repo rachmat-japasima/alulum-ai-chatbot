@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestClientStreamsNormalizedEvents(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer service-secret" || r.Header.Get("Idempotency-Key") != "request-1" {
+		if r.Header.Get("Authorization") != "Bearer service-secret" || r.Header.Get("Idempotency-Key") != testRequestID {
 			http.Error(w, "bad headers", http.StatusUnauthorized)
 			return
 		}
@@ -28,7 +29,7 @@ func TestClientStreamsNormalizedEvents(t *testing.T) {
 	}
 	request := ExecutionRequest{
 		ContractVersion: ContractVersion,
-		RequestID:       "request-1",
+		RequestID:       testRequestID,
 		TraceID:         "trace-1",
 		ConversationID:  "00000000-0000-0000-0000-000000000001",
 		Channel:         "web",
@@ -58,10 +59,32 @@ func TestClientRejectsMalformedEvent(t *testing.T) {
 	}))
 	defer server.Close()
 	client, _ := NewClient(server.URL, "token", time.Second)
-	request := ExecutionRequest{ContractVersion: ContractVersion, RequestID: "r", TraceID: "t", ConversationID: "00000000-0000-0000-0000-000000000001", Channel: "web", UserMessage: "m", Locale: "id-ID", ValidatedScope: ValidatedScope{Type: "system"}, ResponseMode: "stream", TimeoutMS: 60000}
+	request := ExecutionRequest{ContractVersion: ContractVersion, RequestID: testRequestID, TraceID: "t", ConversationID: "00000000-0000-0000-0000-000000000001", Channel: "web", UserMessage: "m", Locale: "id-ID", ValidatedScope: ValidatedScope{Type: "system"}, ResponseMode: "stream", TimeoutMS: 60000}
 	err := client.Stream(context.Background(), request, func(Event) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "invalid agent runtime event") {
 		t.Fatalf("expected invalid event error, got %v", err)
+	}
+}
+
+func TestClientRejectsInvalidRequestIDBeforeHTTP(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, "token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := validExecutionRequest()
+	request.RequestID = "req-non-uuid-e2"
+	err = client.Stream(context.Background(), request, func(Event) error { return nil })
+	if !errors.Is(err, ErrInvalidRequestID) {
+		t.Fatalf("expected local UUID rejection, got %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("invalid request ID reached HTTP: calls=%d", calls.Load())
 	}
 }
 
@@ -104,7 +127,7 @@ func TestClientAcceptsLargeEscapedDeltaWithinResponseLimit(t *testing.T) {
 	}
 	request := ExecutionRequest{
 		ContractVersion: ContractVersion,
-		RequestID:       "request-1",
+		RequestID:       testRequestID,
 		TraceID:         "trace-1",
 		ConversationID:  "00000000-0000-0000-0000-000000000001",
 		Channel:         "web",
@@ -138,7 +161,7 @@ func TestClientRejectsOversizedSSELine(t *testing.T) {
 	}
 	request := ExecutionRequest{
 		ContractVersion: ContractVersion,
-		RequestID:       "request-1",
+		RequestID:       testRequestID,
 		TraceID:         "trace-1",
 		ConversationID:  "00000000-0000-0000-0000-000000000001",
 		Channel:         "web",

@@ -18,7 +18,7 @@ The only authentication mechanism currently enabled is an explicit development b
 
 ## Internal ADK transport
 
-Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. `request_id` is the durable Go execution UUID and its idempotency key. `timeout_ms` is the total execution budget. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
+Go sends `POST /internal/v1/runs` with a bearer service token, `Idempotency-Key: <request_id>`, and `Accept: text/event-stream`. `request_id` is the durable Go execution UUID and its idempotency key. It must use canonical lowercase `8-4-4-4-12` UUID text. Uppercase, braced, URN, compact, and malformed forms are rejected. `timeout_ms` is the total execution budget. ADK must return `text/event-stream`; each `data:` value is one JSON object matching the event schema. A blank line terminates an event.
 
 The stream must emit `run.started`, zero or more progress/message events, and exactly one terminal `run.completed`, `run.failed`, or `run.cancelled`. `message.delta.content_delta` must contain user-visible answer text only. Evidence and usage should be attached to `message.completed` or `run.completed`. The `session_id` field is opaque and lets Go map the ADK session to the durable conversation.
 
@@ -62,10 +62,10 @@ An identical duplicate in `queued` or `running` state returns `409 ACTIVE_EXECUT
 
 An intentional retry uses a new key. `retry_of_run_id` may reference a prior failed, cancelled, or timed-out run in the same conversation. Go enforces one active run per conversation. PostgreSQL uniqueness and the conversation transaction serialize concurrent submissions.
 
-Go owns durable end-to-end idempotency and stale-run reconciliation. The Python runtime's process-local `RUN_CONFLICT` guard remains only a secondary collision check. A crashed Go owner loses its PostgreSQL lease. A recovery worker may claim that lease, query the durable ADK run record, and terminalize the existing Go run from an authoritative result. It never submits the original agent request again. A duplicate still resolves the existing run identity and does not invoke ADK.
+Go owns durable end-to-end idempotency and stale-run reconciliation. The Python runtime's process-local `RUN_CONFLICT` guard remains only a secondary collision check. A crashed Go owner loses its PostgreSQL lease. A recovery worker may claim that lease, query the durable ADK run record, and terminalize the existing Go run from an authoritative result. It never submits the original agent request again. Status and cancellation calls validate the same canonical UUID rule locally before making a private HTTP request. A duplicate still resolves the existing run identity and does not invoke ADK.
 
 ## P8.3 control compatibility
 
-The Go client is compatible with Python ADK `fix/p8.3b2-adk-lifecycle-remediation` at `1e57090`. Terminal content is bounded at 200,000 characters, detached stream queues are released without cancelling provider execution, cancel-before-claim emits `run.started` before `run.cancelled`, and graceful shutdown persists `interrupted/RUNTIME_INTERRUPTED`.
+The Go client is compatible with Python ADK `fix/p8.3e3-strict-run-uuid` at `6d679c4`. Both candidates use the same canonical lowercase UUID contract for durable run request IDs. Terminal content is bounded at 200,000 characters, detached stream queues are released without cancelling provider execution, cancel-before-claim emits `run.started` before `run.cancelled`, and graceful shutdown persists `interrupted/RUNTIME_INTERRUPTED`.
 
 When a completed control snapshot carries `terminal_result.error_code=OUTPUT_TRUNCATED`, Go imports the bounded partial content as `failed/OUTPUT_TRUNCATED`. The control schema is unchanged because truncation is expressed through the existing terminal result and error code.

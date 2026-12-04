@@ -22,6 +22,7 @@ const maxSSELineBytes = 2 * 1024 * 1024
 var (
 	ErrRuntimeUnavailable = errors.New("agent runtime unavailable")
 	ErrInvalidEvent       = errors.New("invalid agent runtime event")
+	ErrInvalidRequestID   = errors.New("invalid durable run request_id")
 )
 
 type RuntimeError struct {

@@ -18,9 +18,8 @@
     "control_version": { "const": "1" },
     "request_id": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^\\S(?:.*\\S)?$"
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "run_id": { "type": "string", "minLength": 1, "maxLength": 255 },
     "session_id": { "type": "string", "maxLength": 255 },

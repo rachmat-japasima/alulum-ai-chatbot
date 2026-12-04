@@ -63,3 +63,5 @@ A duplicate after restart resolves the same run from PostgreSQL. A recovery work
 Durable `message.delta` data is written to `agent_run_events` before forwarding. Recovery uses that prefix when the runtime supplies no partial result and requires manual review when the two prefixes conflict. Every recovery claim, lease renewal before a control call, cancellation request, terminal import, and manual-review decision is recorded in `agent_run_recovery_log`.
 
 If ADK reports a completed snapshot with `terminal_result.error_code=OUTPUT_TRUNCATED`, Go preserves the bounded partial content but records `failed/OUTPUT_TRUNCATED`. It does not expose truncated content as a completed answer. A bounded result without a truncation error remains completed.
+
+The durable Go execution ID sent to ADK is a canonical lowercase UUID. Go validates status, cancellation, and recovery control identities with both a UUID parser and canonical string comparison before making an HTTP request. Arbitrary identifiers, uppercase UUIDs, braced UUIDs, URNs, compact forms, and malformed UUID text are rejected locally.
