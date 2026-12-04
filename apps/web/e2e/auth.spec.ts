@@ -85,6 +85,10 @@ async function logout(page: Page) {
   await page.waitForURL("**/login*");
 }
 
+async function resetRateLimitBuckets() {
+  await db.query("DELETE FROM auth_rate_limit_buckets");
+}
+
 function reconcileSecurityAudit(): void {
   execFileSync(
     process.execPath,
@@ -204,6 +208,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
   });
 
   await test.step("administrator is denied before MFA enrollment", async () => {
+    await resetRateLimitBuckets();
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/mfa-setup");
     const response = await page.evaluate(async () => {
@@ -771,6 +776,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     });
     expect(idleExpired).toBe(401);
 
+    await resetRateLimitBuckets();
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/two-factor");
     await completeTotpChallenge(page, totpURI);
@@ -789,6 +795,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
   });
 
   await test.step("JWKS key rotation remains compatible with Go", async () => {
+    await resetRateLimitBuckets();
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/two-factor");
     await completeTotpChallenge(page, totpURI);
@@ -811,6 +818,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
 
   await test.step("same-origin BFF blocks CSRF and preserves SSE plus idempotency", async () => {
     await logout(page);
+    await resetRateLimitBuckets();
     await login(page, "staff-a@alulum.test", staffPassword);
     await page.waitForURL("**/dashboard");
 
@@ -984,6 +992,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     }
 
     await logout(page);
+    await resetRateLimitBuckets();
     await login(page, "staff-b@alulum.test", staffPassword);
     await page.waitForURL("**/dashboard");
     const crossUser = await page.evaluate(async () => {
@@ -1001,6 +1010,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       ignoreHTTPSErrors: true,
     });
     const secondPage = await secondContext.newPage();
+    await resetRateLimitBuckets();
     await login(secondPage, "staff-b@alulum.test", staffPassword);
     await secondPage.waitForURL("**/dashboard");
 
@@ -1097,6 +1107,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       ignoreHTTPSErrors: true,
     });
     const recoveryPage = await recoveryContext.newPage();
+    await resetRateLimitBuckets();
     await login(recoveryPage, "staff-b@alulum.test", staffPassword);
     await recoveryPage.waitForURL("**/dashboard");
     await db.query(`
