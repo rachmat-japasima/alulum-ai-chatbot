@@ -1,0 +1,17 @@
+name: P8.3-K Protection Probe
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  integration-required:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deliberately fail the required-check probe
+        run: |
+          echo "Intentional P8.3-K failure: required check enforcement probe."
+          exit 1
