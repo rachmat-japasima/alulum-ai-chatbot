@@ -56,6 +56,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	accessService := access.NewService(access.NewPostgresRepository(db.DB))
+	auditService := audit.NewService(db.DB)
 	var authenticator auth.Authenticator
 	if cfg.AuthMode == "development" {
 		authenticator, err = auth.NewDevelopmentAuthenticator(cfg.DevAuthBearerToken, cfg.DevAuthUserID, accessService)
@@ -65,7 +66,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			return nil, fmt.Errorf("configure development authentication: %w", err)
 		}
 	} else if cfg.AuthMode == "jwt" {
-		authenticator, err = auth.NewJWTAuthenticator(db.DB, accessService, auth.JWTAuthenticatorConfig{
+		authenticator, err = auth.NewJWTAuthenticator(db.DB, accessService, auditService, auth.JWTAuthenticatorConfig{
 			Issuer:          cfg.JWTIssuer,
 			Audience:        cfg.JWTAudience,
 			JWKSURL:         cfg.JWKSURL,
@@ -115,7 +116,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	draining := &atomic.Bool{}
-	auditService := audit.NewService(db.DB)
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:                logger,
 		Environment:           cfg.Environment,

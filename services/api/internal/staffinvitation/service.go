@@ -248,7 +248,7 @@ func (s *Service) Fail(ctx context.Context, principal access.Principal, invitati
 
 func (s *Service) recordTx(tx *gorm.DB, principal access.Principal, eventType string, invitation Invitation, metadata map[string]any) error {
 	if s.audit == nil {
-		return nil
+		return errors.New("security audit is unavailable")
 	}
 	userID := principal.UserID
 	organizationID := principal.OrganizationID

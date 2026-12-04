@@ -3,7 +3,7 @@ import {
   enforceRateLimit,
   RateLimitExceededError,
 } from "@/lib/auth/rate-limit";
-import { recordSecurityEvent, trustedClientIP } from "@/lib/auth/audit";
+import { runWithSecurityAudit } from "@/lib/auth/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,48 +46,51 @@ export async function POST(request: Request): Promise<Response> {
   ) {
     return response(400, "INVALID_REQUEST");
   }
-  try {
-    await enforceRateLimit(request, "invitation", body.email);
-  } catch (error) {
-    return response(
-      error instanceof RateLimitExceededError ? 429 : 503,
-      "RATE_LIMITED",
-    );
-  }
-  try {
-    const invitation = await createStaffInvitation(request, {
-      email: body.email,
-      display_name: body.display_name,
-      role_key: body.role_key,
-      scope_type: scopeType,
-      education_unit_ids: body.education_unit_ids,
-    });
-    return Response.json(invitation, {
-      status: 201,
-      headers: { "cache-control": "no-store" },
-    });
-  } catch (error) {
-    const code =
-      error instanceof Error ? error.message : "INVITATION_UNAVAILABLE";
-    const status =
-      code === "UNAUTHENTICATED"
-        ? 401
-        : code === "ORIGIN_FORBIDDEN"
-          ? 403
-          : code === "INVITATION_ALREADY_PENDING"
-            ? 409
-            : code === "INVITATION_IDENTITY_CONFLICT"
-              ? 409
-              : 503;
-    await recordSecurityEvent({
-      type: "staff.invitation.denied",
-      outcome: status === 403 ? "denied" : "failure",
-      subject: body.email,
-      ipAddress: trustedClientIP(request),
-      requestID: request.headers.get("x-request-id"),
-      traceID: request.headers.get("x-trace-id"),
-      metadata: { code },
-    }).catch(() => undefined);
-    return response(status, code);
-  }
+  const invitationInput = {
+    email: body.email,
+    display_name: body.display_name,
+    role_key: body.role_key,
+    scope_type: scopeType,
+    education_unit_ids: body.education_unit_ids,
+  };
+  return runWithSecurityAudit(
+    request,
+    {
+      eventType: "staff.invitation.created",
+      subject: invitationInput.email,
+      targetType: "staff_email",
+      targetID: invitationInput.email.trim().toLowerCase(),
+    },
+    async () => {
+      try {
+        await enforceRateLimit(request, "invitation", invitationInput.email);
+      } catch (error) {
+        return response(
+          error instanceof RateLimitExceededError ? 429 : 503,
+          "RATE_LIMITED",
+        );
+      }
+      try {
+        const invitation = await createStaffInvitation(request, invitationInput);
+        return Response.json(invitation, {
+          status: 201,
+          headers: { "cache-control": "no-store" },
+        });
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "INVITATION_UNAVAILABLE";
+        const status =
+          code === "UNAUTHENTICATED"
+            ? 401
+            : code === "ORIGIN_FORBIDDEN"
+              ? 403
+              : code === "INVITATION_ALREADY_PENDING"
+                ? 409
+                : code === "INVITATION_IDENTITY_CONFLICT"
+                  ? 409
+                  : 503;
+        return response(status, code);
+      }
+    },
+  );
 }

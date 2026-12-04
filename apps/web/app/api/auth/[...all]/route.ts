@@ -1,6 +1,11 @@
 import { toNextJsHandler } from "better-auth/next-js";
 import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
-import { recordSecurityEvent, trustedClientIP } from "@/lib/auth/audit";
+import {
+  recordSecurityEvent,
+  runWithSecurityAudit,
+  trustedClientIP,
+  type SecurityAuditIntent,
+} from "@/lib/auth/audit";
 import {
   authRateLimitAction,
   enforceRateLimit,
@@ -91,28 +96,27 @@ function audit(path: string, status: number): void {
   );
 }
 
-type AuthAuditBody = { user?: { id?: string } } | null;
-
-function authEvent(
-  path: string,
-  status: number,
-): { type: string; outcome: "success" | "failure" | "denied" } | null {
-  const outcome =
-    status < 400 ? "success" : status === 403 ? "denied" : "failure";
-  if (path === "/api/auth/sign-in/email")
-    return { type: "authentication.sign_in", outcome };
+function authEventType(path: string): string | null {
+  if (path === "/api/auth/sign-in/email") return "authentication.sign_in";
+  if (path === "/api/auth/sign-out") return "authentication.session.signed_out";
+  if (path === "/api/auth/change-password")
+    return "authentication.password.changed";
   if (path === "/api/auth/two-factor/enable")
-    return { type: "authentication.mfa.enrollment", outcome };
+    return "authentication.mfa.enrollment";
   if (path === "/api/auth/two-factor/verify-totp")
-    return { type: "authentication.mfa.totp", outcome };
+    return "authentication.mfa.totp";
   if (path === "/api/auth/two-factor/verify-backup-code")
-    return { type: "authentication.mfa.backup_code", outcome };
+    return "authentication.mfa.backup_code";
   if (path === "/api/auth/request-password-reset")
-    return { type: "recovery.password.requested", outcome };
+    return "recovery.password.requested";
   if (path === "/api/auth/reset-password")
-    return { type: "recovery.password.completed", outcome };
+    return "recovery.password.completed";
   if (path === "/api/auth/send-verification-email")
-    return { type: "authentication.email_verification.requested", outcome };
+    return "authentication.email_verification.requested";
+  if (path === "/api/auth/magic-link/verify")
+    return "authentication.invitation.completed";
+  if (path === "/api/auth/verify-email")
+    return "authentication.email_verification.completed";
   return null;
 }
 
@@ -120,12 +124,36 @@ function handlers() {
   return toNextJsHandler(getServerAuth());
 }
 
+async function runAudited(
+  request: Request,
+  path: string,
+  intentInput: Pick<SecurityAuditIntent, "subject" | "targetType" | "targetID">,
+  operation: () => Promise<Response>,
+): Promise<Response> {
+  const eventType = authEventType(path);
+  if (!eventType) return sanitize(await operation());
+  return runWithSecurityAudit(
+    request,
+    {
+      eventType,
+      ...intentInput,
+      metadata: { path },
+    },
+    async () => sanitize(await operation()),
+  );
+}
+
 export async function GET(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (!GET_PATHS.has(path)) {
     return errorResponse(404, "NOT_FOUND");
   }
-  return sanitize(await handlers().GET(request));
+  return runAudited(
+    request,
+    path,
+    { targetType: "authentication_route", targetID: path },
+    () => handlers().GET(request),
+  );
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -189,36 +217,16 @@ export async function POST(request: Request): Promise<Response> {
       return errorResponse(403, "TRUSTED_DEVICE_FORBIDDEN");
     }
   }
-  const rawResponse = await handlers().POST(request);
-  const inspected = rawResponse.clone();
-  const response = await sanitize(rawResponse);
-  const event = authEvent(path, response.status);
-  if (event) {
-    const responseBody = (await inspected
-      .json()
-      .catch(() => null)) as AuthAuditBody;
-    try {
-      await recordSecurityEvent({
-        ...event,
-        actorAuthSubject: responseBody?.user?.id ?? null,
-        subject: auditSubject || null,
-        ipAddress: trustedClientIP(request),
-        requestID: request.headers.get("x-request-id"),
-        traceID: request.headers.get("x-trace-id"),
-        metadata: { path },
-      });
-    } catch {
-      return Response.json(
-        {
-          error: {
-            code: "AUDIT_UNAVAILABLE",
-            message: "Security auditing is unavailable.",
-          },
-        },
-        { status: 503, headers: { "cache-control": "no-store" } },
-      );
-    }
-  }
+  const response = await runAudited(
+    request,
+    path,
+    {
+      subject: auditSubject || null,
+      targetType: "authentication_route",
+      targetID: path,
+    },
+    () => handlers().POST(request),
+  );
   audit(path, response.status);
   return response;
 }

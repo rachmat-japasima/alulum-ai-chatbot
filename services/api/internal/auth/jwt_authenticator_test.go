@@ -8,7 +8,7 @@ import (
 )
 
 func TestJWTAuthenticatorRejectsLifetimeAboveSixtySeconds(t *testing.T) {
-	_, err := NewJWTAuthenticator(nil, nil, JWTAuthenticatorConfig{
+	_, err := NewJWTAuthenticator(nil, nil, nil, JWTAuthenticatorConfig{
 		Issuer:          "issuer",
 		Audience:        "audience",
 		JWKSURL:         "http://jwks.invalid",
@@ -36,12 +36,12 @@ func TestJWTAuthenticatorValidatesJWKSURLAndClockSkew(t *testing.T) {
 	}
 	invalidURL := base
 	invalidURL.JWKSURL = "/api/auth/jwks"
-	if _, err := NewJWTAuthenticator(nil, nil, invalidURL); err == nil {
+	if _, err := NewJWTAuthenticator(nil, nil, nil, invalidURL); err == nil {
 		t.Fatal("relative JWKS URL was accepted")
 	}
 	excessiveSkew := base
 	excessiveSkew.ClockSkew = 6 * time.Second
-	if _, err := NewJWTAuthenticator(nil, nil, excessiveSkew); err == nil {
+	if _, err := NewJWTAuthenticator(nil, nil, nil, excessiveSkew); err == nil {
 		t.Fatal("clock skew above five seconds was accepted")
 	}
 }

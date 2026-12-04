@@ -1,6 +1,6 @@
 import { getRequestSession, getServerAuth } from "@/lib/auth/server-auth";
 import { isTrustedBFFMutation } from "@/lib/bff/policy";
-import { recordSecurityEvent, trustedClientIP } from "@/lib/auth/audit";
+import { runWithSecurityAudit } from "@/lib/auth/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,73 +46,74 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request): Promise<Response> {
-  if (!isTrustedBFFMutation(request)) {
-    return errorResponse(
-      403,
-      "ORIGIN_FORBIDDEN",
-      "The request origin is not allowed.",
-    );
-  }
-  const current = await getRequestSession().catch(() => null);
-  if (!current) {
-    return errorResponse(
-      401,
-      "UNAUTHENTICATED",
-      "A valid session is required.",
-    );
-  }
   const body = (await request.json().catch(() => null)) as {
     session_id?: unknown;
   } | null;
   const sessionID = typeof body?.session_id === "string" ? body.session_id : "";
-  if (!UUID.test(sessionID)) {
-    return errorResponse(
-      400,
-      "INVALID_SESSION_ID",
-      "session_id must be a canonical UUID.",
-    );
-  }
-  if (sessionID === current.session.id) {
-    return errorResponse(
-      400,
-      "CURRENT_SESSION_REQUIRES_SIGN_OUT",
-      "Use sign-out to revoke the current session.",
-    );
-  }
+  return runWithSecurityAudit(
+    request,
+    {
+      eventType: "authentication.session.revoked",
+      targetType: "session",
+      targetID: sessionID || null,
+    },
+    async () => {
+      if (!isTrustedBFFMutation(request)) {
+        return errorResponse(
+          403,
+          "ORIGIN_FORBIDDEN",
+          "The request origin is not allowed.",
+        );
+      }
+      const current = await getRequestSession().catch(() => null);
+      if (!current) {
+        return errorResponse(
+          401,
+          "UNAUTHENTICATED",
+          "A valid session is required.",
+        );
+      }
+      if (!UUID.test(sessionID)) {
+        return errorResponse(
+          400,
+          "INVALID_SESSION_ID",
+          "session_id must be a canonical UUID.",
+        );
+      }
+      if (sessionID === current.session.id) {
+        return errorResponse(
+          400,
+          "CURRENT_SESSION_REQUIRES_SIGN_OUT",
+          "Use sign-out to revoke the current session.",
+        );
+      }
 
-  const sessions = await getServerAuth().api.listSessions({
-    headers: request.headers,
-  });
-  const target = sessions.find((session) => session.id === sessionID);
-  if (!target) {
-    return errorResponse(
-      404,
-      "SESSION_NOT_FOUND",
-      "The session was not found.",
-    );
-  }
-  await getServerAuth().api.revokeSession({
-    headers: request.headers,
-    body: { token: target.token },
-  });
-  await recordSecurityEvent({
-    type: "authentication.session.revoked",
-    outcome: "success",
-    actorAuthSubject: current.user.id,
-    ipAddress: trustedClientIP(request),
-    requestID: request.headers.get("x-request-id"),
-    traceID: request.headers.get("x-trace-id"),
-    metadata: { session_id: sessionID },
-  });
-  console.info(
-    JSON.stringify({
-      event: "authentication_session_revoked",
-      auth_subject: current.user.id,
-      session_id: sessionID,
-    }),
+      const sessions = await getServerAuth().api.listSessions({
+        headers: request.headers,
+      });
+      const target = sessions.find((session) => session.id === sessionID);
+      if (!target) {
+        return errorResponse(
+          404,
+          "SESSION_NOT_FOUND",
+          "The session was not found.",
+        );
+      }
+      await getServerAuth().api.revokeSession({
+        headers: request.headers,
+        body: { token: target.token },
+      });
+      console.info(
+        JSON.stringify({
+          event: "authentication_session_revoked",
+          auth_subject: current.user.id,
+          session_id: sessionID,
+        }),
+      );
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      });
+    },
   );
-  return new Response(null, {
-    status: 204,
-    headers: { "cache-control": "no-store" },
-  });
 }

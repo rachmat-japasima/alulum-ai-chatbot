@@ -154,11 +154,13 @@ export function readAppAuthConfig(
   };
 }
 
-export function createAppAuth(config: AppAuthConfig) {
-  const pool = new Pool({
-    connectionString: config.databaseURL,
-    max: 10,
-  });
+export function createAppAuth(config: AppAuthConfig, existingPool?: Pool) {
+  const pool =
+    existingPool ??
+    new Pool({
+      connectionString: config.databaseURL,
+      max: 10,
+    });
   const auth = betterAuth({
     appName: "Al-Ulum",
     baseURL: config.baseURL,

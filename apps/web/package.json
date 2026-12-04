@@ -19,6 +19,7 @@
     "auth:migrate": "node --experimental-strip-types scripts/auth-migrate.ts",
     "auth:bootstrap": "node --experimental-strip-types scripts/bootstrap-super-admin.ts",
     "auth:reconcile": "node --experimental-strip-types scripts/auth-reconcile.ts",
+    "auth:audit-reconcile": "node --experimental-strip-types scripts/auth-audit-reconcile.ts",
     "auth:recover-super-admin": "node --experimental-strip-types scripts/recover-super-admin-mfa.ts"
   },
   "dependencies": {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -24,6 +25,8 @@ type Event struct {
 
 type Service struct{ db *gorm.DB }
 
+var sensitiveAuditKey = regexp.MustCompile(`(?i)(password|passcode|token|secret|backup.?code|totp|cookie|authorization|credential|identity.?assertion)`)
+
 func NewService(db *gorm.DB) *Service { return &Service{db: db} }
 
 func (s *Service) Record(ctx context.Context, event Event) error {
@@ -37,7 +40,7 @@ func (s *Service) RecordTx(tx *gorm.DB, event Event) error {
 	if tx == nil || event.Type == "" || event.Outcome == "" {
 		return errors.New("security audit event is incomplete")
 	}
-	metadata, err := json.Marshal(event.Metadata)
+	metadata, err := json.Marshal(redactMetadata(event.Metadata, 0))
 	if err != nil {
 		return err
 	}
@@ -49,4 +52,29 @@ func (s *Service) RecordTx(tx *gorm.DB, event Event) error {
 	`, event.Type, event.Outcome, event.ActorUserID, event.ActorAuthSubject,
 		event.OrganizationID, event.SubjectHash, event.IPHash, event.RequestID,
 		event.TraceID, string(metadata)).Error
+}
+
+func redactMetadata(value any, depth int) any {
+	if depth > 8 {
+		return "[TRUNCATED]"
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		redacted := make(map[string]any, len(typed))
+		for key, child := range typed {
+			if !sensitiveAuditKey.MatchString(key) {
+				redacted[key] = redactMetadata(child, depth+1)
+			}
+		}
+		return redacted
+	case []any:
+		limit := min(len(typed), 100)
+		redacted := make([]any, limit)
+		for index := range limit {
+			redacted[index] = redactMetadata(typed[index], depth+1)
+		}
+		return redacted
+	default:
+		return value
+	}
 }

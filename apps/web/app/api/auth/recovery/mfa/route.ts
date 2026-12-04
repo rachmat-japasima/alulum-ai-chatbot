@@ -3,7 +3,7 @@ import {
   enforceRateLimit,
   RateLimitExceededError,
 } from "@/lib/auth/rate-limit";
-import { recordSecurityEvent, trustedClientIP } from "@/lib/auth/audit";
+import { runWithSecurityAudit } from "@/lib/auth/audit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,61 +25,68 @@ export async function POST(request: Request): Promise<Response> {
       { status: 400, headers: { "cache-control": "no-store" } },
     );
   }
-  if (body.target_user_id) {
-    try {
-      await enforceRateLimit(request, "mfa_recovery", body.target_user_id);
-    } catch (error) {
-      return Response.json(
-        {
-          error: {
-            code:
-              error instanceof RateLimitExceededError
-                ? "RATE_LIMITED"
-                : "RATE_LIMIT_UNAVAILABLE",
-          },
-        },
-        {
-          status: error instanceof RateLimitExceededError ? 429 : 503,
-          headers: { "cache-control": "no-store" },
-        },
-      );
-    }
-  }
-  try {
-    await resetStaffMFA(request, {
-      target_user_id: body.target_user_id,
-      current_password: body.current_password,
-      reason: body.reason,
-    });
-    return Response.json(
-      { data: { mfa_reset: true } },
-      { headers: { "cache-control": "no-store" } },
-    );
-  } catch (error) {
-    const code =
-      error instanceof Error ? error.message : "RECOVERY_UNAVAILABLE";
-    const status =
-      code === "UNAUTHENTICATED" || code === "CURRENT_PASSWORD_INVALID"
-        ? 401
-        : code === "ORIGIN_FORBIDDEN" || code === "FORBIDDEN"
-          ? 403
-          : code === "INVALID_RECOVERY_TARGET"
-            ? 400
-            : code === "RECOVERY_ALREADY_ACTIVE"
-              ? 409
-              : 503;
-    await recordSecurityEvent({
-      type: "authentication.mfa_recovery.request",
-      outcome: status === 403 ? "denied" : "failure",
-      subject: body.target_user_id,
-      ipAddress: trustedClientIP(request),
-      requestID: request.headers.get("x-request-id"),
-      traceID: request.headers.get("x-trace-id"),
-      metadata: { code },
-    }).catch(() => undefined);
-    return Response.json(
-      { error: { code } },
-      { status, headers: { "cache-control": "no-store" } },
-    );
-  }
+  const recoveryInput = {
+    target_user_id: body.target_user_id,
+    current_password: body.current_password,
+    reason: body.reason,
+  };
+  return runWithSecurityAudit(
+    request,
+    {
+      eventType: "authentication.mfa_recovery.request",
+      subject: recoveryInput.target_user_id,
+      targetType: "application_user",
+      targetID: recoveryInput.target_user_id,
+    },
+    async () => {
+      if (recoveryInput.target_user_id) {
+        try {
+          await enforceRateLimit(
+            request,
+            "mfa_recovery",
+            recoveryInput.target_user_id,
+          );
+        } catch (error) {
+          return Response.json(
+            {
+              error: {
+                code:
+                  error instanceof RateLimitExceededError
+                    ? "RATE_LIMITED"
+                    : "RATE_LIMIT_UNAVAILABLE",
+              },
+            },
+            {
+              status: error instanceof RateLimitExceededError ? 429 : 503,
+              headers: { "cache-control": "no-store" },
+            },
+          );
+        }
+      }
+      try {
+        await resetStaffMFA(request, recoveryInput);
+        return Response.json(
+          { data: { mfa_reset: true } },
+          { headers: { "cache-control": "no-store" } },
+        );
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "RECOVERY_UNAVAILABLE";
+        const status =
+          code === "UNAUTHENTICATED" || code === "CURRENT_PASSWORD_INVALID"
+            ? 401
+            : code === "ORIGIN_FORBIDDEN" || code === "FORBIDDEN"
+              ? 403
+              : code === "INVALID_RECOVERY_TARGET"
+                ? 400
+                : code === "RECOVERY_ALREADY_ACTIVE"
+                  ? 409
+                  : 503;
+        return Response.json(
+          { error: { code } },
+          { status, headers: { "cache-control": "no-store" } },
+        );
+      }
+    },
+  );
 }

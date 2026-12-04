@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 )
@@ -94,36 +93,11 @@ func (h handlers) completeOnboarding(c *gin.Context) {
 		return
 	}
 	subject := c.GetString("pending_onboarding_subject")
-	invitationAccepted, err := authenticator.CompleteOnboarding(c.Request.Context(), currentPrincipal(c), subject)
+	_, err := authenticator.CompleteOnboarding(c.Request.Context(), currentPrincipal(c), subject)
 	if err != nil {
 		_ = c.Error(err)
 		writeError(c, http.StatusServiceUnavailable, "ONBOARDING_UNAVAILABLE", "Onboarding could not be completed.", nil)
 		return
-	}
-	if h.audit != nil {
-		principal := currentPrincipal(c)
-		userID := principal.UserID
-		organizationID := principal.OrganizationID
-		if err := h.audit.Record(c.Request.Context(), audit.Event{
-			Type: "account.activated", Outcome: "success", ActorUserID: &userID,
-			OrganizationID: &organizationID,
-			RequestID:      c.GetString(requestIDKey), TraceID: c.GetString(traceIDKey),
-		}); err != nil {
-			_ = c.Error(err)
-			writeError(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Security auditing is unavailable.", nil)
-			return
-		}
-		if invitationAccepted {
-			if err := h.audit.Record(c.Request.Context(), audit.Event{
-				Type: "staff.invitation.accepted", Outcome: "success", ActorUserID: &userID,
-				OrganizationID: &organizationID,
-				RequestID:      c.GetString(requestIDKey), TraceID: c.GetString(traceIDKey),
-			}); err != nil {
-				_ = c.Error(err)
-				writeError(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Security auditing is unavailable.", nil)
-				return
-			}
-		}
 	}
 	writeData(c, http.StatusOK, gin.H{"onboarding_completed": true}, nil)
 }

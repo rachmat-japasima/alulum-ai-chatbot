@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import {
   test,
   expect,
@@ -28,6 +30,7 @@ assert.ok(runtimeURL, "E2E_AGENT_RUNTIME_URL is required");
 assert.ok(restartStorageState, "E2E_RESTART_STORAGE_STATE is required");
 if (!emailCapturePath) throw new Error("E2E_EMAIL_CAPTURE_PATH is required");
 const emailCaptureFile: string = emailCapturePath;
+const webRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const db = new Pool({ connectionString: databaseURL, max: 4 });
 test.afterAll(async () => {
@@ -80,6 +83,23 @@ async function completeTotpChallenge(page: Page, uriText: string) {
 async function logout(page: Page) {
   await page.getByRole("button", { name: "Keluar" }).click();
   await page.waitForURL("**/login");
+}
+
+function reconcileSecurityAudit(): void {
+  execFileSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "scripts/auth-audit-reconcile.ts",
+      "--apply",
+      "--stale-minutes=1",
+    ],
+    {
+      cwd: webRoot,
+      env: { ...process.env, AUTH_DATABASE_URL: databaseURL },
+      stdio: "pipe",
+    },
+  );
 }
 
 async function getJSON<T>(
@@ -308,6 +328,45 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/two-factor");
     await completeTotpChallenge(page, totpURI);
+  });
+
+  await test.step("audit storage outage blocks a sensitive mutation before commit", async () => {
+    const target = await db.query<{ id: string; status: string }>(
+      `SELECT id, status FROM users WHERE lower(email) = 'staff-a@alulum.test'`,
+    );
+    const targetUserID = target.rows[0]?.id;
+    expect(targetUserID).toBeTruthy();
+    await db.query(
+      "ALTER TABLE security_audit_operations RENAME TO security_audit_operations_unavailable",
+    );
+    try {
+      const response = await page.evaluate(
+        async ({ targetUserID, password }) => {
+          const result = await fetch("/api/auth/staff/status", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              target_user_id: targetUserID,
+              status: "inactive",
+              current_password: password,
+            }),
+          });
+          return { status: result.status, body: await result.json() };
+        },
+        { targetUserID, password: superAdminPassword },
+      );
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe("AUDIT_UNAVAILABLE");
+    } finally {
+      await db.query(
+        "ALTER TABLE security_audit_operations_unavailable RENAME TO security_audit_operations",
+      );
+    }
+    const unchanged = await db.query<{ status: string }>(
+      "SELECT status FROM users WHERE id = $1",
+      [targetUserID],
+    );
+    expect(unchanged.rows[0]?.status).toBe("active");
   });
 
   await test.step("logout revokes the server-side session", async () => {
@@ -1030,6 +1089,74 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     ]) {
       expect(serialized).not.toContain(secret);
     }
+  });
+
+  await test.step("post-mutation audit failure remains recoverable without duplicate events", async () => {
+    const recoveryContext = await browser.newContext({
+      baseURL: webBaseURL,
+      ignoreHTTPSErrors: true,
+    });
+    const recoveryPage = await recoveryContext.newPage();
+    await login(recoveryPage, "staff-b@alulum.test", staffPassword);
+    await recoveryPage.waitForURL("**/dashboard");
+    await db.query(`
+      CREATE OR REPLACE FUNCTION p84e1_reject_signout_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.event_type = 'authentication.session.signed_out' THEN
+          RAISE EXCEPTION 'injected post-mutation audit finalization failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await db.query(`
+      CREATE TRIGGER p84e1_reject_signout_audit_insert
+      BEFORE INSERT ON security_audit_events
+      FOR EACH ROW EXECUTE FUNCTION p84e1_reject_signout_audit()
+    `);
+    let operationID = "";
+    try {
+      const response = await recoveryPage.evaluate(async () => {
+        const result = await fetch("/api/auth/sign-out", { method: "POST" });
+        return {
+          status: result.status,
+          auditID: result.headers.get("x-security-audit-id"),
+          auditStatus: result.headers.get("x-security-audit-status"),
+        };
+      });
+      expect(response.status).toBe(200);
+      expect(response.auditStatus).toBe("pending");
+      operationID = response.auditID ?? "";
+      expect(operationID).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
+      );
+    } finally {
+      await db.query(
+        "DROP TRIGGER IF EXISTS p84e1_reject_signout_audit_insert ON security_audit_events",
+      );
+      await db.query("DROP FUNCTION IF EXISTS p84e1_reject_signout_audit()");
+    }
+    const pending = await db.query<{ state: string; outcome: string }>(
+      "SELECT state, outcome FROM security_audit_operations WHERE id = $1",
+      [operationID],
+    );
+    expect(pending.rows[0]).toMatchObject({
+      state: "completed",
+      outcome: "success",
+    });
+
+    reconcileSecurityAudit();
+    reconcileSecurityAudit();
+    const recovered = await db.query<{ state: string; count: number }>(
+      `SELECT operation.state, count(event.id)::int AS count
+       FROM security_audit_operations operation
+       LEFT JOIN security_audit_events event ON event.operation_id = operation.id
+       WHERE operation.id = $1
+       GROUP BY operation.state`,
+      [operationID],
+    );
+    expect(recovered.rows[0]).toEqual({ state: "finalized", count: 1 });
+    await recoveryContext.close();
   });
 
   await test.step("save the authenticated session for the application restart phase", async () => {

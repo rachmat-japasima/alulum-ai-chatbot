@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -66,7 +67,7 @@ func recoveryUsers(t *testing.T, db *gorm.DB) (access.Principal, uuid.UUID) {
 func TestMFARecoveryConcurrencyAndTransition(t *testing.T) {
 	db := recoveryDB(t)
 	principal, targetID := recoveryUsers(t, db)
-	service := NewService(db, nil)
+	service := NewService(db, audit.NewService(db))
 
 	if _, err := service.PrepareMFA(t.Context(), principal, principal.UserID, "operator requested reset"); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("self recovery error = %v", err)
@@ -110,5 +111,46 @@ func TestMFARecoveryConcurrencyAndTransition(t *testing.T) {
 	}
 	if err := service.Transition(t.Context(), principal, success.ID, "completed", ""); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("replay transition error = %v", err)
+	}
+}
+
+func TestMFARecoveryAuditFailureRollsBackMutation(t *testing.T) {
+	db := recoveryDB(t)
+	principal, targetID := recoveryUsers(t, db)
+	service := NewService(db, audit.NewService(db))
+
+	if err := db.Exec(`
+		CREATE OR REPLACE FUNCTION p84e1_reject_recovery_audit() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.event_type = 'authentication.mfa_recovery.prepared' THEN
+				RAISE EXCEPTION 'injected audit failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`
+		CREATE TRIGGER p84e1_reject_recovery_audit_insert
+		BEFORE INSERT ON security_audit_events
+		FOR EACH ROW EXECUTE FUNCTION p84e1_reject_recovery_audit()
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Exec(`DROP TRIGGER IF EXISTS p84e1_reject_recovery_audit_insert ON security_audit_events`)
+		db.Exec(`DROP FUNCTION IF EXISTS p84e1_reject_recovery_audit()`)
+	})
+
+	if _, err := service.PrepareMFA(t.Context(), principal, targetID, "helpdesk verified target identity"); err == nil {
+		t.Fatal("expected injected audit failure")
+	}
+	var count int64
+	if err := db.Raw(`SELECT count(*) FROM auth_recovery_actions WHERE target_user_id = ?`, targetID).Scan(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("recovery mutation committed without audit: count=%d", count)
 	}
 }

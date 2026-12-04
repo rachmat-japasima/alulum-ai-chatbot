@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"gorm.io/gorm"
 )
 
@@ -74,9 +75,10 @@ type JWTAuthenticator struct {
 	access   *access.Service
 	db       *gorm.DB
 	logger   *slog.Logger
+	audit    *audit.Service
 }
 
-func NewJWTAuthenticator(db *gorm.DB, accessService *access.Service, config JWTAuthenticatorConfig) (*JWTAuthenticator, error) {
+func NewJWTAuthenticator(db *gorm.DB, accessService *access.Service, auditRecorder *audit.Service, config JWTAuthenticatorConfig) (*JWTAuthenticator, error) {
 	if config.Issuer == "" || config.Audience == "" || config.JWKSURL == "" {
 		return nil, errors.New("JWT issuer, audience, and JWKS URL are required")
 	}
@@ -112,7 +114,7 @@ func NewJWTAuthenticator(db *gorm.DB, accessService *access.Service, config JWTA
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &JWTAuthenticator{verifier: verifier, access: accessService, db: db, logger: logger}, nil
+	return &JWTAuthenticator{verifier: verifier, access: accessService, db: db, logger: logger, audit: auditRecorder}, nil
 }
 
 func (a *JWTAuthenticator) Authenticate(ctx context.Context, bearerToken string) (access.Principal, error) {
@@ -177,6 +179,9 @@ func (a *JWTAuthenticator) CompleteOnboarding(ctx context.Context, principal acc
 	if authSubject == "" {
 		return false, ErrB0IdentityMissing
 	}
+	if a.audit == nil {
+		return false, errors.New("security audit is unavailable")
+	}
 	var invitationAccepted bool
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Table("users").
@@ -192,7 +197,26 @@ func (a *JWTAuthenticator) CompleteOnboarding(ctx context.Context, principal acc
 			Where("application_user_id = ? AND state IN ('sent', 'claimed')", principal.UserID).
 			Updates(map[string]any{"state": "accepted", "accepted_at": time.Now().UTC(), "failure_code": nil})
 		invitationAccepted = invitationResult.RowsAffected == 1
-		return invitationResult.Error
+		if invitationResult.Error != nil {
+			return invitationResult.Error
+		}
+		userID := principal.UserID
+		organizationID := principal.OrganizationID
+		if err := a.audit.RecordTx(tx, audit.Event{
+			Type: "account.activated", Outcome: "success", ActorUserID: &userID,
+			OrganizationID: &organizationID,
+		}); err != nil {
+			return err
+		}
+		if invitationAccepted {
+			if err := a.audit.RecordTx(tx, audit.Event{
+				Type: "staff.invitation.accepted", Outcome: "success", ActorUserID: &userID,
+				OrganizationID: &organizationID,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return invitationAccepted, err
 }

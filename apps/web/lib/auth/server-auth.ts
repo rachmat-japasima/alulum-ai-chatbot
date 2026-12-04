@@ -3,11 +3,14 @@ import "server-only";
 import { headers } from "next/headers";
 import { createAppAuth, readAppAuthConfig, type AppAuth } from "./better-auth";
 import { sessionPolicy } from "./session-policy";
-import type { Pool } from "pg";
+import {
+  closeServerPoolForTests,
+  getServerPool as getDatabasePool,
+} from "./server-db";
+import { beginSecurityAudit, settleSecurityAudit } from "./audit";
 
 type ServerAuth = {
   auth: AppAuth;
-  pool: Pool;
   close: () => Promise<void>;
 };
 
@@ -15,21 +18,17 @@ let serverAuth: ServerAuth | null = null;
 
 export function getServerAuth(): AppAuth {
   if (serverAuth) return serverAuth.auth;
-  const instance = createAppAuth(readAppAuthConfig());
+  const instance = createAppAuth(readAppAuthConfig(), getDatabasePool());
   serverAuth = {
     auth: instance.auth,
-    pool: instance.pool,
     close: async () => {
-      await instance.pool.end();
+      await closeServerPoolForTests();
     },
   };
   return instance.auth;
 }
 
-export function getServerPool(): Pool {
-  getServerAuth();
-  return serverAuth!.pool;
-}
+export { getServerPool } from "./server-db";
 
 export async function getSessionFromHeaders(
   requestHeaders: Headers,
@@ -41,7 +40,54 @@ export async function getSessionFromHeaders(
 
   const policy = sessionPolicy(session.session, now);
   if (!policy.valid) {
-    await auth.api.signOut({ headers: requestHeaders }).catch(() => undefined);
+    let audit;
+    try {
+      audit = await beginSecurityAudit(
+        new Request("https://internal.invalid/session-expired", {
+          headers: requestHeaders,
+        }),
+        {
+          eventType: "authentication.session.expired",
+          actorAuthSubject: session.user.id,
+          targetType: "session",
+          targetID: session.session.id,
+          metadata: {
+            idle_expired: policy.idleExpired,
+            absolute_expired: policy.absoluteExpired,
+          },
+        },
+      );
+    } catch {
+      console.error(
+        JSON.stringify({
+          event: "security_audit_unavailable",
+          operation: "session_expiry_revocation",
+        }),
+      );
+      return null;
+    }
+    try {
+      await auth.api.signOut({ headers: requestHeaders });
+      await settleSecurityAudit(audit, {
+        outcome: "success",
+        actorAuthSubject: session.user.id,
+        targetType: "session",
+        targetID: session.session.id,
+        metadata: {
+          idle_expired: policy.idleExpired,
+          absolute_expired: policy.absoluteExpired,
+        },
+      });
+    } catch (error) {
+      await settleSecurityAudit(audit, {
+        outcome: "failure",
+        actorAuthSubject: session.user.id,
+        targetType: "session",
+        targetID: session.session.id,
+        failureCode:
+          error instanceof Error ? error.message.slice(0, 80) : "SIGN_OUT_FAILED",
+      });
+    }
     return null;
   }
 

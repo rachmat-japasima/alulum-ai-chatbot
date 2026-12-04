@@ -16,10 +16,11 @@ import (
 )
 
 var (
-	ErrForbidden      = errors.New("authentication recovery is forbidden")
-	ErrInvalidRequest = errors.New("authentication recovery request is invalid")
-	ErrActiveRecovery = errors.New("authentication recovery is already active")
-	ErrInvalidState   = errors.New("authentication recovery is not in a valid state")
+	ErrForbidden        = errors.New("authentication recovery is forbidden")
+	ErrInvalidRequest   = errors.New("authentication recovery request is invalid")
+	ErrActiveRecovery   = errors.New("authentication recovery is already active")
+	ErrInvalidState     = errors.New("authentication recovery is not in a valid state")
+	ErrAuditUnavailable = errors.New("security audit is unavailable")
 )
 
 type Prepared struct {
@@ -40,6 +41,9 @@ func NewService(db *gorm.DB, auditRecorder *audit.Service) *Service {
 }
 
 func (s *Service) PrepareMFA(ctx context.Context, principal access.Principal, targetUserID uuid.UUID, reason string) (Prepared, error) {
+	if s.audit == nil {
+		return Prepared{}, ErrAuditUnavailable
+	}
 	if !principal.HasSystemRole("super_admin") || !principal.AllowsSystem("users.manage") {
 		return Prepared{}, ErrForbidden
 	}
@@ -50,55 +54,60 @@ func (s *Service) PrepareMFA(ctx context.Context, principal access.Principal, ta
 	if len(reason) < 10 || len(reason) > 500 {
 		return Prepared{}, fmt.Errorf("%w: reason must contain 10 to 500 characters", ErrInvalidRequest)
 	}
-	var target struct {
-		AuthUserID uuid.UUID
-		Email      string
-	}
-	err := s.db.WithContext(ctx).Raw(`
-		SELECT users.auth_user_id, users.email
-		FROM users
-		JOIN organizations ON organizations.id = users.organization_id
-		WHERE users.id = ? AND users.organization_id = ?
-		  AND users.status = 'active' AND users.deleted_at IS NULL
-		  AND organizations.status = 'active' AND users.auth_user_id IS NOT NULL
-	`, targetUserID, principal.OrganizationID).Row().Scan(&target.AuthUserID, &target.Email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Prepared{}, ErrInvalidRequest
-	}
-	if err != nil {
-		return Prepared{}, fmt.Errorf("load recovery target: %w", err)
-	}
-	var actionID uuid.UUID
-	err = s.db.WithContext(ctx).Raw(`
-		INSERT INTO auth_recovery_actions (
-			target_user_id, target_auth_user_id, requested_by,
-			organization_id, action, reason
-		) VALUES (?, ?, ?, ?, 'mfa_reset', ?)
-		RETURNING id
-	`, targetUserID, target.AuthUserID, principal.UserID, principal.OrganizationID, reason).Row().Scan(&actionID)
-	if err != nil {
-		var postgresError *pgconn.PgError
-		if errors.As(err, &postgresError) && postgresError.Code == "23505" {
-			return Prepared{}, ErrActiveRecovery
+	var prepared Prepared
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target struct {
+			AuthUserID uuid.UUID
+			Email      string
 		}
-		return Prepared{}, fmt.Errorf("create recovery action: %w", err)
-	}
-	prepared := Prepared{ID: actionID, TargetUserID: targetUserID, TargetAuthUserID: target.AuthUserID, TargetEmail: target.Email, State: "preparing"}
-	if s.audit != nil {
+		err := tx.Raw(`
+			SELECT users.auth_user_id, users.email
+			FROM users
+			JOIN organizations ON organizations.id = users.organization_id
+			WHERE users.id = ? AND users.organization_id = ?
+			  AND users.status = 'active' AND users.deleted_at IS NULL
+			  AND organizations.status = 'active' AND users.auth_user_id IS NOT NULL
+		`, targetUserID, principal.OrganizationID).Row().Scan(&target.AuthUserID, &target.Email)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrInvalidRequest
+		}
+		if err != nil {
+			return fmt.Errorf("load recovery target: %w", err)
+		}
+		var actionID uuid.UUID
+		err = tx.Raw(`
+			INSERT INTO auth_recovery_actions (
+				target_user_id, target_auth_user_id, requested_by,
+				organization_id, action, reason
+			) VALUES (?, ?, ?, ?, 'mfa_reset', ?)
+			RETURNING id
+		`, targetUserID, target.AuthUserID, principal.UserID, principal.OrganizationID, reason).Row().Scan(&actionID)
+		if err != nil {
+			var postgresError *pgconn.PgError
+			if errors.As(err, &postgresError) && postgresError.Code == "23505" {
+				return ErrActiveRecovery
+			}
+			return fmt.Errorf("create recovery action: %w", err)
+		}
+		prepared = Prepared{ID: actionID, TargetUserID: targetUserID, TargetAuthUserID: target.AuthUserID, TargetEmail: target.Email, State: "preparing"}
 		userID := principal.UserID
 		organizationID := principal.OrganizationID
-		if err := s.audit.Record(ctx, audit.Event{
+		return s.audit.RecordTx(tx, audit.Event{
 			Type: "authentication.mfa_recovery.prepared", Outcome: "success",
 			ActorUserID: &userID, OrganizationID: &organizationID,
 			Metadata: map[string]any{"recovery_action_id": actionID.String()},
-		}); err != nil {
-			return Prepared{}, err
-		}
+		})
+	})
+	if err != nil {
+		return Prepared{}, err
 	}
 	return prepared, nil
 }
 
 func (s *Service) Transition(ctx context.Context, principal access.Principal, actionID uuid.UUID, next, failureCode string) error {
+	if s.audit == nil {
+		return ErrAuditUnavailable
+	}
 	if !principal.HasSystemRole("super_admin") {
 		return ErrForbidden
 	}
@@ -112,29 +121,26 @@ func (s *Service) Transition(ctx context.Context, principal access.Principal, ac
 	if next == "completed" {
 		values["completed_at"] = time.Now().UTC()
 	}
-	result := s.db.WithContext(ctx).Table("auth_recovery_actions").
-		Where("id = ? AND requested_by = ? AND organization_id = ? AND state IN ('preparing', 'credential_cleared')", actionID, principal.UserID, principal.OrganizationID).
-		Updates(values)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrInvalidState
-	}
-	if s.audit != nil {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Table("auth_recovery_actions").
+			Where("id = ? AND requested_by = ? AND organization_id = ? AND state IN ('preparing', 'credential_cleared')", actionID, principal.UserID, principal.OrganizationID).
+			Updates(values)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrInvalidState
+		}
 		userID := principal.UserID
 		organizationID := principal.OrganizationID
 		outcome := "success"
 		if next == "failed" {
 			outcome = "failure"
 		}
-		if err := s.audit.Record(ctx, audit.Event{
+		return s.audit.RecordTx(tx, audit.Event{
 			Type: "authentication.mfa_recovery." + next, Outcome: outcome,
 			ActorUserID: &userID, OrganizationID: &organizationID,
 			Metadata: map[string]any{"recovery_action_id": actionID.String()},
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+		})
+	})
 }

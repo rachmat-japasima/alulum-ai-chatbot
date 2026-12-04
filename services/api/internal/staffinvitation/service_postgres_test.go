@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -78,7 +79,7 @@ func TestPrepareLinkAndIdentityPolicy(t *testing.T) {
 	db := invitationTestDB(t)
 	principal, organizationID, _ := invitationPrincipal(t, db)
 	unitID := inviteUnit(t, db, organizationID)
-	service := NewService(db, nil)
+	service := NewService(db, audit.NewService(db))
 	email := fmt.Sprintf("staff-%s@example.test", uuid.New())
 
 	invitation, err := service.Prepare(t.Context(), principal, PrepareInput{
@@ -123,7 +124,7 @@ func TestConcurrentInvitationExpiryAndConflict(t *testing.T) {
 	db := invitationTestDB(t)
 	principal, organizationID, _ := invitationPrincipal(t, db)
 	unitID := inviteUnit(t, db, organizationID)
-	service := NewService(db, nil)
+	service := NewService(db, audit.NewService(db))
 	email := fmt.Sprintf("concurrent-%s@example.test", uuid.New())
 
 	var successes int
@@ -191,7 +192,7 @@ func TestConcurrentInvitationExpiryAndConflict(t *testing.T) {
 func TestInvitationAuthorizationAndPolicy(t *testing.T) {
 	db := invitationTestDB(t)
 	principal, organizationID, _ := invitationPrincipal(t, db)
-	service := NewService(db, nil)
+	service := NewService(db, audit.NewService(db))
 	unitID := inviteUnit(t, db, organizationID)
 
 	unauthorized := principal
@@ -205,5 +206,46 @@ func TestInvitationAuthorizationAndPolicy(t *testing.T) {
 		RoleKey: "authorized_staff", ScopeType: "all_units", UnitIDs: []uuid.UUID{unitID},
 	}); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("policy error = %v", err)
+	}
+}
+
+func TestInvitationAuditFailureRollsBackProvisioning(t *testing.T) {
+	db := invitationTestDB(t)
+	principal, organizationID, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+	email := fmt.Sprintf("audit-failure-%s@example.test", uuid.New())
+	if err := db.Exec(`
+		CREATE OR REPLACE FUNCTION p84e1_reject_invitation_audit() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.event_type = 'staff.invitation.created' THEN
+				RAISE EXCEPTION 'injected audit failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql;
+		CREATE TRIGGER p84e1_reject_invitation_audit_insert
+		BEFORE INSERT ON security_audit_events
+		FOR EACH ROW EXECUTE FUNCTION p84e1_reject_invitation_audit();
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Exec(`DROP TRIGGER IF EXISTS p84e1_reject_invitation_audit_insert ON security_audit_events`)
+		db.Exec(`DROP FUNCTION IF EXISTS p84e1_reject_invitation_audit()`)
+	})
+
+	if _, err := service.Prepare(t.Context(), principal, PrepareInput{
+		Email: email, DisplayName: "Audit Failure Staff", RoleKey: "authorized_staff",
+		ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
+	}); err == nil {
+		t.Fatal("expected injected audit failure")
+	}
+	var count int64
+	if err := db.Raw(`SELECT count(*) FROM staff_invitations WHERE lower(email) = lower(?)`, email).Row().Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("invitation committed without audit: count=%d", count)
 	}
 }
