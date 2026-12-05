@@ -51,6 +51,9 @@ Bootstrap values are environment-only and must never be committed. Use
 `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, and optional
 `AUTH_BOOTSTRAP_NAME` only for the one-time bootstrap command.
 
+Break-glass MFA recovery requires `AUTH_RECOVERY_OPERATION_ID` as a UUID. Reuse
+the same UUID only when retrying the same interrupted recovery operation.
+
 ## Structure
 
 - `app/` — routes. `(dashboard)` holds authenticated screens; `login/` is public.

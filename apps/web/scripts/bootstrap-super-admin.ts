@@ -1,5 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { createAppAuth, readAppAuthConfig } from "../lib/auth/better-auth.ts";
+import {
+  advanceTrustedAudit,
+  beginTrustedAudit,
+  finalizeTrustedAudit,
+  getTrustedAudit,
+  trustedAuditIdempotencyKey,
+  trustedAuditOperationID,
+  trustedRecordID,
+} from "../lib/auth/trusted-audit.ts";
 
 const LOCK_KEY = 0x5038344231;
 
@@ -30,28 +39,96 @@ if (!tokenMatches(suppliedToken, expectedToken)) {
 
 const { auth, pool } = createAppAuth(readAppAuthConfig());
 const client = await pool.connect();
+let inTransaction = false;
 
 try {
   await client.query("SELECT pg_advisory_lock($1)", [LOCK_KEY]);
-  await client.query("BEGIN");
-  const existing = await client.query<{ count: number }>(
-    `SELECT count(*)::int AS count
-     FROM user_role_assignments AS assignment
-     JOIN roles ON roles.id = assignment.role_id
-     JOIN users ON users.id = assignment.user_id
-     WHERE roles.key = 'super_admin'
-       AND assignment.status = 'active'
-       AND users.status = 'active'
-       AND users.deleted_at IS NULL`,
+
+  const organization = await client.query<{ id: string }>(
+    `SELECT id FROM organizations WHERE key = 'yayasan-al-ulum' AND status = 'active'`,
   );
-  if (existing.rows[0]?.count !== 0) {
-    throw new Error("BOOTSTRAP_ALREADY_COMPLETED");
+  const organizationId = organization.rows[0]?.id;
+  if (!organizationId) throw new Error("BOOTSTRAP_ORGANIZATION_MISSING");
+
+  const idempotencyKey = trustedAuditIdempotencyKey(
+    "bootstrap-super-admin",
+    `${organizationId}:${email}`,
+  );
+  const operationID = trustedAuditOperationID(
+    "system.bootstrap_super_admin",
+    idempotencyKey,
+  );
+  let audit = await getTrustedAudit(client, operationID);
+  if (audit?.state === "finalized" && audit.outcome === "success") {
+    const completed = await client.query<{
+      application_user_id: string;
+      auth_user_id: string;
+    }>(
+      `SELECT users.id AS application_user_id, users.auth_user_id
+       FROM users
+       JOIN auth."user" ON auth."user".id = users.auth_user_id
+       WHERE lower(users.email) = lower($1)
+         AND users.status = 'active' AND users.deleted_at IS NULL
+         AND users.auth_onboarding_completed_at IS NOT NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_role_assignments AS assignment
+           JOIN roles ON roles.id = assignment.role_id
+           WHERE assignment.user_id = users.id
+             AND assignment.status = 'active'
+             AND assignment.organization_id = $2
+             AND assignment.scope_type = 'system'
+             AND roles.key = 'super_admin'
+         )`,
+      [email, organizationId],
+    );
+    const row = completed.rows[0];
+    if (!row) throw new Error("BOOTSTRAP_FINALIZED_STATE_MISMATCH");
+    process.stdout.write(
+      `bootstrap_completed=true resumed=true application_user_id=${row.application_user_id} auth_user_id=${row.auth_user_id}\n`,
+    );
+    client.release();
+    await pool.end();
+    process.exit(0);
   }
 
+  if (!audit) {
+    await client.query("BEGIN");
+    inTransaction = true;
+    const existing = await client.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM user_role_assignments AS assignment
+       JOIN roles ON roles.id = assignment.role_id
+       JOIN users ON users.id = assignment.user_id
+       WHERE roles.key = 'super_admin'
+         AND assignment.status = 'active'
+         AND users.status = 'active'
+         AND users.deleted_at IS NULL`,
+    );
+    if (existing.rows[0]?.count !== 0) {
+      throw new Error("BOOTSTRAP_ALREADY_COMPLETED");
+    }
+    audit = await beginTrustedAudit(client, {
+      eventType: "system.bootstrap_super_admin",
+      idempotencyKey,
+      script: "bootstrap-super-admin",
+      organizationID: organizationId,
+      subject: email,
+      targetType: "bootstrap_identity",
+      metadata: { bootstrap: true },
+    });
+    await client.query("COMMIT");
+    inTransaction = false;
+  }
+
+  await client.query("BEGIN");
+  inTransaction = true;
   const existingAuth = await client.query<{ id: string }>(
     `SELECT id FROM auth."user" WHERE lower(email) = lower($1)`,
     [email],
   );
+  await client.query("COMMIT");
+  inTransaction = false;
   let authUserId = existingAuth.rows[0]?.id;
   if (!authUserId) {
     const created = await auth.api.createUser({
@@ -66,12 +143,16 @@ try {
     authUserId = created.user.id;
   }
 
-  const organization = await client.query<{ id: string }>(
-    `SELECT id FROM organizations WHERE key = 'yayasan-al-ulum' AND status = 'active'`,
-  );
-  const organizationId = organization.rows[0]?.id;
-  if (!organizationId) throw new Error("BOOTSTRAP_ORGANIZATION_MISSING");
+  await client.query("BEGIN");
+  inTransaction = true;
+  await advanceTrustedAudit(client, audit, "identity_created", {
+    existing_auth_identity: existingAuth.rows.length > 0,
+  });
+  await client.query("COMMIT");
+  inTransaction = false;
 
+  await client.query("BEGIN");
+  inTransaction = true;
   const user = await client.query<{ id: string }>(
     `INSERT INTO users (
        email, display_name, organization_id, auth_user_id, auth_onboarding_completed_at
@@ -95,40 +176,50 @@ try {
   if (!roleId) throw new Error("BOOTSTRAP_ROLE_MISSING");
 
   for (const scopeType of ["system", "all_units"] as const) {
+    const assignmentID = trustedRecordID(
+      "bootstrap-role-assignment",
+      `${applicationUserId}:${roleId}:${scopeType}:${organizationId}`,
+    );
     await client.query(
       `INSERT INTO user_role_assignments (
-         user_id, role_id, scope_type, status, organization_id
+         id, user_id, role_id, scope_type, status, organization_id
        )
-       SELECT $1::uuid, $2::uuid, $3::varchar, 'active', $4::uuid
+       SELECT $1::uuid, $2::uuid, $3::uuid, $4::varchar, 'active', $5::uuid
        WHERE NOT EXISTS (
          SELECT 1 FROM user_role_assignments
-         WHERE user_id = $1
-           AND role_id = $2
-           AND scope_type = $3
-           AND organization_id = $4
-       )`,
-      [applicationUserId, roleId, scopeType, organizationId],
+         WHERE user_id = $2
+           AND role_id = $3
+           AND scope_type = $4
+           AND status = 'active'
+           AND organization_id = $5
+       )
+       ON CONFLICT (id) DO UPDATE SET
+         status = 'active',
+         organization_id = EXCLUDED.organization_id,
+         updated_at = now()`,
+      [assignmentID, applicationUserId, roleId, scopeType, organizationId],
     );
   }
 
-  await client.query(
-    `INSERT INTO security_audit_events (
-	       event_type, outcome, actor_user_id, actor_auth_subject, organization_id, metadata
-	     ) VALUES ('system.bootstrap_super_admin', 'success', $1, $2, $3, $4::jsonb)`,
-    [
-      applicationUserId,
-      authUserId,
-      organizationId,
-      JSON.stringify({ bootstrap: true }),
-    ],
-  );
-
+  await finalizeTrustedAudit(client, audit, {
+    outcome: "success",
+    phase: "application_user_provisioned",
+    actorUserID: applicationUserId,
+    actorAuthSubject: authUserId,
+    organizationID: organizationId,
+    targetType: "application_user",
+    targetID: applicationUserId,
+    metadata: { bootstrap: true },
+  });
   await client.query("COMMIT");
+  inTransaction = false;
   process.stdout.write(
     `bootstrap_completed=true application_user_id=${applicationUserId} auth_user_id=${authUserId}\n`,
   );
 } catch (error) {
-  await client.query("ROLLBACK").catch(() => undefined);
+  if (inTransaction) {
+    await client.query("ROLLBACK").catch(() => undefined);
+  }
   throw error;
 } finally {
   await client
