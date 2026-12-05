@@ -403,41 +403,59 @@ try {
   );
   pass();
 
-  const crossAccountConcurrentID = randomUUID();
-  const bootstrapHashBeforeConcurrentBinding = await credentialHash(bootstrapAuth.id);
-  const secondHashBeforeConcurrentBinding = await credentialHash(secondAuth.id);
-  const crossAccountConcurrent = await Promise.all([
-    runScript(
-      recoveryScript,
-      [],
-      recoveryEnvironment(crossAccountConcurrentID, bootstrapEmail),
-    ),
-    runScript(
-      recoveryScript,
-      [],
-      recoveryEnvironment(crossAccountConcurrentID, secondEmail),
-    ),
-  ]);
-  assert.deepEqual(
-    crossAccountConcurrent.map((result) => result.status).sort(),
-    [0, 1],
-  );
-  assert.notEqual(
-    await credentialHash(bootstrapAuth.id),
-    bootstrapHashBeforeConcurrentBinding,
-  );
-  assert.equal(
-    await credentialHash(secondAuth.id),
-    secondHashBeforeConcurrentBinding,
-  );
-  assert.equal(
-    (await queryOne(
-      "SELECT count(*)::int AS count FROM auth_recovery_actions WHERE operation_id = $1",
+  for (let iteration = 0; iteration < 5; iteration += 1) {
+    const crossAccountConcurrentID = randomUUID();
+    const accounts = [
+      { email: bootstrapEmail, authUser: bootstrapAuth },
+      { email: secondEmail, authUser: secondAuth },
+    ];
+    const hashesBefore = await Promise.all(
+      accounts.map(({ authUser }) => credentialHash(authUser.id)),
+    );
+    const crossAccountConcurrent = await Promise.all(
+      accounts.map(({ email }) =>
+        runScript(
+          recoveryScript,
+          [],
+          recoveryEnvironment(crossAccountConcurrentID, email),
+        ),
+      ),
+    );
+    assert.deepEqual(
+      crossAccountConcurrent.map((result) => result.status).sort(),
+      [0, 1],
+    );
+    const winnerIndex = crossAccountConcurrent.findIndex(
+      (result) => result.status === 0,
+    );
+    const loserIndex = winnerIndex === 0 ? 1 : 0;
+    assert.notEqual(
+      await credentialHash(accounts[winnerIndex].authUser.id),
+      hashesBefore[winnerIndex],
+    );
+    assert.equal(
+      await credentialHash(accounts[loserIndex].authUser.id),
+      hashesBefore[loserIndex],
+    );
+    const binding = await queryOne(
+      `SELECT target_user_id, target_auth_user_id
+       FROM auth_recovery_actions WHERE operation_id = $1`,
       [crossAccountConcurrentID],
-    )).count,
-    1,
-  );
-  pass();
+    );
+    assert.deepEqual(
+      binding,
+      accounts[winnerIndex].authUser.id === bootstrapAuth.id
+        ? {
+            target_user_id: superAdmin.id,
+            target_auth_user_id: bootstrapAuth.id,
+          }
+        : {
+            target_user_id: secondUser.id,
+            target_auth_user_id: secondAuth.id,
+          },
+    );
+    pass();
+  }
 
   const differentIdentityEmail = `different-identity-${randomUUID()}@alulum.test`;
   const differentIdentity = await createAuthUser(
@@ -723,7 +741,8 @@ try {
   assert.equal(invitationA.status, 0, invitationA.stderr);
   assert.equal(invitationB.status, 0, invitationB.stderr);
   const ownedInvitationState = await queryOne(
-    `SELECT i.state, i.application_user_id, u.auth_user_id,
+    `SELECT i.state, i.auth_user_id AS invitation_auth_user_id,
+            i.application_user_id, u.auth_user_id,
             o.state AS ownership_state, count(a.id)::int AS assignments
      FROM staff_invitations i
      JOIN users u ON u.id = i.application_user_id
@@ -731,12 +750,39 @@ try {
      JOIN trusted_identity_ownership o ON o.auth_user_id = au.id
      LEFT JOIN user_role_assignments a ON a.user_id = u.id AND a.status = 'active'
      WHERE i.id = $1
-     GROUP BY i.state, i.application_user_id, u.auth_user_id, o.state`,
+     GROUP BY i.state, i.auth_user_id, i.application_user_id, u.auth_user_id,
+              o.state`,
     [ownedInvitation.id],
   );
   assert.equal(ownedInvitationState.state, "ready");
+  assert.equal(
+    ownedInvitationState.invitation_auth_user_id,
+    ownedInvitationState.auth_user_id,
+  );
   assert.equal(ownedInvitationState.ownership_state, "provisioned");
   assert.equal(ownedInvitationState.assignments, 1);
+  const ownedInvitationRetry = await runScript(reconcileScript, ["--repair"]);
+  assert.equal(ownedInvitationRetry.status, 0, ownedInvitationRetry.stderr);
+  assert.deepEqual(
+    await queryOne(
+      `SELECT i.state, i.auth_user_id, u.auth_user_id,
+              o.state AS ownership_state, count(a.id)::int AS assignments
+       FROM staff_invitations i
+       JOIN users u ON u.id = i.application_user_id
+       JOIN trusted_identity_ownership o ON o.operation_id = i.id
+       LEFT JOIN user_role_assignments a
+         ON a.user_id = u.id AND a.status = 'active'
+       WHERE i.id = $1
+       GROUP BY i.state, i.auth_user_id, u.auth_user_id, o.state`,
+      [ownedInvitation.id],
+    ),
+    {
+      state: "ready",
+      auth_user_id: ownedInvitationState.auth_user_id,
+      ownership_state: "provisioned",
+      assignments: 1,
+    },
+  );
   pass();
 
   const claimedInvitationEmail = `invite-claimed-${randomUUID()}@alulum.test`;
@@ -765,7 +811,8 @@ try {
   assert.equal(claimedReconcile.status, 0, claimedReconcile.stderr);
   assert.deepEqual(
     await queryOne(
-      `SELECT i.state, u.auth_user_id, o.state AS ownership_state,
+      `SELECT i.state, i.auth_user_id, u.auth_user_id AS application_auth_user_id,
+              o.auth_user_id AS ownership_auth_user_id, o.state AS ownership_state,
               o.application_user_id = i.application_user_id AS application_bound
        FROM staff_invitations i
        JOIN users u ON u.id = i.application_user_id
@@ -776,6 +823,8 @@ try {
     {
       state: "ready",
       auth_user_id: claimedAuth.id,
+      application_auth_user_id: claimedAuth.id,
+      ownership_auth_user_id: claimedAuth.id,
       ownership_state: "provisioned",
       application_bound: true,
     },

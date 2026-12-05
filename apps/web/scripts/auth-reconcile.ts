@@ -368,7 +368,7 @@ try {
              failure_code = NULL, expires_at = now() + interval '1 hour'
          WHERE id = $3 AND state = 'failed'
            AND application_user_id IS NULL AND expires_at > now()`,
-        [invitation.auth_user_id, applicationUserID, invitation.id],
+        [authUserID, applicationUserID, invitation.id],
       );
       if (completed.rowCount !== 1) {
         throw new Error("RECONCILIATION_INVITATION_STATE_CHANGED");
