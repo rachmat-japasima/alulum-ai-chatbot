@@ -162,6 +162,14 @@ recovery_operation_id="$(node -e 'process.stdout.write(require("node:crypto").ra
 DATABASE_URL="$database_url" \
 	node "$repository_root/scripts/ci/p84e1-audit-reconcile-test.mjs" \
 	2>&1 | tee "$evidence_dir/audit-reconcile-concurrency.log"
+remaining_trusted_fixtures="$(
+	docker exec "$postgres_container" psql -U alulum -d alulum -qAtX -c \
+		"SELECT count(*) FROM security_audit_operations WHERE event_type = 'test.trusted_script_pending'"
+)"
+[[ "$remaining_trusted_fixtures" == 0 ]] || {
+	echo "audit reconciliation test leaked $remaining_trusted_fixtures trusted-script fixture(s)" >&2
+	exit 1
+}
 
 set +e
 (

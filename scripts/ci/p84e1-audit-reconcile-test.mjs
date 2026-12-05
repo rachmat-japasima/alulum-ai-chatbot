@@ -19,6 +19,22 @@ const completedID = randomUUID();
 const interruptedID = randomUUID();
 const trustedScriptID = randomUUID();
 
+async function cleanupOwnedFixture(required) {
+  const result = await pool.query(
+    `DELETE FROM security_audit_operations
+     WHERE id = $1 AND event_type = 'test.trusted_script_pending'
+       AND state = 'intent'`,
+    [trustedScriptID],
+  );
+  if (required) {
+    assert.equal(
+      result.rowCount,
+      1,
+      "owning test must remove its trusted-script fixture",
+    );
+  }
+}
+
 try {
   await pool.query(
     `INSERT INTO security_audit_operations (
@@ -106,7 +122,10 @@ try {
   const serialized = JSON.stringify(rows.rows);
   assert.doesNotMatch(serialized, /never-persist|secret-code|password|backup_codes/iu);
   assert.match(serialized, /reconciliation_required/u);
-  process.stdout.write("PASS: concurrent audit reconciliation was idempotent and redacted\n");
+  await cleanupOwnedFixture(true);
 } finally {
+  await cleanupOwnedFixture(false);
   await pool.end();
 }
+
+process.stdout.write("PASS: concurrent audit reconciliation was idempotent and redacted\n");
