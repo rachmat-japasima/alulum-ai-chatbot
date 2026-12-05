@@ -140,6 +140,7 @@ bootstrap_password="$(node -e 'process.stdout.write(require("node:crypto").rando
 staff_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')"
 service_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
 recovery_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+recovery_operation_id="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
 
 (
 	cd "$api_root"
@@ -533,6 +534,7 @@ set +e
 		AUTH_RECOVERY_TOKEN_SUPPLIED=wrong-recovery-token \
 		AUTH_RECOVERY_TOKEN_EXPECTED="$recovery_token" \
 		AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA \
+		AUTH_RECOVERY_OPERATION_ID="$recovery_operation_id" \
 		AUTH_RECOVERY_EMAIL=admin@alulum.test \
 		AUTH_RECOVERY_REASON="Owner-approved offline break-glass verification" \
 		npm run auth:recover-super-admin
@@ -552,6 +554,7 @@ grep -q 'RECOVERY_FORBIDDEN' "$evidence_dir/super-admin-recovery-wrong-token.log
 		AUTH_RECOVERY_TOKEN_SUPPLIED="$recovery_token" \
 		AUTH_RECOVERY_TOKEN_EXPECTED="$recovery_token" \
 		AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA \
+		AUTH_RECOVERY_OPERATION_ID="$recovery_operation_id" \
 		AUTH_RECOVERY_EMAIL=admin@alulum.test \
 		AUTH_RECOVERY_REASON="Owner-approved offline break-glass verification" \
 		npm run auth:recover-super-admin

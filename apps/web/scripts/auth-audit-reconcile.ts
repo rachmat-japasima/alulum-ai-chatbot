@@ -54,6 +54,10 @@ try {
         remaining.push(operation.id);
         continue;
       }
+      if (operation.metadata.reconciliation_strategy === "trusted_script") {
+        remaining.push(operation.id);
+        continue;
+      }
       indeterminate.push(operation.id);
       if (!apply) continue;
       operation.state = "completed";
