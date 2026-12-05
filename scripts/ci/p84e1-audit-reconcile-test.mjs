@@ -17,6 +17,7 @@ const environment = { ...process.env, AUTH_DATABASE_URL: databaseURL };
 const pool = new Pool({ connectionString: databaseURL });
 const completedID = randomUUID();
 const interruptedID = randomUUID();
+const trustedScriptID = randomUUID();
 
 try {
   await pool.query(
@@ -34,6 +35,14 @@ try {
                '{"safe":true,"backup_codes":["secret-code"]}'::jsonb,
                now() - interval '20 minutes')`,
     [interruptedID],
+  );
+  await pool.query(
+    `INSERT INTO security_audit_operations (
+       id, event_type, metadata, started_at
+     ) VALUES ($1, 'test.trusted_script_pending',
+               '{"reconciliation_strategy":"trusted_script"}'::jsonb,
+               now() - interval '30 minutes')`,
+    [trustedScriptID],
   );
 
   let checkFailed = false;
@@ -78,9 +87,9 @@ try {
      WHERE operation.id = ANY($1::uuid[])
      GROUP BY operation.id, operation.state, operation.outcome, event.metadata
      ORDER BY operation.id`,
-    [[completedID, interruptedID]],
+    [[completedID, interruptedID, trustedScriptID]],
   );
-  assert.equal(rows.rowCount, 2);
+  assert.equal(rows.rowCount, 3);
   const byID = new Map(rows.rows.map((row) => [row.id, row]));
   assert.deepEqual(
     { state: byID.get(completedID)?.state, outcome: byID.get(completedID)?.outcome, count: byID.get(completedID)?.event_count },
@@ -89,6 +98,10 @@ try {
   assert.deepEqual(
     { state: byID.get(interruptedID)?.state, outcome: byID.get(interruptedID)?.outcome, count: byID.get(interruptedID)?.event_count },
     { state: "finalized", outcome: "indeterminate", count: 1 },
+  );
+  assert.deepEqual(
+    { state: byID.get(trustedScriptID)?.state, outcome: byID.get(trustedScriptID)?.outcome, count: byID.get(trustedScriptID)?.event_count },
+    { state: "intent", outcome: null, count: 0 },
   );
   const serialized = JSON.stringify(rows.rows);
   assert.doesNotMatch(serialized, /never-persist|secret-code|password|backup_codes/iu);

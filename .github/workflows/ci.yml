@@ -285,18 +285,24 @@ jobs:
       - name: Install runtime dependencies
         working-directory: services/agent-runtime
         run: python -m pip install -e ".[dev]"
+      - name: Run trusted authentication audit integrity gate
+        env:
+          E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-e1r2
+        run: scripts/ci/p84e1r2-audit-integrity.sh
       - name: Run required real-browser authentication gate
         env:
           E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-b1
           E2E_PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.2-noble
           E2E_PYTHON_BIN: python
         run: scripts/ci/p84-b1-auth-e2e.sh
-      - name: Upload B1 evidence
+      - name: Upload authentication evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: p84-b1-auth-e2e-evidence
-          path: artifacts/p84-b1
+          path: |
+            artifacts/p84-b1
+            artifacts/p84-e1r2
           if-no-files-found: warn
 
   persistent-storage:
