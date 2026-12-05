@@ -1,7 +1,11 @@
 import "server-only";
 
-import { getServerAuth, getSessionFromHeaders } from "./server-auth";
+import { getServerAuth, getServerPool, getSessionFromHeaders } from "./server-auth";
 import { isTrustedBFFMutation } from "../bff/policy";
+import {
+  claimIdentityOwnership,
+  identityOwnerToken,
+} from "./identity-ownership";
 
 type InviteRequest = {
   email: string;
@@ -75,7 +79,13 @@ export async function createStaffInvitation(
           email: input.email.trim().toLowerCase(),
           name: input.display_name.trim(),
           role: "user",
-          data: { emailVerified: false },
+          data: {
+            emailVerified: false,
+            trustedProvisioningOwner: identityOwnerToken(
+              "staff_invitation",
+              invitation.data.id,
+            ),
+          },
         },
       })
       .catch((error: unknown) => {
@@ -90,6 +100,22 @@ export async function createStaffInvitation(
         }
         throw error;
       });
+    const ownershipClient = await getServerPool().connect();
+    try {
+      await ownershipClient.query("BEGIN");
+      await claimIdentityOwnership(ownershipClient, {
+        operation: "staff_invitation",
+        operationID: invitation.data.id,
+        authUserID: created.user.id,
+        invitationID: invitation.data.id,
+      });
+      await ownershipClient.query("COMMIT");
+    } catch (error) {
+      await ownershipClient.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      ownershipClient.release();
+    }
     const linked = await goRequest<InvitationResponse>(
       `api/v1/staff-invitations/${invitation.data.id}/link`,
       "POST",

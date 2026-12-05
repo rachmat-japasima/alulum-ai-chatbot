@@ -1,4 +1,4 @@
-CREATE TABLE security_audit_operations (
+CREATE TABLE IF NOT EXISTS security_audit_operations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     event_type varchar(120) NOT NULL,
     state varchar(20) NOT NULL DEFAULT 'intent'
@@ -26,19 +26,30 @@ CREATE TABLE security_audit_operations (
         OR (state = 'finalized' AND outcome IS NOT NULL AND completed_at IS NOT NULL AND finalized_at IS NOT NULL)
     )
 );
-CREATE INDEX security_audit_operations_state_started_idx
+CREATE INDEX IF NOT EXISTS security_audit_operations_state_started_idx
     ON security_audit_operations (state, started_at);
+DROP TRIGGER IF EXISTS security_audit_operations_set_updated_at
+    ON security_audit_operations;
 CREATE TRIGGER security_audit_operations_set_updated_at
 BEFORE UPDATE ON security_audit_operations
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 ALTER TABLE security_audit_events
-    ADD COLUMN operation_id uuid REFERENCES security_audit_operations(id) ON DELETE RESTRICT;
-ALTER TABLE security_audit_events
-    ADD CONSTRAINT security_audit_events_operation_id_key UNIQUE (operation_id);
+    ADD COLUMN IF NOT EXISTS operation_id uuid REFERENCES security_audit_operations(id) ON DELETE RESTRICT;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'security_audit_events_operation_id_key'
+    ) THEN
+        ALTER TABLE security_audit_events
+            ADD CONSTRAINT security_audit_events_operation_id_key UNIQUE (operation_id);
+    END IF;
+END;
+$$;
 
 ALTER TABLE security_audit_events
-    DROP CONSTRAINT security_audit_events_outcome_check;
+    DROP CONSTRAINT IF EXISTS security_audit_events_outcome_check;
 ALTER TABLE security_audit_events
     ADD CONSTRAINT security_audit_events_outcome_check
     CHECK (outcome IN ('success', 'failure', 'denied', 'indeterminate'));

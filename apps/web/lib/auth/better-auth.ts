@@ -200,6 +200,16 @@ export function createAppAuth(config: AppAuthConfig, existingPool?: Pool) {
         });
       },
     },
+    user: {
+      additionalFields: {
+        trustedProvisioningOwner: {
+          type: "string",
+          required: false,
+          input: true,
+          returned: false,
+        },
+      },
+    },
     emailVerification: {
       expiresIn: 60 * 60,
       sendOnSignUp: false,

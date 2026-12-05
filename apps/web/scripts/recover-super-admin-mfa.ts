@@ -1,6 +1,17 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { createAppAuth, readAppAuthConfig } from "../lib/auth/better-auth.ts";
+import { sendSecurityEmail } from "../lib/auth/email.ts";
+import {
+  advanceRecoveryBinding,
+  beginNotificationAttempt,
+  completeNotificationAttempt,
+  createRecoveryBinding,
+  ensureRecoveryNotification,
+  getRecoveryBinding,
+  getRecoveryNotification,
+  type RecoveryBinding,
+} from "../lib/auth/recovery-outbox.ts";
 import {
   advanceTrustedAudit,
   beginTrustedAudit,
@@ -9,7 +20,7 @@ import {
   trustedAuditFingerprint,
   trustedAuditIdempotencyKey,
   trustedAuditOperationID,
-  trustedRecordID,
+  type TrustedAuditOperation,
 } from "../lib/auth/trusted-audit.ts";
 
 function required(name: string): string {
@@ -33,6 +44,17 @@ function validUUID(value: string): boolean {
   );
 }
 
+function credentialVersion(
+  operationID: string,
+  authUserID: string,
+  passwordHash: string,
+): string {
+  return trustedAuditFingerprint(
+    "recovery-credential",
+    `${operationID}:${authUserID}:${passwordHash}`,
+  );
+}
+
 const supplied = required("AUTH_RECOVERY_TOKEN_SUPPLIED");
 const expected = required("AUTH_RECOVERY_TOKEN_EXPECTED");
 if (expected.length < 32 || !tokensMatch(supplied, expected)) {
@@ -53,9 +75,125 @@ if (reason.length < 10 || reason.length > 500) {
   throw new Error("AUTH_RECOVERY_REASON is invalid");
 }
 
-const { auth, pool } = createAppAuth(readAppAuthConfig());
+const authConfig = readAppAuthConfig();
+const { auth, pool } = createAppAuth(authConfig);
 const client = await pool.connect();
 let inTransaction = false;
+
+async function rejectRecovery(
+  audit: TrustedAuditOperation | null,
+  targetRow: {
+    application_user_id: string;
+    auth_user_id: string;
+    organization_id: string;
+  },
+  code: string,
+): Promise<never> {
+  await client.query("BEGIN");
+  inTransaction = true;
+  if (
+    audit &&
+    audit.state === "intent" &&
+    audit.target_id === targetRow.application_user_id &&
+    audit.actor_auth_subject === targetRow.auth_user_id
+  ) {
+    await finalizeTrustedAudit(client, audit, {
+      outcome: "failure",
+      phase: "recovery_rejected",
+      failureCode: code,
+      organizationID: targetRow.organization_id,
+      targetType: "application_user",
+      targetID: targetRow.application_user_id,
+      metadata: { recovery_operation_id: recoveryOperationID },
+    });
+  } else {
+    const rejection = await beginTrustedAudit(client, {
+      eventType: "system.break_glass_mfa_reset.rejected",
+      idempotencyKey: trustedAuditIdempotencyKey(
+        "break-glass-recovery-rejected",
+        `${recoveryOperationID}:${targetRow.auth_user_id}:${code}`,
+      ),
+      script: "recover-super-admin-mfa",
+      actorUserID: targetRow.application_user_id,
+      actorAuthSubject: targetRow.auth_user_id,
+      organizationID: targetRow.organization_id,
+      subject: email,
+      targetType: "application_user",
+      targetID: targetRow.application_user_id,
+      metadata: { recovery_operation_id: recoveryOperationID },
+    });
+    await finalizeTrustedAudit(client, rejection, {
+      outcome: "failure",
+      phase: "recovery_rejected",
+      failureCode: code,
+      organizationID: targetRow.organization_id,
+      targetType: "application_user",
+      targetID: targetRow.application_user_id,
+      metadata: { recovery_operation_id: recoveryOperationID },
+    });
+  }
+  await client.query("COMMIT");
+  inTransaction = false;
+  throw new Error(code);
+}
+
+async function deliverNotification(
+  operationID: string,
+  targetAuthUserID: string,
+): Promise<"delivered" | "failed"> {
+  const notification = await getRecoveryNotification(client, operationID);
+  if (!notification) {
+    throw new Error("RECOVERY_NOTIFICATION_INTENT_MISSING");
+  }
+  if (notification.state === "delivered") return "delivered";
+  if (notification.target_auth_user_id !== targetAuthUserID) {
+    throw new Error("RECOVERY_NOTIFICATION_BINDING_CONFLICT");
+  }
+
+  await client.query("BEGIN");
+  inTransaction = true;
+  await beginNotificationAttempt(client, operationID);
+  await client.query("COMMIT");
+  inTransaction = false;
+
+  try {
+    const context = await auth.$context;
+    const user = await context.internalAdapter.findUserById(targetAuthUserID);
+    if (!user) throw new Error("RECOVERY_NOTIFICATION_USER_MISSING");
+    const resetToken = randomBytes(24).toString("base64url");
+    const created = await context.internalAdapter.createVerificationValue({
+      value: user.id,
+      identifier: `reset-password:${resetToken}`,
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    });
+    if (!created) throw new Error("RECOVERY_RESET_TOKEN_FAILED");
+    const resetURL = new URL("/reset-password", authConfig.baseURL);
+    resetURL.searchParams.set("token", resetToken);
+    await sendSecurityEmail({
+      to: email,
+      subject: "Reset kata sandi Al-Ulum",
+      text: `Gunakan tautan berikut untuk mengatur ulang kata sandi. Tautan kedaluwarsa dalam 30 menit.\n\n${resetURL.toString()}`,
+      category: "password_reset",
+    });
+    await client.query("BEGIN");
+    inTransaction = true;
+    await completeNotificationAttempt(client, operationID);
+    await client.query("COMMIT");
+    inTransaction = false;
+    return "delivered";
+  } catch {
+    await client.query("BEGIN");
+    inTransaction = true;
+    await completeNotificationAttempt(
+      client,
+      operationID,
+      "PASSWORD_RESET_DELIVERY_FAILED",
+    );
+    await client.query("COMMIT");
+    inTransaction = false;
+    return "failed";
+  }
+}
 
 try {
   const target = await client.query<{
@@ -63,7 +201,8 @@ try {
     auth_user_id: string;
     organization_id: string;
   }>(
-    `SELECT users.id AS application_user_id, users.auth_user_id, users.organization_id
+    `SELECT users.id AS application_user_id, users.auth_user_id,
+            users.organization_id
      FROM users
      JOIN organizations ON organizations.id = users.organization_id
      JOIN user_role_assignments ON user_role_assignments.user_id = users.id
@@ -81,51 +220,44 @@ try {
   const targetRow = target.rows[0];
   if (!targetRow?.auth_user_id) throw new Error("RECOVERY_TARGET_NOT_FOUND");
 
-  const lockKey = `p84e1r2:break-glass:${targetRow.auth_user_id}`;
   await client.query(
-    "SELECT pg_advisory_lock(hashtextextended($1, 0))",
-    [lockKey],
+    "SELECT pg_advisory_lock(hashtextextended('p84e1r4:break-glass-recovery', 0))",
   );
 
   const idempotencyKey = trustedAuditIdempotencyKey(
-    "break-glass-super-admin-mfa",
-    `${recoveryOperationID}:${targetRow.auth_user_id}`,
+    "break-glass-super-admin-mfa-operation",
+    recoveryOperationID,
   );
-  const operationID = trustedAuditOperationID(
+  const auditOperationID = trustedAuditOperationID(
     "system.break_glass_mfa_reset",
     idempotencyKey,
   );
-  let audit = await getTrustedAudit(client, operationID);
-  const recoveryID = trustedRecordID(
-    "break-glass-recovery-action",
-    recoveryOperationID,
-  );
-
-  const context = await auth.$context;
-  const account = await context.internalAdapter.findCredentialAccount(
-    targetRow.auth_user_id,
-  );
-  const currentCredentialVersion = account?.password
-    ? trustedAuditFingerprint("credential", account.password)
-    : "missing";
-
-  if (audit?.state === "finalized" && audit.outcome === "success") {
-    if (audit.metadata.after_version !== currentCredentialVersion) {
-      throw new Error("RECOVERY_FINALIZED_STATE_MISMATCH");
-    }
-    const completed = await client.query<{ id: string }>(
-      "SELECT id FROM auth_recovery_actions WHERE id = $1 AND state = 'completed'",
-      [recoveryID],
+  let audit = await getTrustedAudit(client, auditOperationID);
+  if (
+    audit &&
+    (audit.target_id !== targetRow.application_user_id ||
+      audit.actor_auth_subject !== targetRow.auth_user_id ||
+      audit.organization_id !== targetRow.organization_id)
+  ) {
+    await rejectRecovery(
+      audit,
+      targetRow,
+      "RECOVERY_OPERATION_BOUND_TO_DIFFERENT_IDENTITY",
     );
-    if (!completed.rows[0]) {
-      throw new Error("RECOVERY_FINALIZED_STATE_MISMATCH");
-    }
-    process.stdout.write(
-      `super_admin_recovery_completed=true resumed=true recovery_action_id=${recoveryID}\n`,
+  }
+
+  let binding = await getRecoveryBinding(client, recoveryOperationID);
+  if (
+    binding &&
+    (binding.target_user_id !== targetRow.application_user_id ||
+      binding.target_auth_user_id !== targetRow.auth_user_id ||
+      binding.organization_id !== targetRow.organization_id)
+  ) {
+    await rejectRecovery(
+      audit,
+      targetRow,
+      "RECOVERY_OPERATION_BOUND_TO_DIFFERENT_ACCOUNT",
     );
-    client.release();
-    await pool.end();
-    process.exit(0);
   }
 
   if (!audit) {
@@ -141,46 +273,157 @@ try {
       subject: email,
       targetType: "application_user",
       targetID: targetRow.application_user_id,
-      metadata: { recovery_action_id: recoveryID, break_glass: true },
+      metadata: {
+        recovery_operation_id: recoveryOperationID,
+        break_glass: true,
+      },
     });
     await client.query("COMMIT");
     inTransaction = false;
   }
+  if (!binding) {
+    await client.query("BEGIN");
+    inTransaction = true;
+    try {
+      binding = await createRecoveryBinding(client, {
+        operationID: recoveryOperationID,
+        targetUserID: targetRow.application_user_id,
+        targetAuthUserID: targetRow.auth_user_id,
+        organizationID: targetRow.organization_id,
+        reason,
+      });
+      await client.query("COMMIT");
+      inTransaction = false;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      inTransaction = false;
+      await rejectRecovery(
+        audit,
+        targetRow,
+        error instanceof Error
+          ? error.message.slice(0, 80)
+          : "RECOVERY_BINDING_FAILED",
+      );
+    }
+  }
+  if (!binding) throw new Error("RECOVERY_BINDING_MISSING");
+  let bound: RecoveryBinding = binding;
 
-  let mustMutateCredential = true;
-  const beforeCredentialVersion =
+  if (audit.outcome === "indeterminate" || bound.state === "failed") {
+    throw new Error("RECOVERY_OPERATION_INDETERMINATE");
+  }
+
+  const context = await auth.$context;
+  const account = await context.internalAdapter.findCredentialAccount(
+    targetRow.auth_user_id,
+  );
+  const currentCredentialVersion = account?.password
+    ? credentialVersion(
+        recoveryOperationID,
+        targetRow.auth_user_id,
+        account.password,
+      )
+    : "missing";
+
+  if (audit.state === "finalized" || audit.state === "completed") {
+    if (
+      audit.outcome !== "success" ||
+      bound.state !== "completed" ||
+      audit.metadata.after_version !== currentCredentialVersion
+    ) {
+      throw new Error("RECOVERY_FINALIZED_STATE_MISMATCH");
+    }
+    if (audit.state === "completed") {
+      await client.query("BEGIN");
+      inTransaction = true;
+      const notification = await ensureRecoveryNotification(
+        client,
+        recoveryOperationID,
+        bound.id,
+        targetRow.auth_user_id,
+      );
+      await finalizeTrustedAudit(client, audit, {
+        outcome: "success",
+        phase: "recovery_completed",
+        actorUserID: targetRow.application_user_id,
+        actorAuthSubject: targetRow.auth_user_id,
+        organizationID: targetRow.organization_id,
+        targetType: "application_user",
+        targetID: targetRow.application_user_id,
+        metadata: {
+          recovery_action_id: bound.id,
+          notification_id: notification.id,
+          break_glass: true,
+        },
+      });
+      await client.query("COMMIT");
+      inTransaction = false;
+    }
+    const notificationState = await deliverNotification(
+      recoveryOperationID,
+      targetRow.auth_user_id,
+    );
+    if (notificationState === "failed") {
+      process.stdout.write(
+        `super_admin_recovery_committed=true resumed=true notification_state=failed\n`,
+      );
+      throw new Error("RECOVERY_NOTIFICATION_DELIVERY_FAILED");
+    }
+    process.stdout.write(
+      `super_admin_recovery_completed=true resumed=true notification_state=delivered\n`,
+    );
+    client.release();
+    await pool.end();
+    process.exit(0);
+  }
+
+  const beforeVersion =
     typeof audit.metadata.before_version === "string"
       ? audit.metadata.before_version
       : currentCredentialVersion;
-  let afterCredentialVersion =
+  let afterVersion =
     typeof audit.metadata.after_version === "string"
       ? audit.metadata.after_version
       : null;
-  let passwordHash: string | null = null;
 
   if (
     audit.metadata.lifecycle_phase === "credential_prepared" &&
-    afterCredentialVersion
+    afterVersion &&
+    currentCredentialVersion === afterVersion
   ) {
-    if (currentCredentialVersion === afterCredentialVersion) {
-      mustMutateCredential = false;
-    } else if (currentCredentialVersion !== beforeCredentialVersion) {
-      throw new Error("RECOVERY_CREDENTIAL_STATE_UNRECOGNIZED");
+    await client.query("BEGIN");
+    inTransaction = true;
+    if (bound.state === "preparing") {
+      await advanceRecoveryBinding(
+        client,
+        recoveryOperationID,
+        "preparing",
+        "credential_cleared",
+      );
     }
-  }
-
-  if (mustMutateCredential) {
+    await client.query("COMMIT");
+    inTransaction = false;
+    bound = { ...bound, state: "credential_cleared" };
+  } else if (
+    audit.metadata.lifecycle_phase === "credential_prepared" &&
+    currentCredentialVersion !== beforeVersion
+  ) {
+    throw new Error("RECOVERY_CREDENTIAL_STATE_INDETERMINATE");
+  } else if (bound.state === "credential_cleared") {
+    throw new Error("RECOVERY_CREDENTIAL_STATE_INDETERMINATE");
+  } else {
     const temporaryPassword = `Tmp-${randomBytes(48).toString("base64url")}`;
-    passwordHash = await context.password.hash(temporaryPassword);
-    afterCredentialVersion = trustedAuditFingerprint(
-      "credential",
+    const passwordHash = await context.password.hash(temporaryPassword);
+    afterVersion = credentialVersion(
+      recoveryOperationID,
+      targetRow.auth_user_id,
       passwordHash,
     );
     await client.query("BEGIN");
     inTransaction = true;
     await advanceTrustedAudit(client, audit, "credential_prepared", {
-      before_version: beforeCredentialVersion,
-      after_version: afterCredentialVersion,
+      before_version: beforeVersion,
+      after_version: afterVersion,
     });
     await client.query("COMMIT");
     inTransaction = false;
@@ -197,15 +440,45 @@ try {
         password: passwordHash,
       });
     }
+
+    const verified = await context.internalAdapter.findCredentialAccount(
+      targetRow.auth_user_id,
+    );
+    if (
+      !verified?.password ||
+      credentialVersion(
+        recoveryOperationID,
+        targetRow.auth_user_id,
+        verified.password,
+      ) !== afterVersion
+    ) {
+      throw new Error("RECOVERY_CREDENTIAL_MUTATION_UNCONFIRMED");
+    }
+
+    await client.query("BEGIN");
+    inTransaction = true;
+    await advanceRecoveryBinding(
+      client,
+      recoveryOperationID,
+      "preparing",
+      "credential_cleared",
+    );
+    await client.query("COMMIT");
+    inTransaction = false;
+    bound = { ...bound, state: "credential_cleared" };
   }
 
-  const verifiedAccount = await context.internalAdapter.findCredentialAccount(
+  const verified = await context.internalAdapter.findCredentialAccount(
     targetRow.auth_user_id,
   );
-  const verifiedVersion = verifiedAccount?.password
-    ? trustedAuditFingerprint("credential", verifiedAccount.password)
+  const verifiedVersion = verified?.password
+    ? credentialVersion(
+        recoveryOperationID,
+        targetRow.auth_user_id,
+        verified.password,
+      )
     : "missing";
-  if (!afterCredentialVersion || verifiedVersion !== afterCredentialVersion) {
+  if (!afterVersion || verifiedVersion !== afterVersion) {
     throw new Error("RECOVERY_CREDENTIAL_MUTATION_UNCONFIRMED");
   }
 
@@ -216,13 +489,13 @@ try {
     auth_user_id: string;
     organization_id: string;
   }>(
-    `SELECT users.id AS application_user_id, users.auth_user_id, users.organization_id
+    `SELECT users.id AS application_user_id, users.auth_user_id,
+            users.organization_id
      FROM users
      JOIN organizations ON organizations.id = users.organization_id
      JOIN user_role_assignments ON user_role_assignments.user_id = users.id
      JOIN roles ON roles.id = user_role_assignments.role_id
-     WHERE users.id = $1
-       AND users.auth_user_id = $2
+     WHERE users.id = $1 AND users.auth_user_id = $2
        AND users.status = 'active' AND users.deleted_at IS NULL
        AND organizations.status = 'active'
        AND user_role_assignments.status = 'active'
@@ -248,28 +521,18 @@ try {
      WHERE id = $1`,
     [targetRow.application_user_id],
   );
-  await client.query(
-    `INSERT INTO auth_recovery_actions (
-       id, target_user_id, target_auth_user_id, requested_by, organization_id,
-       action, state, reason, completed_at
-     ) VALUES ($1, $2, $3, $2, $4, 'break_glass_mfa_reset', 'completed', $5, now())
-     ON CONFLICT (id) DO NOTHING`,
-    [
-      recoveryID,
-      targetRow.application_user_id,
-      targetRow.auth_user_id,
-      targetRow.organization_id,
-      reason,
-    ],
+  await advanceRecoveryBinding(
+    client,
+    recoveryOperationID,
+    "credential_cleared",
+    "completed",
   );
-  const recovery = await client.query<{ id: string }>(
-    `SELECT id FROM auth_recovery_actions
-     WHERE id = $1 AND target_user_id = $2 AND target_auth_user_id = $3
-       AND action = 'break_glass_mfa_reset' AND state = 'completed'`,
-    [recoveryID, targetRow.application_user_id, targetRow.auth_user_id],
+  const notification = await ensureRecoveryNotification(
+    client,
+    recoveryOperationID,
+    bound.id,
+    targetRow.auth_user_id,
   );
-  if (!recovery.rows[0]) throw new Error("RECOVERY_AUDIT_FAILED");
-
   await finalizeTrustedAudit(client, audit, {
     outcome: "success",
     phase: "recovery_completed",
@@ -278,23 +541,27 @@ try {
     organizationID: targetRow.organization_id,
     targetType: "application_user",
     targetID: targetRow.application_user_id,
-    metadata: { recovery_action_id: recoveryID, break_glass: true },
+    metadata: {
+      recovery_action_id: bound.id,
+      notification_id: notification.id,
+      break_glass: true,
+    },
   });
   await client.query("COMMIT");
   inTransaction = false;
 
-  try {
-    await auth.api.requestPasswordReset({
-      body: { email, redirectTo: "/reset-password" },
-    });
-  } catch (error) {
+  const notificationState = await deliverNotification(
+    recoveryOperationID,
+    targetRow.auth_user_id,
+  );
+  if (notificationState === "failed") {
     process.stdout.write(
-      `super_admin_recovery_committed=true recovery_action_id=${recoveryID} password_reset_email=failed audit_state=finalized\n`,
+      `super_admin_recovery_committed=true notification_state=failed\n`,
     );
-    throw error;
+    throw new Error("RECOVERY_NOTIFICATION_DELIVERY_FAILED");
   }
   process.stdout.write(
-    `super_admin_recovery_completed=true recovery_action_id=${recoveryID}\n`,
+    `super_admin_recovery_completed=true notification_state=delivered\n`,
   );
 } catch (error) {
   if (inTransaction) {

@@ -1,13 +1,23 @@
 import { createAppAuth, readAppAuthConfig } from "../lib/auth/better-auth.ts";
 import {
+  claimIdentityOwnership,
+  findAuthIdentityByEmail,
+  findAuthIdentityByOwner,
+  getIdentityOwnership,
+  identityOwnerToken,
+  markIdentityOwnershipProvisioned,
+} from "../lib/auth/identity-ownership.ts";
+import {
   beginTrustedAudit,
   finalizeTrustedAudit,
   trustedAuditIdempotencyKey,
   trustedRecordID,
 } from "../lib/auth/trusted-audit.ts";
 
+class SafeOwnershipConflict extends Error {}
+
 const repair = process.argv.includes("--repair");
-const { pool } = createAppAuth(readAppAuthConfig());
+const { auth, pool } = createAppAuth(readAppAuthConfig());
 const client = await pool.connect();
 let inTransaction = false;
 
@@ -110,12 +120,11 @@ try {
     role_id: string;
     scope_type: string;
     created_by: string;
-    auth_user_id: string;
+    auth_user_id: string | null;
   }>(
     `SELECT i.id, i.email, i.display_name, i.organization_id, i.role_id,
-            i.scope_type, i.created_by, au.id AS auth_user_id
+            i.scope_type, i.created_by, i.auth_user_id
      FROM staff_invitations i
-     JOIN auth."user" au ON lower(au.email) = i.email_normalized
      WHERE i.state = 'failed'
        AND i.application_user_id IS NULL
        AND i.expires_at > now()
@@ -128,6 +137,7 @@ try {
   );
 
   const repaired: string[] = [];
+  const unsafeOwnership: string[] = [];
   if (repair) {
     for (const invitation of resumable.rows) {
       const audit = await beginTrustedAudit(client, {
@@ -156,24 +166,120 @@ try {
          FOR UPDATE`,
         [invitation.email],
       );
-      let applicationUserID = existing.rows[0]?.id;
       const existingUser = existing.rows[0];
-      if (
-        existingUser &&
-        ((existingUser.auth_user_id &&
-          existingUser.auth_user_id !== invitation.auth_user_id) ||
-          existingUser.organization_id !== invitation.organization_id)
-      ) {
-        throw new Error("RECONCILIATION_IDENTITY_CONFLICT");
-      }
-      if (applicationUserID) {
-        await client.query(
-          `UPDATE users
-           SET auth_user_id = $2, status = 'active', deleted_at = NULL, updated_at = now()
-           WHERE id = $1`,
-          [applicationUserID, invitation.auth_user_id],
+      let applicationUserID: string | null = null;
+      let authUserID = invitation.auth_user_id;
+      try {
+        if (existingUser) {
+          throw new SafeOwnershipConflict(
+            "RECONCILIATION_APPLICATION_IDENTITY_CONFLICT",
+          );
+        }
+
+        const ownerToken = identityOwnerToken(
+          "staff_invitation",
+          invitation.id,
         );
-      } else {
+        let ownership = await getIdentityOwnership(
+          client,
+          "staff_invitation",
+          invitation.id,
+        );
+        if (ownership) {
+          if (
+            ownership.invitation_id !== invitation.id ||
+            ownership.state === "failed" ||
+            (authUserID && authUserID !== ownership.auth_user_id)
+          ) {
+            throw new SafeOwnershipConflict(
+              "RECONCILIATION_OWNERSHIP_CONFLICT",
+            );
+          }
+          const authIdentity = await client.query<{
+            id: string;
+            email: string;
+            trustedProvisioningOwner: string | null;
+          }>(
+            `SELECT id, email, "trustedProvisioningOwner"
+             FROM auth."user" WHERE id = $1`,
+            [ownership.auth_user_id],
+          );
+          const row = authIdentity.rows[0];
+          if (
+            !row ||
+            row.email.toLowerCase() !== invitation.email.toLowerCase() ||
+            row.trustedProvisioningOwner !== ownerToken
+          ) {
+            throw new SafeOwnershipConflict(
+              "RECONCILIATION_OWNERSHIP_CONFLICT",
+            );
+          }
+          authUserID = ownership.auth_user_id;
+        } else {
+          let ownedIdentity = await findAuthIdentityByOwner(client, ownerToken);
+          if (ownedIdentity) {
+            if (ownedIdentity.email.toLowerCase() !== invitation.email.toLowerCase()) {
+              throw new SafeOwnershipConflict(
+                "RECONCILIATION_OWNER_EMAIL_CONFLICT",
+              );
+            }
+          } else {
+            const emailIdentity = await findAuthIdentityByEmail(
+              client,
+              invitation.email,
+            );
+            if (emailIdentity) {
+              throw new SafeOwnershipConflict(
+                "RECONCILIATION_IDENTITY_OWNERSHIP_MISSING",
+              );
+            }
+            try {
+              const created = await auth.api.createUser({
+                body: {
+                  email: invitation.email,
+                  name: invitation.display_name,
+                  role: "user",
+                  data: {
+                    emailVerified: false,
+                    trustedProvisioningOwner: ownerToken,
+                  },
+                },
+              });
+              ownedIdentity = {
+                id: created.user.id,
+                email: invitation.email,
+                trustedProvisioningOwner: ownerToken,
+              };
+            } catch (error) {
+              ownedIdentity = await findAuthIdentityByOwner(client, ownerToken);
+              if (!ownedIdentity) {
+                throw new SafeOwnershipConflict(
+                  error instanceof Error
+                    ? error.message.slice(0, 80)
+                    : "RECONCILIATION_IDENTITY_CREATE_FAILED",
+                );
+              }
+            }
+          }
+          if (authUserID && authUserID !== ownedIdentity.id) {
+            throw new SafeOwnershipConflict(
+              "RECONCILIATION_IDENTITY_LINK_CONFLICT",
+            );
+          }
+          authUserID = ownedIdentity.id;
+          ownership = await claimIdentityOwnership(client, {
+            operation: "staff_invitation",
+            operationID: invitation.id,
+            authUserID,
+            invitationID: invitation.id,
+          });
+        }
+        if (!authUserID || !ownership || ownership.state === "failed") {
+          throw new SafeOwnershipConflict(
+            "RECONCILIATION_OWNERSHIP_INCOMPLETE",
+          );
+        }
+
         const applicationUser = await client.query<{ id: string }>(
           `INSERT INTO users (email, display_name, organization_id, auth_user_id)
            VALUES ($1, $2, $3, $4)
@@ -182,12 +288,28 @@ try {
             invitation.email,
             invitation.display_name,
             invitation.organization_id,
-            invitation.auth_user_id,
+            authUserID,
           ],
         );
-        applicationUserID = applicationUser.rows[0]?.id;
+        applicationUserID = applicationUser.rows[0]?.id ?? null;
+        if (!applicationUserID) throw new Error("RECONCILIATION_USER_FAILED");
+      } catch (error) {
+        if (!(error instanceof SafeOwnershipConflict)) throw error;
+        await finalizeTrustedAudit(client, audit, {
+          outcome: "failure",
+          phase: "ownership_rejected",
+          failureCode: error.message.slice(0, 80),
+          organizationID: invitation.organization_id,
+          targetType: "staff_invitation",
+          targetID: invitation.id,
+          metadata: { invitation_id: invitation.id },
+        });
+        unsafeOwnership.push(invitation.id);
+        continue;
       }
-      if (!applicationUserID) throw new Error("RECONCILIATION_USER_FAILED");
+      if (!applicationUserID || !authUserID) {
+        throw new Error("RECONCILIATION_USER_FAILED");
+      }
 
       let assignmentID = (
         await client.query<{ id: string }>(
@@ -264,6 +386,12 @@ try {
           assignment_id: assignmentID,
         },
       });
+      await markIdentityOwnershipProvisioned(
+        client,
+        "staff_invitation",
+        invitation.id,
+        applicationUserID,
+      );
       repaired.push(invitation.id);
     }
   }
@@ -277,6 +405,7 @@ try {
       expired: expired.rows.map((row) => row.id),
       resumable: resumable.rows.map((row) => row.id),
       repaired,
+      unsafe_ownership: unsafeOwnership,
     })}\n`,
   );
   if (
@@ -285,6 +414,7 @@ try {
   ) {
     process.exitCode = 1;
   }
+  if (repair && unsafeOwnership.length > 0) process.exitCode = 1;
 } catch (error) {
   if (inTransaction) {
     await client.query("ROLLBACK").catch(() => undefined);

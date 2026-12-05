@@ -34,8 +34,18 @@ const client = await pool.connect();
 const finalized: string[] = [];
 const indeterminate: string[] = [];
 const remaining: string[] = [];
+const pendingOwned: string[] = [];
+const staleTrusted: string[] = [];
+const ownedPending: Array<{
+  id: string;
+  owner: string;
+  stale: boolean;
+}> = [];
 
 try {
+  await client.query(
+    "SELECT pg_advisory_lock(hashtextextended('p84e1r4:audit-reconcile', 0))",
+  );
   await client.query("BEGIN");
   const pending = await client.query<Operation>(
     `SELECT id, event_type, state, outcome, actor_user_id, actor_auth_subject,
@@ -49,12 +59,25 @@ try {
   );
 
   for (const operation of pending.rows) {
+    if (operation.metadata.reconciliation_strategy === "trusted_script") {
+      remaining.push(operation.id);
+      ownedPending.push({
+        id: operation.id,
+        owner:
+          typeof operation.metadata.script === "string"
+            ? operation.metadata.script
+            : "unknown-trusted-script",
+        stale: operation.stale,
+      });
+      if (operation.stale) {
+        staleTrusted.push(operation.id);
+      } else {
+        pendingOwned.push(operation.id);
+      }
+      continue;
+    }
     if (operation.state === "intent") {
       if (!operation.stale) {
-        remaining.push(operation.id);
-        continue;
-      }
-      if (operation.metadata.reconciliation_strategy === "trusted_script") {
         remaining.push(operation.id);
         continue;
       }
@@ -112,15 +135,22 @@ try {
       finalized,
       indeterminate,
       remaining,
+      pending_owned: pendingOwned,
+      stale_trusted: staleTrusted,
+      owned_pending: ownedPending,
     })}\n`,
   );
-  if (!apply && (indeterminate.length > 0 || remaining.length > 0)) {
+  if (
+    remaining.length > 0 ||
+    (!apply && indeterminate.length > 0)
+  ) {
     process.exitCode = 1;
   }
 } catch (error) {
   await client.query("ROLLBACK").catch(() => undefined);
   throw error;
 } finally {
+  await client.query("SELECT pg_advisory_unlock_all()").catch(() => undefined);
   client.release();
   await pool.end();
 }

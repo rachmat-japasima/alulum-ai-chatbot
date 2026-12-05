@@ -22,6 +22,7 @@ export type TrustedAuditOperation = {
   subject_hash: string | null;
   target_type: string | null;
   target_id: string | null;
+  failure_code: string | null;
   metadata: Record<string, unknown>;
 };
 
@@ -105,7 +106,7 @@ export async function getTrustedAudit(
 ): Promise<TrustedAuditOperation | null> {
   const result = await client.query<TrustedAuditOperation>(
     `SELECT id, event_type, state, outcome, actor_user_id, actor_auth_subject,
-            organization_id, subject_hash, target_type, target_id, metadata
+            organization_id, subject_hash, target_type, target_id, failure_code, metadata
      FROM security_audit_operations
      WHERE id = $1`,
     [id],
@@ -233,7 +234,7 @@ export async function finalizeTrustedAudit(
   await completeTrustedAudit(client, operation, completion);
   const selected = await client.query<TrustedAuditOperation>(
     `SELECT id, event_type, state, outcome, actor_user_id, actor_auth_subject,
-            organization_id, subject_hash, target_type, target_id, metadata
+            organization_id, subject_hash, target_type, target_id, failure_code, metadata
      FROM security_audit_operations
      WHERE id = $1
      FOR UPDATE`,

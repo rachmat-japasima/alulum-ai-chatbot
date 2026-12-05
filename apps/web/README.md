@@ -48,8 +48,10 @@ The app starts at http://localhost:3000 and redirects to `/login`.
 
 Bootstrap values are environment-only and must never be committed. Use
 `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`,
-`AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, and optional
-`AUTH_BOOTSTRAP_NAME` only for the one-time bootstrap command.
+`AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`,
+`AUTH_BOOTSTRAP_PASSWORD`, and optional `AUTH_BOOTSTRAP_NAME` only for the
+one-time bootstrap command. Reuse the operation UUID only for the same bootstrap
+email and organization.
 
 Break-glass MFA recovery requires `AUTH_RECOVERY_OPERATION_ID` as a UUID. Reuse
 the same UUID only when retrying the same interrupted recovery operation.
