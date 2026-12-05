@@ -136,6 +136,7 @@ runtime_url="http://127.0.0.1:$runtime_port"
 auth_secret="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
 ingress_secret="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
 bootstrap_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+bootstrap_operation_id="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
 bootstrap_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')"
 staff_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')"
 service_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
@@ -173,6 +174,7 @@ set +e
 		AUTH_BOOTSTRAP_EMAIL="admin@alulum.test" \
 		AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
 		AUTH_BOOTSTRAP_NAME="Super Admin" \
+		AUTH_BOOTSTRAP_OPERATION_ID="$bootstrap_operation_id" \
 		AUTH_BOOTSTRAP_TOKEN_SUPPLIED="wrong-bootstrap-token" \
 		AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
 		npm run auth:bootstrap
@@ -195,6 +197,7 @@ grep -q 'BOOTSTRAP_FORBIDDEN' "$evidence_dir/bootstrap-wrong-token.log"
 		AUTH_BOOTSTRAP_EMAIL="admin@alulum.test" \
 		AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
 		AUTH_BOOTSTRAP_NAME="Super Admin" \
+		AUTH_BOOTSTRAP_OPERATION_ID="$bootstrap_operation_id" \
 		AUTH_BOOTSTRAP_TOKEN_SUPPLIED="$bootstrap_token" \
 		AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
 		npm run auth:bootstrap
@@ -211,6 +214,7 @@ set +e
 		AUTH_BOOTSTRAP_EMAIL="second-admin@alulum.test" \
 		AUTH_BOOTSTRAP_PASSWORD="$bootstrap_password" \
 		AUTH_BOOTSTRAP_NAME="Second Admin" \
+		AUTH_BOOTSTRAP_OPERATION_ID="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')" \
 		AUTH_BOOTSTRAP_TOKEN_SUPPLIED="$bootstrap_token" \
 		AUTH_BOOTSTRAP_TOKEN_EXPECTED="$bootstrap_token" \
 		npm run auth:bootstrap
@@ -440,17 +444,20 @@ run_playwright restart-phase-2 playwright-restart-junit.xml \
 
 (
 	cd "$web_root"
+	interrupted_invitation_id="$(node -p "require('node:crypto').randomUUID()")"
 	AUTH_DATABASE_URL="$database_url" \
 		BETTER_AUTH_URL="$web_url" \
 		BETTER_AUTH_SECRET="$auth_secret" \
 		AUTH_JWT_ISSUER="$web_url" \
 		AUTH_JWT_AUDIENCE=alulum-go-api \
-		node --experimental-strip-types --input-type=module - "$evidence_dir/auth-reconcile-orphan.json" <<'NODE'
+		node --experimental-strip-types --input-type=module - \
+		"$evidence_dir/auth-reconcile-orphan.json" "$interrupted_invitation_id" <<'NODE'
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { createAppAuth, readAppAuthConfig } from "./lib/auth/better-auth.ts";
 
 const output = process.argv[2];
+const invitationID = process.argv[3];
 const email = `reconcile-${randomUUID()}@alulum.test`;
 const { auth, pool } = createAppAuth(readAppAuthConfig());
 try {
@@ -459,12 +466,19 @@ try {
       email,
       name: "Interrupted Provisioning Staff",
       role: "user",
-      data: { emailVerified: true },
+      data: {
+        emailVerified: true,
+        trustedProvisioningOwner: `staff_invitation:${invitationID}`,
+      },
     },
   });
   await writeFile(
     output,
-    `${JSON.stringify({ auth_user_id: created.user.id, email })}\n`,
+    `${JSON.stringify({
+      auth_user_id: created.user.id,
+      email,
+      invitation_id: invitationID,
+    })}\n`,
     { mode: 0o600 },
   );
 } finally {
@@ -474,12 +488,14 @@ NODE
 )
 orphan_auth_user_id="$(node -p "require('$evidence_dir/auth-reconcile-orphan.json').auth_user_id")"
 orphan_email="$(node -p "require('$evidence_dir/auth-reconcile-orphan.json').email")"
+interrupted_invitation_id="$(node -p "require('$evidence_dir/auth-reconcile-orphan.json').invitation_id")"
 docker exec "$postgres_container" psql -U alulum -d alulum -v ON_ERROR_STOP=1 -qAtX -c "
   INSERT INTO staff_invitations (
-    email, email_normalized, display_name, organization_id, role_id,
+    id, email, email_normalized, display_name, organization_id, role_id,
     scope_type, created_by, state, auth_user_id, failure_code, expires_at
   )
-  SELECT '$orphan_email', lower('$orphan_email'), 'Interrupted Provisioning Staff',
+  SELECT '$interrupted_invitation_id', '$orphan_email', lower('$orphan_email'),
+         'Interrupted Provisioning Staff',
          organizations.id, roles.id, 'all_units', creators.id,
          'failed', '$orphan_auth_user_id', 'PROVISIONING_INTERRUPTED', now() + interval '1 hour'
   FROM organizations
@@ -488,8 +504,7 @@ docker exec "$postgres_container" psql -U alulum -d alulum -v ON_ERROR_STOP=1 -q
   WHERE organizations.key = 'yayasan-al-ulum'
   RETURNING id
 " >"$evidence_dir/auth-reconcile-interrupted-invitation-id.txt"
-interrupted_invitation_id="$(tr -d '[:space:]' <"$evidence_dir/auth-reconcile-interrupted-invitation-id.txt")"
-[[ -n "$interrupted_invitation_id" ]]
+[[ "$(tr -d '[:space:]' <"$evidence_dir/auth-reconcile-interrupted-invitation-id.txt")" == "$interrupted_invitation_id" ]]
 
 set +e
 (

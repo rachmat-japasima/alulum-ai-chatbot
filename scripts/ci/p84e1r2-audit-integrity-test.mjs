@@ -67,7 +67,7 @@ async function auditCounts(eventType) {
   return row;
 }
 
-async function createAuthUser(email, name) {
+async function createAuthUser(email, name, ownerToken = null) {
   const source = `
 import { createAppAuth, readAppAuthConfig } from "./lib/auth/better-auth.ts";
 const { auth, pool } = createAppAuth(readAppAuthConfig());
@@ -77,7 +77,7 @@ try {
     password: ${JSON.stringify(randomBytes(24).toString("base64url"))},
     name: ${JSON.stringify(name)},
     role: "user",
-    data: { emailVerified: true }
+    data: { emailVerified: true, trustedProvisioningOwner: ${JSON.stringify(ownerToken)} }
   }});
   process.stdout.write(created.user.id);
 } finally { await pool.end(); }`;
@@ -164,12 +164,14 @@ async function waitForProcessBoundary(script, args, environment, predicate) {
 }
 
 const bootstrapToken = randomBytes(32).toString("base64url");
+const bootstrapOperationID = randomUUID();
 const bootstrapEmail = `bootstrap-${randomUUID()}@alulum.test`;
 const bootstrapPassword = `Boot-${randomBytes(24).toString("base64url")}`;
 const bootstrapEnvironment = {
   AUTH_BOOTSTRAP_EMAIL: bootstrapEmail,
   AUTH_BOOTSTRAP_PASSWORD: bootstrapPassword,
   AUTH_BOOTSTRAP_NAME: "Bootstrap Super Admin",
+  AUTH_BOOTSTRAP_OPERATION_ID: bootstrapOperationID,
   AUTH_BOOTSTRAP_TOKEN_SUPPLIED: bootstrapToken,
   AUTH_BOOTSTRAP_TOKEN_EXPECTED: bootstrapToken,
 };
@@ -212,7 +214,7 @@ try {
      WHERE event_type = 'system.bootstrap_super_admin'`,
   );
   assert.equal(interruptedBootstrap.state, "intent");
-  assert.equal(interruptedBootstrap.metadata.lifecycle_phase, "identity_created");
+  assert.equal(interruptedBootstrap.metadata.lifecycle_phase, "identity_owned");
   assert.deepEqual(await auditCounts("system.bootstrap_super_admin"), {
     operations: 1,
     events: 0,
@@ -243,7 +245,7 @@ try {
         "SELECT metadata->>'lifecycle_phase' AS phase FROM security_audit_operations WHERE event_type = 'system.bootstrap_super_admin'",
       )
     ).phase,
-    "identity_created",
+    "identity_owned",
   );
 
   await Promise.all([
@@ -405,15 +407,20 @@ try {
 
   async function createFailedInvitation(expiresAt = "now() + interval '1 hour'") {
     const email = `reconcile-${randomUUID()}@alulum.test`;
-    const authUserID = await createAuthUser(email, "Reconciliation Staff");
+    const invitationID = randomUUID();
+    const authUserID = await createAuthUser(
+      email,
+      "Reconciliation Staff",
+      `staff_invitation:${invitationID}`,
+    );
     const invitation = await queryOne(
       `INSERT INTO staff_invitations (
-         email, email_normalized, display_name, organization_id, role_id,
+         id, email, email_normalized, display_name, organization_id, role_id,
          scope_type, created_by, state, auth_user_id, failure_code, expires_at
-       ) VALUES ($1::text, lower($1::text), 'Reconciliation Staff', $2, $3, 'all_units', $4,
-                 'failed', $5, 'PROVISIONING_INTERRUPTED', ${expiresAt})
+       ) VALUES ($5, $1::text, lower($1::text), 'Reconciliation Staff', $2, $3, 'all_units', $4,
+                 'failed', NULL, 'PROVISIONING_INTERRUPTED', ${expiresAt})
        RETURNING id`,
-      [email, organizationID, authorizedRole.id, superAdmin.id, authUserID],
+      [email, organizationID, authorizedRole.id, superAdmin.id, invitationID],
     );
     return { id: invitation.id, email, authUserID };
   }
@@ -525,7 +532,13 @@ try {
     (await queryOne(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'security_audit_operations'",
     )).count,
-    0,
+    1,
+  );
+  assert.equal(
+    (await queryOne(
+      "SELECT count(*)::int AS count FROM security_audit_operations",
+    )).count > 0,
+    true,
   );
   await execFileAsync(
     "go",

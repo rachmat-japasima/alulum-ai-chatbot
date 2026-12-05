@@ -61,23 +61,23 @@ try {
   }
   assert.equal(checkFailed, true, "check mode must report unreconciled work");
 
-  await Promise.all([
+  const runReconciler = () =>
     execFileAsync(
       process.execPath,
       ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
       { cwd: webRoot.pathname, env: environment },
-    ),
-    execFileAsync(
-      process.execPath,
-      ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
-      { cwd: webRoot.pathname, env: environment },
-    ),
+    );
+  const concurrentApply = await Promise.allSettled([
+    runReconciler(),
+    runReconciler(),
   ]);
-  await execFileAsync(
-    process.execPath,
-    ["--experimental-strip-types", reconciler.pathname, "--apply", "--stale-minutes=15"],
-    { cwd: webRoot.pathname, env: environment },
-  );
+  for (const result of concurrentApply) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.code, 1, "apply mode must report stale trusted work");
+  }
+  await runReconciler().catch((error) => {
+    assert.equal(error.code, 1, "repeated apply mode must remain nonzero");
+  });
 
   const rows = await pool.query(
     `SELECT operation.id, operation.state, operation.outcome, event.metadata,
