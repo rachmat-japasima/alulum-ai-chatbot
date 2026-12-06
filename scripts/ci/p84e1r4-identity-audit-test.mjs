@@ -612,7 +612,7 @@ try {
     [],
     {
       ...recoveryEnvironment(failedNotificationOperationID, bootstrapEmail),
-      AUTH_EMAIL_TEST_CAPTURE_PATH: "/proc/p84e1r4/email.ndjson",
+      AUTH_EMAIL_TEST_CAPTURE_PATH: "/dev/full",
     },
   );
   assert.notEqual(failedNotification.status, 0);
