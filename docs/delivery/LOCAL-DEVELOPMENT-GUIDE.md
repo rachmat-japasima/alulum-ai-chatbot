@@ -11,12 +11,15 @@ and production infrastructure.
 ## Prerequisites
 
 - Docker Engine 24.0.6+ and Docker Compose v2.22+ (Docker Desktop/WSL2 is fine).
-- `make`, `bash`, `curl`, `jq`, `nc`, and `openssl` on the host.
+- `make`, `bash`, `curl`, `jq`, and `openssl` on the host (`nc` is not required).
 - At least ~3 GiB free inside the Docker VM. The host in the original setup had
   ~11 GiB RAM with low free memory; the stack uses bounded memory limits and
   should not be treated as a production sizing baseline.
-- No legacy Alulum Docker resource may be started, mounted, reused, renamed,
-  deleted, or inspected by this stack.
+- The Makefile and acceptance script pass `--project-name alulum-local-core` to
+  every Compose command. A hostile `COMPOSE_PROJECT_NAME` cannot redirect them.
+- This stack only reads legacy container/volume metadata and running state.
+  Starting, mounting, connecting to, querying, copying, renaming, deleting, or
+  modifying legacy containers/volumes/databases is prohibited.
 
 ## Configure
 
@@ -24,10 +27,12 @@ and production infrastructure.
 make local-config
 ```
 
-Creates `.env.local` (mode 600, gitignored) from `.env.local.example` and
-replaces every `__GENERATED_*__` placeholder with random local values. It never
-overwrites an existing `.env.local`, so the seeded password stays stable.
-`local-up` fails clearly if `.env.local` is missing.
+`scripts/local/generate-env.sh` creates `.env.local` atomically with `umask
+077`: it substitutes every `__GENERATED_*__` placeholder into a temporary file
+in the same directory, verifies none remain, sets mode 600, then renames it.
+An `openssl`, `sed`, or substitution failure leaves no usable-looking
+`.env.local`. It never overwrites an existing file, so the seeded password
+stays stable. `local-up` fails clearly if `.env.local` is missing.
 
 `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`,
 `LOCAL_SEED_STAFF_EMAIL`, and `LOCAL_SEED_STAFF_PASSWORD` are deliberately
@@ -38,8 +43,9 @@ key is readiness-only; no external model call is part of acceptance.
 
 | Command | Effect |
 |---|---|
-| `make local-config` | Create `.env.local` once, with random local secrets. |
-| `make local-up` | Build missing images and start with `docker compose up -d --wait`. |
+| `make local-config` | Create `.env.local` once, atomically, with random local secrets. |
+| `make local-project-check` | Prove `COMPOSE_PROJECT_NAME=hostile` cannot override the CLI project name. |
+| `make local-up` | Build missing images and start with `docker compose --project-name alulum-local-core up -d --wait`. |
 | `make local-status` | Show Compose service state. |
 | `make local-logs` | Show the last 200 log lines from every service. |
 | `make local-test` | Run `scripts/local/acceptance.sh` (fresh volumes required). |
@@ -52,6 +58,9 @@ volumes. `KEEP=1 make local-test` leaves it running. `ACCEPT_RESET=1 make
 local-test` first resets only this project's own volumes. Because `local-test`
 proves a fresh start, a second run without `ACCEPT_RESET=1` or a prior
 `make local-reset CONFIRM=1` fails on existing project volumes.
+`EVIDENCE_DIR=/absolute/path make local-test` additionally records Compose
+status, health responses, migration version, legacy-state snapshots, and logs
+after the secret assertion; the hosted CI job uploads that directory.
 
 A browser should use <http://localhost:13000>. The host port is bound to
 `127.0.0.1`, and the Better Auth origin is `http://localhost:13000`; do not mix
@@ -60,8 +69,9 @@ A browser should use <http://localhost:13000>. The host port is bound to
 ## Environment variables
 
 All values live in `.env.local`; `.env.local.example` documents names and
-test-only placeholders. The Makefile passes `--env-file .env.local` to every
-Compose command.
+test-only placeholders. The Makefile passes
+`--project-name alulum-local-core --env-file .env.local` to every Compose
+command.
 
 | Variable | Used by | Purpose |
 |---|---|---|
@@ -82,6 +92,14 @@ Compose command.
 | `AUTH_BOOTSTRAP_*` | seed | Deterministic local Super Admin identity (MFA-gated by design). |
 | `LOCAL_SEED_STAFF_EMAIL`, `LOCAL_SEED_STAFF_PASSWORD` | seed | Deterministic scoped staff identity used for local BFF round-trips. |
 | `NODE_ENV`, `AUTH_E2E_ALLOW_INSECURE_HTTP`, `AUTH_E2E_TEST_MODE`, `AUTH_EMAIL_TEST_CAPTURE_PATH` | web, auth-migrate, seed | Local HTTP and email-capture test toggles. |
+
+Test email capture is allowed only when `AUTH_E2E_TEST_MODE=true`, the capture
+path is non-empty, **and** either `BETTER_AUTH_URL` has a loopback origin
+(`localhost`, `127.0.0.1`, or `[::1]`) or `CI=true` marks a CI test runtime.
+The local stack uses `http://localhost:13000`; the hosted B1 browser gate uses
+`CI=true` with its HTTPS `host.docker.internal` origin. A production origin
+with the test flag and capture path but neither condition fails closed to the
+real email transport instead of capturing.
 
 Container-internal URLs use Compose service names (`postgres`, `redis`, `api`,
 `agent-runtime`, `web`), not host names. Do not point this stack at
@@ -112,7 +130,7 @@ No service publishes on `0.0.0.0`. The Compose network is
 | API | `GET /health/ready` | 200 `{"status":"ready"}` when PostgreSQL, schema version 11, and Redis are ready |
 | ADK | `GET /health/live` | 200 `{"status":"ok","service":"agent-runtime"}` |
 | ADK | `GET /health/ready` | 200 `{"status":"ready"}` when config and engine initialize |
-| web | `GET /api/health` | 200 `{"status":"ok"}` only when web can reach the Go API server-side |
+| web | `GET /api/health` | 200 `{"status":"ok"}` only when web can reach Go `GET /health/ready` (PostgreSQL, Redis, and schema), not merely process liveness |
 
 `/api/health` returns only a generic 503 on failure; it does not expose
 dependency names, diagnostics, or secrets.
@@ -126,16 +144,19 @@ dependency names, diagnostics, or secrets.
    scripts/auth-migrate.ts`) creates/repairs the Better Auth `auth` schema and
    exits. It runs after Go migrations so the shared trigger migration sees the
    final schema.
-4. `seed` (web tools image) runs `npm run auth:bootstrap` and then
-   `scripts/local-seed-unit.ts`. It creates the deterministic Super Admin and
-   the `LOCAL-CORE` education unit. It is idempotent: a repeated run resumes the
+4. `seed` (web tools image) runs `npm run auth:bootstrap`, then
+   `scripts/local-seed-unit.ts`, then `scripts/local-seed-staff.ts`. It creates
+   the deterministic Super Admin, the `LOCAL-CORE` education unit, and the
+   scoped staff identity. It is idempotent: a repeated run resumes the
    completed bootstrap and never resets the password or duplicates rows.
 5. `api` starts after both migration jobs complete and PostgreSQL/Redis are
-   healthy.
+   healthy. Its healthcheck is `GET /health/ready` (PostgreSQL + Redis + schema
+   version 11), so `depends_on: api: service_healthy` gates on readiness.
 6. `agent-runtime` starts after the API is healthy, uses `/data` on
    `alulum-local-core-agentdata`, and becomes healthy.
-7. `web` starts after API and ADK are healthy and Better Auth migration
-   completed.
+7. `web` starts after API readiness, ADK health, Better Auth migration, and
+   `seed` completion. `/api/health` proxies Go `/health/ready`, so web
+   readiness also means API readiness.
 
 One-shot jobs use `restart: "no"`. The API and web never run migrations
 automatically.
@@ -181,15 +202,16 @@ for the local unit, and reads it back.
   - `alulum-local-core-pgdata`;
   - `alulum-local-core-redisdata`;
   - `alulum-local-core-agentdata`.
-- Never use `docker compose down -v`, `docker system prune`, `docker volume
-  prune`, or `docker volume rm` against anything outside the three names above.
+- Never use Compose `down -v`, `docker system prune`, `docker volume prune`, or
+  `docker volume rm` against anything outside the three names above.
   Legacy volumes may hold unknown data. This stack and its acceptance script do
   not use those commands.
 
 ## Legacy data isolation
 
-Never start, mount, reuse, rename, delete, or inspect the contents of these
-legacy resources:
+Read-only container/volume metadata and running-state checks are allowed.
+Never start, mount, connect to, query, copy data from, rename, delete, or
+otherwise modify these legacy resources or their databases:
 
 Containers:
 
@@ -212,9 +234,10 @@ Volumes:
 - `alulum-p83i-full-data`
 - `alulum-p81-pgdata-20261203`
 
-Also never touch anonymous volumes attached to those containers. The
-acceptance script records only their running/exited/created state before and
-after the run and fails if a state changed.
+Also never touch anonymous volumes attached to those containers. The only
+legacy access in this stack and its acceptance script is read-only container
+state comparison (and project-label checks on the three new volumes); a change
+in legacy container state fails acceptance.
 
 ## Troubleshooting
 
@@ -223,6 +246,28 @@ after the run and fails if a state changed.
 `make local-up` exits with `missing .env.local: run 'make local-config' first`.
 Run `make local-config`. Do not hand-copy `.env.local.example`; generated
 secrets must match the URLs in the same file.
+
+### Recreating `.env.local` with initialized volumes
+
+Deleting or recreating `.env.local` while the project volumes exist generates a
+new PostgreSQL password in the file, but the existing
+`alulum-local-core-pgdata` volume keeps the old password. The API and auth
+containers then fail to authenticate to PostgreSQL.
+
+**Safe recovery destroys the current local stack data.** Run, in order:
+
+```bash
+make local-reset CONFIRM=1   # removes only the three alulum-local-core volumes
+make local-config            # creates a new .env.local
+make local-up
+```
+
+`local-reset` prints the resources first, checks each volume's Compose project
+label and name prefix, and refuses anything outside this project. Never delete,
+reuse, mount, or reset a legacy volume to recover this stack.
+
+`local-reset` does not require `.env.local`, so it also works after the file
+was already deleted. It still checks `CONFIRM=1` first.
 
 ### Port already in use
 
@@ -233,9 +278,9 @@ origin/JWT assumptions, or stop the process using the port.
 
 ### Go migration failure
 
-Inspect `make local-logs` and
-`docker compose -f deployments/compose/docker-compose.yml --env-file .env.local
-logs migrate`. Confirm PostgreSQL is healthy and `DATABASE_URL` is the internal
+Inspect `make local-logs` and `docker compose --project-name alulum-local-core
+-f deployments/compose/docker-compose.yml --env-file .env.local logs migrate`.
+Confirm PostgreSQL is healthy and `DATABASE_URL` is the internal
 `postgres:5432` URL. Migration and seed jobs are one-shot; `make local-seed`
 does not run Go migrations. A dirty schema requires a project reset, not manual
 SQL against legacy data.
@@ -246,8 +291,9 @@ The Go API must see exactly the same issuer and audience as Better Auth:
 `AUTH_JWT_ISSUER=BETTER_AUTH_URL` and `AUTH_JWT_AUDIENCE=alulum-go-api`.
 `AUTH_JWT_JWKS_URL` is the internal URL `http://web:3000/api/auth/jwks`.
 Symptom: `/api/v1/auth/me` returns 401/503 after sign-in. Check web readiness
-first, then API logs, then `docker compose exec -T api wget -qO-
-http://web:3000/api/auth/jwks`.
+first, then API logs, then `docker compose --project-name alulum-local-core -f
+deployments/compose/docker-compose.yml --env-file .env.local exec -T api wget
+-qO- http://web:3000/api/auth/jwks`.
 
 ### ADK readiness fails
 
@@ -275,28 +321,31 @@ bridge gateway explicitly and document it; the acceptance gate does not.
 
 ```bash
 make local-logs
-docker compose -f deployments/compose/docker-compose.yml --env-file .env.local logs --no-color migrate auth-migrate seed
+docker compose --project-name alulum-local-core -f deployments/compose/docker-compose.yml --env-file .env.local logs --no-color migrate auth-migrate seed
 ```
 
-Acceptance greps the rendered logs for every generated secret and fails if one
-appears.
+Acceptance greps the logs for each non-empty configured secret it asserts,
+including the PostgreSQL password, database URL, Better Auth/ingress/agent
+tokens, bootstrap password, staff password, and both bootstrap tokens, and
+fails if one appears. It skips only variables that are empty.
 
 ### Identify only this project's resources
 
 ```bash
-docker compose -f deployments/compose/docker-compose.yml --env-file .env.local ps -a
+docker compose --project-name alulum-local-core -f deployments/compose/docker-compose.yml --env-file .env.local ps -a
 docker volume ls --filter label=com.docker.compose.project=alulum-local-core
 docker network ls --filter name=alulum-local-core-internal
 ```
 
-Do not inspect or remove resources whose Compose project label is not
-`alulum-local-core`.
+Do not start, connect to, modify, or remove resources whose Compose project
+label or name is not `alulum-local-core`.
 
-## Image pins
+## Base image tags and observed digests
 
-Tags are pinned in `deployments/compose/docker-compose.yml` and the
-Dockerfiles. Digests observed when this guide was written (Docker Desktop/WSL2,
-amd64):
+The Compose file and Dockerfiles use mutable tags. This stack does **not**
+enforce immutable base images or pin by digest. A mutable tag such as
+`pgvector/pgvector:pg16` can resolve to a different image later. The digests
+below are observations only, recorded on 2026-12-07 (`linux/amd64`):
 
 | Image | Digest |
 |---|---|
@@ -310,3 +359,16 @@ amd64):
 The application images are built locally:
 `alulum-local-core-api:local`, `alulum-local-core-agent:local`,
 `alulum-local-core-web:local`, and `alulum-local-core-web-tools:local`.
+
+## Hosted CI coverage
+
+`.github/workflows/ci.yml` runs a bounded `local-stack` job on pull requests and
+pushes. It generates a disposable `.env.local`, checks shell syntax, validates
+the rendered Compose project/network/volume names and loopback-only ports,
+proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect
+the project, proves `make local-reset` without `CONFIRM=1` exits non-zero before
+touching Docker, then runs the isolated acceptance stack with
+`ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. It uploads Compose status,
+health responses, migration version, legacy-state snapshots, and post-secret
+logs as evidence. The job is part of the required `integration-required`
+aggregate.

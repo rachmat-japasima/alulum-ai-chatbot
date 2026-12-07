@@ -15,9 +15,10 @@ function response(status: number, body: object): Response {
 export async function GET(): Promise<Response> {
   const base = process.env.GO_API_INTERNAL_URL?.trim();
   if (!base) return response(503, { status: "unavailable" });
+  // Readiness, not liveness: PostgreSQL, Redis, and the schema must be usable.
   let target: URL;
   try {
-    target = new URL("/health/live", base.endsWith("/") ? base : `${base}/`);
+    target = new URL("/health/ready", base.endsWith("/") ? base : `${base}/`);
   } catch {
     return response(503, { status: "unavailable" });
   }

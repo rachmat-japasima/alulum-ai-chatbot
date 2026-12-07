@@ -18,9 +18,13 @@ Project: `alulum-local-core`. Network: `alulum-local-core-internal`.
 Volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
 `alulum-local-core-agentdata`.
 
+Every Make target and documented Compose command passes
+`--project-name alulum-local-core`; a hostile `COMPOSE_PROJECT_NAME` cannot
+redirect the stack.
+
 Full prerequisites, environment variables, startup order, health endpoints,
 reset safety, legacy-resource isolation, and troubleshooting:
 [`docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md`](../../docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md).
 
-Never use `docker compose down -v`, any `prune`, or touch legacy Alulum
+Never use Compose `down -v`, any `prune`, or touch legacy Alulum
 containers/volumes listed in the guide.

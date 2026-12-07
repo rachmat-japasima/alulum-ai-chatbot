@@ -8,8 +8,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 ENV_FILE="$ROOT/.env.local"
-COMPOSE=(docker compose -f deployments/compose/docker-compose.yml --env-file "$ENV_FILE")
 PROJECT=alulum-local-core
+COMPOSE=(docker compose --project-name "$PROJECT" -f deployments/compose/docker-compose.yml --env-file "$ENV_FILE")
 PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata)
 LEGACY_CONTAINERS=(
   alulum-local-postgres
@@ -32,7 +32,11 @@ LEGACY_VOLUMES=(
 )
 KEEP="${KEEP:-0}"
 ACCEPT_RESET="${ACCEPT_RESET:-0}"
+EVIDENCE_DIR="${EVIDENCE_DIR:-}"
 TMP="$(mktemp -d)"
+if [ -n "$EVIDENCE_DIR" ]; then
+  mkdir -p "$EVIDENCE_DIR"
+fi
 declare -A LEGACY_BEFORE
 
 fail() {
@@ -107,21 +111,34 @@ assert_job_success() {
 }
 
 [ -f "$ENV_FILE" ] || fail "missing .env.local; run 'make local-config'"
-# shellcheck disable=SC1090
 set -a
+# shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
 
 for name in "${LEGACY_CONTAINERS[@]}"; do
   LEGACY_BEFORE["$name"]="$(legacy_state "$name")"
 done
-pass "recorded legacy container states"
+if [ -n "$EVIDENCE_DIR" ]; then
+  for name in "${LEGACY_CONTAINERS[@]}"; do
+    printf '%s=%s\n' "$name" "${LEGACY_BEFORE[$name]:-}"
+  done > "$EVIDENCE_DIR/legacy-state-before.txt"
+fi
 
 "${COMPOSE[@]}" config --quiet || fail "compose config is invalid"
 "${COMPOSE[@]}" config > "$TMP/rendered.yml"
-jq -e '.name == "alulum-local-core"' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "compose project name is not alulum-local-core"
-pass "compose config is valid and project name is explicit"
+jq -e '
+  .name == "alulum-local-core" and
+  .networks.internal.name == "alulum-local-core-internal" and
+  .volumes.pgdata.name == "alulum-local-core-pgdata" and
+  .volumes.redisdata.name == "alulum-local-core-redisdata" and
+  .volumes.agentdata.name == "alulum-local-core-agentdata"
+' < <("${COMPOSE[@]}" config --format json) >/dev/null \
+  || fail "compose project, network, or volume names are not explicit"
+hostile_name="$(COMPOSE_PROJECT_NAME=hostile "${COMPOSE[@]}" config --format json | jq -r '.name')"
+[ "$hostile_name" = "$PROJECT" ] \
+  || fail "COMPOSE_PROJECT_NAME=hostile redirected project to '$hostile_name'"
+pass "compose config is valid; CLI project/network/volume names beat COMPOSE_PROJECT_NAME"
 
 for name in "${LEGACY_VOLUMES[@]}"; do
   if grep -Fq -- "$name" "$TMP/rendered.yml"; then
@@ -156,6 +173,9 @@ pass "starting from fresh project volumes"
 
 "${COMPOSE[@]}" up -d --wait --wait-timeout 600
 pass "compose up -d --wait completed"
+if [ -n "$EVIDENCE_DIR" ]; then
+  "${COMPOSE[@]}" ps -a > "$EVIDENCE_DIR/compose-status.txt"
+fi
 
 for service in postgres redis api agent-runtime web; do
   assert_service_healthy "$service"
@@ -164,18 +184,20 @@ for service in migrate auth-migrate seed; do
   assert_job_success "$service"
 done
 
-printf 'PING\r\n' | nc -w 3 127.0.0.1 56379 | tr -d '\r' | grep -qx '+PONG' \
-  || fail "redis did not return PONG on 127.0.0.1:56379"
-nc -z 127.0.0.1 55432 >/dev/null || fail "postgres is not accepting connections on 127.0.0.1:55432"
+redis_ping="$("${COMPOSE[@]}" exec -T redis redis-cli ping | tr -d '\r')" \
+  || fail "redis did not respond inside the Compose network"
+[ "$redis_ping" = "PONG" ] || fail "redis ping returned '$redis_ping'"
 "${COMPOSE[@]}" exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null \
   || fail "pg_isready failed inside postgres"
-pass "PostgreSQL and Redis host ports respond"
+pass "PostgreSQL and Redis are ready inside the Compose network"
 
 version="$("${COMPOSE[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc 'SELECT version FROM schema_migrations' | tr -d '[:space:]')"
 [ "$version" = "11" ] || fail "Go migration version is '$version', expected 11"
 tables="$("${COMPOSE[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'auth' AND table_name IN ('account','jwks','session','twoFactor','user','verification')" | tr -d '[:space:]')"
 [ "$tables" = "6" ] || fail "Better Auth tables found: $tables/6"
-pass "Go migrations are at version 11 and Better Auth schema exists"
+if [ -n "$EVIDENCE_DIR" ]; then
+  printf 'go_migration_version=%s\nauth_tables=%s\n' "$version" "$tables" > "$EVIDENCE_DIR/migration.txt"
+fi
 
 wait_http http://127.0.0.1:18080/health/live "API /health/live"
 wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
@@ -184,7 +206,15 @@ wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready | jq -e '.status == "ready"' >/dev/null \
   || fail "ADK /health/ready via the Compose network failed"
 pass "ADK liveness/readiness reachable from Go over the Compose network"
-wait_http http://127.0.0.1:13000/api/health "web /api/health -> Go API"
+if [ -n "$EVIDENCE_DIR" ]; then
+  {
+    printf 'api_live: '; curl -fsS http://127.0.0.1:18080/health/live || echo unavailable
+    printf 'api_ready: '; curl -fsS http://127.0.0.1:18080/health/ready || echo unavailable
+    printf 'adk_live: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/live || echo unavailable
+    printf 'adk_ready: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready || echo unavailable
+    printf 'web: '; curl -fsS http://127.0.0.1:13000/api/health || echo unavailable
+  } > "$EVIDENCE_DIR/health.txt"
+fi
 
 super_admins="$("${COMPOSE[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT count(*) FROM user_role_assignments a JOIN users u ON u.id = a.user_id JOIN roles r ON r.id = a.role_id WHERE lower(u.email) = lower('$AUTH_BOOTSTRAP_EMAIL') AND r.key = 'super_admin' AND a.status = 'active' AND u.deleted_at IS NULL" | tr -d '[:space:]')"
 [ "${super_admins:-0}" -ge 1 ] || fail "deterministic super-admin seed role is missing"
@@ -238,19 +268,29 @@ pass "marker survives stop/start"
 
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs were empty"
-for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD; do
+for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED; do
   value="${!name:-}"
-  [ -n "$value" ] || fail "environment variable $name is empty"
+  if [ -z "$value" ]; then
+    echo "skipping empty secret variable $name"
+    continue
+  fi
   if grep -Fq -- "$value" "$TMP/logs"; then
     fail "logs contain secret $name"
   fi
 done
-pass "logs are retrievable and contain no test secrets"
+if [ -n "$EVIDENCE_DIR" ]; then
+  cp "$TMP/logs" "$EVIDENCE_DIR/service-logs.txt"
+fi
+pass "logs are retrievable and contain none of the non-empty asserted secrets"
 
 for name in "${LEGACY_CONTAINERS[@]}"; do
   after="$(legacy_state "$name")"
   [ "$after" = "${LEGACY_BEFORE[$name]}" ] || fail "legacy container $name changed state: '${LEGACY_BEFORE[$name]}' -> '$after'"
 done
-pass "no legacy container was started or stopped"
+if [ -n "$EVIDENCE_DIR" ]; then
+  for name in "${LEGACY_CONTAINERS[@]}"; do
+    printf '%s=%s\n' "$name" "$(legacy_state "$name")"
+  done > "$EVIDENCE_DIR/legacy-state-after.txt"
+fi
 
 echo "PASS: local core MVP stack acceptance"

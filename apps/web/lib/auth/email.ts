@@ -10,12 +10,34 @@ type SecurityEmail = {
 
 type EmailEnvironment = {
   NODE_ENV?: string;
+  BETTER_AUTH_URL?: string;
   AUTH_EMAIL_WEBHOOK_URL?: string;
   AUTH_EMAIL_WEBHOOK_SECRET?: string;
   AUTH_EMAIL_FROM?: string;
   AUTH_EMAIL_TEST_CAPTURE_PATH?: string;
   AUTH_E2E_TEST_MODE?: string;
+  CI?: string;
 };
+
+export function isTestEmailCaptureAllowed(
+  environment:
+    | EmailEnvironment
+    | Record<string, string | undefined> = process.env,
+): boolean {
+  if (
+    environment.AUTH_E2E_TEST_MODE !== "true" ||
+    !environment.AUTH_EMAIL_TEST_CAPTURE_PATH?.trim()
+  ) {
+    return false;
+  }
+  if (environment.CI === "true") return true;
+  try {
+    const hostname = new URL(environment.BETTER_AUTH_URL ?? "").hostname;
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
+  } catch {
+    return false;
+  }
+}
 
 export function validateEmailConfiguration(
   environment:
@@ -23,12 +45,7 @@ export function validateEmailConfiguration(
     | Record<string, string | undefined> = process.env,
 ): void {
   if (environment.NODE_ENV !== "production") return;
-  if (
-    environment.AUTH_E2E_TEST_MODE === "true" &&
-    environment.AUTH_EMAIL_TEST_CAPTURE_PATH
-  ) {
-    return;
-  }
+  if (isTestEmailCaptureAllowed(environment)) return;
   const configuredURL = environment.AUTH_EMAIL_WEBHOOK_URL;
   let url: URL | null = null;
   try {
@@ -58,7 +75,7 @@ export async function sendSecurityEmail(message: SecurityEmail): Promise<void> {
   const capturePath = process.env.AUTH_EMAIL_TEST_CAPTURE_PATH;
   if (
     process.env.NODE_ENV !== "production" ||
-    (process.env.AUTH_E2E_TEST_MODE === "true" && capturePath)
+    isTestEmailCaptureAllowed(process.env)
   ) {
     if (!capturePath)
       throw new Error(

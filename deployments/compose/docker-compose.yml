@@ -128,8 +128,10 @@ services:
         condition: service_completed_successfully
       auth-migrate:
         condition: service_completed_successfully
+    # Readiness includes PostgreSQL, Redis, and the migration schema; liveness
+    # alone would let web start against an unusable API.
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/live || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/ready || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 12
@@ -198,6 +200,8 @@ services:
       AUTH_EMAIL_TEST_CAPTURE_PATH: ${AUTH_EMAIL_TEST_CAPTURE_PATH}
     ports:
       - "127.0.0.1:13000:3000"
+    # api is readiness-gated above; seed must finish before web serves the
+    # deterministic local identities.
     depends_on:
       api:
         condition: service_healthy

@@ -328,6 +328,68 @@ jobs:
           path: artifacts/p83i-persistent-storage
           if-no-files-found: warn
 
+  local-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EVIDENCE_DIR: ${{ github.workspace }}/artifacts/local-stack
+    steps:
+      - uses: actions/checkout@v7
+      - name: Show Docker runtime versions
+        run: |
+          docker version
+          docker compose version
+      - name: Generate isolated local configuration
+        run: make local-config
+      - name: Check shell syntax
+        run: bash -n scripts/local/generate-env.sh scripts/local/acceptance.sh
+      - name: Validate rendered Compose shape
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          docker compose --project-name alulum-local-core \
+            -f deployments/compose/docker-compose.yml \
+            --env-file .env.local config --quiet
+          docker compose --project-name alulum-local-core \
+            -f deployments/compose/docker-compose.yml \
+            --env-file .env.local config --format json > /tmp/local-core-compose.json
+          jq -e '
+            .name == "alulum-local-core" and
+            .networks.internal.name == "alulum-local-core-internal" and
+            .volumes.pgdata.name == "alulum-local-core-pgdata" and
+            .volumes.redisdata.name == "alulum-local-core-redisdata" and
+            .volumes.agentdata.name == "alulum-local-core-agentdata" and
+            ([.services[] | .ports[]?] | all(.host_ip == "127.0.0.1")) and
+            (.services.web.ports | length == 1) and (.services.web.ports[0].published == "13000") and
+            (.services.api.ports | length == 1) and (.services.api.ports[0].published == "18080") and
+            (.services.postgres.ports | length == 1) and (.services.postgres.ports[0].published == "55432") and
+            (.services.redis.ports | length == 1) and (.services.redis.ports[0].published == "56379") and
+            ((.services["agent-runtime"].ports // []) | length == 0)
+          ' /tmp/local-core-compose.json
+      - name: Prove hostile COMPOSE_PROJECT_NAME cannot redirect
+        run: COMPOSE_PROJECT_NAME=hostile make local-project-check
+      - name: Reject unsafe reset without confirmation
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          containers_before="$(docker ps -aq | sort)"
+          volumes_before="$(docker volume ls -q | sort)"
+          if CONFIRM='' make local-reset >"$EVIDENCE_DIR/reset-rejection.log" 2>&1; then
+            echo "make local-reset without CONFIRM unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -Fq "refusing reset" "$EVIDENCE_DIR/reset-rejection.log"
+          [ "$(docker ps -aq | sort)" = "$containers_before" ]
+          [ "$(docker volume ls -q | sort)" = "$volumes_before" ]
+      - name: Run isolated acceptance stack
+        run: ACCEPT_RESET=1 make local-test
+      - name: Upload local-stack evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: local-stack-evidence
+          path: ${{ github.workspace }}/artifacts/local-stack
+          if-no-files-found: warn
+
   integration-required:
     needs:
       - go-api
@@ -338,6 +400,7 @@ jobs:
       - p84-b1-auth-e2e
       - agent-runtime
       - frontend
+      - local-stack
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -351,6 +414,7 @@ jobs:
           P84_B1_RESULT: ${{ needs.p84-b1-auth-e2e.result }}
           AGENT_RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
+          LOCAL_STACK_RESULT: ${{ needs.local-stack.result }}
         run: |
           echo "go-api=$GO_API_RESULT"
           echo "cross-service=$CROSS_SERVICE_RESULT"
@@ -360,6 +424,7 @@ jobs:
           echo "p84-b1-auth-e2e=$P84_B1_RESULT"
           echo "agent-runtime=$AGENT_RUNTIME_RESULT"
           echo "frontend=$FRONTEND_RESULT"
+          echo "local-stack=$LOCAL_STACK_RESULT"
           [[ "$GO_API_RESULT" == success ]]
           [[ "$CROSS_SERVICE_RESULT" == success ]]
           [[ "$PERSISTENT_STORAGE_RESULT" == success ]]
@@ -368,6 +433,7 @@ jobs:
           [[ "$P84_B1_RESULT" == success ]]
           [[ "$AGENT_RUNTIME_RESULT" == success ]]
           [[ "$FRONTEND_RESULT" == success ]]
+          [[ "$LOCAL_STACK_RESULT" == success ]]
 
   frontend:
     needs: detect-services

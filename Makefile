@@ -1,29 +1,19 @@
 SHELL := /bin/bash
-COMPOSE := docker compose -f deployments/compose/docker-compose.yml --env-file .env.local
 PROJECT := alulum-local-core
+COMPOSE := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml --env-file .env.local
+COMPOSE_NO_ENV := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml
 VOLUMES := alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata
 
-.PHONY: local-config local-up local-down local-status local-logs local-test local-seed local-reset
+.PHONY: local-config local-project-check local-up local-down local-status local-logs local-test local-seed local-reset
 
 local-config:
-	@if [ -f .env.local ]; then echo ".env.local already exists; leaving it unchanged"; else \
-		pg=$$(openssl rand -hex 16); \
-		better=$$(openssl rand -hex 32); \
-		ingress=$$(openssl rand -hex 32); \
-		runtime=$$(openssl rand -hex 32); \
-		go=$$(openssl rand -hex 32); \
-		bootstrap=$$(openssl rand -hex 32); \
-		sed \
-			-e "s/__GENERATED_PG_PASSWORD__/$$pg/g" \
-			-e "s/__GENERATED_BETTER_AUTH_SECRET__/$$better/g" \
-			-e "s/__GENERATED_INGRESS_SECRET__/$$ingress/g" \
-			-e "s/__GENERATED_RUNTIME_TOKEN__/$$runtime/g" \
-			-e "s/__GENERATED_GO_INTERNAL_TOKEN__/$$go/g" \
-			-e "s/__GENERATED_BOOTSTRAP_TOKEN__/$$bootstrap/g" \
-			.env.local.example > .env.local; \
-		chmod 600 .env.local; \
-		echo "created .env.local (untracked, mode 600)"; \
-	fi
+	@bash scripts/local/generate-env.sh
+
+local-project-check:
+	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
+	@actual="$$(COMPOSE_PROJECT_NAME=hostile $(COMPOSE) config --format json | jq -r '.name')"; \
+	[ "$$actual" = "$(PROJECT)" ] || { echo "hostile COMPOSE_PROJECT_NAME redirected the project to '$$actual'" >&2; exit 1; }; \
+	echo "ok: --project-name keeps project $(PROJECT) with COMPOSE_PROJECT_NAME=hostile"
 
 local-up:
 	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
@@ -49,12 +39,11 @@ local-seed:
 
 local-reset:
 	@test "$$CONFIRM" = "1" || { echo "refusing reset: re-run as 'make local-reset CONFIRM=1'" >&2; exit 1; }
-	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
 	@echo "Removing project $(PROJECT) resources, then only these volumes:"
 	@echo "  containers: postgres redis migrate auth-migrate api agent-runtime web seed"
 	@echo "  network: $(PROJECT)-internal"
 	@for v in $(VOLUMES); do echo "  $$v"; done
-	$(COMPOSE) down --remove-orphans
+	$(COMPOSE_NO_ENV) down --remove-orphans
 	@for v in $(VOLUMES); do \
 		if docker volume inspect "$$v" >/dev/null 2>&1; then \
 			label=$$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$$v"); \
