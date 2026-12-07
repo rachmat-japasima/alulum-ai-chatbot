@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+e2e
+b0-proof
+playwright.config.ts
+coverage
+*.log
+README.md
+AGENTS.md

@@ -9,6 +9,8 @@ Read these files before implementation:
 1. `README.md`
 2. `docs/00-project-overview.md` through `docs/16-monitoring.md` (all numbered docs, in order)
 3. `docs/adr/README.md` and the linked ADRs
+4. `docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md` when running or changing the
+   local core stack
 
 If a task conflicts with a documented decision, stop and explain the conflict before changing architecture.
 
