@@ -7,7 +7,6 @@ import {
   MessageSquare,
   Radio,
 } from "lucide-react";
-import { DemoDataNotice } from "@/components/demo-data-notice";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -19,14 +18,20 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { RefreshButton } from "@/features/conversations/refresh-button";
 import {
-  demoConversations,
-  formatDemoTime,
-} from "@/lib/mock/data";
+  conversationActivityAt,
+  conversationLoadErrorMessage,
+  formatDateTime,
+  type Conversation,
+} from "@/lib/api/conversations";
+import { listConversations } from "@/lib/api/server";
 import { can } from "@/lib/auth/permissions";
 import { requireApplicationSession } from "@/lib/auth/application-session";
 
 export const metadata: Metadata = { title: "Ringkasan" };
+
+const RECENT_LIMIT = 5;
 
 const services = [
   {
@@ -54,6 +59,22 @@ const services = [
 export default async function OverviewPage() {
   const session = await requireApplicationSession();
   const canReadConversations = can(session, "conversations.read");
+
+  let recent: Conversation[] = [];
+  let recentTotal = 0;
+  let conversationsError: string | null = null;
+  if (canReadConversations) {
+    try {
+      const page = await listConversations({
+        limit: RECENT_LIMIT,
+        offset: 0,
+      });
+      recent = page.conversations;
+      recentTotal = page.pagination.total;
+    } catch (error) {
+      conversationsError = conversationLoadErrorMessage(error);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -97,7 +118,7 @@ export default async function OverviewPage() {
             <div>
               <CardTitle>Percakapan terbaru</CardTitle>
               <CardDescription>
-                Percakapan yang terakhir diperbarui pada kanal WhatsApp.
+                Percakapan web yang terakhir Anda buat atau perbarui.
               </CardDescription>
             </div>
             <Link
@@ -109,35 +130,48 @@ export default async function OverviewPage() {
             </Link>
           </CardHeader>
           <CardContent className="space-y-4">
-            {canReadConversations ? (
-              <ul className="divide-y rounded-lg border">
-                {demoConversations.map((conversation) => (
-                  <li key={conversation.id}>
-                    <Link
-                      href={`/conversations/${conversation.id}`}
-                      className="flex items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {conversation.contactName}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {conversation.lastMessage}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {formatDemoTime(conversation.updatedAt)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
+            {!canReadConversations ? (
               <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
                 Percakapan tidak tersedia untuk peran Anda.
               </p>
+            ) : conversationsError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+              >
+                <span>{conversationsError}</span>
+                <RefreshButton />
+              </div>
+            ) : recent.length === 0 ? (
+              <EmptyState
+                className="border-0 bg-transparent px-2 py-8"
+                title="Belum ada percakapan"
+                description="Buat percakapan dari halaman Percakapan untuk mulai bertanya."
+              />
+            ) : (
+              <>
+                <ul className="divide-y rounded-lg border">
+                  {recent.map((conversation) => (
+                    <li key={conversation.id}>
+                      <Link
+                        href={`/conversations/${conversation.id}`}
+                        className="flex items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <p className="min-w-0 truncate text-sm font-medium">
+                          {conversation.title}
+                        </p>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {formatDateTime(conversationActivityAt(conversation))}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-muted-foreground">
+                  Menampilkan {recent.length} dari {recentTotal} percakapan.
+                </p>
+              </>
             )}
-            <DemoDataNotice />
           </CardContent>
         </Card>
 

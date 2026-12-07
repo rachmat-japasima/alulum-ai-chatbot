@@ -1,6 +1,8 @@
 export const PERMISSIONS = [
   "conversations.read",
+  "conversations.create",
   "conversations.reply",
+  "education_units.read",
   "knowledge.read",
   "knowledge.create",
   "knowledge.review",
