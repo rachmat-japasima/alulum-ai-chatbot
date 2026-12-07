@@ -27,7 +27,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
 | DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 | `BLOCKED` | Anvil + owner |
 | DLV-07 | WAHA adapter, webhook, inbound, outbox, delivery status | DLV-01; WAHA/nomor menyusul | `NOT STARTED` | Anvil + Rig |
-| DLV-08 | Human takeover dan return-to-AI | DLV-02 untuk fondasi state; DLV-07 untuk acceptance end-to-end | `NOT STARTED` | Forge + Anvil |
+| DLV-08 | Human takeover dan return-to-AI | DLV-02 (basis percakapan nyata; state assignment/takeover ada di DLV-08); DLV-07 untuk acceptance end-to-end | `NOT STARTED` | Forge + Anvil |
 | DLV-09 | Admin read surfaces dan operational monitoring | DLV-02, DLV-07 | `PARTIAL` | Forge + Anvil |
 | DLV-10 | Acceptance Scenario A–E lokal dan release report | DLV-01 sampai DLV-09 | `BLOCKED` | Rig + Lens |
 
@@ -106,7 +106,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 ### DLV-08 — Human takeover dan return-to-AI
 
-- **Dependensi:** DLV-02 untuk fondasi state takeover; DLV-07 untuk acceptance end-to-end.
+- **Dependensi:** DLV-02 menyediakan basis percakapan nyata; state assignment/takeover termasuk lingkup DLV-08. DLV-07 diperlukan untuk acceptance end-to-end.
 - **Unblock condition:** conversation nyata dan kanal WhatsApp berjalan; arah scope owner sudah ada, tetapi desain state dan permission perlu disetujui sebelum implementasi.
 - **Lingkup:** assignment, takeover state, staff reply, return-to-AI, inbox filter, audit, dan enforcement Go.
 - **Exit criteria:** admin dapat mengambil alih, membalas sebagai manusia, dan mengembalikan percakapan ke AI; semua transisi teraudit; AI tidak membalas selama takeover aktif.
