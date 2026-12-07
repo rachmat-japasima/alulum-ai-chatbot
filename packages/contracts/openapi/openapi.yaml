@@ -1,15 +1,22 @@
 openapi: 3.1.0
 info:
   title: Al-Ulum Education Service API
-  version: 0.3.0
+  version: 0.4.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
   description: |
     Canonical public application API. The Go API owns business rules,
-    authorization, and persistence. Contract version 0.3.0 adds durable
-    message-submission idempotency and persisted execution replay. Production
+    authorization, and persistence. Contract version 0.4.0 documents every
+    route registered in `services/api/internal/httpapi/router.go`, including
+    staff invitations, staff status, MFA recovery, onboarding completion, and
+    the service-authenticated internal knowledge search. Production
     authentication is pending ADR-008.
+    Every path also answers CORS preflight `OPTIONS` with `204` (no body) when
+    the `Origin` is allowlisted, or `403 ORIGIN_FORBIDDEN` when it is present
+    but not allowlisted. Unknown paths return `404 NOT_FOUND` and unsupported
+    methods return `405 METHOD_NOT_ALLOWED`, both with the shared error
+    envelope.
 servers:
   - url: /
     description: Current host
@@ -24,6 +31,12 @@ tags:
     description: Durable, owner-scoped conversations and messages.
   - name: Executions
     description: Durable customer-service agent execution state.
+  - name: Staff
+    description: Super Admin staff provisioning and account status management.
+  - name: Recovery
+    description: Super Admin initiated MFA recovery actions.
+  - name: Internal
+    description: Private service-to-service routes guarded by a service token.
 security:
   - bearerAuth: []
 paths:
@@ -63,7 +76,7 @@ paths:
                 properties:
                   status: { const: ready }
         "503":
-          description: One or more dependencies are unavailable
+          description: Process is draining or one or more dependencies are unavailable
           content:
             application/json:
               schema:
@@ -71,7 +84,12 @@ paths:
                 additionalProperties: false
                 required: [status]
                 properties:
-                  status: { const: not_ready }
+                  status: { enum: [not_ready, draining] }
+              examples:
+                notReady:
+                  value: { status: not_ready }
+                draining:
+                  value: { status: draining }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/auth/me:
     get:
@@ -88,6 +106,42 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/auth/onboarding/complete:
+    post:
+      tags: [Authentication]
+      operationId: completeOnboarding
+      summary: Complete application onboarding for the authenticated identity
+      description: |
+        Requires a bearer token for an identity that is authenticated but still
+        pending application onboarding. The route reads no request body. On
+        success the same token can call `/api/v1/auth/me`; a token whose
+        identity still needs MFA enrollment is rejected with
+        `403 MFA_REQUIRED`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Onboarding completed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/OnboardingCompletion" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data: { onboarding_completed: true }
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/education-units:
     get:
       tags: [Organization]
@@ -120,6 +174,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/conversations:
     post:
       tags: [Conversations]
@@ -148,6 +203,7 @@ paths:
         "422": { $ref: "#/components/responses/UnprocessableEntity" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
     get:
       tags: [Conversations]
       operationId: listConversations
@@ -178,6 +234,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/conversations/{id}:
     get:
       tags: [Conversations]
@@ -202,6 +259,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/conversations/{id}/messages:
     get:
       tags: [Conversations]
@@ -230,6 +288,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
     post:
       tags: [Conversations, Executions]
       operationId: streamConversationMessage
@@ -279,6 +338,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/ai/runs/{id}:
     get:
       tags: [Executions]
@@ -302,6 +362,383 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/staff-invitations:
+    post:
+      tags: [Staff]
+      operationId: prepareStaffInvitation
+      summary: Prepare a staff invitation
+      description: |
+        Super Admin only. Creates an invitation in `preparing` state and records
+        an audit event. `role_key` must be `administrator` or
+        `authorized_staff`; `authorized_staff` requires an explicit unit scope.
+        `all_units` must omit `education_unit_ids`; `unit` requires exactly one
+        active unit and `selected_units` requires at least one. The invitation
+        expires 24 hours after creation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrepareStaffInvitationRequest" }
+            example:
+              email: new.staff@example.test
+              display_name: New Staff
+              role_key: authorized_staff
+              scope_type: selected_units
+              education_unit_ids: [0190f5b0-0000-7000-8000-000000000001]
+      responses:
+        "201":
+          description: Invitation prepared
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/StaffInvitation" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  id: 0190f5b0-0000-7000-8000-000000000010
+                  email: new.staff@example.test
+                  display_name: New Staff
+                  organization_id: 0190f5b0-0000-7000-8000-000000000002
+                  role_key: authorized_staff
+                  scope_type: selected_units
+                  state: preparing
+                  expires_at: "2026-01-02T10:00:00Z"
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/staff-invitations/{id}/link:
+    post:
+      tags: [Staff]
+      operationId: linkStaffInvitation
+      summary: Link an invitation to an external auth identity
+      description: |
+        Super Admin only. Uses the invited email and creates the application
+        identity and role assignment for `auth_user_id`, moving the invitation
+        from `preparing` to `ready`. Expired invitations return
+        `410 INVITATION_EXPIRED` and other non-`preparing` states return
+        `409 INVALID_INVITATION_STATE`. An invitation that does not exist in the
+        caller's organization currently surfaces as `503 INVITATION_UNAVAILABLE`.
+      parameters: [{ $ref: "#/components/parameters/InvitationID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LinkStaffInvitationRequest" }
+            example:
+              auth_user_id: 0190f5b0-0000-7000-8000-000000000020
+      responses:
+        "200":
+          description: Invitation linked
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/StaffInvitation" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  id: 0190f5b0-0000-7000-8000-000000000010
+                  email: new.staff@example.test
+                  display_name: New Staff
+                  organization_id: 0190f5b0-0000-7000-8000-000000000002
+                  role_key: authorized_staff
+                  scope_type: selected_units
+                  state: ready
+                  auth_user_id: 0190f5b0-0000-7000-8000-000000000020
+                  application_user_id: 0190f5b0-0000-7000-8000-000000000021
+                  expires_at: "2026-01-02T10:00:00Z"
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/staff-invitations/{id}/sent:
+    post:
+      tags: [Staff]
+      operationId: markStaffInvitationSent
+      summary: Mark a linked invitation as sent
+      description: |
+        Super Admin only. Moves a `ready`, unexpired invitation to `sent`. Any
+        other state, an expired invitation, or an unknown invitation in the
+        caller's organization returns `409 INVALID_INVITATION_STATE`.
+      parameters: [{ $ref: "#/components/parameters/InvitationID" }]
+      responses:
+        "200":
+          description: Invitation marked as sent
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/InvitationTransitionState" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data: { state: sent }
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/staff-invitations/{id}/fail:
+    post:
+      tags: [Staff]
+      operationId: failStaffInvitation
+      summary: Mark an invitation as failed
+      description: |
+        Super Admin only. Moves an invitation created by the caller from
+        `preparing` or `ready` to `failed`. A missing or longer-than-80-character
+        `code` is replaced by `PROVISIONING_FAILED`. Any other state returns
+        `409 INVALID_INVITATION_STATE`.
+      parameters: [{ $ref: "#/components/parameters/InvitationID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FailStaffInvitationRequest" }
+            example:
+              code: EMAIL_PROVIDER_REJECTED
+      responses:
+        "200":
+          description: Invitation marked as failed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/InvitationTransitionState" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data: { state: failed }
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/auth/recovery/mfa:
+    post:
+      tags: [Recovery]
+      operationId: prepareMFARecovery
+      summary: Prepare an MFA recovery action for another staff member
+      description: |
+        Super Admin with `users.manage` only. The target must be an active user
+        in the caller's organization with a linked auth identity, and cannot be
+        the caller. `reason` must contain 10 to 500 characters after trimming.
+        Only one active recovery action per target and action type is allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrepareMFARecoveryRequest" }
+            example:
+              target_user_id: 0190f5b0-0000-7000-8000-000000000030
+              reason: Lost authenticator device, identity verified by phone.
+      responses:
+        "201":
+          description: Recovery action prepared
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/MFARecoveryPrepared" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  id: 0190f5b0-0000-7000-8000-000000000040
+                  target_user_id: 0190f5b0-0000-7000-8000-000000000030
+                  target_auth_user_id: 0190f5b0-0000-7000-8000-000000000031
+                  target_email: target.staff@example.test
+                  state: preparing
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/auth/recovery/mfa/{id}/transition:
+    post:
+      tags: [Recovery]
+      operationId: transitionMFARecovery
+      summary: Transition an MFA recovery action
+      description: |
+        Super Admin only. Allows `credential_cleared` and `failed` from
+        `preparing`, and `completed` from `preparing` or `credential_cleared`.
+        The response echoes the requested state. A `failure_code` longer than 80
+        characters is truncated; an empty value clears it.
+      parameters: [{ $ref: "#/components/parameters/RecoveryActionID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransitionMFARecoveryRequest" }
+            example:
+              state: credential_cleared
+              failure_code: ""
+      responses:
+        "200":
+          description: Recovery action transitioned
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/MFARecoveryState" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data: { state: credential_cleared }
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/staff/{id}/status:
+    post:
+      tags: [Staff]
+      operationId: setStaffStatus
+      summary: Activate or deactivate a staff account
+      description: |
+        Super Admin with `users.manage` only. The target must be another user in
+        the caller's organization. Deactivating the last active Super Admin is
+        rejected with `409 LAST_SUPER_ADMIN`. An unknown target, the caller's own
+        identity, or a status other than `active`/`inactive` returns
+        `400 INVALID_STAFF_TARGET`.
+      parameters: [{ $ref: "#/components/parameters/StaffID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetStaffStatusRequest" }
+            example:
+              status: inactive
+      responses:
+        "200":
+          description: Staff status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/StaffStatusResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  user_id: 0190f5b0-0000-7000-8000-000000000030
+                  auth_user_id: 0190f5b0-0000-7000-8000-000000000031
+                  email: target.staff@example.test
+                  status: inactive
+                meta:
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                  trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /internal/v1/knowledge/search:
+    post:
+      tags: [Internal]
+      operationId: searchKnowledge
+      summary: Search published knowledge for an active execution
+      description: |
+        Private service-to-service route, called by the ADK runtime with the
+        shared service token. The bearer token is compared in constant time to
+        `KNOWLEDGE_SERVICE_TOKEN`; it is never a user token. Go resolves
+        `request_id` to the persisted execution, requires a `running` execution
+        in an `active` conversation, re-checks the owner's `knowledge.read` unit
+        scope, and requires `search_knowledge` in the run tool policy. Results
+        are limited to published, dated, same-unit chunks. `score` is a ranking
+        signal, not a confidence value. Success and errors are not wrapped in
+        the `data`/`meta` envelope. When `request_id` matches the accepted
+        header pattern it replaces the correlation ID and is returned as
+        `X-Request-ID`.
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../events/knowledge-search.request.v1.schema.json" }
+            example:
+              request_id: knowledge-0190f5b0-0000-7000-8000-000000000050
+              query: persyaratan pendaftaran
+              limit: 3
+      responses:
+        "200":
+          description: Approved knowledge chunks
+          headers:
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+            X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+          content:
+            application/json:
+              schema: { $ref: "../events/knowledge-search.response.v1.schema.json" }
+              example:
+                results:
+                  - chunk_id: 0190f5b0-0000-7000-8000-000000000060
+                    document_id: 0190f5b0-0000-7000-8000-000000000061
+                    title: PPDB Requirements
+                    content: Synthetic excerpt of published admission requirements.
+                    score: 0.42
+                    education_unit_id: 0190f5b0-0000-7000-8000-000000000001
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
 components:
   securitySchemes:
     bearerAuth:
@@ -310,6 +747,13 @@ components:
       description: |
         Only the development credential is currently enabled. Production
         authentication mechanism is pending ADR-008.
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: |
+        Shared service credential for private `/internal/v1` routes. It is
+        compared against the configured service token in constant time and
+        carries no user identity, role, or unit scope.
   parameters:
     Limit:
       name: limit
@@ -327,6 +771,21 @@ components:
       required: true
       schema: { type: string, format: uuid }
     ExecutionID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    InvitationID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RecoveryActionID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    StaffID:
       name: id
       in: path
       required: true
@@ -456,6 +915,111 @@ components:
         trace_id: { type: string }
         pagination:
           $ref: ../schemas/pagination.v1.schema.json
+    OnboardingCompletion:
+      type: object
+      additionalProperties: false
+      required: [onboarding_completed]
+      properties:
+        onboarding_completed: { const: true }
+    StaffInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, display_name, organization_id, role_key, scope_type, state, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string, maxLength: 160 }
+        organization_id: { type: string, format: uuid }
+        role_key: { enum: [administrator, authorized_staff] }
+        scope_type: { enum: [all_units, selected_units, unit] }
+        state: { enum: [preparing, ready, sent, claimed, accepted, failed, expired] }
+        auth_user_id: { type: string, format: uuid }
+        application_user_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time }
+    PrepareStaffInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [email, display_name, role_key, scope_type]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        display_name: { type: string, minLength: 1, maxLength: 160 }
+        role_key: { enum: [administrator, authorized_staff] }
+        scope_type: { enum: [all_units, selected_units, unit] }
+        education_unit_ids:
+          type: array
+          uniqueItems: true
+          maxItems: 100
+          items: { type: string, format: uuid }
+    LinkStaffInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [auth_user_id]
+      properties:
+        auth_user_id:
+          type: string
+          format: uuid
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          description: Canonical lowercase 8-4-4-4-12 UUID text; other forms are rejected.
+    FailStaffInvitationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        code: { type: string, maxLength: 80 }
+    InvitationTransitionState:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state: { enum: [sent, failed] }
+    PrepareMFARecoveryRequest:
+      type: object
+      additionalProperties: false
+      required: [target_user_id, reason]
+      properties:
+        target_user_id:
+          type: string
+          format: uuid
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          description: Canonical lowercase 8-4-4-4-12 UUID text; other forms are rejected.
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    MFARecoveryPrepared:
+      type: object
+      additionalProperties: false
+      required: [id, target_user_id, target_auth_user_id, target_email, state]
+      properties:
+        id: { type: string, format: uuid }
+        target_user_id: { type: string, format: uuid }
+        target_auth_user_id: { type: string, format: uuid }
+        target_email: { type: string, format: email }
+        state: { const: preparing }
+    TransitionMFARecoveryRequest:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state: { enum: [credential_cleared, completed, failed] }
+        failure_code: { type: string, maxLength: 80 }
+    MFARecoveryState:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state: { enum: [credential_cleared, completed, failed] }
+    SetStaffStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { enum: [active, inactive] }
+    StaffStatusResult:
+      type: object
+      additionalProperties: false
+      required: [user_id, auth_user_id, email, status]
+      properties:
+        user_id: { type: string, format: uuid }
+        auth_user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        status: { enum: [active, inactive] }
   responses:
     MethodNotAllowed:
       description: HTTP method is not supported for this route
@@ -466,7 +1030,11 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     BadRequest:
-      description: Invalid request input
+      description: |
+        Invalid request input. Codes include INVALID_REQUEST,
+        INVALID_PAGINATION, INVALID_STATUS, INVALID_ID, INVALID_EDUCATION_UNIT,
+        INVALID_IDEMPOTENCY_KEY, INVALID_AUTH_USER_ID, INVALID_TARGET_USER_ID,
+        and INVALID_STAFF_TARGET.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
@@ -481,11 +1049,22 @@ components:
       content:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
+    Gone:
+      description: The referenced resource expired. Emitted as INVITATION_EXPIRED.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
     Conflict:
       description: |
-        Concurrent execution, invalid execution state, or a reused
-        Idempotency-Key. Stable idempotency codes are ACTIVE_EXECUTION and
-        IDEMPOTENCY_KEY_REUSED.
+        Concurrent execution, invalid state transition, or a reused
+        Idempotency-Key. Codes include ACTIVE_EXECUTION,
+        IDEMPOTENCY_KEY_REUSED, INVALID_EXECUTION_STATE,
+        INVITATION_ALREADY_PENDING, IDENTITY_CONFLICT,
+        INVALID_INVITATION_STATE, RECOVERY_ALREADY_ACTIVE,
+        INVALID_RECOVERY_STATE, LAST_SUPER_ADMIN, and RUN_NOT_ACTIVE.
       headers:
         X-Run-ID: { $ref: "#/components/headers/RunID" }
         X-Conversation-ID: { $ref: "#/components/headers/ConversationID" }
@@ -497,7 +1076,9 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     UnprocessableEntity:
-      description: Referenced business resource is unavailable
+      description: |
+        Referenced business resource is unavailable. Codes include
+        INVALID_RETRY_REFERENCE and EDUCATION_UNIT_UNAVAILABLE.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
@@ -505,7 +1086,9 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     Unauthorized:
-      description: Missing, invalid, or inactive identity
+      description: |
+        Missing, invalid, or inactive identity. Codes include UNAUTHENTICATED
+        for user bearer auth and UNAUTHORIZED for the internal service token.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
@@ -513,7 +1096,9 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     Forbidden:
-      description: Identity lacks permission or resource scope
+      description: |
+        Identity lacks permission or resource scope. Codes include FORBIDDEN,
+        MFA_REQUIRED, ONBOARDING_REQUIRED, SCOPE_FORBIDDEN, and TOOL_NOT_ALLOWED.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
@@ -521,7 +1106,13 @@ components:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
     Unavailable:
-      description: A required service is not configured or available
+      description: |
+        A required service is not configured or available. Codes include
+        AUTH_UNAVAILABLE, AUDIT_UNAVAILABLE, AGENT_RUNTIME_UNAVAILABLE,
+        API_SHUTTING_DOWN, CONVERSATIONS_UNAVAILABLE, KNOWLEDGE_UNAVAILABLE,
+        INTERNAL_AUTH_UNAVAILABLE, INVITATION_UNAVAILABLE,
+        STAFF_ADMIN_UNAVAILABLE, RECOVERY_UNAVAILABLE, ONBOARDING_UNAVAILABLE,
+        and REPLAY_UNAVAILABLE.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }
