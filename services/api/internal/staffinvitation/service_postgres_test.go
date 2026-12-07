@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
@@ -190,10 +191,37 @@ func TestConcurrentInvitationExpiryAndConflict(t *testing.T) {
 	}
 }
 
-func TestUnknownInvitationAndExpirySemantics(t *testing.T) {
+func expireInvitation(t *testing.T, db *gorm.DB, invitationID uuid.UUID) {
+	t.Helper()
+	if err := db.Exec(`UPDATE staff_invitations SET expires_at = now() - interval '1 second' WHERE id = ?`, invitationID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func invitationState(t *testing.T, db *gorm.DB, invitationID uuid.UUID) string {
+	t.Helper()
+	var state string
+	if err := db.Raw(`SELECT state FROM staff_invitations WHERE id = ?`, invitationID).Row().Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func prepareInvitation(t *testing.T, service *Service, principal access.Principal, unitID uuid.UUID, label string) Invitation {
+	t.Helper()
+	invitation, err := service.Prepare(t.Context(), principal, PrepareInput{
+		Email: fmt.Sprintf("%s-%s@example.test", label, uuid.New()), DisplayName: label,
+		RoleKey: "authorized_staff", ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return invitation
+}
+
+func TestUnknownInvitationSemantics(t *testing.T) {
 	db := invitationTestDB(t)
-	principal, organizationID, _ := invitationPrincipal(t, db)
-	unitID := inviteUnit(t, db, organizationID)
+	principal, _, _ := invitationPrincipal(t, db)
 	service := NewService(db, audit.NewService(db))
 
 	unknownID := uuid.New()
@@ -210,36 +238,153 @@ func TestUnknownInvitationAndExpirySemantics(t *testing.T) {
 	if err := service.Fail(t.Context(), principal, unknownID, ""); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("unknown invitation fail error = %v", err)
 	}
+}
 
-	expiredSent, err := service.Prepare(t.Context(), principal, PrepareInput{
-		Email: fmt.Sprintf("expired-sent-%s@example.test", uuid.New()), DisplayName: "Expired Sent",
-		RoleKey: "authorized_staff", ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
-	})
-	if err != nil {
+func TestExpiredLifecyclePersistsExpiredState(t *testing.T) {
+	db := invitationTestDB(t)
+	principal, organizationID, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+
+	expiredLink := prepareInvitation(t, service, principal, unitID, "expired-link")
+	expireInvitation(t, db, expiredLink.ID)
+	if _, err := service.Link(t.Context(), principal, expiredLink.ID, uuid.New()); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired link error = %v", err)
+	}
+	if state := invitationState(t, db, expiredLink.ID); state != "expired" {
+		t.Fatalf("expired link persisted state = %q", state)
+	}
+	var identities int64
+	if err := db.Raw(`SELECT count(*) FROM users WHERE lower(email) = lower(?)`, expiredLink.Email).Row().Scan(&identities); err != nil {
 		t.Fatal(err)
 	}
+	if identities != 0 {
+		t.Fatalf("expired link created %d application identities", identities)
+	}
+	if _, err := service.Link(t.Context(), principal, expiredLink.ID, uuid.New()); !errors.Is(err, ErrExpired) {
+		t.Fatalf("already persisted expired link error = %v", err)
+	}
+
+	expiredSent := prepareInvitation(t, service, principal, unitID, "expired-sent")
 	if _, err := service.Link(t.Context(), principal, expiredSent.ID, uuid.New()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`UPDATE staff_invitations SET expires_at = now() - interval '1 second' WHERE id = ?`, expiredSent.ID).Error; err != nil {
-		t.Fatal(err)
-	}
+	expireInvitation(t, db, expiredSent.ID)
 	if err := service.MarkSent(t.Context(), principal, expiredSent.ID); !errors.Is(err, ErrExpired) {
 		t.Fatalf("expired sent error = %v", err)
 	}
+	if state := invitationState(t, db, expiredSent.ID); state != "expired" {
+		t.Fatalf("expired sent persisted state = %q", state)
+	}
+	if err := service.MarkSent(t.Context(), principal, expiredSent.ID); !errors.Is(err, ErrExpired) {
+		t.Fatalf("already persisted expired sent error = %v", err)
+	}
 
-	expiredFail, err := service.Prepare(t.Context(), principal, PrepareInput{
-		Email: fmt.Sprintf("expired-fail-%s@example.test", uuid.New()), DisplayName: "Expired Fail",
-		RoleKey: "authorized_staff", ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec(`UPDATE staff_invitations SET expires_at = now() - interval '1 second' WHERE id = ?`, expiredFail.ID).Error; err != nil {
-		t.Fatal(err)
-	}
+	expiredFail := prepareInvitation(t, service, principal, unitID, "expired-fail")
+	expireInvitation(t, db, expiredFail.ID)
 	if err := service.Fail(t.Context(), principal, expiredFail.ID, ""); !errors.Is(err, ErrExpired) {
 		t.Fatalf("expired fail error = %v", err)
+	}
+	if state := invitationState(t, db, expiredFail.ID); state != "expired" {
+		t.Fatalf("expired fail persisted state = %q", state)
+	}
+	if err := service.Fail(t.Context(), principal, expiredFail.ID, ""); !errors.Is(err, ErrExpired) {
+		t.Fatalf("already persisted expired fail error = %v", err)
+	}
+}
+
+func TestExpiredInvitationConcurrentLinkDoesNotMutate(t *testing.T) {
+	db := invitationTestDB(t)
+	principal, organizationID, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+	invitation := prepareInvitation(t, service, principal, unitID, "expired-race")
+	expireInvitation(t, db, invitation.ID)
+
+	var waitGroup sync.WaitGroup
+	var lock sync.Mutex
+	var expiredCount, other int
+	for range 6 {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			_, err := service.Link(context.Background(), principal, invitation.ID, uuid.New())
+			lock.Lock()
+			defer lock.Unlock()
+			if errors.Is(err, ErrExpired) {
+				expiredCount++
+			} else {
+				other++
+				t.Errorf("expired race link error = %v", err)
+			}
+		}()
+	}
+	waitGroup.Wait()
+	if expiredCount != 6 || other != 0 {
+		t.Fatalf("expired=%d other=%d", expiredCount, other)
+	}
+	if state := invitationState(t, db, invitation.ID); state != "expired" {
+		t.Fatalf("expired race persisted state = %q", state)
+	}
+	var identities int64
+	if err := db.Raw(`SELECT count(*) FROM users WHERE lower(email) = lower(?)`, invitation.Email).Row().Scan(&identities); err != nil {
+		t.Fatal(err)
+	}
+	if identities != 0 {
+		t.Fatalf("expired race created %d application identities", identities)
+	}
+}
+
+func TestInvitationFailureCodeCountsCharacters(t *testing.T) {
+	db := invitationTestDB(t)
+	principal, organizationID, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+
+	storedCode := func(invitationID uuid.UUID) string {
+		t.Helper()
+		var code *string
+		if err := db.Raw(`SELECT failure_code FROM staff_invitations WHERE id = ?`, invitationID).Row().Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		if code == nil {
+			return ""
+		}
+		return *code
+	}
+
+	multibyte := strings.Repeat("é", 41) // 41 characters, 82 bytes
+	multibyteInvitation := prepareInvitation(t, service, principal, unitID, "multibyte-code")
+	if err := service.Fail(t.Context(), principal, multibyteInvitation.ID, multibyte); err != nil {
+		t.Fatal(err)
+	}
+	if stored := storedCode(multibyteInvitation.ID); stored != multibyte || !utf8.ValidString(stored) {
+		t.Fatalf("multibyte failure_code = %q", stored)
+	}
+
+	limitInvitation := prepareInvitation(t, service, principal, unitID, "limit-code")
+	atLimit := strings.Repeat("é", 80) // 80 characters, 160 bytes
+	if err := service.Fail(t.Context(), principal, limitInvitation.ID, atLimit); err != nil {
+		t.Fatal(err)
+	}
+	if stored := storedCode(limitInvitation.ID); stored != atLimit {
+		t.Fatalf("80-character failure_code = %q", stored)
+	}
+
+	oversizedInvitation := prepareInvitation(t, service, principal, unitID, "oversized-code")
+	if err := service.Fail(t.Context(), principal, oversizedInvitation.ID, strings.Repeat("a", 81)); err != nil {
+		t.Fatal(err)
+	}
+	if stored := storedCode(oversizedInvitation.ID); stored != "PROVISIONING_FAILED" {
+		t.Fatalf("oversized failure_code = %q", stored)
+	}
+
+	emptyInvitation := prepareInvitation(t, service, principal, unitID, "empty-code")
+	if err := service.Fail(t.Context(), principal, emptyInvitation.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if stored := storedCode(emptyInvitation.ID); stored != "PROVISIONING_FAILED" {
+		t.Fatalf("empty failure_code = %q", stored)
 	}
 }
 
