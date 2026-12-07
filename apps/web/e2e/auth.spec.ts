@@ -186,6 +186,9 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
   let expiredRecoveryAuditID = "";
   let wrongPasswordSessionID = "";
   let wrongPasswordAuditID = "";
+  let expiredPasswordChangeAuditID = "";
+  let staffBPasswordChangeSessionID = "";
+  let staffBPasswordChangeAuditID = "";
 
   await test.step("unauthenticated browser is redirected and public auth surfaces stay closed", async () => {
     await page.goto("/");
@@ -347,10 +350,13 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
           request("/api/auth/two-factor/enable", {}),
         ]);
         const recovery = results[3];
+        const passwordChange = results[7];
         return {
           statuses: results.map((result) => result.status),
           recoveryAuditID: recovery?.auditID ?? "",
           recoveryAuditStatus: recovery?.auditStatus ?? "",
+          passwordChangeAuditID: passwordChange?.auditID ?? "",
+          passwordChangeAuditStatus: passwordChange?.auditStatus ?? "",
         };
       },
       { targetUserID, password: superAdminPassword },
@@ -359,6 +365,9 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     expiredRecoveryAuditID = idleResults.recoveryAuditID;
     expect(expiredRecoveryAuditID).toMatch(/^[0-9a-f-]{36}$/u);
     expect(idleResults.recoveryAuditStatus).toBe("finalized");
+    expiredPasswordChangeAuditID = idleResults.passwordChangeAuditID;
+    expect(expiredPasswordChangeAuditID).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(idleResults.passwordChangeAuditStatus).toBe("finalized");
 
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/two-factor");
@@ -1090,7 +1099,19 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
   });
 
   await test.step("authenticated password-change failure retains actor context", async () => {
-    const status = await page.evaluate(async () => {
+    const activeSessions = await db.query<{ session_id: string }>(
+      `SELECT browser_session.id AS session_id
+       FROM auth.session browser_session
+       JOIN auth."user" auth_user ON auth_user.id = browser_session."userId"
+       WHERE lower(auth_user.email) = 'staff-b@alulum.test'
+         AND browser_session."expiresAt" > now()
+       ORDER BY browser_session."createdAt" DESC`,
+    );
+    expect(activeSessions.rows).toHaveLength(1);
+    staffBPasswordChangeSessionID = activeSessions.rows[0]?.session_id ?? "";
+    expect(staffBPasswordChangeSessionID).toMatch(/^[0-9a-f-]{36}$/u);
+
+    const passwordChange = await page.evaluate(async () => {
       const response = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1100,9 +1121,16 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
           revokeOtherSessions: false,
         }),
       });
-      return response.status;
+      return {
+        status: response.status,
+        auditID: response.headers.get("x-security-audit-id") ?? "",
+        auditStatus: response.headers.get("x-security-audit-status") ?? "",
+      };
     });
-    expect([400, 401]).toContain(status);
+    expect([400, 401]).toContain(passwordChange.status);
+    staffBPasswordChangeAuditID = passwordChange.auditID;
+    expect(staffBPasswordChangeAuditID).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(passwordChange.auditStatus).toBe("finalized");
   });
 
   await test.step("unauthenticated session mutation is recorded as anonymous", async () => {
@@ -1305,19 +1333,34 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       session_id: expiredSessionID,
     });
 
-    const failedPasswordChange = events.rows.find(
-      (event) =>
-        event.event_type === "authentication.password.changed" &&
-        event.outcome === "failure",
+    expect(expiredPasswordChangeAuditID).not.toBe(staffBPasswordChangeAuditID);
+
+    const expiredPasswordChange = eventByOperationID(
+      expiredPasswordChangeAuditID,
+    );
+    expect(expiredPasswordChange).toMatchObject({
+      event_type: "authentication.password.changed",
+      outcome: "failure",
+      actor_user_id: null,
+      actor_auth_subject: null,
+      organization_id: null,
+      operation_id: expiredPasswordChangeAuditID,
+    });
+    expect(expiredPasswordChange?.metadata.actor_resolution).toBe("anonymous");
+
+    const failedPasswordChange = eventByOperationID(
+      staffBPasswordChangeAuditID,
     );
     expect(failedPasswordChange).toMatchObject({
       actor_user_id: staffBIdentity?.application_user_id,
       actor_auth_subject: staffBIdentity?.auth_user_id,
       organization_id: staffBIdentity?.organization_id,
+      operation_id: staffBPasswordChangeAuditID,
     });
-    expect(failedPasswordChange?.metadata.actor_resolution).toBe(
-      "authenticated",
-    );
+    expect(failedPasswordChange?.metadata).toMatchObject({
+      actor_resolution: "authenticated",
+      session_id: staffBPasswordChangeSessionID,
+    });
 
     const anonymousSessionFailure = events.rows.find(
       (event) =>
