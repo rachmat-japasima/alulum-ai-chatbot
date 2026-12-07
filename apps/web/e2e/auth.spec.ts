@@ -182,6 +182,10 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
   let invitedPassword = "";
   let invitedApplicationUserID = "";
   let invitedContext: BrowserContext | undefined;
+  let expiredSessionID = "";
+  let expiredRecoveryAuditID = "";
+  let wrongPasswordSessionID = "";
+  let wrongPasswordAuditID = "";
 
   await test.step("unauthenticated browser is redirected and public auth surfaces stay closed", async () => {
     await page.goto("/");
@@ -283,6 +287,17 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     expect(authUserID).toBeTruthy();
     expect(targetUserID).toBeTruthy();
 
+    const activeSessions = await db.query<{ session_id: string }>(
+      `SELECT id AS session_id
+       FROM auth.session
+       WHERE "userId" = $1 AND "expiresAt" > now()
+       ORDER BY "createdAt" DESC`,
+      [authUserID],
+    );
+    expect(activeSessions.rows).toHaveLength(1);
+    expiredSessionID = activeSessions.rows[0]?.session_id ?? "";
+    expect(expiredSessionID).toMatch(/^[0-9a-f-]{36}$/u);
+
     await db.query(
       `UPDATE auth.session
        SET "lastActivityAt" = now() - interval '31 minutes'
@@ -290,45 +305,60 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       [authUserID],
     );
 
-    const statuses = await page.evaluate(
+    const idleResults = await page.evaluate(
       async ({ targetUserID, password }) => {
-        const post = (path: string, body: unknown) =>
+        const request = (path: string, body: unknown) =>
           fetch(path, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
-          }).then((response) => response.status);
-        return Promise.all([
-          fetch("/api/v1/auth/me").then((response) => response.status),
-          fetch("/api/auth/sessions").then((response) => response.status),
-          post("/api/auth/staff/invitations", {
+          }).then((response) => ({
+            status: response.status,
+            auditID: response.headers.get("x-security-audit-id"),
+            auditStatus: response.headers.get("x-security-audit-status"),
+          }));
+        const get = (path: string) =>
+          fetch(path).then((response) => ({ status: response.status }));
+        const results = await Promise.all([
+          get("/api/v1/auth/me"),
+          get("/api/auth/sessions"),
+          request("/api/auth/staff/invitations", {
             email: `idle-${Date.now()}@alulum.test`,
             display_name: "Idle Staff",
             role_key: "authorized_staff",
             scope_type: "unit",
             education_unit_ids: ["21000000-0000-4000-8000-000000000001"],
           }),
-          post("/api/auth/recovery/mfa", {
+          request("/api/auth/recovery/mfa", {
             target_user_id: targetUserID,
             current_password: password,
             reason: "Idle-session boundary regression check",
           }),
-          post("/api/auth/staff/status", {
+          request("/api/auth/staff/status", {
             target_user_id: targetUserID,
             status: "inactive",
             current_password: password,
           }),
-          post("/api/auth/onboarding/password", {
+          request("/api/auth/onboarding/password", {
             new_password: "Idle-password-2026!",
           }),
-          post("/api/auth/onboarding/complete", {}),
-          post("/api/auth/change-password", {}),
-          post("/api/auth/two-factor/enable", {}),
+          request("/api/auth/onboarding/complete", {}),
+          request("/api/auth/change-password", {}),
+          request("/api/auth/two-factor/enable", {}),
         ]);
+        const recovery = results[3];
+        return {
+          statuses: results.map((result) => result.status),
+          recoveryAuditID: recovery?.auditID ?? "",
+          recoveryAuditStatus: recovery?.auditStatus ?? "",
+        };
       },
       { targetUserID, password: superAdminPassword },
     );
-    expect(statuses).toEqual(Array.from({ length: 9 }, () => 401));
+    expect(idleResults.statuses).toEqual(Array.from({ length: 9 }, () => 401));
+    expiredRecoveryAuditID = idleResults.recoveryAuditID;
+    expect(expiredRecoveryAuditID).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(idleResults.recoveryAuditStatus).toBe("finalized");
 
     await login(page, superAdminEmail, superAdminPassword);
     await page.waitForURL("**/login/two-factor");
@@ -562,6 +592,19 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     const before = await invitedContext!.request.get("/api/v1/auth/me");
     expect(before.status()).toBe(200);
 
+    const activeSessions = await db.query<{ session_id: string }>(
+      `SELECT browser_session.id AS session_id
+       FROM auth.session browser_session
+       JOIN auth."user" auth_user ON auth_user.id = browser_session."userId"
+       WHERE lower(auth_user.email) = lower($1)
+         AND browser_session."expiresAt" > now()
+       ORDER BY browser_session."createdAt" DESC`,
+      [superAdminEmail],
+    );
+    expect(activeSessions.rows).toHaveLength(1);
+    wrongPasswordSessionID = activeSessions.rows[0]?.session_id ?? "";
+    expect(wrongPasswordSessionID).toMatch(/^[0-9a-f-]{36}$/u);
+
     const wrongPassword = await page.evaluate(async (targetUserID) => {
       const response = await fetch("/api/auth/recovery/mfa", {
         method: "POST",
@@ -572,9 +615,16 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
           reason: "Verified target in approved helpdesk procedure",
         }),
       });
-      return response.status;
+      return {
+        status: response.status,
+        auditID: response.headers.get("x-security-audit-id") ?? "",
+        auditStatus: response.headers.get("x-security-audit-status") ?? "",
+      };
     }, invitedApplicationUserID);
-    expect(wrongPassword).toBe(401);
+    expect(wrongPassword.status).toBe(401);
+    wrongPasswordAuditID = wrongPassword.auditID;
+    expect(wrongPasswordAuditID).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(wrongPassword.auditStatus).toBe("finalized");
 
     const recoveryStatuses = await page.evaluate(
       async ({ targetUserID, password }) => {
@@ -1210,17 +1260,50 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       hasActor("authentication.session.revoked", staffBIdentity),
     ).toBe(true);
 
-    const failedRecovery = events.rows.find(
-      (event) =>
-        event.event_type === "authentication.mfa_recovery.request" &&
-        event.outcome === "failure",
-    );
+    expect(expiredRecoveryAuditID).not.toBe(wrongPasswordAuditID);
+    const eventByOperationID = (operationID: string) =>
+      events.rows.find((event) => event.operation_id === operationID);
+
+    const expiredRecovery = eventByOperationID(expiredRecoveryAuditID);
+    expect(expiredRecovery).toMatchObject({
+      event_type: "authentication.mfa_recovery.request",
+      outcome: "failure",
+      actor_user_id: null,
+      actor_auth_subject: null,
+      organization_id: null,
+      operation_id: expiredRecoveryAuditID,
+    });
+    expect(expiredRecovery?.metadata.actor_resolution).toBe("anonymous");
+
+    const failedRecovery = eventByOperationID(wrongPasswordAuditID);
     expect(failedRecovery).toMatchObject({
+      event_type: "authentication.mfa_recovery.request",
+      outcome: "failure",
+      actor_user_id: superAdminIdentity?.application_user_id,
+      actor_auth_subject: superAdminIdentity?.auth_user_id,
+      organization_id: superAdminIdentity?.organization_id,
+      operation_id: wrongPasswordAuditID,
+    });
+    expect(failedRecovery?.metadata).toMatchObject({
+      actor_resolution: "authenticated",
+      session_id: wrongPasswordSessionID,
+    });
+
+    const systemExpiry = events.rows.find(
+      (event) =>
+        event.event_type === "authentication.session.expired" &&
+        event.outcome === "success" &&
+        event.metadata.session_id === expiredSessionID,
+    );
+    expect(systemExpiry).toMatchObject({
       actor_user_id: superAdminIdentity?.application_user_id,
       actor_auth_subject: superAdminIdentity?.auth_user_id,
       organization_id: superAdminIdentity?.organization_id,
     });
-    expect(failedRecovery?.metadata.actor_resolution).toBe("authenticated");
+    expect(systemExpiry?.metadata).toMatchObject({
+      actor_resolution: "system",
+      session_id: expiredSessionID,
+    });
 
     const failedPasswordChange = events.rows.find(
       (event) =>
@@ -1235,20 +1318,6 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     expect(failedPasswordChange?.metadata.actor_resolution).toBe(
       "authenticated",
     );
-
-    const systemExpiry = events.rows.find(
-      (event) =>
-        event.event_type === "authentication.session.expired" &&
-        event.outcome === "success",
-    );
-    expect(systemExpiry).toMatchObject({
-      actor_user_id: superAdminIdentity?.application_user_id,
-      actor_auth_subject: superAdminIdentity?.auth_user_id,
-      organization_id: superAdminIdentity?.organization_id,
-    });
-    expect(systemExpiry?.metadata).toMatchObject({
-      actor_resolution: "system",
-    });
 
     const anonymousSessionFailure = events.rows.find(
       (event) =>
