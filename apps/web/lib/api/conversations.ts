@@ -28,6 +28,54 @@ export type EducationUnit = {
   status: string;
 };
 
+/** Server-owned assignment data from `GET /api/v1/auth/me`. */
+export type SessionRole = {
+  role_key: string;
+  scope_type: string;
+  education_unit_ids?: string[];
+  permissions: readonly string[];
+};
+
+export type CreateScope = {
+  allUnits: boolean;
+  unitIds: string[];
+  allowed: boolean;
+};
+
+export function createScope(roles: readonly SessionRole[]): CreateScope {
+  let allUnits = false;
+  const unitIds = new Set<string>();
+
+  for (const role of roles) {
+    if (!role.permissions.includes("conversations.create")) continue;
+    if (role.scope_type === "all_units") {
+      allUnits = true;
+    } else if (
+      role.scope_type === "selected_units" ||
+      role.scope_type === "unit"
+    ) {
+      for (const id of role.education_unit_ids ?? []) unitIds.add(id);
+    }
+    // `system` assignments never grant unit-scoped create (mirrors AllowsUnit).
+  }
+
+  return {
+    allUnits,
+    unitIds: Array.from(unitIds),
+    allowed: allUnits || unitIds.size > 0,
+  };
+}
+
+export function creatableEducationUnits(
+  roles: readonly SessionRole[],
+  units: EducationUnit[],
+): EducationUnit[] {
+  const scope = createScope(roles);
+  return scope.allUnits
+    ? units
+    : units.filter((unit) => scope.unitIds.includes(unit.id));
+}
+
 export type Pagination = {
   limit: number;
   offset: number;
@@ -100,28 +148,80 @@ function readPagination(meta: unknown, count: number): Pagination {
   };
 }
 
+function isConversationStatus(value: unknown): value is ConversationStatus {
+  return value === "active" || value === "closed" || value === "archived";
+}
+
+function isDateString(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(new Date(value).getTime());
+}
+
+function parseConversation(value: unknown): Conversation {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.owner_user_id !== "string" ||
+    typeof value.education_unit_id !== "string" ||
+    typeof value.title !== "string" ||
+    !isConversationStatus(value.status) ||
+    !isDateString(value.created_at) ||
+    !isDateString(value.updated_at)
+  ) {
+    throw invalidResponse();
+  }
+  const lastMessageAt = value.last_message_at;
+  if (lastMessageAt !== undefined && typeof lastMessageAt !== "string") {
+    throw invalidResponse();
+  }
+  return {
+    id: value.id,
+    owner_user_id: value.owner_user_id,
+    education_unit_id: value.education_unit_id,
+    title: value.title,
+    status: value.status,
+    last_message_at: lastMessageAt,
+    created_at: value.created_at,
+    updated_at: value.updated_at,
+  };
+}
+
+function parseEducationUnit(value: unknown): EducationUnit {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.code !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.slug !== "string" ||
+    typeof value.status !== "string"
+  ) {
+    throw invalidResponse();
+  }
+  return {
+    id: value.id,
+    code: value.code,
+    name: value.name,
+    slug: value.slug,
+    status: value.status,
+  };
+}
+
 export function parseConversationPage(body: unknown): ConversationPage {
   if (!isRecord(body) || !Array.isArray(body.data)) throw invalidResponse();
+  const conversations = body.data.map(parseConversation);
   return {
-    conversations: body.data as Conversation[],
-    pagination: readPagination(body.meta, body.data.length),
+    conversations,
+    pagination: readPagination(body.meta, conversations.length),
   };
 }
 
 export function parseConversationDetail(body: unknown): Conversation {
-  if (
-    !isRecord(body) ||
-    !isRecord(body.data) ||
-    typeof body.data.id !== "string"
-  ) {
-    throw invalidResponse();
-  }
-  return body.data as unknown as Conversation;
+  if (!isRecord(body)) throw invalidResponse();
+  return parseConversation(body.data);
 }
 
 export function parseEducationUnits(body: unknown): EducationUnit[] {
   if (!isRecord(body) || !Array.isArray(body.data)) throw invalidResponse();
-  return body.data as EducationUnit[];
+  return body.data.map(parseEducationUnit);
 }
 
 export async function createConversation(input: {
@@ -210,6 +310,9 @@ export function paginationSummary(
 
 export function conversationLoadErrorMessage(error: unknown): string {
   if (error instanceof ConversationApiError) {
+    if (error.status === 401) {
+      return "Sesi Anda tidak valid. Masuk kembali lalu coba lagi.";
+    }
     if (error.status === 403) {
       return "Anda tidak memiliki izin untuk melihat percakapan ini.";
     }
@@ -219,6 +322,17 @@ export function conversationLoadErrorMessage(error: unknown): string {
     }
   }
   return "Percakapan tidak dapat dimuat. Coba lagi.";
+}
+
+/**
+ * Create has no idempotency-key contract. A network failure, timeout, or 5xx
+ * may have committed the request, so callers must not auto-retry those.
+ */
+export function isAmbiguousCreateError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.status === 408 || error.status >= 500;
+  }
+  return true;
 }
 
 export function conversationCreateErrorMessage(error: unknown): string {

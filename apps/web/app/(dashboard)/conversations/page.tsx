@@ -20,6 +20,8 @@ import {
   conversationLoadErrorMessage,
   conversationStatusLabel,
   conversationStatusVariant,
+  createScope,
+  creatableEducationUnits,
   formatDateTime,
   paginationRange,
   paginationSummary,
@@ -50,9 +52,9 @@ export default async function ConversationsPage({
 
 async function ConversationList({ page }: { page: number }) {
   const session = await requireApplicationSession();
+  const createScopeForSession = createScope(session.roles);
   const canCreate =
-    can(session, "conversations.create") &&
-    can(session, "education_units.read");
+    can(session, "education_units.read") && createScopeForSession.allowed;
 
   let result: ConversationPage | null = null;
   let loadError: string | null = null;
@@ -65,15 +67,17 @@ async function ConversationList({ page }: { page: number }) {
     loadError = conversationLoadErrorMessage(error);
   }
 
-  let units: EducationUnit[] | null = null;
+  let units: EducationUnit[] = [];
+  let unitsComplete = false;
   if (can(session, "education_units.read")) {
-    try {
-      units = await listEducationUnits();
-    } catch {
-      units = null;
-    }
+    const unitResult = await listEducationUnits();
+    units = unitResult.units;
+    unitsComplete = unitResult.complete;
   }
-  const unitNames = new Map((units ?? []).map((unit) => [unit.id, unit.name]));
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  const creatableUnits = canCreate
+    ? creatableEducationUnits(session.roles, units)
+    : [];
 
   const range = result ? paginationRange(result.pagination) : null;
   const hasPrevious = page > 1;
@@ -82,21 +86,19 @@ async function ConversationList({ page }: { page: number }) {
       result.pagination.total
     : false;
   const pastEnd =
-    result !== null &&
-    result.conversations.length === 0 &&
-    result.pagination.total > 0;
+    result !== null && page > 1 && result.conversations.length === 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Percakapan"
-        description="Percakapan web yang Anda buat, dikelompokkan berdasarkan unit pendidikan."
+        description="Percakapan web yang Anda buat."
       />
 
       {canCreate ? (
         <CreateConversationForm
-          units={units ?? []}
-          unitsFailed={units === null}
+          units={creatableUnits}
+          unitsComplete={unitsComplete}
         />
       ) : null}
 

@@ -123,6 +123,10 @@ the Better Auth cookie directly to Go.
 - Conversation list pagination is offset-based; opening a deep page can shift
   when new conversations arrive. The responses carry no contact, channel, or
   last-message preview, so the UI shows title, status, unit, and activity time.
+- Conversation create has no idempotency key. A network failure, timeout, or
+  5xx is treated as ambiguous: the form disables submit and asks the user to
+  reload the list instead of retrying automatically. Backend follow-up: add an
+  idempotency key to `POST /api/v1/conversations`.
 - Dashboard service health, knowledge, and AI usage sections remain
   placeholders.
 - Production email delivery still requires deployment and live provider

@@ -69,8 +69,8 @@ async function ConversationDetail({ id }: { id: string }) {
     try {
       const units = await listEducationUnits();
       unitName =
-        units.find((unit) => unit.id === conversation.education_unit_id)?.name ??
-        unitName;
+        units.units.find((unit) => unit.id === conversation.education_unit_id)
+          ?.name ?? unitName;
     } catch {
       // The conversation is still usable without the unit label.
     }
@@ -99,11 +99,7 @@ async function ConversationDetail({ id }: { id: string }) {
       </div>
 
       <div className="h-[calc(100dvh-16rem)] min-h-[28rem]">
-        <Chat
-          conversationId={conversation.id}
-          initialMessages={[]}
-          demo={false}
-        />
+        <Chat conversationId={conversation.id} initialMessages={[]} />
       </div>
     </div>
   );

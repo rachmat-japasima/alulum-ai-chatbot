@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -14,25 +15,28 @@ import { Input } from "@/components/ui/input";
 import {
   conversationCreateErrorMessage,
   createConversation,
+  isAmbiguousCreateError,
   type EducationUnit,
 } from "@/lib/api/conversations";
+import { cn } from "@/lib/utils";
 
 export function CreateConversationForm({
   units,
-  unitsFailed = false,
+  unitsComplete,
 }: {
   units: EducationUnit[];
-  unitsFailed?: boolean;
+  unitsComplete: boolean;
 }) {
   const router = useRouter();
   const [unitId, setUnitId] = useState(units[0]?.id ?? "");
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
+  const [ambiguous, setAmbiguous] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const unavailable = unitsFailed || units.length === 0;
-  const disabled = pending || unavailable;
-  const selectedUnitId = unitId || units[0]?.id || "";
+  const unavailable = !unitsComplete || units.length === 0;
+  const disabled = pending || unavailable || ambiguous;
+  const selectedUnitId = unitsComplete ? unitId || units[0]?.id || "" : "";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -48,7 +52,15 @@ export function CreateConversationForm({
       router.push(`/conversations/${conversation.id}`);
       router.refresh();
     } catch (caught) {
-      setError(conversationCreateErrorMessage(caught));
+      if (isAmbiguousCreateError(caught)) {
+        // Create has no idempotency key: never auto-retry a maybe-committed request.
+        setAmbiguous(true);
+        setError(
+          "Permintaan mungkin sudah diproses. Muat ulang daftar untuk memeriksa sebelum mengirim lagi.",
+        );
+      } else {
+        setError(conversationCreateErrorMessage(caught));
+      }
     } finally {
       setPending(false);
     }
@@ -76,13 +88,13 @@ export function CreateConversationForm({
               value={selectedUnitId}
               onChange={(event) => setUnitId(event.target.value)}
               disabled={disabled}
-              className="flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-11 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
             >
               {selectedUnitId === "" ? (
                 <option value="">
-                  {unitsFailed
-                    ? "Unit tidak dapat dimuat"
-                    : "Belum ada unit aktif"}
+                  {unitsComplete
+                    ? "Belum ada unit aktif yang dapat dipakai"
+                    : "Daftar unit belum lengkap"}
                 </option>
               ) : (
                 units.map((unit) => (
@@ -105,18 +117,37 @@ export function CreateConversationForm({
               maxLength={200}
               placeholder="Percakapan baru"
               disabled={disabled}
+              className="h-11 sm:h-9"
             />
           </div>
 
-          <Button type="submit" disabled={disabled} className="sm:w-auto">
+          <Button
+            type="submit"
+            disabled={disabled}
+            className="h-11 min-w-11 sm:h-9 sm:w-auto"
+          >
             {pending ? "Membuat..." : "Buat percakapan"}
           </Button>
         </form>
 
         {error ? (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="mt-3 flex flex-wrap items-center gap-3 text-sm text-destructive"
+          >
+            <span>{error}</span>
+            {ambiguous ? (
+              <Link
+                href="/conversations"
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "h-11 min-w-11 sm:h-8",
+                )}
+              >
+                Muat ulang daftar
+              </Link>
+            ) : null}
+          </div>
         ) : null}
       </CardContent>
     </Card>

@@ -1,10 +1,9 @@
 import "server-only";
 
 import { headers } from "next/headers";
-import { getServerAuth } from "@/lib/auth/server-auth";
+import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
 import {
   ConversationApiError,
-  conversationApiError,
   parseConversationDetail,
   parseConversationPage,
   parseEducationUnits,
@@ -12,12 +11,22 @@ import {
   type ConversationPage,
   type EducationUnit,
 } from "./conversations.ts";
+import { fetchUpstreamJson } from "./upstream.ts";
 
 /**
  * Server-side reads of the Go API using the short-lived identity assertion.
  * The browser never supplies identity; the Go API remains the authorization
  * boundary for every call.
  */
+
+const UNIT_PAGE_SIZE = 100;
+// ponytail: bounded at 1000 units; raise the cap if a tenant ever exceeds it.
+const MAX_UNIT_PAGES = 10;
+
+export type EducationUnitList = {
+  units: EducationUnit[];
+  complete: boolean;
+};
 
 function upstreamURL(path: string): URL {
   const base = process.env.GO_API_INTERNAL_URL?.trim();
@@ -33,6 +42,25 @@ function upstreamURL(path: string): URL {
 
 async function upstreamGet(path: string): Promise<unknown> {
   const requestHeaders = await headers();
+
+  let session;
+  try {
+    session = await getSessionFromHeaders(requestHeaders);
+  } catch {
+    throw new ConversationApiError(
+      "Autentikasi tidak tersedia.",
+      503,
+      "AUTH_UNAVAILABLE",
+    );
+  }
+  if (!session) {
+    throw new ConversationApiError(
+      "Sesi tidak valid.",
+      401,
+      "UNAUTHENTICATED",
+    );
+  }
+
   const assertion = await getServerAuth()
     .api.getToken({ headers: requestHeaders })
     .catch(() => null);
@@ -44,26 +72,7 @@ async function upstreamGet(path: string): Promise<unknown> {
     );
   }
 
-  let response: Response;
-  try {
-    response = await fetch(upstreamURL(path), {
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${assertion.token}`,
-      },
-      cache: "no-store",
-    });
-  } catch {
-    throw new ConversationApiError(
-      "API aplikasi tidak tersedia.",
-      503,
-      "API_UNAVAILABLE",
-    );
-  }
-
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw conversationApiError(response.status, body);
-  return body;
+  return fetchUpstreamJson(upstreamURL(path), assertion.token);
 }
 
 export async function listConversations(params: {
@@ -89,8 +98,19 @@ export async function getConversation(id: string): Promise<Conversation> {
   );
 }
 
-export async function listEducationUnits(): Promise<EducationUnit[]> {
-  return parseEducationUnits(
-    await upstreamGet("/education-units?status=active&limit=100"),
-  );
+export async function listEducationUnits(): Promise<EducationUnitList> {
+  const units: EducationUnit[] = [];
+  try {
+    for (let page = 0; page < MAX_UNIT_PAGES; page += 1) {
+      const body = await upstreamGet(
+        `/education-units?status=active&limit=${UNIT_PAGE_SIZE}&offset=${page * UNIT_PAGE_SIZE}`,
+      );
+      const items = parseEducationUnits(body);
+      units.push(...items);
+      if (items.length < UNIT_PAGE_SIZE) return { units, complete: true };
+    }
+  } catch {
+    return { units, complete: false };
+  }
+  return { units, complete: false };
 }

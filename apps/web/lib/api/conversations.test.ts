@@ -8,13 +8,18 @@ import {
   conversationLoadErrorMessage,
   conversationStatusLabel,
   conversationStatusVariant,
+  createScope,
+  creatableEducationUnits,
   createConversation,
   formatDateTime,
+  isAmbiguousCreateError,
   paginationRange,
   paginationSummary,
   parseConversationDetail,
   parseConversationPage,
   parseConversationPageNumber,
+  parseEducationUnits,
+  type EducationUnit,
 } from "./conversations.ts";
 
 const originalFetch = globalThis.fetch;
@@ -41,6 +46,30 @@ function stubFetch(
     return response;
   }) as typeof fetch;
 }
+
+function isInvalidResponse(error: unknown): boolean {
+  return (
+    error instanceof ConversationApiError &&
+    error.code === "INVALID_RESPONSE"
+  );
+}
+
+const units: EducationUnit[] = [
+  {
+    id: "unit-a",
+    code: "A",
+    name: "Unit A",
+    slug: "unit-a",
+    status: "active",
+  },
+  {
+    id: "unit-b",
+    code: "B",
+    name: "Unit B",
+    slug: "unit-b",
+    status: "active",
+  },
+];
 
 test("parseConversationPage reads the list envelope and pagination", () => {
   const page = parseConversationPage({
@@ -81,6 +110,56 @@ test("parseConversationPage rejects a malformed envelope", () => {
     (error: unknown) =>
       error instanceof ConversationApiError &&
       error.code === "INVALID_RESPONSE",
+  );
+});
+
+test("parseConversationPage rejects a malformed list item", () => {
+  assert.throws(
+    () =>
+      parseConversationPage({
+        data: [{ ...conversation, status: "unknown" }],
+        meta: { pagination: { limit: 20, offset: 0, total: 1 } },
+      }),
+    isInvalidResponse,
+  );
+  assert.throws(
+    () =>
+      parseConversationPage({
+        data: [{ ...conversation, title: 42 }],
+        meta: { pagination: { limit: 20, offset: 0, total: 1 } },
+      }),
+    isInvalidResponse,
+  );
+});
+
+test("parseConversationDetail rejects malformed timestamps and fields", () => {
+  assert.throws(
+    () =>
+      parseConversationDetail({
+        data: { ...conversation, created_at: "not-a-date" },
+      }),
+    isInvalidResponse,
+  );
+  assert.throws(
+    () =>
+      parseConversationDetail({
+        data: { ...conversation, last_message_at: 12 },
+      }),
+    isInvalidResponse,
+  );
+});
+
+test("parseEducationUnits rejects a malformed unit", () => {
+  assert.throws(
+    () =>
+      parseEducationUnits({
+        data: [{ id: "unit-a", code: "A", name: "Unit A", slug: "unit-a" }],
+      }),
+    isInvalidResponse,
+  );
+  assert.deepEqual(
+    parseEducationUnits({ data: units }).map((unit) => unit.id),
+    ["unit-a", "unit-b"],
   );
 });
 
@@ -128,6 +207,12 @@ test("conversationLoadErrorMessage maps 403, 404 and 503", () => {
       new ConversationApiError("down", 503, "API_UNAVAILABLE"),
     ),
     /tidak tersedia/i,
+  );
+  assert.match(
+    conversationLoadErrorMessage(
+      new ConversationApiError("expired", 401, "UNAUTHENTICATED"),
+    ),
+    /Masuk kembali/i,
   );
   assert.match(
     conversationLoadErrorMessage(new Error("boom")),
@@ -196,6 +281,136 @@ test("createConversation surfaces a 403 and maps safe messages", async (t) => {
   );
 });
 
+test("isAmbiguousCreateError separates maybe-committed from definite 4xx", () => {
+  assert.equal(
+    isAmbiguousCreateError(new ApiError("server", 500, "INTERNAL_ERROR")),
+    true,
+  );
+  assert.equal(
+    isAmbiguousCreateError(new ApiError("timeout", 408, "REQUEST_TIMEOUT")),
+    true,
+  );
+  assert.equal(
+    isAmbiguousCreateError(
+      new ApiError("down", 503, "CONVERSATIONS_UNAVAILABLE"),
+    ),
+    true,
+  );
+  assert.equal(isAmbiguousCreateError(new TypeError("fetch failed")), true);
+  assert.equal(
+    isAmbiguousCreateError(
+      new ConversationApiError("bad", 502, "INVALID_RESPONSE"),
+    ),
+    true,
+  );
+  assert.equal(
+    isAmbiguousCreateError(new ApiError("denied", 403, "FORBIDDEN")),
+    false,
+  );
+  assert.equal(
+    isAmbiguousCreateError(new ApiError("bad", 400, "INVALID_REQUEST")),
+    false,
+  );
+});
+
+test("createScope mirrors Go unit authorization", () => {
+  assert.deepEqual(
+    createScope([
+      {
+        role_key: "all",
+        scope_type: "all_units",
+        permissions: ["conversations.create"],
+      },
+    ]),
+    { allUnits: true, unitIds: [], allowed: true },
+  );
+  assert.deepEqual(
+    createScope([
+      {
+        role_key: "selected",
+        scope_type: "selected_units",
+        education_unit_ids: ["unit-a", "unit-b"],
+        permissions: ["conversations.create"],
+      },
+    ]),
+    { allUnits: false, unitIds: ["unit-a", "unit-b"], allowed: true },
+  );
+  assert.equal(
+    createScope([
+      {
+        role_key: "unit",
+        scope_type: "unit",
+        education_unit_ids: ["unit-a"],
+        permissions: ["conversations.create"],
+      },
+    ]).allowed,
+    true,
+  );
+  assert.equal(
+    createScope([
+      {
+        role_key: "system",
+        scope_type: "system",
+        permissions: ["conversations.create"],
+      },
+    ]).allowed,
+    false,
+  );
+  assert.equal(
+    createScope([
+      {
+        role_key: "read-only",
+        scope_type: "all_units",
+        permissions: ["conversations.read"],
+      },
+    ]).allowed,
+    false,
+  );
+});
+
+test("creatableEducationUnits filters by create-capable assignments", () => {
+  assert.deepEqual(
+    creatableEducationUnits(
+      [
+        {
+          role_key: "unit",
+          scope_type: "unit",
+          education_unit_ids: ["unit-a"],
+          permissions: ["conversations.create"],
+        },
+      ],
+      units,
+    ).map((unit) => unit.id),
+    ["unit-a"],
+  );
+  assert.deepEqual(
+    creatableEducationUnits(
+      [
+        {
+          role_key: "all",
+          scope_type: "all_units",
+          permissions: ["conversations.create"],
+        },
+      ],
+      units,
+    ).map((unit) => unit.id),
+    ["unit-a", "unit-b"],
+  );
+  assert.deepEqual(
+    creatableEducationUnits(
+      [
+        {
+          role_key: "system",
+          scope_type: "system",
+          permissions: ["conversations.create"],
+        },
+      ],
+      units,
+    ),
+    [],
+  );
+});
+
 test("status labels and variants map the three Go statuses", () => {
   assert.equal(conversationStatusLabel("active"), "Aktif");
   assert.equal(conversationStatusLabel("closed"), "Selesai");
@@ -249,6 +464,10 @@ test("paginationSummary never prints an inverted range on a past-the-end page", 
   const emptyRange = paginationRange({ limit: 20, offset: 60, total: 40 });
 
   assert.equal(paginationSummary(emptyRange, true), "Halaman ini kosong");
+  assert.equal(
+    paginationSummary({ start: 0, end: 0, total: 0 }, true),
+    "Halaman ini kosong",
+  );
   assert.equal(
     paginationSummary({ start: 21, end: 40, total: 40 }, false),
     "Menampilkan 21–40 dari 40 percakapan",
