@@ -18,7 +18,7 @@ Laporan status ringkas untuk baseline delivery MVP lokal. Angka resmi dan defini
 ## Defect dan risiko terbuka
 
 - **Lens MINOR/LOW:** kemungkinan 500 pada orphaned authenticated session saat actor resolution; audit event belum ada untuk refused recovery; atribusi belum lengkap untuk successful sign-in dan TOTP; `skip_count` hardcoded di ringkasan identity gate.
-- **Security residual:** ketergantungan retensi `BETTER_AUTH_SECRET(S)` untuk verifikasi legacy dan actor attribution gap pada mutation event; keduanya bukan auth bypass atau eskalasi RBAC.
+- **Security residual:** ketergantungan retensi `BETTER_AUTH_SECRET(S)` untuk verifikasi legacy; bukan auth bypass atau eskalasi RBAC.
 - **`PR9-R7-1` inventory INCOMPLETE:** tidak ada database, replica, backup, atau arsip persisten yang diidentifikasi atau dibuka. Fresh-database CI tidak membuktikan legacy recovery rows absen.
 - **Dokumentasi drift:** `services/api/README.md:56` masih menyatakan production auth belum diimplementasikan; `:77` menyatakan migration version 5 padahal ada 11 migration; OpenAPI belum memuat rute staff/recovery/internal.
 - **Kapabilitas produk:** knowledge intake/publish, vector/hybrid retrieval, WhatsApp, takeover, dan admin read surface selain staff invite/status belum ada atau masih shell.

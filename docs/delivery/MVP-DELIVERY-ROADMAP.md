@@ -22,12 +22,12 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 |---|---|---|---|---|
 | DLV-01 | Local core stack dan idempotent dev seed | — | `NOT STARTED` | Rig |
 | DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `PARTIAL` | Forge |
-| DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | DLV-02 (rute conversation sudah ada) | `PARTIAL` | Forge |
+| DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `PARTIAL` | Forge |
 | DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `NOT STARTED` | Anvil + Forge |
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
 | DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 | `BLOCKED` | Anvil + owner |
 | DLV-07 | WAHA adapter, webhook, inbound, outbox, delivery status | DLV-01; WAHA/nomor menyusul | `NOT STARTED` | Anvil + Rig |
-| DLV-08 | Human takeover dan return-to-AI | DLV-02, DLV-07 | `NOT STARTED` | Forge + Anvil |
+| DLV-08 | Human takeover dan return-to-AI | DLV-02 untuk fondasi state; DLV-07 untuk acceptance end-to-end | `NOT STARTED` | Forge + Anvil |
 | DLV-09 | Admin read surfaces dan operational monitoring | DLV-02, DLV-07 | `PARTIAL` | Forge + Anvil |
 | DLV-10 | Acceptance Scenario A–E lokal dan release report | DLV-01 sampai DLV-09 | `BLOCKED` | Rig + Lens |
 
@@ -56,11 +56,11 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 ### DLV-03 — OpenAPI reconciliation untuk auth/staff/recovery/internal
 
-- **Dependensi:** DLV-02 tidak menahan pekerjaan kontrak, tetapi rute conversation sebaiknya stabil lebih dulu.
+- **Dependensi:** tidak ada; DLV-02 bukan blocker. Rute conversation sudah stabil dan kontrak dapat diselaraskan secara independen.
 - **Unblock condition:** inventaris rute live dari router Go dan handler Next.js.
-- **Lingkup:** selaraskan `packages/contracts/openapi/openapi.yaml` dengan rute auth/staff/recovery/internal yang benar-benar berjalan; tandai rute internal sebagai private dan jangan mengekspos payload provider.
+- **Lingkup:** selaraskan `packages/contracts/openapi/openapi.yaml` dengan rute auth, staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal yang benar-benar berjalan; tandai rute internal sebagai private dan jangan mengekspos payload provider.
 - **Exit criteria:** setiap rute live yang dikonsumsi web atau runtime memiliki kontrak; tidak ada rute terdokumentasi yang tidak ada; contract test tetap lulus.
-- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, dan ai/runs; rute staff, recovery, dan internal belum tercermin.
+- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, dan ai/runs; rute staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal belum tercermin.
 - **Owner/stream:** Forge.
 - **Referensi:** [OpenAPI](../../packages/contracts/openapi/openapi.yaml), [contracts README](../../packages/contracts/README.md), [risk R-10](MVP-RISK-REGISTER.md).
 
@@ -106,7 +106,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 ### DLV-08 — Human takeover dan return-to-AI
 
-- **Dependensi:** DLV-02 dan DLV-07.
+- **Dependensi:** DLV-02 untuk fondasi state takeover; DLV-07 untuk acceptance end-to-end.
 - **Unblock condition:** conversation nyata dan kanal WhatsApp berjalan; arah scope owner sudah ada, tetapi desain state dan permission perlu disetujui sebelum implementasi.
 - **Lingkup:** assignment, takeover state, staff reply, return-to-AI, inbox filter, audit, dan enforcement Go.
 - **Exit criteria:** admin dapat mengambil alih, membalas sebagai manusia, dan mengembalikan percakapan ke AI; semua transisi teraudit; AI tidak membalas selama takeover aktif.

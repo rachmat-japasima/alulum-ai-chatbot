@@ -21,7 +21,7 @@ Label berikut dipakai di seluruh dokumen delivery. Tidak ada definisi kedua di d
 | `MOCKED` | Perilaku yang terlihat berasal dari fixture atau data demo, bukan dari backend nyata. |
 | `DETERMINISTIC` | Dijalankan dengan runtime/model deterministik, bukan provider LLM nyata. |
 | `BLOCKED` | Tidak dapat dimulai atau diselesaikan karena keputusan, dependency, atau prasyarat yang belum ada. |
-| `NOT STARTED` | Tidak ada implementasi pada baseline. |
+| `NOT STARTED` | Delivery flow belum ada; skema, interface, atau scaffolding boleh ada, tetapi tidak ada implementasi end-to-end yang dapat dipakai. |
 | `UNVERIFIED` | Ada implementasi atau klaim, tetapi belum ada bukti eksekusi yang dapat direproduksi. |
 
 ## Matriks resmi 100 poin
@@ -48,7 +48,7 @@ Bobot resmi mengikuti `baseline-evidence.md:37`. Skor adalah penilaian berbasis 
 - 15 × 3% = 0.45
 - 15 × 35% = 5.25
 - 5 × 30% = 1.50
-- Jumlah: 12.75 + 1.00 + 6.75 + 7.50 + 0.45 + 5.25 + 1.50 = **35.20 dari 100**, yaitu sekitar **35%** dan berada di dalam toleransi 34–36.
+- Jumlah: 12.75 + 1.00 + 6.75 + 7.50 + 0.45 + 5.25 + 1.50 = **35.20 dari 100**, yaitu sekitar **35%**, dihitung dari bobot tetap di atas.
 
 ### Dasar skor singkat
 
