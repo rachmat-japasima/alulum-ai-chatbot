@@ -342,7 +342,7 @@ jobs:
       - name: Generate isolated local configuration
         run: make local-config
       - name: Check shell syntax
-        run: bash -n scripts/local/generate-env.sh scripts/local/acceptance.sh
+        run: bash -n scripts/local/*.sh
       - name: Validate rendered Compose shape
         run: |
           mkdir -p "$EVIDENCE_DIR"
@@ -382,6 +382,8 @@ jobs:
           [ "$(docker volume ls -q | sort)" = "$volumes_before" ]
       - name: Run isolated acceptance stack
         run: ACCEPT_RESET=1 make local-test
+      - name: Prove positive guarded reset is project-scoped
+        run: bash scripts/local/reset-acceptance.sh
       - name: Upload local-stack evidence
         if: always()
         uses: actions/upload-artifact@v6

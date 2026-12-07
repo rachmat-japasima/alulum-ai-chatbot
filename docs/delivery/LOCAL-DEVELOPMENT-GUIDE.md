@@ -69,9 +69,12 @@ A browser should use <http://localhost:13000>. The host port is bound to
 ## Environment variables
 
 All values live in `.env.local`; `.env.local.example` documents names and
-test-only placeholders. The Makefile passes
-`--project-name alulum-local-core --env-file .env.local` to every Compose
-command.
+test-only placeholders. Every Compose command receives
+`--project-name alulum-local-core`; every command except `local-reset` also
+receives `--env-file .env.local`. `local-reset` intentionally uses
+`COMPOSE_NO_ENV`, so it does not require `.env.local` and still works after the
+file is deleted. It still requires `CONFIRM=1` and checks project labels and
+names before removing anything.
 
 | Variable | Used by | Purpose |
 |---|---|---|
@@ -368,7 +371,13 @@ the rendered Compose project/network/volume names and loopback-only ports,
 proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect
 the project, proves `make local-reset` without `CONFIRM=1` exits non-zero before
 touching Docker, then runs the isolated acceptance stack with
-`ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. It uploads Compose status,
+`ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. After acceptance it runs
+`scripts/local/reset-acceptance.sh`, which invokes
+`COMPOSE_PROJECT_NAME=hostile CONFIRM=1 make local-reset` and proves the three
+project volumes existed with project labels, that only those volumes and the
+project containers/network were removed, and that non-project
+volumes/containers/networks and every legacy container state are unchanged. It
+writes `reset-positive-*` snapshots and logs, then uploads Compose status,
 health responses, migration version, legacy-state snapshots, and post-secret
 logs as evidence. The job is part of the required `integration-required`
 aggregate.
