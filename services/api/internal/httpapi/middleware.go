@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 )
 
@@ -126,7 +129,7 @@ func cors(allowedOrigins []string) gin.HandlerFunc {
 	}
 }
 
-func requireAuthentication(authenticator auth.Authenticator, logger *slog.Logger) gin.HandlerFunc {
+func requireAuthentication(authenticator auth.Authenticator, auditRecorder *audit.Service, logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if authenticator == nil {
 			writeError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication is not configured.", nil)
@@ -141,9 +144,16 @@ func requireAuthentication(authenticator auth.Authenticator, logger *slog.Logger
 		}
 		principal, err := authenticator.Authenticate(c.Request.Context(), token)
 		if err != nil {
-			if errors.Is(err, auth.ErrUnauthenticated) || errors.Is(err, access.ErrUserNotFound) || errors.Is(err, access.ErrInactiveUser) {
+			switch {
+			case errors.Is(err, auth.ErrUnauthenticated), errors.Is(err, auth.ErrB0InvalidToken), errors.Is(err, auth.ErrB0UnknownKey):
 				writeError(c, http.StatusUnauthorized, "UNAUTHENTICATED", "A valid bearer token is required.", nil)
-			} else {
+			case errors.Is(err, auth.ErrMFARequired):
+				writeError(c, http.StatusForbidden, "MFA_REQUIRED", "MFA enrollment is required.", nil)
+			case errors.Is(err, auth.ErrOnboardingRequired):
+				writeError(c, http.StatusForbidden, "ONBOARDING_REQUIRED", "Application onboarding is incomplete.", nil)
+			case errors.Is(err, auth.ErrB0IdentityMissing), errors.Is(err, auth.ErrB0IdentityInactive), errors.Is(err, access.ErrUserNotFound), errors.Is(err, access.ErrInactiveUser):
+				writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
+			default:
 				logger.ErrorContext(c.Request.Context(), "authentication_error", "request_id", c.GetString(requestIDKey), "error", err)
 				writeError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication is currently unavailable.", nil)
 			}
@@ -151,6 +161,91 @@ func requireAuthentication(authenticator auth.Authenticator, logger *slog.Logger
 			return
 		}
 		c.Set(principalKey, principal)
+		if auditRecorder != nil {
+			userID := principal.UserID
+			orgID := principal.OrganizationID
+			if err := auditRecorder.Record(c.Request.Context(), audit.Event{
+				Type: "authentication.succeeded", Outcome: "success",
+				ActorUserID: &userID, OrganizationID: &orgID,
+				RequestID: c.GetString(requestIDKey), TraceID: c.GetString(traceIDKey),
+				Metadata: map[string]any{"route": c.FullPath(), "method": c.Request.Method},
+			}); err != nil {
+				logger.ErrorContext(c.Request.Context(), "security_audit_failed", "request_id", c.GetString(requestIDKey), "error", err)
+				writeError(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Security auditing is unavailable.", nil)
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+func auditRequestOutcome(auditRecorder *audit.Service, logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if auditRecorder == nil || c.Writer.Status() < 400 {
+			return
+		}
+		eventType := "request.denied"
+		outcome := "denied"
+		if c.Writer.Status() == http.StatusUnauthorized {
+			eventType = "authentication.failed"
+			outcome = "failure"
+		} else if c.Writer.Status() >= 500 {
+			eventType = "request.failed"
+			outcome = "failure"
+		}
+		principal := currentPrincipal(c)
+		event := audit.Event{
+			Type: eventType, Outcome: outcome,
+			RequestID: c.GetString(requestIDKey), TraceID: c.GetString(traceIDKey),
+			Metadata: map[string]any{"route": c.FullPath(), "method": c.Request.Method, "status": c.Writer.Status()},
+		}
+		if principal.UserID != uuid.Nil {
+			userID := principal.UserID
+			organizationID := principal.OrganizationID
+			event.ActorUserID = &userID
+			event.OrganizationID = &organizationID
+		}
+		if err := auditRecorder.Record(context.WithoutCancel(c.Request.Context()), event); err != nil {
+			logger.ErrorContext(c.Request.Context(), "security_audit_failed", "request_id", c.GetString(requestIDKey), "error", err)
+		}
+	}
+}
+
+func requirePendingOnboarding(authenticator auth.Authenticator, logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		pending, ok := authenticator.(auth.PendingOnboardingAuthenticator)
+		if !ok {
+			writeError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication is not configured.", nil)
+			c.Abort()
+			return
+		}
+		token, err := bearerToken(c.GetHeader("Authorization"))
+		if err != nil {
+			writeError(c, http.StatusUnauthorized, "UNAUTHENTICATED", "A valid bearer token is required.", nil)
+			c.Abort()
+			return
+		}
+		principal, subject, err := pending.AuthenticatePendingOnboarding(c.Request.Context(), token)
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrUnauthenticated), errors.Is(err, auth.ErrB0InvalidToken), errors.Is(err, auth.ErrB0UnknownKey):
+				writeError(c, http.StatusUnauthorized, "UNAUTHENTICATED", "A valid bearer token is required.", nil)
+			case errors.Is(err, auth.ErrMFARequired):
+				writeError(c, http.StatusForbidden, "MFA_REQUIRED", "MFA enrollment and verification are required.", nil)
+			case errors.Is(err, auth.ErrB0IdentityMissing), errors.Is(err, auth.ErrB0IdentityInactive), errors.Is(err, access.ErrUserNotFound), errors.Is(err, access.ErrInactiveUser):
+				writeError(c, http.StatusForbidden, "FORBIDDEN", "You do not have permission to perform this action.", nil)
+			default:
+				logger.ErrorContext(c.Request.Context(), "authentication_error", "request_id", c.GetString(requestIDKey), "error", err)
+				writeError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication is currently unavailable.", nil)
+			}
+			c.Abort()
+			return
+		}
+		c.Set(principalKey, principal)
+		c.Set("pending_onboarding_authenticator", authenticator)
+		c.Set("pending_onboarding_subject", subject)
 		c.Next()
 	}
 }

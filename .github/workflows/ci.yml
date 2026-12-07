@@ -136,6 +136,9 @@ jobs:
       - name: Test with PostgreSQL
         working-directory: services/api
         run: go test -race ./... -count=1
+      - name: Scan Go dependencies and standard library
+        working-directory: services/api
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Build API image
         run: docker build --tag alulum-api:ci ./services/api
 
@@ -228,6 +231,80 @@ jobs:
           packages/contracts/openapi/openapi.yaml
           --skip-rule no-empty-servers
 
+  p84-b0-auth-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Run Better Auth and Go JWKS foundation proof
+        env:
+          B0_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-b0
+        run: scripts/ci/p84-b0-foundation-proof.sh
+      - name: Upload B0 evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p84-b0-auth-proof-evidence
+          path: artifacts/p84-b0
+          if-no-files-found: warn
+
+  p84-b1-auth-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/agent-runtime/pyproject.toml
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Install runtime dependencies
+        working-directory: services/agent-runtime
+        run: python -m pip install -e ".[dev]"
+      - name: Run identity ownership and audit integrity gate
+        env:
+          E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-e1r4
+        run: scripts/ci/p84e1r4-identity-audit-integrity.sh
+      - name: Run required real-browser authentication gate
+        env:
+          E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/p84-b1
+          E2E_PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.2-noble
+          E2E_PYTHON_BIN: python
+        run: scripts/ci/p84-b1-auth-e2e.sh
+      - name: Upload authentication evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p84-b1-auth-e2e-evidence
+          path: |
+            artifacts/p84-b1
+            artifacts/p84-e1r4
+          if-no-files-found: warn
+
   persistent-storage:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -257,7 +334,10 @@ jobs:
       - cross-service-integration
       - persistent-storage
       - contracts
+      - p84-b0-auth-proof
+      - p84-b1-auth-e2e
       - agent-runtime
+      - frontend
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -267,18 +347,27 @@ jobs:
           CROSS_SERVICE_RESULT: ${{ needs.cross-service-integration.result }}
           PERSISTENT_STORAGE_RESULT: ${{ needs.persistent-storage.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          P84_B0_RESULT: ${{ needs.p84-b0-auth-proof.result }}
+          P84_B1_RESULT: ${{ needs.p84-b1-auth-e2e.result }}
           AGENT_RUNTIME_RESULT: ${{ needs.agent-runtime.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
         run: |
           echo "go-api=$GO_API_RESULT"
           echo "cross-service=$CROSS_SERVICE_RESULT"
           echo "persistent-storage=$PERSISTENT_STORAGE_RESULT"
           echo "contracts=$CONTRACTS_RESULT"
+          echo "p84-b0-auth-proof=$P84_B0_RESULT"
+          echo "p84-b1-auth-e2e=$P84_B1_RESULT"
           echo "agent-runtime=$AGENT_RUNTIME_RESULT"
+          echo "frontend=$FRONTEND_RESULT"
           [[ "$GO_API_RESULT" == success ]]
           [[ "$CROSS_SERVICE_RESULT" == success ]]
           [[ "$PERSISTENT_STORAGE_RESULT" == success ]]
           [[ "$CONTRACTS_RESULT" == success ]]
+          [[ "$P84_B0_RESULT" == success ]]
+          [[ "$P84_B1_RESULT" == success ]]
           [[ "$AGENT_RUNTIME_RESULT" == success ]]
+          [[ "$FRONTEND_RESULT" == success ]]
 
   frontend:
     needs: detect-services
@@ -296,6 +385,8 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - name: Audit frontend dependencies
+        run: npm audit --audit-level=high
       - run: npm test
       - run: npm run lint
       - run: npm run typecheck
@@ -322,6 +413,8 @@ jobs:
           cache-dependency-path: services/agent-runtime/pyproject.toml
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
+      - name: Check Python dependencies
+        run: python -m pip check
       - name: Verify required contract schemas exist and parse
         run: |
           test -n "$AGENT_CONTROL_SCHEMA"

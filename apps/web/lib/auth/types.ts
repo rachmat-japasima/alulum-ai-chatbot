@@ -17,6 +17,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 export type Session = {
   user: { id: string; name: string; email: string };
+  roles: Array<{ role_key: string; scope_type: string }>;
   permissions: Permission[];
   dev: boolean;
   /** Epoch milliseconds. Expired sessions are rejected. */

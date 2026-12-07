@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookOpenCheck, ShieldCheck, Waypoints } from "lucide-react";
 import { LoginForm } from "@/features/auth/login-form";
-import { getSession } from "@/lib/auth/session";
-import { devAuthEnabled } from "@/lib/auth/session-cookie";
+import { getApplicationSessionState } from "@/lib/auth/application-session";
 
 export const metadata: Metadata = { title: "Masuk" };
+export const dynamic = "force-dynamic";
 
 const highlights = [
   {
@@ -29,8 +30,19 @@ const highlights = [
 ];
 
 export default async function LoginPage() {
-  if (await getSession()) redirect("/dashboard");
-  const devMode = devAuthEnabled();
+  const state = await getApplicationSessionState();
+  if (state.status === "authenticated") {
+    redirect("/dashboard");
+  }
+  if (state.status === "mfa_required") {
+    redirect("/login/mfa-setup");
+  }
+  if (state.status === "onboarding_required") {
+    redirect("/login/access-denied?reason=onboarding");
+  }
+  if (state.status === "forbidden") {
+    redirect("/login/access-denied?reason=forbidden");
+  }
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">
@@ -83,7 +95,9 @@ export default async function LoginPage() {
             </div>
             <div>
               <p className="font-semibold leading-tight">Al-Ulum</p>
-              <p className="text-xs text-muted-foreground">Layanan Pendidikan</p>
+              <p className="text-xs text-muted-foreground">
+                Layanan Pendidikan
+              </p>
             </div>
           </div>
 
@@ -97,19 +111,16 @@ export default async function LoginPage() {
           <div className="mt-8">
             <LoginForm />
           </div>
+          <Link
+            href="/login/forgot-password"
+            className="mt-4 block text-center text-sm underline"
+          >
+            Lupa kata sandi
+          </Link>
 
-          {devMode ? (
-            <p className="mt-6 rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
-              Mode pengembangan aktif. Form ini membuat sesi lokal tanpa
-              memverifikasi kata sandi. Autentikasi produksi menunggu keputusan
-              ADR-008.
-            </p>
-          ) : (
-            <p className="mt-6 rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
-              Autentikasi produksi belum tersedia. Mekanisme login sedang
-              ditetapkan pada ADR-008.
-            </p>
-          )}
+          <p className="mt-6 rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
+            Akun hanya dibuat melalui bootstrap atau undangan administrator.
+          </p>
         </div>
       </main>
     </div>

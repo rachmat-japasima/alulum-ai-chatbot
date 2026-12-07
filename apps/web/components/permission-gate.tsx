@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { can } from "@/lib/auth/permissions";
-import { requireSession } from "@/lib/auth/session";
+import { requireApplicationSession } from "@/lib/auth/application-session";
 import type { Permission } from "@/lib/auth/types";
 import { PermissionDenied } from "@/components/permission-denied";
 
@@ -15,6 +15,6 @@ export async function PermissionGate({
   permission: Permission;
   children: React.ReactNode;
 }) {
-  const session = await requireSession();
+  const session = await requireApplicationSession();
   return can(session, permission) ? <>{children}</> : <PermissionDenied />;
 }

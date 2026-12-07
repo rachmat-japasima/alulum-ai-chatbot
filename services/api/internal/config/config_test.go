@@ -92,3 +92,48 @@ func TestRecoveryConfigurationDefaultsAndBounds(t *testing.T) {
 		t.Fatalf("expected recovery batch validation, got %v", err)
 	}
 }
+
+func TestJWTAuthenticationRequiresCompleteConfiguration(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_MODE", "jwt")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "")
+	t.Setenv("AUTH_JWT_ISSUER", "https://app.example.test")
+	t.Setenv("AUTH_JWT_AUDIENCE", "alulum-go-api")
+	t.Setenv("AUTH_JWT_JWKS_URL", "")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "AUTH_JWT_JWKS_URL") {
+		t.Fatalf("expected missing JWKS URL error, got %v", err)
+	}
+}
+
+func TestProductionRejectsDisabledAuthentication(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_MODE", "disabled")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "production requires AUTH_MODE=jwt") {
+		t.Fatalf("expected production fail-closed error, got %v", err)
+	}
+}
+
+func TestJWTClockSkewCannotExtendExpiryGrace(t *testing.T) {
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_MODE", "jwt")
+	t.Setenv("AUTH_JWT_ISSUER", "https://app.example.test")
+	t.Setenv("AUTH_JWT_AUDIENCE", "alulum-go-api")
+	t.Setenv("AUTH_JWT_JWKS_URL", "https://app.example.test/api/auth/jwks")
+	t.Setenv("AUTH_JWT_CLOCK_SKEW", "6s")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "AUTH_JWT_CLOCK_SKEW") {
+		t.Fatalf("expected clock skew bound error, got %v", err)
+	}
+}
