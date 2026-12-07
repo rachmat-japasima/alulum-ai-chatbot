@@ -11,7 +11,11 @@ test("upstream abort maps to the safe unavailable state", async (t) => {
   });
   globalThis.fetch = ((_input: unknown, init?: RequestInit) =>
     new Promise((_resolve, reject) => {
+      // A real timer keeps the event loop alive while the unref'd
+      // AbortSignal.timeout timer fires.
+      const hold = setTimeout(() => undefined, 100);
       init?.signal?.addEventListener("abort", () => {
+        clearTimeout(hold);
         reject(new DOMException("The operation was aborted.", "TimeoutError"));
       });
     })) as typeof fetch;
