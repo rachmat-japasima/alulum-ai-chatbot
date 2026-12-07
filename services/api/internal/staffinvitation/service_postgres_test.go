@@ -335,6 +335,50 @@ func TestExpiredInvitationConcurrentLinkDoesNotMutate(t *testing.T) {
 	}
 }
 
+func TestFailOwnershipPrecedesExpiry(t *testing.T) {
+	db := invitationTestDB(t)
+	owner, organizationID, _ := invitationPrincipal(t, db)
+	other, _, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+
+	failureCode := func(invitationID uuid.UUID) *string {
+		t.Helper()
+		var code *string
+		if err := db.Raw(`SELECT failure_code FROM staff_invitations WHERE id = ?`, invitationID).Row().Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+
+	expiredInvitation := prepareInvitation(t, service, owner, unitID, "other-user-expired")
+	expireInvitation(t, db, expiredInvitation.ID)
+	if err := service.Fail(t.Context(), other, expiredInvitation.ID, "TAKEDOWN"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("other user failing expired invitation error = %v", err)
+	}
+	if state := invitationState(t, db, expiredInvitation.ID); state != "preparing" {
+		t.Fatalf("other user mutated expired invitation state = %q", state)
+	}
+	if code := failureCode(expiredInvitation.ID); code != nil {
+		t.Fatalf("other user mutated expired invitation failure_code = %q", *code)
+	}
+
+	if err := service.Fail(t.Context(), owner, expiredInvitation.ID, ""); !errors.Is(err, ErrExpired) {
+		t.Fatalf("owner failing expired invitation error = %v", err)
+	}
+	if state := invitationState(t, db, expiredInvitation.ID); state != "expired" {
+		t.Fatalf("owner expired invitation persisted state = %q", state)
+	}
+
+	activeInvitation := prepareInvitation(t, service, owner, unitID, "other-user-active")
+	if err := service.Fail(t.Context(), other, activeInvitation.ID, ""); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("other user failing active invitation error = %v", err)
+	}
+	if state := invitationState(t, db, activeInvitation.ID); state != "preparing" {
+		t.Fatalf("other user mutated active invitation state = %q", state)
+	}
+}
+
 func TestInvitationFailureCodeCountsCharacters(t *testing.T) {
 	db := invitationTestDB(t)
 	principal, organizationID, _ := invitationPrincipal(t, db)

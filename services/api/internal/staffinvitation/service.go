@@ -47,6 +47,7 @@ type Invitation struct {
 	AuthUserID        *uuid.UUID `json:"auth_user_id,omitempty"`
 	ApplicationUserID *uuid.UUID `json:"application_user_id,omitempty"`
 	ExpiresAt         time.Time  `json:"expires_at"`
+	createdBy         uuid.UUID
 }
 
 type Service struct {
@@ -276,6 +277,11 @@ func (s *Service) Fail(ctx context.Context, principal access.Principal, invitati
 		if err != nil {
 			return err
 		}
+		// Fail is creator-scoped: another user's invitation is a conflict no
+		// matter how expired it is, and it must never be marked expired by them.
+		if inv.createdBy != principal.UserID {
+			return ErrInvalidState
+		}
 		if inv.State == "expired" {
 			return ErrExpired
 		}
@@ -355,19 +361,20 @@ func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invita
 		State             string
 		ExpiresAt         time.Time
 		Expired           bool
+		CreatedBy         uuid.UUID
 		AuthUserID        *uuid.UUID
 		ApplicationUserID *uuid.UUID
 	}
 	err := tx.Raw(`
 		SELECT id, email, display_name, scope_type, state, expires_at,
-		       expires_at <= now() AS expired,
+		       expires_at <= now() AS expired, created_by,
 		       auth_user_id, application_user_id
 		FROM staff_invitations
 		WHERE id = ? AND organization_id = ?
 		FOR UPDATE
 	`, invitationID, organizationID).Row().Scan(
 		&row.ID, &row.Email, &row.DisplayName, &row.ScopeType, &row.State,
-		&row.ExpiresAt, &row.Expired, &row.AuthUserID, &row.ApplicationUserID,
+		&row.ExpiresAt, &row.Expired, &row.CreatedBy, &row.AuthUserID, &row.ApplicationUserID,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -384,7 +391,7 @@ func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invita
 		ID: row.ID, Email: row.Email, DisplayName: row.DisplayName,
 		OrganizationID: organizationID, ScopeType: row.ScopeType, State: row.State,
 		ExpiresAt: row.ExpiresAt, AuthUserID: row.AuthUserID,
-		ApplicationUserID: row.ApplicationUserID,
+		ApplicationUserID: row.ApplicationUserID, createdBy: row.CreatedBy,
 	}, row.Expired, nil
 }
 
