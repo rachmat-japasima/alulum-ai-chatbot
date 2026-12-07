@@ -33,6 +33,8 @@ export type TrustedAuditIntent = {
   actorUserID?: string | null;
   actorAuthSubject?: string | null;
   organizationID?: string | null;
+  actorResolution?: "system" | "authenticated";
+  sessionID?: string | null;
   subject?: string | null;
   targetType?: string | null;
   targetID?: string | null;
@@ -73,7 +75,8 @@ export function trustedAuditIdempotencyKey(
   namespace: string,
   value: string,
 ): string {
-  return createHmac("sha256", requiredSecret())
+  // Retry continuity must survive application-secret rotation.
+  return createHash("sha256")
     .update(`${namespace}\0${value}`)
     .digest("hex");
 }
@@ -119,7 +122,10 @@ export async function beginTrustedAudit(
   intent: TrustedAuditIntent,
 ): Promise<TrustedAuditOperation> {
   const id = trustedAuditOperationID(intent.eventType, intent.idempotencyKey);
-  const idempotencyKeyHash = auditSubject(intent.idempotencyKey);
+  const idempotencyKeyHash = trustedAuditFingerprint(
+    "idempotency-key",
+    intent.idempotencyKey,
+  );
   await client.query(
     `INSERT INTO security_audit_operations (
        id, event_type, actor_user_id, actor_auth_subject, organization_id,
@@ -137,6 +143,9 @@ export async function beginTrustedAudit(
       bounded(intent.targetID, 255),
       metadataJSON({
         ...intent.metadata,
+        ...(intent.sessionID ? { session_id: intent.sessionID } : {}),
+        actor_resolution: intent.actorResolution ?? "system",
+        operation_identity_version: "sha256-v1",
         idempotency_key_hash: idempotencyKeyHash,
         lifecycle_phase: "intent_recorded",
         reconciliation_strategy: "trusted_script",

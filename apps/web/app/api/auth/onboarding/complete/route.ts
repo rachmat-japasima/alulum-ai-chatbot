@@ -4,15 +4,18 @@ import {
   RateLimitExceededError,
 } from "@/lib/auth/rate-limit";
 import { runWithSecurityAudit } from "@/lib/auth/audit";
+import { resolveSecurityAuditActor } from "@/lib/auth/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<Response> {
+  const actor = await resolveSecurityAuditActor(request);
   return runWithSecurityAudit(
     request,
     {
       eventType: "authentication.invitation.onboarding_completed",
+      ...actor,
       targetType: "authentication_route",
       targetID: "/api/auth/onboarding/complete",
     },

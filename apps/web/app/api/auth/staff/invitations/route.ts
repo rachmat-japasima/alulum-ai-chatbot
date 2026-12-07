@@ -4,6 +4,7 @@ import {
   RateLimitExceededError,
 } from "@/lib/auth/rate-limit";
 import { runWithSecurityAudit } from "@/lib/auth/audit";
+import { resolveSecurityAuditActor } from "@/lib/auth/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,10 +54,12 @@ export async function POST(request: Request): Promise<Response> {
     scope_type: scopeType,
     education_unit_ids: body.education_unit_ids,
   };
+  const actor = await resolveSecurityAuditActor(request);
   return runWithSecurityAudit(
     request,
     {
       eventType: "staff.invitation.created",
+      ...actor,
       subject: invitationInput.email,
       targetType: "staff_email",
       targetID: invitationInput.email.trim().toLowerCase(),

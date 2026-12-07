@@ -4,6 +4,7 @@ import {
   RateLimitExceededError,
 } from "@/lib/auth/rate-limit";
 import { runWithSecurityAudit } from "@/lib/auth/audit";
+import { resolveSecurityAuditActor } from "@/lib/auth/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,10 +31,12 @@ export async function POST(request: Request): Promise<Response> {
     status: body.status as "active" | "inactive",
     current_password: body.current_password,
   };
+  const actor = await resolveSecurityAuditActor(request);
   return runWithSecurityAudit(
     request,
     {
       eventType: "account.status.changed",
+      ...actor,
       subject: statusInput.target_user_id,
       targetType: "application_user",
       targetID: statusInput.target_user_id,

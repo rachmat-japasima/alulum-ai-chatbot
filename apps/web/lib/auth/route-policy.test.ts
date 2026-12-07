@@ -18,6 +18,29 @@ test("every custom administrative mutation uses the durable audit wrapper", asyn
   }
 });
 
+test("sensitive audit entries use server-resolved actor context", async () => {
+  for (const path of [
+    "app/api/auth/[...all]/route.ts",
+    "app/api/auth/staff/invitations/route.ts",
+    "app/api/auth/recovery/mfa/route.ts",
+    "app/api/auth/staff/status/route.ts",
+    "app/api/auth/onboarding/password/route.ts",
+    "app/api/auth/onboarding/complete/route.ts",
+    "app/api/auth/sessions/route.ts",
+  ]) {
+    const source = await readFile(new URL(path, root), "utf8");
+    assert.match(source, /resolveSecurityAuditActor\(request\)/u, path);
+    assert.match(source, /\.\.\.actor/u, path);
+  }
+
+  const logoutSource = await readFile(
+    new URL("app/login/actions.ts", root),
+    "utf8",
+  );
+  assert.match(logoutSource, /securityAuditActorFromSession\(session\)/u);
+  assert.match(logoutSource, /\.\.\.actor/u);
+});
+
 test("authenticated administrative helpers use the canonical idle policy", async () => {
   for (const path of [
     "lib/auth/staff-invitations.ts",

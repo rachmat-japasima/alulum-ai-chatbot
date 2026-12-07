@@ -10,6 +10,8 @@ export type SecurityEvent = {
   actorUserID?: string | null;
   actorAuthSubject?: string | null;
   organizationID?: string | null;
+  sessionID?: string | null;
+  actorResolution?: SecurityAuditActorResolution;
   subject?: string | null;
   ipAddress?: string | null;
   requestID?: string | null;
@@ -25,11 +27,26 @@ export type SecurityAuditOutcome =
 
 export type SecurityAuditOperation = { id: string };
 
+export type SecurityAuditActorResolution =
+  | "authenticated"
+  | "anonymous"
+  | "system";
+
+export type SecurityAuditActorContext = {
+  actorUserID: string | null;
+  actorAuthSubject: string | null;
+  organizationID: string | null;
+  sessionID: string | null;
+  actorResolution: SecurityAuditActorResolution;
+};
+
 export type SecurityAuditIntent = {
   eventType: string;
   actorUserID?: string | null;
   actorAuthSubject?: string | null;
   organizationID?: string | null;
+  sessionID?: string | null;
+  actorResolution?: SecurityAuditActorResolution;
   subject?: string | null;
   targetType?: string | null;
   targetID?: string | null;
@@ -41,6 +58,8 @@ export type SecurityAuditCompletion = {
   actorUserID?: string | null;
   actorAuthSubject?: string | null;
   organizationID?: string | null;
+  sessionID?: string | null;
+  actorResolution?: SecurityAuditActorResolution;
   targetType?: string | null;
   targetID?: string | null;
   failureCode?: string | null;
@@ -49,6 +68,22 @@ export type SecurityAuditCompletion = {
 
 function auditMetadata(value: Record<string, unknown> | undefined): string {
   return JSON.stringify(redactAuditMetadata(value ?? {}));
+}
+
+function actorMetadata(
+  value: Pick<
+    SecurityAuditIntent | SecurityAuditCompletion | SecurityEvent,
+    "actorAuthSubject" | "sessionID" | "actorResolution"
+  >,
+): Record<string, unknown> {
+  return {
+    ...(value.sessionID ? { session_id: value.sessionID } : {}),
+    ...(value.actorResolution
+      ? { actor_resolution: value.actorResolution }
+      : value.actorAuthSubject
+        ? { actor_resolution: "authenticated" }
+        : {}),
+  };
 }
 
 export function securityAuditResponseOutcome(
@@ -94,7 +129,7 @@ export async function recordSecurityEvent(event: SecurityEvent): Promise<void> {
       event.ipAddress ? hashAuditValue(event.ipAddress) : null,
       event.requestID?.slice(0, 128) ?? null,
       event.traceID?.slice(0, 64) ?? null,
-      auditMetadata(event.metadata),
+      auditMetadata({ ...event.metadata, ...actorMetadata(event) }),
     ],
   );
 }
@@ -126,7 +161,7 @@ export async function beginSecurityAudit(
       bounded(intent.targetID, 255),
       bounded(request.headers.get("x-request-id"), 128),
       bounded(request.headers.get("x-trace-id"), 64),
-      auditMetadata(intent.metadata),
+      auditMetadata({ ...intent.metadata, ...actorMetadata(intent) }),
     ],
   );
   return { id };
@@ -158,7 +193,7 @@ export async function completeSecurityAudit(
       bounded(completion.targetType, 60),
       bounded(completion.targetID, 255),
       bounded(completion.failureCode, 80),
-      auditMetadata(completion.metadata),
+      auditMetadata({ ...completion.metadata, ...actorMetadata(completion) }),
     ],
   );
   if (result.rowCount === 1) return;
@@ -348,12 +383,26 @@ export async function runWithSecurityAudit(
   const inspected = response.clone();
   const body = (await inspected.json().catch(() => null)) as {
     user?: { id?: string };
+    session?: { id?: string };
     error?: { code?: string };
   } | null;
   const outcome = securityAuditResponseOutcome(response.status);
+  const actorAuthSubject =
+    intent.actorAuthSubject ?? body?.user?.id ?? null;
+  const sessionID = intent.sessionID ?? body?.session?.id ?? null;
+  const actorResolution =
+    intent.actorResolution === "system"
+      ? "system"
+      : actorAuthSubject
+        ? "authenticated"
+        : intent.actorResolution ?? "anonymous";
   const auditStatus = await settleSecurityAudit(audit, {
     outcome,
-    actorAuthSubject: body?.user?.id ?? null,
+    actorUserID: intent.actorUserID ?? null,
+    actorAuthSubject,
+    organizationID: intent.organizationID ?? null,
+    sessionID,
+    actorResolution,
     failureCode: body?.error?.code?.slice(0, 80) ?? null,
     metadata: { http_status: response.status },
   });

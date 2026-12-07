@@ -39,3 +39,64 @@ test("trusted record and fingerprint helpers do not expose their inputs", () => 
   assert.doesNotMatch(fingerprint, /raw-sensitive-value/iu);
   assert.equal(fingerprint.length, 64);
 });
+
+test("trusted operation continuity survives Better Auth secret rotation", () => {
+  const originalSecret = process.env.BETTER_AUTH_SECRET;
+  try {
+    process.env.BETTER_AUTH_SECRET =
+      "trusted-audit-first-secret-0123456789abcdef";
+    const firstKey = trustedAuditIdempotencyKey(
+      "break-glass-super-admin-mfa-operation",
+      "operation-a",
+    );
+    const firstFingerprint = trustedAuditFingerprint(
+      "recovery-credential",
+      "operation-a:auth-a:password-hash",
+    );
+    const firstOperation = trustedAuditOperationID(
+      "system.break_glass_mfa_reset",
+      firstKey,
+    );
+
+    process.env.BETTER_AUTH_SECRET =
+      "trusted-audit-second-secret-9876543210fedcba";
+    assert.equal(
+      trustedAuditIdempotencyKey(
+        "break-glass-super-admin-mfa-operation",
+        "operation-a",
+      ),
+      firstKey,
+    );
+    assert.equal(
+      trustedAuditFingerprint(
+        "recovery-credential",
+        "operation-a:auth-a:password-hash",
+      ),
+      firstFingerprint,
+    );
+    assert.equal(
+      trustedAuditOperationID("system.break_glass_mfa_reset", firstKey),
+      firstOperation,
+    );
+    assert.notEqual(
+      trustedAuditIdempotencyKey(
+        "break-glass-super-admin-mfa-operation",
+        "operation-b",
+      ),
+      firstKey,
+    );
+    assert.notEqual(
+      trustedAuditIdempotencyKey(
+        "different-operation-namespace",
+        "operation-a",
+      ),
+      firstKey,
+    );
+  } finally {
+    if (originalSecret === undefined) {
+      delete process.env.BETTER_AUTH_SECRET;
+    } else {
+      process.env.BETTER_AUTH_SECRET = originalSecret;
+    }
+  }
+});

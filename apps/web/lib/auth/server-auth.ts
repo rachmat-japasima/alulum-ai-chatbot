@@ -7,7 +7,15 @@ import {
   closeServerPoolForTests,
   getServerPool as getDatabasePool,
 } from "./server-db";
-import { beginSecurityAudit, settleSecurityAudit } from "./audit";
+import {
+  beginSecurityAudit,
+  settleSecurityAudit,
+  type SecurityAuditActorContext,
+} from "./audit";
+import {
+  anonymousSecurityAuditActor,
+  authenticatedSecurityAuditActor,
+} from "./audit-actor";
 
 type ServerAuth = {
   auth: AppAuth;
@@ -29,6 +37,36 @@ export function getServerAuth(): AppAuth {
 }
 
 export { getServerPool } from "./server-db";
+export { anonymousSecurityAuditActor } from "./audit-actor";
+
+export async function securityAuditActorFromSession(session: {
+  user: { id: string };
+  session: { id: string };
+}): Promise<SecurityAuditActorContext> {
+  const result = await getDatabasePool().query<{
+    application_user_id: string;
+    organization_id: string;
+  }>(
+    `SELECT id AS application_user_id, organization_id
+     FROM users
+     WHERE auth_user_id = $1 AND status = 'active' AND deleted_at IS NULL`,
+    [session.user.id],
+  );
+  const identity = result.rows[0];
+  if (result.rows.length !== 1 || !identity) {
+    throw new Error("AUDIT_ACTOR_IDENTITY_NOT_FOUND");
+  }
+  return authenticatedSecurityAuditActor(session, identity);
+}
+
+export async function resolveSecurityAuditActor(
+  request: Request,
+): Promise<SecurityAuditActorContext> {
+  const session = await getSessionFromHeaders(request.headers);
+  return session
+    ? securityAuditActorFromSession(session)
+    : anonymousSecurityAuditActor();
+}
 
 export async function getSessionFromHeaders(
   requestHeaders: Headers,
@@ -40,6 +78,7 @@ export async function getSessionFromHeaders(
 
   const policy = sessionPolicy(session.session, now);
   if (!policy.valid) {
+    const actor = await securityAuditActorFromSession(session);
     let audit;
     try {
       audit = await beginSecurityAudit(
@@ -48,7 +87,11 @@ export async function getSessionFromHeaders(
         }),
         {
           eventType: "authentication.session.expired",
-          actorAuthSubject: session.user.id,
+          actorUserID: actor.actorUserID,
+          actorAuthSubject: actor.actorAuthSubject,
+          organizationID: actor.organizationID,
+          sessionID: actor.sessionID,
+          actorResolution: "system",
           targetType: "session",
           targetID: session.session.id,
           metadata: {
@@ -70,7 +113,11 @@ export async function getSessionFromHeaders(
       await auth.api.signOut({ headers: requestHeaders });
       await settleSecurityAudit(audit, {
         outcome: "success",
-        actorAuthSubject: session.user.id,
+        actorUserID: actor.actorUserID,
+        actorAuthSubject: actor.actorAuthSubject,
+        organizationID: actor.organizationID,
+        sessionID: actor.sessionID,
+        actorResolution: "system",
         targetType: "session",
         targetID: session.session.id,
         metadata: {
@@ -81,7 +128,11 @@ export async function getSessionFromHeaders(
     } catch (error) {
       await settleSecurityAudit(audit, {
         outcome: "failure",
-        actorAuthSubject: session.user.id,
+        actorUserID: actor.actorUserID,
+        actorAuthSubject: actor.actorAuthSubject,
+        organizationID: actor.organizationID,
+        sessionID: actor.sessionID,
+        actorResolution: "system",
         targetType: "session",
         targetID: session.session.id,
         failureCode:

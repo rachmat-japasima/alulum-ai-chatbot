@@ -233,6 +233,8 @@ function bootstrapEnvironment(operationID, email = bootstrapEmail, values = {}) 
 }
 
 const recoveryToken = "p84e1r4-recovery-token-0123456789abcdef";
+const rotatedTrustedAuditSecret =
+  "p84e1r4-rotated-auth-secret-fedcba9876543210";
 function recoveryEnvironment(operationID, email) {
   return {
     AUTH_RECOVERY_TOKEN_SUPPLIED: recoveryToken,
@@ -346,10 +348,21 @@ try {
     [bootstrapEmail],
   );
   assert.equal(superAdmin.auth_user_id, bootstrapAuth.id);
-  await Promise.all([
+  const bootstrapRetries = await Promise.all([
     runScript(bootstrapScript, [], bootstrapEnvironment(bootstrapOperationID)),
-    runScript(bootstrapScript, [], bootstrapEnvironment(bootstrapOperationID)),
+    runScript(
+      bootstrapScript,
+      [],
+      bootstrapEnvironment(bootstrapOperationID, bootstrapEmail, {
+        BETTER_AUTH_SECRET: rotatedTrustedAuditSecret,
+      }),
+    ),
   ]);
+  assert.deepEqual(
+    bootstrapRetries.map((result) => result.status),
+    [0, 0],
+    bootstrapRetries.map((result) => result.stderr).join("\n"),
+  );
   assert.equal(
     (await queryOne(
       "SELECT count(*)::int AS count FROM trusted_identity_ownership",
@@ -519,12 +532,26 @@ try {
     [crashOperationID],
   );
   assert.equal(interruptedBinding.state, "credential_cleared");
+  const hashAfterInterruptedMutation = await credentialHash(secondAuth.id);
+  assert.notEqual(hashAfterInterruptedMutation, beforeCrash);
   const crashRetry = await runScript(
     recoveryScript,
     [],
-    recoveryEnvironment(crashOperationID, secondEmail),
+    {
+      ...recoveryEnvironment(crashOperationID, secondEmail),
+      BETTER_AUTH_SECRET: rotatedTrustedAuditSecret,
+    },
   );
   assert.equal(crashRetry.status, 0, crashRetry.stderr);
+  assert.equal(await credentialHash(secondAuth.id), hashAfterInterruptedMutation);
+  assert.equal(
+    (await queryOne(
+      `SELECT count(*)::int AS count FROM security_audit_operations
+       WHERE metadata->>'recovery_operation_id' = $1`,
+      [crashOperationID],
+    )).count,
+    1,
+  );
   pass();
 
   const beforeCredentialOperationID = randomUUID();
@@ -582,7 +609,13 @@ try {
   const completedRetry = await runScript(
     recoveryScript,
     [],
-    recoveryEnvironment(beforeCredentialOperationID, beforeCredentialEmail),
+    {
+      ...recoveryEnvironment(
+        beforeCredentialOperationID,
+        beforeCredentialEmail,
+      ),
+      BETTER_AUTH_SECRET: rotatedTrustedAuditSecret,
+    },
   );
   assert.equal(completedRetry.status, 0, completedRetry.stderr);
   assert.equal(

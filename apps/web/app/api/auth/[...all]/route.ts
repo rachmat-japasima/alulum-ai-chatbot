@@ -1,5 +1,8 @@
 import { toNextJsHandler } from "better-auth/next-js";
-import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
+import {
+  getServerAuth,
+  resolveSecurityAuditActor,
+} from "@/lib/auth/server-auth";
 import {
   recordSecurityEvent,
   runWithSecurityAudit,
@@ -127,7 +130,7 @@ function handlers() {
 async function runAudited(
   request: Request,
   path: string,
-  intentInput: Pick<SecurityAuditIntent, "subject" | "targetType" | "targetID">,
+  intentInput: Omit<SecurityAuditIntent, "eventType" | "metadata">,
   operation: () => Promise<Response>,
 ): Promise<Response> {
   const eventType = authEventType(path);
@@ -148,10 +151,11 @@ export async function GET(request: Request): Promise<Response> {
   if (!GET_PATHS.has(path)) {
     return errorResponse(404, "NOT_FOUND");
   }
+  const actor = await resolveSecurityAuditActor(request);
   return runAudited(
     request,
     path,
-    { targetType: "authentication_route", targetID: path },
+    { ...actor, targetType: "authentication_route", targetID: path },
     () => handlers().GET(request),
   );
 }
@@ -159,11 +163,19 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname;
   if (!POST_PATHS.has(path)) return errorResponse(404, "NOT_FOUND");
-  if (AUTHENTICATED_POST_PATHS.has(path)) {
-    const session = await getSessionFromHeaders(request.headers).catch(
-      () => null,
+  const actor = await resolveSecurityAuditActor(request);
+  const routeIntent = {
+    ...actor,
+    targetType: "authentication_route",
+    targetID: path,
+  };
+  if (AUTHENTICATED_POST_PATHS.has(path) && !actor.actorAuthSubject) {
+    return runAudited(
+      request,
+      path,
+      routeIntent,
+      async () => errorResponse(401, "UNAUTHENTICATED"),
     );
-    if (!session) return errorResponse(401, "UNAUTHENTICATED");
   }
   const requestBody = (await request
     .clone()
@@ -184,6 +196,7 @@ export async function POST(request: Request): Promise<Response> {
           ? "security.rate_limit.denied"
           : "security.rate_limit.unavailable",
         outcome: "denied",
+        ...actor,
         subject: auditSubject || null,
         ipAddress: trustedClientIP(request),
         requestID: request.headers.get("x-request-id"),
@@ -221,9 +234,8 @@ export async function POST(request: Request): Promise<Response> {
     request,
     path,
     {
+      ...routeIntent,
       subject: auditSubject || null,
-      targetType: "authentication_route",
-      targetID: path,
     },
     () => handlers().POST(request),
   );

@@ -1,4 +1,8 @@
-import { getRequestSession, getServerAuth } from "@/lib/auth/server-auth";
+import {
+  getRequestSession,
+  getServerAuth,
+  resolveSecurityAuditActor,
+} from "@/lib/auth/server-auth";
 import { isTrustedBFFMutation } from "@/lib/bff/policy";
 import { runWithSecurityAudit } from "@/lib/auth/audit";
 
@@ -50,10 +54,12 @@ export async function DELETE(request: Request): Promise<Response> {
     session_id?: unknown;
   } | null;
   const sessionID = typeof body?.session_id === "string" ? body.session_id : "";
+  const actor = await resolveSecurityAuditActor(request);
   return runWithSecurityAudit(
     request,
     {
       eventType: "authentication.session.revoked",
+      ...actor,
       targetType: "session",
       targetID: sessionID || null,
     },

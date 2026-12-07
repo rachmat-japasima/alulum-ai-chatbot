@@ -2,7 +2,12 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
+import {
+  anonymousSecurityAuditActor,
+  getServerAuth,
+  getSessionFromHeaders,
+  securityAuditActorFromSession,
+} from "@/lib/auth/server-auth";
 import { beginSecurityAudit, settleSecurityAudit } from "@/lib/auth/audit";
 
 export async function logout(): Promise<void> {
@@ -10,14 +15,17 @@ export async function logout(): Promise<void> {
   const request = new Request("https://internal.invalid/logout", {
     headers: requestHeaders,
   });
-  const session = await getSessionFromHeaders(requestHeaders).catch(() => null);
+  const session = await getSessionFromHeaders(requestHeaders);
+  const actor = session
+    ? await securityAuditActorFromSession(session)
+    : anonymousSecurityAuditActor();
   let audit;
   try {
     audit = await beginSecurityAudit(request, {
       eventType: "authentication.session.signed_out",
-      actorAuthSubject: session?.user.id ?? null,
+      ...actor,
       targetType: "session",
-      targetID: session?.session.id ?? null,
+      targetID: actor.sessionID,
     });
   } catch {
     throw new Error("AUDIT_UNAVAILABLE");
@@ -36,9 +44,9 @@ export async function logout(): Promise<void> {
   );
   const auditStatus = await settleSecurityAudit(audit, {
     outcome: result?.success === true ? "success" : "failure",
-    actorAuthSubject: session?.user.id ?? null,
+    ...actor,
     targetType: "session",
-    targetID: session?.session.id ?? null,
+    targetID: actor.sessionID,
     metadata: { auth_success: result?.success === true },
   });
   redirect(`/login?security_audit=${auditStatus}`);

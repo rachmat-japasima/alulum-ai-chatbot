@@ -1039,6 +1039,39 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     await secondContext.close();
   });
 
+  await test.step("authenticated password-change failure retains actor context", async () => {
+    const status = await page.evaluate(async () => {
+      const response = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: "definitely-wrong-password",
+          newPassword: "Replacement-password-2026!",
+          revokeOtherSessions: false,
+        }),
+      });
+      return response.status;
+    });
+    expect([400, 401]).toContain(status);
+  });
+
+  await test.step("unauthenticated session mutation is recorded as anonymous", async () => {
+    const anonymousContext = await browser.newContext({ baseURL: webBaseURL });
+    const response = await anonymousContext.request.delete(
+      "/api/auth/sessions",
+      {
+        headers: {
+          origin: webBaseURL,
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        data: { session_id: "00000000-0000-4000-8000-000000000099" },
+      },
+    );
+    expect(response.status()).toBe(401);
+    await anonymousContext.close();
+  });
+
   await test.step("browser-visible responses and storage never expose assertions", async () => {
     const summary = await getJSON<Record<string, unknown>>(
       page,
@@ -1067,14 +1100,21 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     const events = await db.query<{
       event_type: string;
       outcome: string;
-      metadata: unknown;
+      actor_user_id: string | null;
+      actor_auth_subject: string | null;
+      organization_id: string | null;
+      operation_id: string | null;
+      metadata: Record<string, unknown>;
     }>(
-      `SELECT event_type, outcome, metadata FROM security_audit_events ORDER BY created_at`,
+      `SELECT event_type, outcome, actor_user_id, actor_auth_subject,
+              organization_id, operation_id, metadata
+       FROM security_audit_events ORDER BY created_at`,
     );
     const types = new Set(events.rows.map((row) => row.event_type));
     for (const required of [
       "system.bootstrap_super_admin",
       "authentication.sign_in",
+      "authentication.password.changed",
       "authentication.mfa.enrollment",
       "authentication.mfa.totp",
       "staff.invitation.created",
@@ -1099,6 +1139,128 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
     ]) {
       expect(serialized).not.toContain(secret);
     }
+
+    const identities = await db.query<{
+      email: string;
+      application_user_id: string;
+      auth_user_id: string;
+      organization_id: string;
+    }>(
+      `SELECT lower(email) AS email, id AS application_user_id,
+              auth_user_id, organization_id
+       FROM users
+       WHERE lower(email) = ANY($1::text[])`,
+      [[superAdminEmail, invitedEmail, "staff-b@alulum.test"]],
+    );
+    const identityByEmail = new Map(
+      identities.rows.map((identity) => [identity.email, identity]),
+    );
+    const superAdminIdentity = identityByEmail.get(superAdminEmail.toLowerCase());
+    const invitedIdentity = identityByEmail.get(invitedEmail.toLowerCase());
+    const staffBIdentity = identityByEmail.get("staff-b@alulum.test");
+    expect(superAdminIdentity).toBeTruthy();
+    expect(invitedIdentity).toBeTruthy();
+    expect(staffBIdentity).toBeTruthy();
+
+    const authenticatedSessionEvents = events.rows.filter(
+      (event) =>
+        event.outcome === "success" &&
+        event.operation_id !== null &&
+        new Set([
+          "authentication.invitation.password_set",
+          "authentication.mfa.enrollment",
+          "authentication.invitation.onboarding_completed",
+          "staff.invitation.created",
+          "account.status.changed",
+          "authentication.session.revoked",
+          "authentication.session.signed_out",
+        ]).has(event.event_type),
+    );
+    expect(authenticatedSessionEvents.length).toBeGreaterThanOrEqual(8);
+    for (const event of authenticatedSessionEvents) {
+      expect(event.actor_user_id, event.event_type).toBeTruthy();
+      expect(event.actor_auth_subject, event.event_type).toBeTruthy();
+      expect(event.organization_id, event.event_type).toBeTruthy();
+      expect(event.metadata.session_id, event.event_type).toMatch(
+        /^[0-9a-f-]{36}$/u,
+      );
+      expect(event.metadata.actor_resolution, event.event_type).toBe(
+        "authenticated",
+      );
+    }
+
+    const hasActor = (eventType: string, identity: typeof superAdminIdentity) =>
+      events.rows.some(
+        (event) =>
+          event.event_type === eventType &&
+          event.outcome === "success" &&
+          event.actor_user_id === identity?.application_user_id &&
+          event.actor_auth_subject === identity?.auth_user_id &&
+          event.organization_id === identity?.organization_id,
+      );
+    expect(hasActor("staff.invitation.created", superAdminIdentity)).toBe(true);
+    expect(
+      hasActor("authentication.invitation.password_set", invitedIdentity),
+    ).toBe(true);
+    expect(
+      hasActor("authentication.invitation.onboarding_completed", invitedIdentity),
+    ).toBe(true);
+    expect(hasActor("account.status.changed", superAdminIdentity)).toBe(true);
+    expect(
+      hasActor("authentication.session.revoked", staffBIdentity),
+    ).toBe(true);
+
+    const failedRecovery = events.rows.find(
+      (event) =>
+        event.event_type === "authentication.mfa_recovery.request" &&
+        event.outcome === "failure",
+    );
+    expect(failedRecovery).toMatchObject({
+      actor_user_id: superAdminIdentity?.application_user_id,
+      actor_auth_subject: superAdminIdentity?.auth_user_id,
+      organization_id: superAdminIdentity?.organization_id,
+    });
+    expect(failedRecovery?.metadata.actor_resolution).toBe("authenticated");
+
+    const failedPasswordChange = events.rows.find(
+      (event) =>
+        event.event_type === "authentication.password.changed" &&
+        event.outcome === "failure",
+    );
+    expect(failedPasswordChange).toMatchObject({
+      actor_user_id: staffBIdentity?.application_user_id,
+      actor_auth_subject: staffBIdentity?.auth_user_id,
+      organization_id: staffBIdentity?.organization_id,
+    });
+    expect(failedPasswordChange?.metadata.actor_resolution).toBe(
+      "authenticated",
+    );
+
+    const systemExpiry = events.rows.find(
+      (event) =>
+        event.event_type === "authentication.session.expired" &&
+        event.outcome === "success",
+    );
+    expect(systemExpiry).toMatchObject({
+      actor_user_id: superAdminIdentity?.application_user_id,
+      actor_auth_subject: superAdminIdentity?.auth_user_id,
+      organization_id: superAdminIdentity?.organization_id,
+    });
+    expect(systemExpiry?.metadata).toMatchObject({
+      actor_resolution: "system",
+    });
+
+    const anonymousSessionFailure = events.rows.find(
+      (event) =>
+        event.event_type === "authentication.session.revoked" &&
+        event.outcome === "failure" &&
+        event.metadata.actor_resolution === "anonymous",
+    );
+    expect(anonymousSessionFailure).toMatchObject({
+      actor_user_id: null,
+      actor_auth_subject: null,
+      organization_id: null,
+    });
   });
 
   await test.step("post-mutation audit failure remains recoverable without duplicate events", async () => {
