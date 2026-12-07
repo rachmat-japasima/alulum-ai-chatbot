@@ -10,7 +10,7 @@ export function RefreshButton({ label = "Coba lagi" }: { label?: string }) {
     <Button
       variant="outline"
       size="sm"
-      className="h-11 min-w-11 sm:h-8"
+      className="h-11 min-w-11"
       onClick={() => router.refresh()}
     >
       <RefreshCw aria-hidden />

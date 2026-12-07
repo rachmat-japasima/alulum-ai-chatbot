@@ -88,7 +88,7 @@ export function CreateConversationForm({
               value={selectedUnitId}
               onChange={(event) => setUnitId(event.target.value)}
               disabled={disabled}
-              className="flex h-11 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+              className="flex h-11 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
             >
               {selectedUnitId === "" ? (
                 <option value="">
@@ -117,14 +117,14 @@ export function CreateConversationForm({
               maxLength={200}
               placeholder="Percakapan baru"
               disabled={disabled}
-              className="h-11 sm:h-9"
+              className="h-11"
             />
           </div>
 
           <Button
             type="submit"
             disabled={disabled}
-            className="h-11 min-w-11 sm:h-9 sm:w-auto"
+            className="h-11 min-w-11 sm:w-auto"
           >
             {pending ? "Membuat..." : "Buat percakapan"}
           </Button>
@@ -141,7 +141,7 @@ export function CreateConversationForm({
                 href="/conversations"
                 className={cn(
                   buttonVariants({ variant: "outline", size: "sm" }),
-                  "h-11 min-w-11 sm:h-8",
+                  "h-11 min-w-11",
                 )}
               >
                 Muat ulang daftar

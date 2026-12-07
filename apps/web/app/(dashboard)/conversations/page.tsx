@@ -32,6 +32,7 @@ import {
 import { listConversations, listEducationUnits } from "@/lib/api/server";
 import { requireApplicationSession } from "@/lib/auth/application-session";
 import { can } from "@/lib/auth/permissions";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Percakapan" };
 
@@ -132,10 +133,10 @@ async function ConversationList({ page }: { page: number }) {
                 pastEnd ? (
                   <Link
                     href="/conversations"
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "sm",
-                    })}
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "h-11 min-w-11",
+                    )}
                   >
                     Ke halaman pertama
                   </Link>
@@ -148,7 +149,7 @@ async function ConversationList({ page }: { page: number }) {
                 <li key={conversation.id}>
                   <Link
                     href={`/conversations/${conversation.id}`}
-                    className="flex items-start gap-3 px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex min-h-11 items-start gap-3 px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -188,10 +189,10 @@ async function ConversationList({ page }: { page: number }) {
                 {hasPrevious ? (
                   <Link
                     href={`/conversations?page=${page - 1}`}
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "sm",
-                    })}
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "h-11 min-w-11",
+                    )}
                   >
                     Sebelumnya
                   </Link>
@@ -199,10 +200,10 @@ async function ConversationList({ page }: { page: number }) {
                 {hasNext ? (
                   <Link
                     href={`/conversations?page=${page + 1}`}
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "sm",
-                    })}
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "h-11 min-w-11",
+                    )}
                   >
                     Berikutnya
                   </Link>
