@@ -398,6 +398,26 @@ run_playwright() {
 start_web
 
 if [[ -n "$playwright_image" ]]; then
+	docker_bridge_gateway="$(
+		docker network inspect bridge \
+			--format '{{(index .IPAM.Config 0).Gateway}}'
+	)"
+	playwright_host_gateway="$(
+		docker run --rm \
+			--add-host "host.docker.internal:host-gateway" \
+			--entrypoint getent \
+			"$playwright_image" ahostsv4 host.docker.internal |
+			awk 'NR == 1 { print $1 }'
+	)"
+	printf '%s\n' "$docker_bridge_gateway" >"$evidence_dir/docker-bridge-gateway.txt"
+	printf '%s\n' "$playwright_host_gateway" >"$evidence_dir/playwright-host-gateway.txt"
+	if [[ -z "$docker_bridge_gateway" ||
+		"$docker_bridge_gateway" == 0.0.0.0 ||
+		"$docker_bridge_gateway" == 127.0.0.1 ||
+		"$docker_bridge_gateway" != "$playwright_host_gateway" ]]; then
+		echo "Playwright host.docker.internal ($playwright_host_gateway) does not match the Docker bridge gateway ($docker_bridge_gateway)" >&2
+		exit 1
+	fi
 	openssl req -x509 -nodes -newkey rsa:2048 \
 		-keyout "$test_root/caddy-key.pem" \
 		-out "$test_root/caddy-cert.pem" \
@@ -416,17 +436,29 @@ if [[ -n "$playwright_image" ]]; then
 	docker run -d \
 		--name "$caddy_container" \
 		--add-host "host.docker.internal:host-gateway" \
-		--publish "127.0.0.1:$https_port:8443" \
+		--publish "$docker_bridge_gateway:$https_port:8443" \
 		--mount "type=bind,source=$test_root/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
 		--mount "type=bind,source=$test_root,target=/certs,readonly" \
 		caddy:2-alpine >"$evidence_dir/caddy-container-id.txt"
+	published_endpoint="$(docker port "$caddy_container" 8443/tcp)"
+	expected_endpoint="$docker_bridge_gateway:$https_port"
+	printf '%s\n' "$published_endpoint" >"$evidence_dir/caddy-published-endpoint.txt"
+	[[ "$published_endpoint" == "$expected_endpoint" ]] || {
+		echo "Caddy published $published_endpoint instead of $expected_endpoint" >&2
+		exit 1
+	}
 	for _ in $(seq 1 60); do
-		if curl -kfsS "https://127.0.0.1:$https_port/login" >/dev/null 2>&1; then
+		if curl -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null 2>&1; then
 			break
 		fi
 		sleep 0.5
 	done
-	curl -kfsS "https://127.0.0.1:$https_port/login" >/dev/null
+	curl -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null
+	docker run --rm \
+		--add-host "host.docker.internal:host-gateway" \
+		--entrypoint curl \
+		"$playwright_image" -kfsS "$web_url/login" \
+		>"$evidence_dir/playwright-host-gateway-readiness.html"
 fi
 
 run_playwright restart-phase-1 playwright-junit.xml \
