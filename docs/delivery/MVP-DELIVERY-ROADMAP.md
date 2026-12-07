@@ -1,0 +1,142 @@
+# Roadmap Delivery MVP Lokal Al-Ulum
+
+Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebenaran status, bobot, dan bukti ada di [matriks penyelesaian](MVP-FEATURE-COMPLETION-MATRIX.md). Definisi label status juga hanya didefinisikan di sana.
+
+- Repositori: `rachmat-japasima/alulum-ai-chatbot`
+- Baseline dokumen: `6be5f167cda8d2ac9b51fbb7960b2b5b68d4e21e` (merge PR #9)
+- Lingkup: MVP lokal; production eksplisit di luar lingkup
+- Tanggal baseline: 2026-12-07
+
+## Prinsip urutan
+
+1. Stack lokal yang dapat diulang lebih dulu; tanpa itu acceptance lokal tidak dapat dibuktikan.
+2. Permukaan produk yang sudah punya API dikerjakan sebelum pipeline baru.
+3. Kontrak OpenAPI diselaraskan sebelum menambah rute publik baru.
+4. Gate 3A wajib lulus sebelum keputusan dimensi/provider embedding atau skema vector persisten apa pun.
+5. WhatsApp, takeover, dan admin read surfaces menyusul setelah conversation benar-benar dapat dipakai.
+6. Acceptance A–E lokal dan release report adalah langkah terakhir, bukan pengganti bukti per area.
+
+## Ringkasan 10 item
+
+| ID | Item | Dependensi | Status | Stream |
+|---|---|---|---|---|
+| DLV-01 | Local core stack dan idempotent dev seed | — | `NOT STARTED` | Rig |
+| DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `PARTIAL` | Forge |
+| DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | DLV-02 (rute conversation sudah ada) | `PARTIAL` | Forge |
+| DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `NOT STARTED` | Anvil + Forge |
+| DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
+| DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 | `BLOCKED` | Anvil + owner |
+| DLV-07 | WAHA adapter, webhook, inbound, outbox, delivery status | DLV-01; WAHA/nomor menyusul | `NOT STARTED` | Anvil + Rig |
+| DLV-08 | Human takeover dan return-to-AI | DLV-02, DLV-07 | `NOT STARTED` | Forge + Anvil |
+| DLV-09 | Admin read surfaces dan operational monitoring | DLV-02, DLV-07 | `PARTIAL` | Forge + Anvil |
+| DLV-10 | Acceptance Scenario A–E lokal dan release report | DLV-01 sampai DLV-09 | `BLOCKED` | Rig + Lens |
+
+## Detail item
+
+### DLV-01 — Local core stack dan idempotent dev seed
+
+- **Dependensi:** tidak ada.
+- **Unblock condition:** keputusan owner untuk menyediakan stack lokal; tidak ada keputusan teknis lain yang menahan.
+- **Lingkup:** satu jalur start untuk PostgreSQL/pgvector, Redis, Go API, ADK, dan Next.js; seed idempotent untuk education unit, web channel, dan super admin; bootstrap terdokumentasi; health/readiness yang dapat diperiksa.
+- **Exit criteria:** clean install berhasil dalam satu jalur perintah, seed dapat dijalankan berulang tanpa duplikasi, seluruh service sehat, dan acceptance browser lokal dapat dijalankan tanpa langkah manual yang tidak terdokumentasi.
+- **Status:** `NOT STARTED`. Root Compose, root Makefile, web image, web health route, proxy, worker, backup, monitoring, dan one-command startup belum ada; PostgreSQL, Redis, dan ADK masih dirakit manual.
+- **Owner/stream:** Rig.
+- **Catatan:** panduan lokal untuk item ini dimiliki Rig dan sengaja **tidak** dibuat di PR delivery ini.
+- **Referensi:** [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [risiko R-02](MVP-RISK-REGISTER.md), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
+
+### DLV-02 — Conversation create/list/detail wiring
+
+- **Dependensi:** DLV-01 untuk acceptance browser lokal. Backend sudah menyediakan `POST /api/v1/conversations`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{id}`, dan BFF allowlist.
+- **Unblock condition:** seed education unit dan super admin dari DLV-01 agar percakapan baru dapat dibuat tanpa SQL.
+- **Lingkup:** kontrol create conversation, list server-backed, detail server-backed, dan dashboard count; fixture demo hanya di belakang flag eksplisit.
+- **Exit criteria:** pengguna yang baru login dapat membuat percakapan, melihatnya di list, membuka detail, dan mengirim pesan melalui jalur nyata; satu browser E2E produk lolos secara lokal.
+- **Status:** `PARTIAL`. API, SSE, idempotency, history, recovery, dan BFF sudah ada; list, detail, dan dashboard UI masih memakai fixture mock dan belum ada create flow.
+- **Owner/stream:** Forge.
+- **Referensi:** [apps/web/README.md](../../apps/web/README.md), [BFF policy](../../apps/web/lib/bff/policy.ts), [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [acceptance C](MVP-ACCEPTANCE-TEST-PLAN.md).
+
+### DLV-03 — OpenAPI reconciliation untuk auth/staff/recovery/internal
+
+- **Dependensi:** DLV-02 tidak menahan pekerjaan kontrak, tetapi rute conversation sebaiknya stabil lebih dulu.
+- **Unblock condition:** inventaris rute live dari router Go dan handler Next.js.
+- **Lingkup:** selaraskan `packages/contracts/openapi/openapi.yaml` dengan rute auth/staff/recovery/internal yang benar-benar berjalan; tandai rute internal sebagai private dan jangan mengekspos payload provider.
+- **Exit criteria:** setiap rute live yang dikonsumsi web atau runtime memiliki kontrak; tidak ada rute terdokumentasi yang tidak ada; contract test tetap lulus.
+- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, dan ai/runs; rute staff, recovery, dan internal belum tercermin.
+- **Owner/stream:** Forge.
+- **Referensi:** [OpenAPI](../../packages/contracts/openapi/openapi.yaml), [contracts README](../../packages/contracts/README.md), [risk R-10](MVP-RISK-REGISTER.md).
+
+### DLV-04 — Knowledge intake v1 dan publish loop
+
+- **Dependensi:** DLV-01.
+- **Unblock condition:** stack lokal dan seed dari DLV-01. Gate 3A **tidak** diperlukan untuk intake, review, publish, dan full-text retrieval tanpa embedding.
+- **Lingkup:** upload atau controlled text intake, storage adapter lokal, extraction placeholder, document/version record, review, approve, publish atomik, dan retrieval hanya dari versi published. OCR boleh ditunda.
+- **Exit criteria:** dokumen dapat masuk, direview, dipublikasikan, dan muncul di retrieval tanpa SQL manual; draft dan versi superseded tidak muncul; perubahan versi tercatat.
+- **Status:** `NOT STARTED`. Skema relasional dan FTS published-only sudah ada, tetapi upload, object storage, extraction/OCR, chunking, review, approve, dan publish belum ada; worker hanya `.gitkeep`.
+- **Owner/stream:** Anvil + Forge.
+- **Referensi:** [docs/06](../06-knowledge-rag.md), [router Go](../../services/api/internal/httpapi/router.go), [worker placeholder](../../services/workers/document-processing/.gitkeep), [seed SQL](../../services/api/test/e2e/seed.sql), [acceptance B](MVP-ACCEPTANCE-TEST-PLAN.md).
+
+### DLV-05 — Real provider spike dan evaluasi grounded Indonesian
+
+- **Dependensi:** DLV-04 (korpus nyata) dan keputusan owner atas kredensial/provider budget.
+- **Unblock condition:** dokumen published dari DLV-04 dan kredensial provider yang disetujui owner.
+- **Lingkup:** jalankan `provider_spike.py`, verifikasi tool calling/streaming/structured output/timeout/fallback, dan susun eval set FAQ Indonesia dengan citation dan refusal case.
+- **Exit criteria:** setidaknya satu panggilan provider nyata terdokumentasi; eval set dijalankan dengan hasil yang dapat direproduksi; kegagalan provider menghasilkan fallback/error terkontrol.
+- **Status:** `PARTIAL`. Script spike ada, tetapi tidak dijalankan CI; seluruh E2E memakai runtime deterministik dan tidak ada evaluasi grounded Indonesia.
+- **Owner/stream:** Anvil.
+- **Referensi:** [docs/05](../05-agent-runtime.md), [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [provider spike](../../services/agent-runtime/scripts/provider_spike.py), [deterministic ADK](../../services/api/test/e2e/deterministic_adk.py), [risk R-04](MVP-RISK-REGISTER.md).
+
+### DLV-06 — Gate 3A embedding/hybrid retrieval
+
+- **Dependensi:** DLV-04 dan DLV-05.
+- **Unblock condition:** Gate 3A disetujui owner. Sebelum itu, jangan memilih dimensi/provider embedding atau menambah skema vector persisten.
+- **Lingkup:** keputusan embedding provider/model/dimensi, strategi re-index, backfill, hybrid retrieval (FTS + pgvector), dan evaluasi kualitas retrieval Indonesia.
+- **Exit criteria:** keputusan Gate 3A tercatat; index konsisten dengan dimensi yang disetujui; hybrid retrieval menggantikan FTS-only pada jalur yang disepakati; eval retrieval membaik tanpa menurunkan citation/refusal.
+- **Status:** `BLOCKED`. Gate 3A belum disetujui; `knowledge_chunks.embedding` sengaja tanpa dimensi dan retrieval hanya full-text.
+- **Owner/stream:** Anvil + owner (Gate 3A); review Lens.
+- **Referensi:** [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [docs/06](../06-knowledge-rag.md), [contracts README](../../packages/contracts/README.md), [keputusan D-04](MVP-DECISION-LOG.md), [risk R-05](MVP-RISK-REGISTER.md).
+
+### DLV-07 — WAHA adapter, webhook validation/dedup, inbound, outbound outbox, delivery status
+
+- **Dependensi:** DLV-01. Instance WAHA dan nomor resmi adalah keputusan owner terpisah dan tidak menahan core stack.
+- **Unblock condition:** stack lokal dari DLV-01; kredensial WAHA dan nomor resmi disediakan owner saat item ini dimulai.
+- **Lingkup:** implementasi adapter WAHA, validasi signature/token, validasi payload, deduplication, persist inbound sebelum AI, queue consumer, outbound outbox, retry, dan delivery status.
+- **Exit criteria:** webhook valid tersimpan sebelum AI; webhook duplikat tidak menggandakan jawaban; outbound retry tidak menggandakan pesan; status pengiriman tercatat; smoke test lokal lolos.
+- **Status:** `NOT STARTED`. Hanya interface dan tabel skema; tidak ada client WAHA, webhook route, queue consumer, outbound dispatcher, atau delivery-status processing.
+- **Owner/stream:** Anvil + Rig.
+- **Referensi:** [docs/07](../07-whatsapp-integration.md), [ADR-007](../adr/ADR-007-whatsapp-adapter.md), [adapter Go](../../services/api/internal/whatsapp/adapter.go), [acceptance D](MVP-ACCEPTANCE-TEST-PLAN.md), [risk R-06](MVP-RISK-REGISTER.md).
+
+### DLV-08 — Human takeover dan return-to-AI
+
+- **Dependensi:** DLV-02 dan DLV-07.
+- **Unblock condition:** conversation nyata dan kanal WhatsApp berjalan; arah scope owner sudah ada, tetapi desain state dan permission perlu disetujui sebelum implementasi.
+- **Lingkup:** assignment, takeover state, staff reply, return-to-AI, inbox filter, audit, dan enforcement Go.
+- **Exit criteria:** admin dapat mengambil alih, membalas sebagai manusia, dan mengembalikan percakapan ke AI; semua transisi teraudit; AI tidak membalas selama takeover aktif.
+- **Status:** `NOT STARTED`. Tidak ada endpoint/state assignment, takeover, staff reply, atau return-to-AI. Teks PRD/roadmap lama mengecualikan fitur ini; direktif owner yang lebih baru menambahkannya ke MVP.
+- **Owner/stream:** Forge + Anvil.
+- **Referensi:** [docs/00](../00-project-overview.md), [docs/14](../14-roadmap.md), [docs/15](../15-dashboard.md), [keputusan D-03](MVP-DECISION-LOG.md), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
+
+### DLV-09 — Admin read surfaces dan operational monitoring
+
+- **Dependensi:** DLV-02 dan DLV-07.
+- **Unblock condition:** data conversation dan channel nyata tersedia untuk dibaca.
+- **Lingkup:** user/role/scope listing dan editing, audit read API/UI, knowledge admin, conversation operations, monitoring health/metrics, dan provider connection status.
+- **Exit criteria:** admin dapat mengoperasikan sistem tanpa akses langsung ke database; read surface memakai otorisasi Go; monitoring menampilkan status nyata, bukan placeholder.
+- **Status:** `PARTIAL`. Staff invitation/status dan MFA recovery berjalan; user/role/scope listing, audit read, knowledge admin, conversation operations, monitoring aggregate, dan provider status masih kosong atau shell.
+- **Owner/stream:** Forge + Anvil.
+- **Referensi:** [docs/15](../15-dashboard.md), [docs/16](../16-monitoring.md), [apps/web/README.md](../../apps/web/README.md), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
+
+### DLV-10 — Acceptance Scenario A–E lokal dan release report
+
+- **Dependensi:** DLV-01 sampai DLV-09.
+- **Unblock condition:** seluruh prasyarat scenario tersedia dan stack lokal dapat dijalankan ulang dari clean state.
+- **Lingkup:** eksekusi Scenario A–E di environment lokal, pengumpulan bukti, klasifikasi PASS/FAIL, dan release report.
+- **Exit criteria:** setiap scenario memiliki bukti lokal yang dapat direproduksi; tidak ada verdict yang bersandar pada CI hosted saja; release report mencatat gap yang tersisa.
+- **Status:** `BLOCKED`. Acceptance lokal belum dijalankan; A baru terbukti di hosted CI, B dan D gagal, C dan E parsial.
+- **Owner/stream:** Rig + Lens.
+- **Referensi:** [acceptance plan](MVP-ACCEPTANCE-TEST-PLAN.md), [docs/13](../13-testing-acceptance.md), [progress report](PROGRESS-REPORT.md).
+
+## Gate dan keputusan yang mengikat roadmap
+
+- Gate 3A mendahului DLV-06 dan setiap keputusan dimensi/provider embedding atau skema vector persisten. DLV-04 boleh berjalan tanpa embedding.
+- Nomor WhatsApp resmi, instance WAHA, dan kredensial provider adalah keputusan owner yang lebih lambat; core stack tidak menunggu.
+- Human takeover adalah tambahan scope dari direktif owner yang lebih baru dan menggantikan teks pengecualian lama.
+- PR delivery ini hanya menerbitkan enam dokumen. Panduan lokal untuk DLV-01 dimiliki Rig dan tidak diduplikasi di sini.
