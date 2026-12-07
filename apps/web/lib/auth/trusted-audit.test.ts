@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 
 import {
+  classifyTrustedAuditIdentity,
+  legacyTrustedAuditFingerprint,
   trustedAuditFingerprint,
   trustedAuditIdempotencyKey,
   trustedAuditOperationID,
   trustedRecordID,
+  type TrustedAuditOperation,
 } from "./trusted-audit.ts";
 
 process.env.BETTER_AUTH_SECRET = "trusted-audit-test-secret-0123456789";
@@ -99,4 +103,63 @@ test("trusted operation continuity survives Better Auth secret rotation", () => 
       process.env.BETTER_AUTH_SECRET = originalSecret;
     }
   }
+});
+
+test("trusted audit identity classification fails closed for invalid versions", () => {
+  const currentID = "11111111-1111-5111-8111-111111111111";
+  const legacyID = "22222222-2222-5222-8222-222222222222";
+  const operation = (
+    id: string,
+    operation_identity_version?: unknown,
+  ): TrustedAuditOperation => ({
+    id,
+    event_type: "system.break_glass_mfa_reset",
+    state: "intent",
+    outcome: null,
+    actor_user_id: null,
+    actor_auth_subject: null,
+    organization_id: null,
+    subject_hash: null,
+    target_type: null,
+    target_id: null,
+    failure_code: null,
+    metadata:
+      operation_identity_version === undefined
+        ? {}
+        : { operation_identity_version },
+  });
+
+  assert.equal(
+    classifyTrustedAuditIdentity(operation(currentID, "sha256-v1"), currentID),
+    "sha256-v1",
+  );
+  assert.equal(
+    classifyTrustedAuditIdentity(operation(legacyID), currentID),
+    "legacy-hmac",
+  );
+  assert.equal(
+    classifyTrustedAuditIdentity(operation(currentID), currentID),
+    "unsupported",
+  );
+  assert.equal(
+    classifyTrustedAuditIdentity(operation(legacyID, "future-v2"), currentID),
+    "unsupported",
+  );
+  assert.equal(
+    classifyTrustedAuditIdentity(operation(legacyID, "sha256-v1"), currentID),
+    "unsupported",
+  );
+});
+
+test("legacy credential fingerprints use the historical HMAC construction", () => {
+  const secret = "legacy-fingerprint-test-secret-0123456789";
+  const value = "recovery-operation:auth-user:credential-hash";
+  const expected = createHmac("sha256", secret)
+    .update(`fingerprint:recovery-credential\0${value}`)
+    .digest("hex");
+  assert.equal(
+    legacyTrustedAuditFingerprint(secret, "recovery-credential", value),
+    expected,
+  );
+  assert.equal(expected.length, 64);
 });

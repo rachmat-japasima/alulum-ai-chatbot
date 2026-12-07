@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 
 import pg from "../../apps/web/node_modules/pg/lib/index.js";
@@ -21,6 +22,7 @@ const auditReconcileScript = `${webRoot}/scripts/auth-audit-reconcile.ts`;
 const pool = new Pool({ connectionString: databaseURL });
 const baseEnvironment = process.env;
 let scenarios = 0;
+const trustedAuditSecret = "p84e1r4-local-auth-secret-0123456789";
 
 function pass() {
   scenarios += 1;
@@ -31,7 +33,7 @@ function webEnvironment(values = {}) {
     ...baseEnvironment,
     AUTH_DATABASE_URL: databaseURL,
     BETTER_AUTH_URL: "http://localhost:3000",
-    BETTER_AUTH_SECRET: "p84e1r4-local-auth-secret-0123456789",
+    BETTER_AUTH_SECRET: trustedAuditSecret,
     AUTH_JWT_ISSUER: "http://localhost:3000",
     AUTH_JWT_AUDIENCE: "alulum-go-api",
     NODE_ENV: "test",
@@ -58,6 +60,28 @@ async function runScript(path, args = [], environment = {}) {
       stderr: error.stderr ?? String(error),
     };
   }
+}
+
+function recoveryTracePath(operationID) {
+  const capturePath =
+    process.env.AUTH_EMAIL_TEST_CAPTURE_PATH ??
+    "/tmp/p84e1r4-email-capture.ndjson";
+  return `${capturePath}.recovery-${operationID}.trace`;
+}
+
+function assertNoCredentialPhase(operationID) {
+  const tracePath = recoveryTracePath(operationID);
+  if (!existsSync(tracePath)) return;
+  assert.doesNotMatch(
+    readFileSync(tracePath, "utf8"),
+    /credential_(?:preparation|mutation)_started/u,
+  );
+}
+
+function assertCredentialPhases(operationID) {
+  const trace = readFileSync(recoveryTracePath(operationID), "utf8");
+  assert.match(trace, /credential_preparation_started/u);
+  assert.match(trace, /credential_mutation_started/u);
 }
 
 async function queryOne(sql, values = []) {
@@ -119,6 +143,162 @@ async function credentialHash(authUserID) {
   return row?.password ?? null;
 }
 
+function recordID(namespace, value) {
+  const bytes = createHash("sha256")
+    .update(`${namespace}\0${value}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function legacyCredentialFingerprint(shape, secret, operationID, authUserID, hash) {
+  const namespace = shape === "immediate" ? "fingerprint:recovery-credential" : "fingerprint:credential";
+  const value =
+    shape === "immediate" ? `${operationID}:${authUserID}:${hash}` : hash;
+  return createHmac("sha256", secret).update(`${namespace}\0${value}`).digest("hex");
+}
+
+function legacyAuditID(shape, secret, operationID, authUserID) {
+  const namespace =
+    shape === "immediate"
+      ? "break-glass-super-admin-mfa-operation"
+      : "break-glass-super-admin-mfa";
+  const value =
+    shape === "immediate" ? operationID : `${operationID}:${authUserID}`;
+  const idempotencyKey = createHmac("sha256", secret)
+    .update(`${namespace}\0${value}`)
+    .digest("hex");
+  return recordID(
+    "security-audit-operation",
+    `system.break_glass_mfa_reset\0${idempotencyKey}`,
+  );
+}
+
+function currentAuditID(operationID) {
+  const idempotencyKey = createHash("sha256")
+    .update(`break-glass-super-admin-mfa-operation\0${operationID}`)
+    .digest("hex");
+  return recordID(
+    "security-audit-operation",
+    `system.break_glass_mfa_reset\0${idempotencyKey}`,
+  );
+}
+
+async function insertRecoveryAudit({
+  id,
+  target,
+  metadata,
+  state = "intent",
+  outcome = null,
+  actorUserID = target.user.id,
+  targetType = "application_user",
+}) {
+  await pool.query(
+    `INSERT INTO security_audit_operations (
+       id, event_type, state, outcome, actor_user_id, actor_auth_subject,
+       organization_id, target_type, target_id, completed_at, finalized_at,
+       metadata
+     ) VALUES ($1, 'system.break_glass_mfa_reset', $2::varchar, $3, $4, $5, $6,
+               $9::varchar, $7,
+               CASE WHEN $2::varchar IN ('completed', 'finalized') THEN now() ELSE NULL END,
+               CASE WHEN $2::varchar = 'finalized' THEN now() ELSE NULL END,
+               $8::jsonb)`,
+    [
+      id,
+      state,
+      outcome,
+      actorUserID,
+      target.authUser.id,
+      target.user.organization_id,
+      target.user.id,
+      JSON.stringify(metadata),
+      targetType,
+    ],
+  );
+  if (state === "finalized") {
+    await pool.query(
+      `INSERT INTO security_audit_events (
+         event_type, outcome, actor_user_id, actor_auth_subject,
+         organization_id, metadata, operation_id
+       ) VALUES ('system.break_glass_mfa_reset', $1, $2, $3, $4, $5::jsonb, $6)`,
+      [
+        outcome,
+        target.user.id,
+        target.authUser.id,
+        target.user.organization_id,
+        JSON.stringify(metadata),
+        id,
+      ],
+    );
+  }
+}
+
+async function insertRecoveryBinding({
+  operationID,
+  target,
+  state,
+  persistOperationID = true,
+}) {
+  const id = recordID("break-glass-recovery-action", operationID);
+  await pool.query(
+    `INSERT INTO auth_recovery_actions (
+       id, operation_id, target_user_id, target_auth_user_id, requested_by,
+       organization_id, action, state, reason, completed_at
+     ) VALUES ($1, $2, $3, $4, $3, $5, 'break_glass_mfa_reset', $6::varchar,
+               'Legacy recovery compatibility fixture',
+               CASE WHEN $6::varchar = 'completed' THEN now() ELSE NULL END)`,
+    [
+      id,
+      persistOperationID ? operationID : null,
+      target.user.id,
+      target.authUser.id,
+      target.user.organization_id,
+      state,
+    ],
+  );
+  return id;
+}
+
+async function insertRecoveryOutbox({
+  operationID,
+  recoveryActionID,
+  targetAuthUserID,
+  state = "delivered",
+}) {
+  await pool.query(
+    `INSERT INTO recovery_notification_outbox (
+       id, operation_id, recovery_action_id, target_auth_user_id,
+       notification_type, state, attempt_count, delivered_at
+     ) VALUES ($1, $2, $3, $4, 'password_reset', $5::varchar, 1,
+               CASE WHEN $5::varchar = 'delivered' THEN now() ELSE NULL END)`,
+    [
+      recordID("break-glass-notification", operationID),
+      operationID,
+      recoveryActionID,
+      targetAuthUserID,
+      state,
+    ],
+  );
+}
+
+async function countRecoveryAudits(operationID) {
+  return (
+    await queryOne(
+      `SELECT count(*)::int AS count
+       FROM security_audit_operations
+       WHERE event_type = 'system.break_glass_mfa_reset'
+         AND (
+           metadata->>'recovery_operation_id' = $1
+           OR metadata->>'recovery_action_id' = $2
+         )`,
+      [operationID, recordID("break-glass-recovery-action", operationID)],
+    )
+  ).count;
+}
+
 async function installSlowUserUpdateTrigger() {
   await pool.query(`
     CREATE OR REPLACE FUNCTION p84e1r4_slow_user_update() RETURNS trigger AS $$
@@ -173,7 +353,18 @@ async function createSuperAdmin(email, name, password) {
        FROM roles WHERE roles.key = 'super_admin'`,
     [user.id, organization.id],
   );
-  return { authUser, user };
+  return { authUser, user: { ...user, organization_id: organization.id } };
+}
+
+async function createRecoveryFixtureAdmin(label) {
+  const email = `legacy-${label}-${randomUUID()}@alulum.test`;
+  const password = `Legacy-${label}-password-2026!`;
+  const target = await createSuperAdmin(
+    email,
+    `Legacy ${label} Super Admin`,
+    password,
+  );
+  return { email, password, ...target };
 }
 
 async function waitFor(predicate, timeoutMs = 10_000) {
@@ -243,6 +434,7 @@ function recoveryEnvironment(operationID, email) {
     AUTH_RECOVERY_OPERATION_ID: operationID,
     AUTH_RECOVERY_EMAIL: email,
     AUTH_RECOVERY_REASON: "P84 E1-R4 isolated verification",
+    AUTH_RECOVERY_TEST_TRACE_PATH: recoveryTracePath(operationID),
   };
 }
 
@@ -629,6 +821,691 @@ try {
     )).state,
     "finalized",
   );
+  pass();
+
+  const legacyImmediateTarget = await createRecoveryFixtureAdmin("immediate");
+  const legacyImmediateOperationID = randomUUID();
+  const legacyImmediateHash = await credentialHash(legacyImmediateTarget.authUser.id);
+  const legacyImmediateAuditID = legacyAuditID(
+    "immediate",
+    trustedAuditSecret,
+    legacyImmediateOperationID,
+    legacyImmediateTarget.authUser.id,
+  );
+  await insertRecoveryAudit({
+    id: legacyImmediateAuditID,
+    target: legacyImmediateTarget,
+    state: "completed",
+    outcome: "success",
+    metadata: {
+      recovery_operation_id: legacyImmediateOperationID,
+      lifecycle_phase: "recovery_completed",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+      break_glass: true,
+      after_version: legacyCredentialFingerprint(
+        "immediate",
+        trustedAuditSecret,
+        legacyImmediateOperationID,
+        legacyImmediateTarget.authUser.id,
+        legacyImmediateHash,
+      ),
+    },
+  });
+  const legacyImmediateBindingID = await insertRecoveryBinding({
+    operationID: legacyImmediateOperationID,
+    target: legacyImmediateTarget,
+    state: "completed",
+  });
+  await insertRecoveryOutbox({
+    operationID: legacyImmediateOperationID,
+    recoveryActionID: legacyImmediateBindingID,
+    targetAuthUserID: legacyImmediateTarget.authUser.id,
+  });
+  const legacyImmediateRetry = await runScript(
+    recoveryScript,
+    [],
+    {
+      ...recoveryEnvironment(
+        legacyImmediateOperationID,
+        legacyImmediateTarget.email,
+      ),
+      BETTER_AUTH_SECRET: rotatedTrustedAuditSecret,
+      BETTER_AUTH_SECRETS: `2:${rotatedTrustedAuditSecret},1:${trustedAuditSecret}`,
+    },
+  );
+  assert.equal(
+    legacyImmediateRetry.status,
+    0,
+    legacyImmediateRetry.stderr,
+  );
+  assert.equal(
+    await credentialHash(legacyImmediateTarget.authUser.id),
+    legacyImmediateHash,
+  );
+  assert.equal(await countRecoveryAudits(legacyImmediateOperationID), 1);
+  assert.equal(
+    (await queryOne("SELECT state FROM security_audit_operations WHERE id = $1", [
+      legacyImmediateAuditID,
+    ])).state,
+    "finalized",
+  );
+  assert.equal(
+    (await queryOne(
+      "SELECT state FROM auth_recovery_actions WHERE id = $1",
+      [legacyImmediateBindingID],
+    )).state,
+    "completed",
+  );
+  assert.match(legacyImmediateRetry.stdout, /resumed=true/u);
+  assertNoCredentialPhase(legacyImmediateOperationID);
+  pass();
+
+  const legacyOldTarget = await createRecoveryFixtureAdmin("old");
+  const legacyOldOperationID = randomUUID();
+  const legacyOldHash = await credentialHash(legacyOldTarget.authUser.id);
+  const legacyOldBindingID = recordID(
+    "break-glass-recovery-action",
+    legacyOldOperationID,
+  );
+  const legacyOldAuditID = legacyAuditID(
+    "old",
+    trustedAuditSecret,
+    legacyOldOperationID,
+    legacyOldTarget.authUser.id,
+  );
+  await insertRecoveryAudit({
+    id: legacyOldAuditID,
+    target: legacyOldTarget,
+    state: "completed",
+    outcome: "success",
+    metadata: {
+      recovery_action_id: legacyOldBindingID,
+      lifecycle_phase: "recovery_completed",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+      break_glass: true,
+      after_version: legacyCredentialFingerprint(
+        "old",
+        trustedAuditSecret,
+        legacyOldOperationID,
+        legacyOldTarget.authUser.id,
+        legacyOldHash,
+      ),
+    },
+  });
+  await insertRecoveryBinding({
+    operationID: legacyOldOperationID,
+    target: legacyOldTarget,
+    state: "completed",
+    persistOperationID: false,
+  });
+  await insertRecoveryOutbox({
+    operationID: legacyOldOperationID,
+    recoveryActionID: legacyOldBindingID,
+    targetAuthUserID: legacyOldTarget.authUser.id,
+  });
+  const legacyOldRetry = await runScript(
+    recoveryScript,
+    [],
+    {
+      ...recoveryEnvironment(legacyOldOperationID, legacyOldTarget.email),
+      BETTER_AUTH_SECRET: rotatedTrustedAuditSecret,
+      BETTER_AUTH_SECRETS: `2:${rotatedTrustedAuditSecret},1:${trustedAuditSecret}`,
+    },
+  );
+  assert.equal(legacyOldRetry.status, 0, legacyOldRetry.stderr);
+  assert.equal(await credentialHash(legacyOldTarget.authUser.id), legacyOldHash);
+  assert.equal(await countRecoveryAudits(legacyOldOperationID), 1);
+  assert.equal(
+    (await queryOne("SELECT state FROM auth_recovery_actions WHERE id = $1", [
+      legacyOldBindingID,
+    ])).state,
+    "completed",
+  );
+  assertNoCredentialPhase(legacyOldOperationID);
+  pass();
+
+  const legacyBeforeTarget = await createRecoveryFixtureAdmin("before");
+  const legacyBeforeOperationID = randomUUID();
+  const legacyBeforeHash = await credentialHash(legacyBeforeTarget.authUser.id);
+  await insertRecoveryAudit({
+    id: legacyAuditID(
+      "immediate",
+      trustedAuditSecret,
+      legacyBeforeOperationID,
+      legacyBeforeTarget.authUser.id,
+    ),
+    target: legacyBeforeTarget,
+    metadata: {
+      recovery_operation_id: legacyBeforeOperationID,
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryBinding({
+    operationID: legacyBeforeOperationID,
+    target: legacyBeforeTarget,
+    state: "preparing",
+  });
+  const legacyBeforeRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(legacyBeforeOperationID, legacyBeforeTarget.email),
+  );
+  assert.notEqual(legacyBeforeRetry.status, 0);
+  assert.match(
+    legacyBeforeRetry.stderr,
+    /LEGACY_RECOVERY_OPERATION_REQUIRES_RECONCILIATION/u,
+  );
+  assert.equal(await credentialHash(legacyBeforeTarget.authUser.id), legacyBeforeHash);
+  assert.equal(await countRecoveryAudits(legacyBeforeOperationID), 1);
+  assert.deepEqual(
+    await queryOne(
+      `SELECT audit.state AS audit_state, binding.state AS binding_state
+       FROM security_audit_operations AS audit
+       JOIN auth_recovery_actions AS binding ON binding.operation_id::text = $1
+       WHERE audit.metadata->>'recovery_operation_id' = $1`,
+      [legacyBeforeOperationID],
+    ),
+    { audit_state: "intent", binding_state: "preparing" },
+  );
+  assertNoCredentialPhase(legacyBeforeOperationID);
+  pass();
+
+  const legacyAfterTarget = await createRecoveryFixtureAdmin("after");
+  const legacyAfterOperationID = randomUUID();
+  const legacyAfterHash = await credentialHash(legacyAfterTarget.authUser.id);
+  const legacyAfterBindingID = await insertRecoveryBinding({
+    operationID: legacyAfterOperationID,
+    target: legacyAfterTarget,
+    state: "credential_cleared",
+  });
+  await insertRecoveryAudit({
+    id: legacyAuditID(
+      "immediate",
+      trustedAuditSecret,
+      legacyAfterOperationID,
+      legacyAfterTarget.authUser.id,
+    ),
+    target: legacyAfterTarget,
+    metadata: {
+      recovery_operation_id: legacyAfterOperationID,
+      recovery_action_id: legacyAfterBindingID,
+      lifecycle_phase: "credential_prepared",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+      after_version: legacyCredentialFingerprint(
+        "immediate",
+        trustedAuditSecret,
+        legacyAfterOperationID,
+        legacyAfterTarget.authUser.id,
+        legacyAfterHash,
+      ),
+    },
+  });
+  const legacyAfterRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(legacyAfterOperationID, legacyAfterTarget.email),
+  );
+  assert.notEqual(legacyAfterRetry.status, 0);
+  assert.equal(await credentialHash(legacyAfterTarget.authUser.id), legacyAfterHash);
+  assert.equal(await countRecoveryAudits(legacyAfterOperationID), 1);
+  assert.equal(
+    (await queryOne("SELECT state FROM auth_recovery_actions WHERE id = $1", [
+      legacyAfterBindingID,
+    ])).state,
+    "credential_cleared",
+  );
+  assertNoCredentialPhase(legacyAfterOperationID);
+  pass();
+
+  const missingAuditTarget = await createRecoveryFixtureAdmin("missing-audit");
+  const missingAuditOperationID = randomUUID();
+  const missingAuditHash = await credentialHash(missingAuditTarget.authUser.id);
+  await insertRecoveryBinding({
+    operationID: missingAuditOperationID,
+    target: missingAuditTarget,
+    state: "preparing",
+  });
+  const missingAuditRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(missingAuditOperationID, missingAuditTarget.email),
+  );
+  assert.notEqual(missingAuditRetry.status, 0);
+  assert.match(
+    missingAuditRetry.stderr,
+    /LEGACY_RECOVERY_AUDIT_EVIDENCE_MISSING/u,
+  );
+  assert.equal(await credentialHash(missingAuditTarget.authUser.id), missingAuditHash);
+  assert.equal(await countRecoveryAudits(missingAuditOperationID), 0);
+  assert.equal(
+    (await queryOne(
+      "SELECT state FROM auth_recovery_actions WHERE operation_id = $1",
+      [missingAuditOperationID],
+    )).state,
+    "preparing",
+  );
+  assertNoCredentialPhase(missingAuditOperationID);
+  pass();
+
+  const ambiguousTarget = await createRecoveryFixtureAdmin("ambiguous");
+  const ambiguousOperationID = randomUUID();
+  const ambiguousHash = await credentialHash(ambiguousTarget.authUser.id);
+  const ambiguousBindingID = await insertRecoveryBinding({
+    operationID: ambiguousOperationID,
+    target: ambiguousTarget,
+    state: "completed",
+  });
+  await insertRecoveryAudit({
+    id: randomUUID(),
+    target: ambiguousTarget,
+    state: "completed",
+    outcome: "success",
+    metadata: {
+      recovery_operation_id: ambiguousOperationID,
+      lifecycle_phase: "recovery_completed",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryAudit({
+    id: randomUUID(),
+    target: ambiguousTarget,
+    state: "completed",
+    outcome: "success",
+    metadata: {
+      recovery_action_id: ambiguousBindingID,
+      lifecycle_phase: "recovery_completed",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  const ambiguousRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(ambiguousOperationID, ambiguousTarget.email),
+  );
+  assert.notEqual(ambiguousRetry.status, 0);
+  assert.match(ambiguousRetry.stderr, /LEGACY_RECOVERY_OPERATION_AMBIGUOUS/u);
+  assert.equal(await credentialHash(ambiguousTarget.authUser.id), ambiguousHash);
+  assert.equal(await countRecoveryAudits(ambiguousOperationID), 2);
+  assert.deepEqual(
+    await queryOne(
+      `SELECT array_agg(state ORDER BY id) AS states
+       FROM security_audit_operations
+       WHERE event_type = 'system.break_glass_mfa_reset'
+         AND (
+           metadata->>'recovery_operation_id' = $1
+           OR metadata->>'recovery_action_id' = $2
+         )`,
+      [ambiguousOperationID, ambiguousBindingID],
+    ),
+    { states: ["completed", "completed"] },
+  );
+  assertNoCredentialPhase(ambiguousOperationID);
+  pass();
+
+  const outboxMismatchTarget = await createRecoveryFixtureAdmin("outbox");
+  const outboxMismatchOperationID = randomUUID();
+  const outboxMismatchHash = await credentialHash(outboxMismatchTarget.authUser.id);
+  const outboxMismatchBindingID = await insertRecoveryBinding({
+    operationID: outboxMismatchOperationID,
+    target: outboxMismatchTarget,
+    state: "preparing",
+  });
+  await insertRecoveryAudit({
+    id: legacyAuditID(
+      "immediate",
+      trustedAuditSecret,
+      outboxMismatchOperationID,
+      outboxMismatchTarget.authUser.id,
+    ),
+    target: outboxMismatchTarget,
+    metadata: {
+      recovery_operation_id: outboxMismatchOperationID,
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryOutbox({
+    operationID: outboxMismatchOperationID,
+    recoveryActionID: outboxMismatchBindingID,
+    targetAuthUserID: secondAuth.id,
+    state: "failed",
+  });
+  const outboxMismatchRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(outboxMismatchOperationID, outboxMismatchTarget.email),
+  );
+  assert.notEqual(outboxMismatchRetry.status, 0);
+  assert.match(outboxMismatchRetry.stderr, /LEGACY_RECOVERY_OUTBOX_MISMATCH/u);
+  assert.equal(await credentialHash(outboxMismatchTarget.authUser.id), outboxMismatchHash);
+  assert.equal(await countRecoveryAudits(outboxMismatchOperationID), 1);
+  assert.equal(
+    (await queryOne(
+      "SELECT state FROM recovery_notification_outbox WHERE operation_id = $1",
+      [outboxMismatchOperationID],
+    )).state,
+    "failed",
+  );
+  assertNoCredentialPhase(outboxMismatchOperationID);
+  pass();
+
+  const orphanOutboxTarget = await createRecoveryFixtureAdmin("orphan-outbox");
+  const orphanOutboxOperationID = randomUUID();
+  const orphanOutboxHash = await credentialHash(orphanOutboxTarget.authUser.id);
+  await insertRecoveryOutbox({
+    operationID: orphanOutboxOperationID,
+    recoveryActionID: recordID(
+      "break-glass-recovery-action",
+      legacyBeforeOperationID,
+    ),
+    targetAuthUserID: legacyBeforeTarget.authUser.id,
+  });
+  const orphanOutboxRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(orphanOutboxOperationID, orphanOutboxTarget.email),
+  );
+  assert.notEqual(orphanOutboxRetry.status, 0);
+  assert.match(orphanOutboxRetry.stderr, /LEGACY_RECOVERY_OUTBOX_MISMATCH/u);
+  assert.equal(await credentialHash(orphanOutboxTarget.authUser.id), orphanOutboxHash);
+  assert.equal(await countRecoveryAudits(orphanOutboxOperationID), 0);
+  assertNoCredentialPhase(orphanOutboxOperationID);
+  pass();
+
+  const unresolvedLegacyTarget = await createRecoveryFixtureAdmin("unresolved");
+  const unresolvedLegacyOperationID = randomUUID();
+  const unresolvedLegacyHash = await credentialHash(unresolvedLegacyTarget.authUser.id);
+  await pool.query(
+    `INSERT INTO auth_recovery_actions (
+       id, operation_id, target_user_id, target_auth_user_id, requested_by,
+       organization_id, action, state, reason, completed_at
+     ) VALUES ($1, NULL, $2, $3, $2, $4, 'break_glass_mfa_reset', 'completed',
+               'Unresolved legacy recovery fixture', now())`,
+    [
+      randomUUID(),
+      unresolvedLegacyTarget.user.id,
+      unresolvedLegacyTarget.authUser.id,
+      unresolvedLegacyTarget.user.organization_id,
+    ],
+  );
+  const unresolvedLegacyRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(unresolvedLegacyOperationID, unresolvedLegacyTarget.email),
+  );
+  assert.notEqual(unresolvedLegacyRetry.status, 0);
+  assert.match(
+    unresolvedLegacyRetry.stderr,
+    /LEGACY_RECOVERY_BINDING_AMBIGUOUS/u,
+  );
+  assert.equal(
+    await credentialHash(unresolvedLegacyTarget.authUser.id),
+    unresolvedLegacyHash,
+  );
+  assert.equal(await countRecoveryAudits(unresolvedLegacyOperationID), 0);
+  assertNoCredentialPhase(unresolvedLegacyOperationID);
+  pass();
+
+  const legacyCrossTarget = await createRecoveryFixtureAdmin("cross-owner");
+  const legacyCrossOther = await createRecoveryFixtureAdmin("cross-other");
+  const legacyCrossOperationID = randomUUID();
+  const legacyCrossHash = await credentialHash(legacyCrossTarget.authUser.id);
+  await insertRecoveryAudit({
+    id: legacyAuditID(
+      "immediate",
+      trustedAuditSecret,
+      legacyCrossOperationID,
+      legacyCrossOther.authUser.id,
+    ),
+    target: legacyCrossOther,
+    metadata: {
+      recovery_operation_id: legacyCrossOperationID,
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryBinding({
+    operationID: legacyCrossOperationID,
+    target: legacyCrossTarget,
+    state: "preparing",
+  });
+  const legacyCrossRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(legacyCrossOperationID, legacyCrossTarget.email),
+  );
+  assert.notEqual(legacyCrossRetry.status, 0);
+  assert.match(
+    legacyCrossRetry.stderr,
+    /RECOVERY_OPERATION_BOUND_TO_DIFFERENT_IDENTITY/u,
+  );
+  assert.equal(await credentialHash(legacyCrossTarget.authUser.id), legacyCrossHash);
+  assert.equal(await countRecoveryAudits(legacyCrossOperationID), 1);
+  assert.equal(
+    (await queryOne("SELECT state FROM security_audit_operations WHERE target_id = $1", [
+      legacyCrossOther.user.id,
+    ])).state,
+    "intent",
+  );
+  assertNoCredentialPhase(legacyCrossOperationID);
+  pass();
+
+  const legacyActorTarget = await createRecoveryFixtureAdmin("cross-actor");
+  const legacyActorOther = await createRecoveryFixtureAdmin("cross-actor-other");
+  const legacyActorOperationID = randomUUID();
+  const legacyActorHash = await credentialHash(legacyActorTarget.authUser.id);
+  await insertRecoveryAudit({
+    id: legacyAuditID(
+      "immediate",
+      trustedAuditSecret,
+      legacyActorOperationID,
+      legacyActorTarget.authUser.id,
+    ),
+    target: legacyActorTarget,
+    actorUserID: legacyActorOther.user.id,
+    metadata: {
+      recovery_operation_id: legacyActorOperationID,
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryBinding({
+    operationID: legacyActorOperationID,
+    target: legacyActorTarget,
+    state: "preparing",
+  });
+  const legacyActorRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(legacyActorOperationID, legacyActorTarget.email),
+  );
+  assert.notEqual(legacyActorRetry.status, 0);
+  assert.match(
+    legacyActorRetry.stderr,
+    /RECOVERY_OPERATION_BOUND_TO_DIFFERENT_IDENTITY/u,
+  );
+  assert.equal(
+    await credentialHash(legacyActorTarget.authUser.id),
+    legacyActorHash,
+  );
+  assert.equal(await countRecoveryAudits(legacyActorOperationID), 1);
+  assertNoCredentialPhase(legacyActorOperationID);
+  pass();
+
+  const mixedTarget = await createRecoveryFixtureAdmin("mixed");
+  const mixedOperationID = randomUUID();
+  const mixedHash = await credentialHash(mixedTarget.authUser.id);
+  await insertRecoveryAudit({
+    id: randomUUID(),
+    target: mixedTarget,
+    metadata: {
+      recovery_operation_id: mixedOperationID,
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryAudit({
+    id: currentAuditID(mixedOperationID),
+    target: mixedTarget,
+    metadata: {
+      recovery_operation_id: mixedOperationID,
+      operation_identity_version: "sha256-v1",
+      lifecycle_phase: "intent_recorded",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryBinding({
+    operationID: mixedOperationID,
+    target: mixedTarget,
+    state: "preparing",
+  });
+  const mixedRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(mixedOperationID, mixedTarget.email),
+  );
+  assert.notEqual(mixedRetry.status, 0);
+  assert.match(mixedRetry.stderr, /LEGACY_RECOVERY_OPERATION_AMBIGUOUS/u);
+  assert.equal(await credentialHash(mixedTarget.authUser.id), mixedHash);
+  assert.equal(await countRecoveryAudits(mixedOperationID), 2);
+  assert.equal(
+    (await queryOne(
+      "SELECT state FROM auth_recovery_actions WHERE operation_id = $1",
+      [mixedOperationID],
+    )).state,
+    "preparing",
+  );
+  assertNoCredentialPhase(mixedOperationID);
+  pass();
+
+  const invalidVersionTarget = await createRecoveryFixtureAdmin("version");
+  for (const version of [undefined, "future-v2", "legacy-hmac"]) {
+    const versionOperationID = randomUUID();
+    const versionAuditID = currentAuditID(versionOperationID);
+    const versionHash = await credentialHash(invalidVersionTarget.authUser.id);
+    await insertRecoveryAudit({
+      id: versionAuditID,
+      target: invalidVersionTarget,
+      metadata: {
+        recovery_operation_id: versionOperationID,
+        lifecycle_phase: "intent_recorded",
+        reconciliation_strategy: "trusted_script",
+        script: "recover-super-admin-mfa",
+        ...(version === undefined
+          ? {}
+          : { operation_identity_version: version }),
+      },
+    });
+    await insertRecoveryBinding({
+      operationID: versionOperationID,
+      target: invalidVersionTarget,
+      state: "completed",
+    });
+    const versionRetry = await runScript(
+      recoveryScript,
+      [],
+      recoveryEnvironment(versionOperationID, invalidVersionTarget.email),
+    );
+    assert.notEqual(versionRetry.status, 0);
+    assert.match(
+      versionRetry.stderr,
+      /TRUSTED_AUDIT_OPERATION_VERSION_UNSUPPORTED/u,
+    );
+    assert.equal(
+      await credentialHash(invalidVersionTarget.authUser.id),
+      versionHash,
+    );
+    assert.equal(await countRecoveryAudits(versionOperationID), 1);
+    assert.equal(
+      (await queryOne(
+        "SELECT state FROM security_audit_operations WHERE id = $1",
+        [versionAuditID],
+      )).state,
+      "intent",
+    );
+    assertNoCredentialPhase(versionOperationID);
+    pass();
+  }
+
+  const corruptLegacyTarget = await createRecoveryFixtureAdmin("corrupt");
+  const corruptLegacyOperationID = randomUUID();
+  const corruptLegacyHash = await credentialHash(corruptLegacyTarget.authUser.id);
+  const corruptLegacyBindingID = await insertRecoveryBinding({
+    operationID: corruptLegacyOperationID,
+    target: corruptLegacyTarget,
+    state: "completed",
+  });
+  const corruptLegacyAuditID = legacyAuditID(
+    "immediate",
+    trustedAuditSecret,
+    corruptLegacyOperationID,
+    corruptLegacyTarget.authUser.id,
+  );
+  await insertRecoveryAudit({
+    id: corruptLegacyAuditID,
+    target: corruptLegacyTarget,
+    state: "completed",
+    outcome: "success",
+    metadata: {
+      recovery_operation_id: corruptLegacyOperationID,
+      lifecycle_phase: "recovery_completed",
+      reconciliation_strategy: "trusted_script",
+      script: "recover-super-admin-mfa",
+    },
+  });
+  await insertRecoveryOutbox({
+    operationID: corruptLegacyOperationID,
+    recoveryActionID: corruptLegacyBindingID,
+    targetAuthUserID: corruptLegacyTarget.authUser.id,
+  });
+  const corruptLegacyRetry = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(corruptLegacyOperationID, corruptLegacyTarget.email),
+  );
+  assert.notEqual(corruptLegacyRetry.status, 0);
+  assert.match(
+    corruptLegacyRetry.stderr,
+    /LEGACY_RECOVERY_CREDENTIAL_VERSION_MISSING/u,
+  );
+  assert.equal(await credentialHash(corruptLegacyTarget.authUser.id), corruptLegacyHash);
+  assert.equal(await countRecoveryAudits(corruptLegacyOperationID), 1);
+  assert.equal(
+    (await queryOne("SELECT state FROM security_audit_operations WHERE id = $1", [
+      corruptLegacyAuditID,
+    ])).state,
+    "completed",
+  );
+  assertNoCredentialPhase(corruptLegacyOperationID);
+  pass();
+
+  const newOperationTarget = await createRecoveryFixtureAdmin("new");
+  const newOperationID = randomUUID();
+  const newOperationHash = await credentialHash(newOperationTarget.authUser.id);
+  const newOperationResult = await runScript(
+    recoveryScript,
+    [],
+    recoveryEnvironment(newOperationID, newOperationTarget.email),
+  );
+  assert.equal(newOperationResult.status, 0, newOperationResult.stderr);
+  assert.notEqual(
+    await credentialHash(newOperationTarget.authUser.id),
+    newOperationHash,
+  );
+  assert.equal(await countRecoveryAudits(newOperationID), 1);
+  assertCredentialPhases(newOperationID);
   pass();
 
   const notificationOperationID = randomUUID();

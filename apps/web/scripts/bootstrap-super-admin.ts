@@ -12,6 +12,7 @@ import {
 import {
   advanceTrustedAudit,
   beginTrustedAudit,
+  classifyTrustedAuditIdentity,
   finalizeTrustedAudit,
   getTrustedAudit,
   trustedAuditFingerprint,
@@ -129,6 +130,9 @@ try {
     idempotencyKey,
   );
   let audit = await getTrustedAudit(client, auditOperationID);
+  if (audit && classifyTrustedAuditIdentity(audit, auditOperationID) !== "sha256-v1") {
+    throw new Error("SECURITY_AUDIT_OPERATION_VERSION_UNSUPPORTED");
+  }
 
   if (audit) {
     if (

@@ -4,7 +4,7 @@ import { trustedRecordID } from "./trusted-audit.ts";
 
 export type RecoveryBinding = {
   id: string;
-  operation_id: string;
+  operation_id: string | null;
   target_user_id: string;
   target_auth_user_id: string;
   organization_id: string;
@@ -37,10 +37,33 @@ export async function getRecoveryBinding(
     `SELECT id, operation_id, target_user_id, target_auth_user_id,
             organization_id, state
      FROM auth_recovery_actions
-     WHERE operation_id = $1`,
-    [operationID],
+     WHERE action = 'break_glass_mfa_reset'
+       AND (operation_id = $1 OR (operation_id IS NULL AND id = $2))
+     ORDER BY (operation_id = $1) DESC`,
+    [operationID, recoveryActionID(operationID)],
   );
+  if (result.rows.length > 1) {
+    throw new Error("RECOVERY_OPERATION_BINDING_AMBIGUOUS");
+  }
   return result.rows[0] ?? null;
+}
+
+export async function hasUnresolvedLegacyRecoveryBinding(
+  client: PoolClient,
+  operationID: string,
+  targetUserID: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `SELECT 1
+     FROM auth_recovery_actions
+     WHERE action = 'break_glass_mfa_reset'
+       AND target_user_id = $1
+       AND operation_id IS NULL
+       AND id <> $2
+     LIMIT 1`,
+    [targetUserID, recoveryActionID(operationID)],
+  );
+  return result.rowCount !== 0;
 }
 
 export async function createRecoveryBinding(
@@ -85,7 +108,7 @@ export async function createRecoveryBinding(
 
 export async function advanceRecoveryBinding(
   client: PoolClient,
-  operationID: string,
+  bindingID: string,
   from: RecoveryBinding["state"],
   to: RecoveryBinding["state"],
 ): Promise<void> {
@@ -93,8 +116,8 @@ export async function advanceRecoveryBinding(
     `UPDATE auth_recovery_actions
      SET state = $3::varchar,
          completed_at = CASE WHEN $3::varchar = 'completed' THEN now() ELSE completed_at END
-     WHERE operation_id = $1 AND state = $2`,
-    [operationID, from, to],
+     WHERE id = $1 AND state = $2`,
+    [bindingID, from, to],
   );
   if (result.rowCount !== 1) {
     throw new Error("RECOVERY_OPERATION_STATE_CONFLICT");

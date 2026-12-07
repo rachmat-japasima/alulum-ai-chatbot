@@ -26,6 +26,11 @@ export type TrustedAuditOperation = {
   metadata: Record<string, unknown>;
 };
 
+export type TrustedAuditIdentityVersion =
+  | "sha256-v1"
+  | "legacy-hmac"
+  | "unsupported";
+
 export type TrustedAuditIntent = {
   eventType: string;
   idempotencyKey: string;
@@ -71,6 +76,20 @@ function auditSubject(value: string): string {
   return createHmac("sha256", requiredSecret()).update(value).digest("hex");
 }
 
+export function classifyTrustedAuditIdentity(
+  operation: TrustedAuditOperation,
+  currentOperationID: string,
+): TrustedAuditIdentityVersion {
+  const version = operation.metadata.operation_identity_version;
+  if (version === "sha256-v1") {
+    return operation.id === currentOperationID ? "sha256-v1" : "unsupported";
+  }
+  if (version === undefined || version === null) {
+    return operation.id === currentOperationID ? "unsupported" : "legacy-hmac";
+  }
+  return "unsupported";
+}
+
 export function trustedAuditIdempotencyKey(
   namespace: string,
   value: string,
@@ -83,6 +102,16 @@ export function trustedAuditIdempotencyKey(
 
 export function trustedAuditFingerprint(namespace: string, value: string): string {
   return trustedAuditIdempotencyKey(`fingerprint:${namespace}`, value);
+}
+
+export function legacyTrustedAuditFingerprint(
+  secret: string,
+  namespace: string,
+  value: string,
+): string {
+  return createHmac("sha256", secret)
+    .update(`fingerprint:${namespace}\0${value}`)
+    .digest("hex");
 }
 
 export function trustedRecordID(namespace: string, value: string): string {
@@ -160,6 +189,9 @@ export async function beginTrustedAudit(
     operation.metadata.idempotency_key_hash !== idempotencyKeyHash
   ) {
     throw new Error("SECURITY_AUDIT_OPERATION_CONFLICT");
+  }
+  if (classifyTrustedAuditIdentity(operation, id) !== "sha256-v1") {
+    throw new Error("SECURITY_AUDIT_OPERATION_VERSION_UNSUPPORTED");
   }
   return operation;
 }
