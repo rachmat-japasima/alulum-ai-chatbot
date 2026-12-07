@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -116,7 +117,7 @@ func (s *Service) Transition(ctx context.Context, principal access.Principal, ac
 	}
 	values := map[string]any{"state": next, "failure_code": nil}
 	if failureCode != "" {
-		values["failure_code"] = failureCode[:min(len(failureCode), 80)]
+		values["failure_code"] = truncateRunes(failureCode, 80)
 	}
 	if next == "completed" {
 		values["completed_at"] = time.Now().UTC()
@@ -143,4 +144,12 @@ func (s *Service) Transition(ctx context.Context, principal access.Principal, ac
 			Metadata: map[string]any{"recovery_action_id": actionID.String()},
 		})
 	})
+}
+
+// truncateRunes caps value at limit characters without splitting UTF-8.
+func truncateRunes(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	return string([]rune(value)[:limit])
 }

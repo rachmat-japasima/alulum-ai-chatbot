@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -186,6 +187,59 @@ func TestConcurrentInvitationExpiryAndConflict(t *testing.T) {
 	}
 	if _, err := service.Link(t.Context(), principal, conflictInvitation.ID, uuid.New()); !errors.Is(err, ErrIdentityConflict) {
 		t.Fatalf("identity conflict error = %v", err)
+	}
+}
+
+func TestUnknownInvitationAndExpirySemantics(t *testing.T) {
+	db := invitationTestDB(t)
+	principal, organizationID, _ := invitationPrincipal(t, db)
+	unitID := inviteUnit(t, db, organizationID)
+	service := NewService(db, audit.NewService(db))
+
+	unknownID := uuid.New()
+	_, err := service.Link(t.Context(), principal, unknownID, uuid.New())
+	if !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("unknown invitation link error = %v", err)
+	}
+	if strings.Contains(err.Error(), "lock invitation") || strings.Contains(err.Error(), "no rows") {
+		t.Fatalf("unknown invitation link leaked internal detail: %v", err)
+	}
+	if err := service.MarkSent(t.Context(), principal, unknownID); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("unknown invitation sent error = %v", err)
+	}
+	if err := service.Fail(t.Context(), principal, unknownID, ""); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("unknown invitation fail error = %v", err)
+	}
+
+	expiredSent, err := service.Prepare(t.Context(), principal, PrepareInput{
+		Email: fmt.Sprintf("expired-sent-%s@example.test", uuid.New()), DisplayName: "Expired Sent",
+		RoleKey: "authorized_staff", ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Link(t.Context(), principal, expiredSent.ID, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE staff_invitations SET expires_at = now() - interval '1 second' WHERE id = ?`, expiredSent.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.MarkSent(t.Context(), principal, expiredSent.ID); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired sent error = %v", err)
+	}
+
+	expiredFail, err := service.Prepare(t.Context(), principal, PrepareInput{
+		Email: fmt.Sprintf("expired-fail-%s@example.test", uuid.New()), DisplayName: "Expired Fail",
+		RoleKey: "authorized_staff", ScopeType: "unit", UnitIDs: []uuid.UUID{unitID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE staff_invitations SET expires_at = now() - interval '1 second' WHERE id = ?`, expiredFail.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Fail(t.Context(), principal, expiredFail.ID, ""); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired fail error = %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package staffinvitation
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -140,9 +141,8 @@ func (s *Service) Link(ctx context.Context, principal access.Principal, invitati
 		if inv.State != "preparing" {
 			return ErrInvalidState
 		}
-		if !inv.ExpiresAt.After(s.now().UTC()) {
-			_ = tx.Table("staff_invitations").Where("id = ?", inv.ID).Update("state", "expired").Error
-			return ErrExpired
+		if err := s.rejectExpired(tx, inv); err != nil {
+			return err
 		}
 		var conflicts int64
 		if err := tx.Table("users").
@@ -212,6 +212,16 @@ func (s *Service) MarkSent(ctx context.Context, principal access.Principal, invi
 		return ErrForbidden
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		inv, err := lockInvitation(tx, principal.OrganizationID, invitationID)
+		if err != nil {
+			return err
+		}
+		if inv.State != "ready" {
+			return ErrInvalidState
+		}
+		if err := s.rejectExpired(tx, inv); err != nil {
+			return err
+		}
 		result := tx.Table("staff_invitations").
 			Where("id = ? AND organization_id = ? AND state = 'ready' AND expires_at > now()", invitationID, principal.OrganizationID).
 			Updates(map[string]any{"state": "sent", "sent_at": s.now().UTC()})
@@ -233,6 +243,16 @@ func (s *Service) Fail(ctx context.Context, principal access.Principal, invitati
 		code = "PROVISIONING_FAILED"
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		inv, err := lockInvitation(tx, principal.OrganizationID, invitationID)
+		if err != nil {
+			return err
+		}
+		if inv.State != "preparing" && inv.State != "ready" {
+			return ErrInvalidState
+		}
+		if err := s.rejectExpired(tx, inv); err != nil {
+			return err
+		}
 		result := tx.Table("staff_invitations").
 			Where("id = ? AND organization_id = ? AND created_by = ? AND state IN ('preparing', 'ready')", invitationID, principal.OrganizationID, principal.UserID).
 			Updates(map[string]any{"state": "failed", "failure_code": code})
@@ -244,6 +264,16 @@ func (s *Service) Fail(ctx context.Context, principal access.Principal, invitati
 		}
 		return s.recordTx(tx, principal, "staff.invitation.failed", Invitation{ID: invitationID}, map[string]any{"failure_code": code})
 	})
+}
+
+// rejectExpired marks an invitation that outlived its lifetime as expired and
+// reports the stable expired-state error, so every lifecycle action agrees.
+func (s *Service) rejectExpired(tx *gorm.DB, inv Invitation) error {
+	if inv.ExpiresAt.After(s.now().UTC()) {
+		return nil
+	}
+	_ = tx.Table("staff_invitations").Where("id = ?", inv.ID).Update("state", "expired").Error
+	return ErrExpired
 }
 
 func (s *Service) recordTx(tx *gorm.DB, principal access.Principal, eventType string, invitation Invitation, metadata map[string]any) error {
@@ -285,6 +315,11 @@ func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invita
 		&row.ExpiresAt, &row.AuthUserID, &row.ApplicationUserID,
 	)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// An unknown invitation ID is indistinguishable from one that cannot
+			// transition; keep it a stable conflict instead of a 503.
+			return Invitation{}, ErrInvalidState
+		}
 		return Invitation{}, fmt.Errorf("lock invitation: %w", err)
 	}
 	if row.ID == uuid.Nil {
