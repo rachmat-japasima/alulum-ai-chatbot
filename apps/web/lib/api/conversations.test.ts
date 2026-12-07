@@ -10,6 +10,7 @@ import {
   conversationStatusVariant,
   createScope,
   creatableEducationUnits,
+  collectEducationUnits,
   createConversation,
   formatDateTime,
   isAmbiguousCreateError,
@@ -19,6 +20,7 @@ import {
   parseConversationPage,
   parseConversationPageNumber,
   parseEducationUnits,
+  parseEducationUnitsPage,
   type EducationUnit,
 } from "./conversations.ts";
 
@@ -161,6 +163,98 @@ test("parseEducationUnits rejects a malformed unit", () => {
     parseEducationUnits({ data: units }).map((unit) => unit.id),
     ["unit-a", "unit-b"],
   );
+  assert.equal(
+    parseEducationUnitsPage({
+      data: units,
+      meta: { pagination: { limit: 100, offset: 0, total: 1000 } },
+    }).total,
+    1000,
+  );
+});
+
+function unitRange(start: number, count: number): EducationUnit[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `unit-${start + index}`,
+    code: `C${start + index}`,
+    name: `Unit ${start + index}`,
+    slug: `unit-${start + index}`,
+    status: "active",
+  }));
+}
+
+function pagedUnits(total: number, pageSize: number, seen: number[]) {
+  return async (offset: number) => {
+    seen.push(offset);
+    return {
+      units: unitRange(
+        offset,
+        Math.max(0, Math.min(pageSize, total - offset)),
+      ),
+      total,
+    };
+  };
+}
+
+test("collectEducationUnits completes exactly 1000 units", async () => {
+  const seen: number[] = [];
+  const result = await collectEducationUnits(
+    pagedUnits(1000, 100, seen),
+    100,
+    10,
+  );
+
+  assert.equal(result.complete, true);
+  assert.equal(result.units.length, 1000);
+  assert.equal(seen.length, 10);
+});
+
+test("collectEducationUnits completes 999 units", async () => {
+  const seen: number[] = [];
+  const result = await collectEducationUnits(
+    pagedUnits(999, 100, seen),
+    100,
+    10,
+  );
+
+  assert.equal(result.complete, true);
+  assert.equal(result.units.length, 999);
+  assert.equal(seen.length, 10);
+});
+
+test("collectEducationUnits reports 1001 units as incomplete", async () => {
+  const seen: number[] = [];
+  const result = await collectEducationUnits(
+    pagedUnits(1001, 100, seen),
+    100,
+    10,
+  );
+
+  assert.equal(result.complete, false);
+  assert.equal(result.units.length, 1000);
+  assert.equal(seen.length, 10);
+});
+
+test("collectEducationUnits treats an empty set as complete", async () => {
+  const seen: number[] = [];
+  const result = await collectEducationUnits(pagedUnits(0, 100, seen), 100, 10);
+
+  assert.equal(result.complete, true);
+  assert.equal(result.units.length, 0);
+  assert.equal(seen.length, 1);
+});
+
+test("collectEducationUnits fails closed when a page errors", async () => {
+  const result = await collectEducationUnits(
+    async (offset) => {
+      if (offset >= 100) throw new Error("page failed");
+      return { units: unitRange(offset, 100), total: 300 };
+    },
+    100,
+    10,
+  );
+
+  assert.equal(result.complete, false);
+  assert.equal(result.units.length, 100);
 });
 
 test("conversationApiError carries status and code for 403, 404 and 503", () => {
@@ -239,6 +333,7 @@ test("createConversation posts the unit and title and parses the response", asyn
 
   assert.equal(captured?.url, "/api/v1/conversations");
   assert.equal(captured?.init?.method, "POST");
+  assert.ok(captured?.init?.signal instanceof AbortSignal);
   assert.equal(
     captured?.init?.body,
     JSON.stringify({

@@ -19,6 +19,7 @@ import {
 import { getConversation, listEducationUnits } from "@/lib/api/server";
 import { requireApplicationSession } from "@/lib/auth/application-session";
 import { can } from "@/lib/auth/permissions";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Percakapan" };
 
@@ -109,7 +110,10 @@ function BackLink() {
   return (
     <Link
       href="/conversations"
-      className={buttonVariants({ variant: "ghost", size: "sm" })}
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "sm" }),
+        "h-11 min-w-11",
+      )}
     >
       <ArrowLeft aria-hidden />
       Kembali

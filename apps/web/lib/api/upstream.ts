@@ -2,8 +2,7 @@ import {
   ConversationApiError,
   conversationApiError,
 } from "./conversations.ts";
-
-export const UPSTREAM_TIMEOUT_MS = 5_000;
+import { UPSTREAM_TIMEOUT_MS } from "./timeout.ts";
 
 /**
  * Fetches one Go API resource with a bounded timeout. Any transport failure

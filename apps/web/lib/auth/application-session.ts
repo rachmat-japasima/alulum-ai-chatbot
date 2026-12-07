@@ -1,42 +1,20 @@
 import "server-only";
 
+import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Session } from "./types";
 import { getRequestSession, getServerAuth } from "./server-auth";
+import {
+  applicationSessionErrorState,
+  fetchApplicationSession,
+  type ApplicationSessionState,
+  type GoSessionResponse,
+} from "./application-session-fetch";
 
-type GoSessionResponse = {
-  data: {
-    user: { id: string; email: string; display_name: string };
-    roles: Array<{
-      role_key: string;
-      scope_type: string;
-      education_unit_ids?: string[];
-      permissions: string[];
-    }>;
-    permissions: string[];
-  };
-};
+export type { ApplicationSessionState } from "./application-session-fetch";
 
-type GoErrorResponse = {
-  error?: { code?: string };
-};
-
-export type ApplicationSessionState =
-  | { status: "authenticated"; session: Session }
-  | { status: "unauthenticated" }
-  | { status: "mfa_required" }
-  | { status: "onboarding_required" }
-  | { status: "forbidden" }
-  | { status: "unavailable" };
-
-function upstreamURL(path: string): URL {
-  const base = process.env.GO_API_INTERNAL_URL?.trim();
-  if (!base) throw new Error("GO_API_INTERNAL_URL is required");
-  return new URL(path, base.endsWith("/") ? base : `${base}/`);
-}
-
-export async function getApplicationSessionState(): Promise<ApplicationSessionState> {
+async function loadApplicationSessionState(): Promise<ApplicationSessionState> {
   let current;
   try {
     current = await getRequestSession();
@@ -44,38 +22,17 @@ export async function getApplicationSessionState(): Promise<ApplicationSessionSt
     return { status: "unavailable" };
   }
   if (!current) return { status: "unauthenticated" };
+
   const requestHeaders = await headers();
   const assertion = await getServerAuth()
     .api.getToken({ headers: requestHeaders })
     .catch(() => null);
   if (!assertion) return { status: "unavailable" };
 
-  let response: Response;
-  try {
-    response = await fetch(upstreamURL("api/v1/auth/me"), {
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${assertion.token}`,
-      },
-      cache: "no-store",
-    });
-  } catch {
-    return { status: "unavailable" };
-  }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as GoErrorResponse;
-    switch (body.error?.code) {
-      case "MFA_REQUIRED":
-        return { status: "mfa_required" };
-      case "ONBOARDING_REQUIRED":
-        return { status: "onboarding_required" };
-      case "FORBIDDEN":
-        return { status: "forbidden" };
-      default:
-        return { status: "unavailable" };
-    }
-  }
-  const body = (await response.json()) as GoSessionResponse;
+  const result = await fetchApplicationSession(assertion.token);
+  if (!result.ok) return applicationSessionErrorState(result.code);
+
+  const body = result.body as GoSessionResponse;
   return {
     status: "authenticated",
     session: {
@@ -98,6 +55,12 @@ export async function getApplicationSessionState(): Promise<ApplicationSessionSt
     },
   };
 }
+
+/**
+ * Shared per-request load. Redirects and thrown errors stay in the callers so
+ * the cached value is a plain state result.
+ */
+export const getApplicationSessionState = cache(loadApplicationSessionState);
 
 export async function getApplicationSession(): Promise<Session | null> {
   const state = await getApplicationSessionState();

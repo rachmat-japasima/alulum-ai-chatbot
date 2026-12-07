@@ -4,9 +4,10 @@ import { headers } from "next/headers";
 import { getServerAuth, getSessionFromHeaders } from "@/lib/auth/server-auth";
 import {
   ConversationApiError,
+  collectEducationUnits,
   parseConversationDetail,
   parseConversationPage,
-  parseEducationUnits,
+  parseEducationUnitsPage,
   type Conversation,
   type ConversationPage,
   type EducationUnit,
@@ -99,18 +100,14 @@ export async function getConversation(id: string): Promise<Conversation> {
 }
 
 export async function listEducationUnits(): Promise<EducationUnitList> {
-  const units: EducationUnit[] = [];
-  try {
-    for (let page = 0; page < MAX_UNIT_PAGES; page += 1) {
-      const body = await upstreamGet(
-        `/education-units?status=active&limit=${UNIT_PAGE_SIZE}&offset=${page * UNIT_PAGE_SIZE}`,
-      );
-      const items = parseEducationUnits(body);
-      units.push(...items);
-      if (items.length < UNIT_PAGE_SIZE) return { units, complete: true };
-    }
-  } catch {
-    return { units, complete: false };
-  }
-  return { units, complete: false };
+  return collectEducationUnits(
+    async (offset) =>
+      parseEducationUnitsPage(
+        await upstreamGet(
+          `/education-units?status=active&limit=${UNIT_PAGE_SIZE}&offset=${offset}`,
+        ),
+      ),
+    UNIT_PAGE_SIZE,
+    MAX_UNIT_PAGES,
+  );
 }

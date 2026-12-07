@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from "./client.ts";
 import { endpoints } from "./endpoints.ts";
+import { UPSTREAM_TIMEOUT_MS } from "./timeout.ts";
 
 /**
  * Conversation and education-unit shapes from the verified Go contract.
@@ -219,9 +220,54 @@ export function parseConversationDetail(body: unknown): Conversation {
   return parseConversation(body.data);
 }
 
-export function parseEducationUnits(body: unknown): EducationUnit[] {
+export type EducationUnitPage = {
+  units: EducationUnit[];
+  total: number;
+};
+
+export type EducationUnitCollection = {
+  units: EducationUnit[];
+  complete: boolean;
+};
+
+/**
+ * Pages units until the server-reported total is reached or the cap is hit.
+ * A complete 1000-unit set at 10×100 is complete; a 1001-unit set is not.
+ */
+export async function collectEducationUnits(
+  fetchPage: (offset: number) => Promise<EducationUnitPage>,
+  pageSize: number,
+  maxPages: number,
+): Promise<EducationUnitCollection> {
+  const units: EducationUnit[] = [];
+  try {
+    for (let page = 0; page < maxPages; page += 1) {
+      const result = await fetchPage(page * pageSize);
+      units.push(...result.units);
+      if (units.length >= result.total) return { units, complete: true };
+      if (result.units.length === 0) return { units, complete: false };
+    }
+  } catch {
+    return { units, complete: false };
+  }
+  return { units, complete: false };
+}
+
+export function parseEducationUnitsPage(body: unknown): EducationUnitPage {
   if (!isRecord(body) || !Array.isArray(body.data)) throw invalidResponse();
-  return body.data.map(parseEducationUnit);
+  const units = body.data.map(parseEducationUnit);
+  const raw =
+    isRecord(body.meta) && isRecord(body.meta.pagination)
+      ? body.meta.pagination
+      : {};
+  return {
+    units,
+    total: typeof raw.total === "number" ? raw.total : units.length,
+  };
+}
+
+export function parseEducationUnits(body: unknown): EducationUnit[] {
+  return parseEducationUnitsPage(body).units;
 }
 
 export async function createConversation(input: {
@@ -231,6 +277,7 @@ export async function createConversation(input: {
   const body = await apiFetch<unknown>(endpoints.conversations.list, {
     method: "POST",
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
   return parseConversationDetail(body);
 }
