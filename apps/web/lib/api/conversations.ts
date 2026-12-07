@@ -188,13 +188,24 @@ export function paginationRange(pagination: Pagination): {
   end: number;
   total: number;
 } {
-  if (pagination.total <= 0) return { start: 0, end: 0, total: 0 };
+  if (pagination.total <= 0 || pagination.offset >= pagination.total) {
+    return { start: 0, end: 0, total: Math.max(0, pagination.total) };
+  }
   const start = pagination.offset + 1;
   return {
     start,
     end: Math.min(pagination.offset + pagination.limit, pagination.total),
     total: pagination.total,
   };
+}
+
+export function paginationSummary(
+  range: { start: number; end: number; total: number },
+  pastEnd: boolean,
+): string {
+  if (pastEnd) return "Halaman ini kosong";
+  if (range.total <= 0) return "Tidak ada percakapan";
+  return `Menampilkan ${range.start}–${range.end} dari ${range.total} percakapan`;
 }
 
 export function conversationLoadErrorMessage(error: unknown): string {

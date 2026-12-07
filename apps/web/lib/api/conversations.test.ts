@@ -11,6 +11,7 @@ import {
   createConversation,
   formatDateTime,
   paginationRange,
+  paginationSummary,
   parseConversationDetail,
   parseConversationPage,
   parseConversationPageNumber,
@@ -229,6 +230,33 @@ test("paginationRange describes the visible window", () => {
     end: 42,
     total: 42,
   });
+});
+
+test("paginationRange is empty when the requested page starts past the end", () => {
+  assert.deepEqual(paginationRange({ limit: 20, offset: 40, total: 40 }), {
+    start: 0,
+    end: 0,
+    total: 40,
+  });
+  assert.deepEqual(paginationRange({ limit: 20, offset: 60, total: 40 }), {
+    start: 0,
+    end: 0,
+    total: 40,
+  });
+});
+
+test("paginationSummary never prints an inverted range on a past-the-end page", () => {
+  const emptyRange = paginationRange({ limit: 20, offset: 60, total: 40 });
+
+  assert.equal(paginationSummary(emptyRange, true), "Halaman ini kosong");
+  assert.equal(
+    paginationSummary({ start: 21, end: 40, total: 40 }, false),
+    "Menampilkan 21–40 dari 40 percakapan",
+  );
+  assert.equal(
+    paginationSummary({ start: 0, end: 0, total: 0 }, false),
+    "Tidak ada percakapan",
+  );
 });
 
 test("formatDateTime formats ISO timestamps in Jakarta time", () => {

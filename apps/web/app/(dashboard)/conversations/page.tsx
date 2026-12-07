@@ -22,6 +22,7 @@ import {
   conversationStatusVariant,
   formatDateTime,
   paginationRange,
+  paginationSummary,
   parseConversationPageNumber,
   type ConversationPage,
   type EducationUnit,
@@ -176,9 +177,10 @@ async function ConversationList({ page }: { page: number }) {
           {result && !loadError ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                {range && range.total > 0
-                  ? `Menampilkan ${range.start}–${range.end} dari ${range.total} percakapan`
-                  : "Tidak ada percakapan"}
+                {paginationSummary(
+                  range ?? { start: 0, end: 0, total: 0 },
+                  pastEnd,
+                )}
               </p>
               <div className="flex gap-2">
                 {hasPrevious ? (
