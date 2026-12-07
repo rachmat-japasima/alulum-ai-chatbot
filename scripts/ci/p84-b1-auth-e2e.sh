@@ -76,7 +76,7 @@ wait_for_url() {
 	local url="$1"
 	local label="$2"
 	for _ in $(seq 1 120); do
-		if curl -fsS "$url" >/dev/null 2>&1; then
+		if curl --connect-timeout 2 --max-time 5 -fsS "$url" >/dev/null 2>&1; then
 			return 0
 		fi
 		sleep 0.5
@@ -85,7 +85,7 @@ wait_for_url() {
 	return 1
 }
 
-for command in docker curl go npm node python3; do
+for command in docker curl go npm node python3 ss timeout; do
 	require_command "$command"
 done
 require_command "$python_bin"
@@ -101,13 +101,47 @@ runtime_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port")"
 web_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port" "$runtime_port")"
 https_port="$(choose_unique_port "$postgres_port" "$redis_port" "$go_port" "$runtime_port" "$web_port")"
 
+postgres_publish_address=127.0.0.1
+runtime_bind_address=127.0.0.1
+if [[ -n "$playwright_image" ]]; then
+	docker_bridge_gateway="$(
+		docker network inspect bridge \
+			--format '{{(index .IPAM.Config 0).Gateway}}'
+	)"
+	playwright_host_gateway="$(
+		docker run --rm \
+			--add-host "host.docker.internal:host-gateway" \
+			--entrypoint getent \
+			"$playwright_image" ahostsv4 host.docker.internal |
+			awk 'NR == 1 { print $1 }'
+	)"
+	printf '%s\n' "$docker_bridge_gateway" >"$evidence_dir/docker-bridge-gateway.txt"
+	printf '%s\n' "$playwright_host_gateway" >"$evidence_dir/playwright-host-gateway.txt"
+	if [[ -z "$docker_bridge_gateway" ||
+		"$docker_bridge_gateway" == 0.0.0.0 ||
+		"$docker_bridge_gateway" == 127.0.0.1 ||
+		"$docker_bridge_gateway" != "$playwright_host_gateway" ]]; then
+		echo "Playwright host.docker.internal ($playwright_host_gateway) does not match the Docker bridge gateway ($docker_bridge_gateway)" >&2
+		exit 1
+	fi
+	postgres_publish_address="$docker_bridge_gateway"
+	runtime_bind_address="$docker_bridge_gateway"
+fi
+
 docker run -d \
 	--name "$postgres_container" \
-	--publish "127.0.0.1:$postgres_port:5432" \
+	--publish "$postgres_publish_address:$postgres_port:5432" \
 	--env POSTGRES_USER=alulum \
 	--env POSTGRES_PASSWORD=alulum-local-e2e \
 	--env POSTGRES_DB=alulum \
 	"$postgres_image" >"$evidence_dir/postgres-container-id.txt"
+postgres_published_endpoint="$(docker port "$postgres_container" 5432/tcp)"
+expected_postgres_endpoint="$postgres_publish_address:$postgres_port"
+printf '%s\n' "$postgres_published_endpoint" >"$evidence_dir/postgres-published-endpoint.txt"
+[[ "$postgres_published_endpoint" == "$expected_postgres_endpoint" ]] || {
+	echo "PostgreSQL published $postgres_published_endpoint instead of $expected_postgres_endpoint" >&2
+	exit 1
+}
 docker run -d \
 	--name "$redis_container" \
 	--publish "127.0.0.1:$redis_port:6379" \
@@ -123,7 +157,8 @@ done
 docker exec "$postgres_container" pg_isready -U alulum -d alulum >/dev/null
 docker exec "$redis_container" redis-cli ping | grep -qx PONG
 
-database_url="postgresql://alulum:alulum-local-e2e@127.0.0.1:$postgres_port/alulum?sslmode=disable"
+database_url="postgresql://alulum:alulum-local-e2e@$postgres_publish_address:$postgres_port/alulum?sslmode=disable"
+playwright_database_url="postgresql://alulum:alulum-local-e2e@host.docker.internal:$postgres_port/alulum?sslmode=disable"
 redis_url="redis://127.0.0.1:$redis_port/0"
 web_server_url="http://localhost:$web_port"
 web_url="$web_server_url"
@@ -132,7 +167,8 @@ if [[ -n "$playwright_image" ]]; then
 fi
 internal_url="http://127.0.0.1:$web_port"
 go_url="http://127.0.0.1:$go_port"
-runtime_url="http://127.0.0.1:$runtime_port"
+runtime_url="http://$runtime_bind_address:$runtime_port"
+playwright_runtime_url="http://host.docker.internal:$runtime_port"
 auth_secret="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
 ingress_secret="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
 bootstrap_token="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
@@ -261,7 +297,7 @@ grep -q 'BOOTSTRAP_ALREADY_COMPLETED' "$evidence_dir/bootstrap-repeat.log"
 		AGENT_GO_API_BASE_URL="$go_url" \
 		AGENT_SESSION_DB_URL=memory \
 		AGENT_RUN_TIMEOUT_SECONDS=30 \
-		E2E_ADK_HOST=127.0.0.1 \
+		E2E_ADK_HOST="$runtime_bind_address" \
 		E2E_ADK_PORT="$runtime_port" \
 		PYTHONPATH="$runtime_root" \
 		"$python_bin" "$api_root/test/e2e/deterministic_adk.py"
@@ -303,6 +339,14 @@ wait_for_url "$runtime_url/health/live" "agent runtime liveness"
 wait_for_url "$runtime_url/health/ready" "agent runtime readiness"
 wait_for_url "$go_url/health/live" "Go API liveness"
 wait_for_url "$go_url/health/ready" "Go API readiness"
+curl --connect-timeout 2 --max-time 5 -fsS "$runtime_url/test/stats" \
+	>"$evidence_dir/runtime-test-stats-host.json"
+node -e 'const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (!Array.isArray(value.runs)) process.exit(1)' \
+	"$evidence_dir/runtime-test-stats-host.json"
+ss -ltnp "sport = :$runtime_port" >"$evidence_dir/runtime-listener.txt"
+grep -Fq "$runtime_bind_address:$runtime_port" "$evidence_dir/runtime-listener.txt"
+! grep -Fq "0.0.0.0:$runtime_port" "$evidence_dir/runtime-listener.txt"
+! grep -Fq "*:$runtime_port" "$evidence_dir/runtime-listener.txt"
 
 curl -sS -o /dev/null -w '%{http_code}' "$runtime_url/internal/v1/runs/00000000-0000-0000-0000-000000000000" \
 	>"$evidence_dir/runtime-unauthenticated-status.txt"
@@ -355,8 +399,6 @@ run_playwright() {
 	local phase="$1"
 	local junit_name="$2"
 	if [[ -n "$playwright_image" ]]; then
-		local container_database_url="${database_url/127.0.0.1/host.docker.internal}"
-		local container_runtime_url="${runtime_url/127.0.0.1/host.docker.internal}"
 		docker run --rm --ipc host \
 			--add-host "host.docker.internal:host-gateway" \
 			--mount "type=bind,source=$web_root,target=/work" \
@@ -364,11 +406,11 @@ run_playwright() {
 			--mount "type=bind,source=$evidence_dir,target=/evidence" \
 			--workdir /work \
 			--env PLAYWRIGHT_BASE_URL="$web_url" \
-			--env E2E_DATABASE_URL="$container_database_url" \
+			--env E2E_DATABASE_URL="$playwright_database_url" \
 			--env E2E_SUPER_ADMIN_EMAIL="admin@alulum.test" \
 			--env E2E_SUPER_ADMIN_PASSWORD="$bootstrap_password" \
 			--env E2E_STAFF_PASSWORD="$staff_password" \
-			--env E2E_AGENT_RUNTIME_URL="$container_runtime_url" \
+			--env E2E_AGENT_RUNTIME_URL="$playwright_runtime_url" \
 			--env E2E_RESTART_STORAGE_STATE=/state/authenticated-state.json \
 			--env E2E_USE_STORAGE_STATE="$([[ "$phase" == restart-phase-2 ]] && echo true || echo false)" \
 			--env E2E_ARTIFACT_DIR=/evidence \
@@ -398,26 +440,6 @@ run_playwright() {
 start_web
 
 if [[ -n "$playwright_image" ]]; then
-	docker_bridge_gateway="$(
-		docker network inspect bridge \
-			--format '{{(index .IPAM.Config 0).Gateway}}'
-	)"
-	playwright_host_gateway="$(
-		docker run --rm \
-			--add-host "host.docker.internal:host-gateway" \
-			--entrypoint getent \
-			"$playwright_image" ahostsv4 host.docker.internal |
-			awk 'NR == 1 { print $1 }'
-	)"
-	printf '%s\n' "$docker_bridge_gateway" >"$evidence_dir/docker-bridge-gateway.txt"
-	printf '%s\n' "$playwright_host_gateway" >"$evidence_dir/playwright-host-gateway.txt"
-	if [[ -z "$docker_bridge_gateway" ||
-		"$docker_bridge_gateway" == 0.0.0.0 ||
-		"$docker_bridge_gateway" == 127.0.0.1 ||
-		"$docker_bridge_gateway" != "$playwright_host_gateway" ]]; then
-		echo "Playwright host.docker.internal ($playwright_host_gateway) does not match the Docker bridge gateway ($docker_bridge_gateway)" >&2
-		exit 1
-	fi
 	openssl req -x509 -nodes -newkey rsa:2048 \
 		-keyout "$test_root/caddy-key.pem" \
 		-out "$test_root/caddy-cert.pem" \
@@ -448,17 +470,52 @@ if [[ -n "$playwright_image" ]]; then
 		exit 1
 	}
 	for _ in $(seq 1 60); do
-		if curl -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null 2>&1; then
+		if curl --connect-timeout 2 --max-time 5 -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null 2>&1; then
 			break
 		fi
 		sleep 0.5
 	done
-	curl -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null
-	docker run --rm \
+	curl --connect-timeout 2 --max-time 5 -kfsS "https://$docker_bridge_gateway:$https_port/login" >/dev/null
+	timeout 15s docker run --rm \
 		--add-host "host.docker.internal:host-gateway" \
 		--entrypoint curl \
-		"$playwright_image" -kfsS "$web_url/login" \
+		"$playwright_image" --connect-timeout 2 --max-time 5 -kfsS "$web_url/login" \
 		>"$evidence_dir/playwright-host-gateway-readiness.html"
+	timeout 15s docker run --rm \
+		--add-host "host.docker.internal:host-gateway" \
+		--entrypoint curl \
+		"$playwright_image" --connect-timeout 2 --max-time 5 -fsS "$playwright_runtime_url/test/stats" \
+		>"$evidence_dir/playwright-runtime-test-stats.json"
+	node -e 'const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (!Array.isArray(value.runs)) process.exit(1)' \
+		"$evidence_dir/playwright-runtime-test-stats.json"
+	timeout 15s docker run --rm \
+		--add-host "host.docker.internal:host-gateway" \
+		--mount "type=bind,source=$web_root,target=/work,readonly" \
+		--workdir /work \
+		--env E2E_DATABASE_URL="$playwright_database_url" \
+		"$playwright_image" \
+		node --input-type=commonjs -e '
+const { Client } = require("pg");
+(async () => {
+  const client = new Client({
+    connectionString: process.env.E2E_DATABASE_URL,
+    connectionTimeoutMillis: 5000,
+    query_timeout: 5000,
+    statement_timeout: 5000,
+  });
+  try {
+    await client.connect();
+    const result = await client.query("SELECT 1 AS ok");
+    if (result.rows[0]?.ok !== 1) throw new Error("PostgreSQL SELECT 1 returned an unexpected value");
+    console.log("postgres_host_gateway=ready");
+  } finally {
+    await client.end();
+  }
+})().catch((error) => {
+  console.error(`PostgreSQL host-gateway preflight failed: ${error.message}`);
+  process.exitCode = 1;
+});
+' >"$evidence_dir/postgres-host-gateway-readiness.log"
 fi
 
 run_playwright restart-phase-1 playwright-junit.xml \

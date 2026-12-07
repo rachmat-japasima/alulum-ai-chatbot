@@ -185,6 +185,6 @@ async def reset_stats():
 if __name__ == "__main__":
     uvicorn.run(
         app,
-        host="127.0.0.1",
+        host=os.environ.get("E2E_ADK_HOST", "127.0.0.1"),
         port=int(os.environ.get("E2E_ADK_PORT", "18081")),
     )
