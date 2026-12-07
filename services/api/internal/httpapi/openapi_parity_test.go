@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -18,7 +19,10 @@ import (
 func TestOpenAPIDocumentsEveryLiveRoute(t *testing.T) {
 	root := repoRoot(t)
 	specPath := filepath.Join(root, "packages", "contracts", "openapi", "openapi.yaml")
-	documented, fileRefs := parseOpenAPISpec(t, specPath)
+	documented, fileRefs, err := parseOpenAPISpec(specPath)
+	if err != nil {
+		t.Fatalf("parse %s: %v", specPath, err)
+	}
 
 	router := NewRouter(Dependencies{
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -51,6 +55,34 @@ func TestOpenAPIDocumentsEveryLiveRoute(t *testing.T) {
 	}
 }
 
+// TestOpenAPIParserRejectsUnsupportedLayout guards the guard: the parity test
+// only sees block-style paths, so anything that could hide an operation from
+// the parser must fail loudly instead of quietly shrinking the comparison.
+func TestOpenAPIParserRejectsUnsupportedLayout(t *testing.T) {
+	cases := map[string]string{
+		"flow-style paths":         "paths: {}\n",
+		"inline path item":         "paths:\n  /x: {get: {}}\n",
+		"quoted path key":          "paths:\n  \"/x\":\n    get:\n",
+		"wrongly indented path":    "paths:\n    /x:\n      get:\n",
+		"anchored path item":       "paths:\n  /x: &item\n    get:\n",
+		"path-item ref":            "paths:\n  /x:\n    $ref: \"#/components/pathItems/X\"\n",
+		"method at wrong indent":   "paths:\n  /x:\n  get:\n",
+		"tab indented path":        "paths:\n\t/x:\n\t\tget:\n",
+		"inline operation mapping": "paths:\n  /x:\n    get: {}\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			specPath := filepath.Join(t.TempDir(), "openapi.yaml")
+			if err := os.WriteFile(specPath, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := parseOpenAPISpec(specPath); err == nil {
+				t.Fatalf("parser accepted unsupported layout:\n%s", body)
+			}
+		})
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -79,18 +111,18 @@ func normalizeRoutePath(path string) string {
 
 // parseOpenAPISpec extracts the documented operations, local component ids, and
 // external schema files from the spec. It reads the block-style YAML the spec
-// already uses instead of pulling in a YAML dependency just for this test.
-func parseOpenAPISpec(t *testing.T, path string) (map[string]struct{}, []string) {
-	t.Helper()
+// already uses instead of pulling in a YAML dependency just for this test, and
+// rejects layouts it cannot read reliably.
+func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	defer file.Close()
 
 	operations := make(map[string]struct{})
+	declaredComponents := make(map[string]struct{})
 	componentRefs := make(map[string]struct{})
-	var declaredComponents = make(map[string]struct{})
 	var fileRefs []string
 	inPaths, inComponents := false, false
 	section, currentPath := "", ""
@@ -99,27 +131,11 @@ func parseOpenAPISpec(t *testing.T, path string) (map[string]struct{}, []string)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
+		if strings.Contains(line, "\t") {
+			return nil, nil, fmt.Errorf("tab indentation is unsupported: %q", line)
+		}
 		trimmed := strings.TrimSpace(line)
 		indent := len(line) - len(strings.TrimLeft(line, " "))
-
-		switch {
-		case line == "paths:":
-			inPaths, inComponents = true, false
-		case line == "components:":
-			inPaths, inComponents = false, true
-		case inPaths && indent == 2 && strings.HasPrefix(trimmed, "/") && strings.HasSuffix(trimmed, ":"):
-			currentPath = strings.TrimSuffix(trimmed, ":")
-		case inPaths && indent == 4:
-			method := strings.TrimSuffix(trimmed, ":")
-			switch method {
-			case "get", "post", "put", "patch", "delete", "head", "options":
-				operations[strings.ToUpper(method)+" "+currentPath] = struct{}{}
-			}
-		case inComponents && indent == 2 && strings.HasSuffix(trimmed, ":"):
-			section = strings.TrimSuffix(trimmed, ":")
-		case inComponents && indent == 4 && strings.HasSuffix(trimmed, ":"):
-			declaredComponents[section+"/"+strings.TrimSuffix(trimmed, ":")] = struct{}{}
-		}
 
 		if index := strings.Index(line, "$ref: "); index >= 0 {
 			ref := strings.Trim(strings.TrimSpace(line[index+len("$ref: "):]), `"`)
@@ -132,17 +148,76 @@ func parseOpenAPISpec(t *testing.T, path string) (map[string]struct{}, []string)
 				fileRefs = append(fileRefs, ref)
 			}
 		}
+
+		if indent == 0 && strings.HasPrefix(trimmed, "paths:") {
+			if trimmed != "paths:" {
+				return nil, nil, fmt.Errorf("flow-style or inline paths block is unsupported: %q", line)
+			}
+			inPaths, inComponents = true, false
+			continue
+		}
+		if indent == 0 && trimmed == "components:" {
+			inPaths, inComponents = false, true
+			continue
+		}
+		if inPaths && indent == 0 && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			inPaths = false
+		}
+
+		if inPaths {
+			key := strings.TrimSuffix(trimmed, ":")
+			switch {
+			case strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
+				return nil, nil, fmt.Errorf("flow-style mapping or sequence under paths is unsupported: %q", line)
+			case indent <= 4 && (strings.Contains(trimmed, ": {") || strings.Contains(trimmed, ": [")):
+				return nil, nil, fmt.Errorf("inline YAML under paths is unsupported: %q", line)
+			case indent <= 4 && (strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "<<")):
+				return nil, nil, fmt.Errorf("anchors, aliases, and merge keys under paths are unsupported: %q", line)
+			case indent == 4 && strings.HasPrefix(trimmed, "$ref:"):
+				return nil, nil, fmt.Errorf("path-item $ref is unsupported: %q", line)
+			case strings.HasPrefix(trimmed, "/") && strings.HasSuffix(trimmed, ":"):
+				if indent != 2 {
+					return nil, nil, fmt.Errorf("path key indentation must be 2 spaces: %q", line)
+				}
+				currentPath = key
+			case indent == 2 && strings.HasPrefix(trimmed, "/"):
+				return nil, nil, fmt.Errorf("path key must be a simple block key ending in ':': %q", line)
+			case indent == 2 && strings.HasSuffix(trimmed, ":"):
+				return nil, nil, fmt.Errorf("unsupported path key: %q", line)
+			case indent == 4 && isHTTPMethod(key):
+				operations[strings.ToUpper(key)+" "+currentPath] = struct{}{}
+			}
+			continue
+		}
+
+		if inComponents {
+			switch {
+			case indent == 2 && strings.HasSuffix(trimmed, ":"):
+				section = strings.TrimSuffix(trimmed, ":")
+			case indent == 4 && strings.HasSuffix(trimmed, ":"):
+				declaredComponents[section+"/"+strings.TrimSuffix(trimmed, ":")] = struct{}{}
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	if len(operations) == 0 {
-		t.Fatal("no operations parsed from OpenAPI spec")
+		return nil, nil, fmt.Errorf("no operations parsed from OpenAPI spec")
 	}
 	for ref := range componentRefs {
 		if _, ok := declaredComponents[ref]; !ok {
-			t.Errorf("OpenAPI references undefined component %s", ref)
+			return nil, nil, fmt.Errorf("OpenAPI references undefined component %s", ref)
 		}
 	}
-	return operations, fileRefs
+	return operations, fileRefs, nil
+}
+
+func isHTTPMethod(value string) bool {
+	switch value {
+	case "get", "post", "put", "patch", "delete", "head", "options", "trace":
+		return true
+	default:
+		return false
+	}
 }

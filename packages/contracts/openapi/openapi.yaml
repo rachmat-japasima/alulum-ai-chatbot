@@ -10,8 +10,9 @@ info:
     authorization, and persistence. Contract version 0.4.0 documents every
     route registered in `services/api/internal/httpapi/router.go`, including
     staff invitations, staff status, MFA recovery, onboarding completion, and
-    the service-authenticated internal knowledge search. Production
-    authentication is pending ADR-008.
+    the service-authenticated internal knowledge search. Public routes
+    authenticate with the Better Auth session JWT verified against the Better
+    Auth JWKS; `/internal/v1` routes use a shared service token.
     Every path also answers CORS preflight `OPTIONS` with `204` (no body) when
     the `Origin` is allowlisted, or `403 ORIGIN_FORBIDDEN` when it is present
     but not allowlisted. Unknown paths return `404 NOT_FOUND` and unsupported
@@ -57,6 +58,7 @@ paths:
                 required: [status]
                 properties:
                   status: { const: ok }
+        "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /health/ready:
     get:
@@ -90,6 +92,7 @@ paths:
                   value: { status: not_ready }
                 draining:
                   value: { status: draining }
+        "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/auth/me:
     get:
@@ -104,6 +107,7 @@ paths:
               schema:
                 $ref: ../schemas/principal-response.v1.schema.json
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
@@ -287,6 +291,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
     post:
@@ -336,6 +341,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
@@ -361,6 +367,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
   /api/v1/staff-invitations:
@@ -426,10 +433,10 @@ paths:
       description: |
         Super Admin only. Uses the invited email and creates the application
         identity and role assignment for `auth_user_id`, moving the invitation
-        from `preparing` to `ready`. Expired invitations return
-        `410 INVITATION_EXPIRED` and other non-`preparing` states return
-        `409 INVALID_INVITATION_STATE`. An invitation that does not exist in the
-        caller's organization currently surfaces as `503 INVITATION_UNAVAILABLE`.
+        from `preparing` to `ready`. An unknown invitation in the caller's
+        organization and any state other than `preparing` return
+        `409 INVALID_INVITATION_STATE`; an expired invitation that is still
+        `preparing` returns `410 INVITATION_EXPIRED`.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       requestBody:
         required: true
@@ -479,9 +486,10 @@ paths:
       operationId: markStaffInvitationSent
       summary: Mark a linked invitation as sent
       description: |
-        Super Admin only. Moves a `ready`, unexpired invitation to `sent`. Any
-        other state, an expired invitation, or an unknown invitation in the
-        caller's organization returns `409 INVALID_INVITATION_STATE`.
+        Super Admin only. Moves a `ready` invitation to `sent`. An unknown
+        invitation in the caller's organization and any state other than
+        `ready` return `409 INVALID_INVITATION_STATE`; an expired invitation
+        that is still `ready` returns `410 INVITATION_EXPIRED`.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       responses:
         "200":
@@ -504,6 +512,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
@@ -514,9 +523,11 @@ paths:
       summary: Mark an invitation as failed
       description: |
         Super Admin only. Moves an invitation created by the caller from
-        `preparing` or `ready` to `failed`. A missing or longer-than-80-character
-        `code` is replaced by `PROVISIONING_FAILED`. Any other state returns
-        `409 INVALID_INVITATION_STATE`.
+        `preparing` or `ready` to `failed`. A missing `code` or a value longer
+        than 80 bytes is replaced by `PROVISIONING_FAILED`. An unknown
+        invitation, an invitation created by another user, or any other state
+        returns `409 INVALID_INVITATION_STATE`; an expired invitation that is
+        still `preparing` or `ready` returns `410 INVITATION_EXPIRED`.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       requestBody:
         required: true
@@ -546,6 +557,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
@@ -745,8 +757,14 @@ components:
       type: http
       scheme: bearer
       description: |
-        Only the development credential is currently enabled. Production
-        authentication mechanism is pending ADR-008.
+        Better Auth application session JWT issued by the Next.js BFF and sent
+        as `Authorization: Bearer <jwt>`. Go verifies the EdDSA signature
+        against the Better Auth JWKS, requires a `kid`, and validates issuer,
+        audience, expiry, maximum lifetime, the `sid` session claim, and the
+        `mfa` claim before mapping the subject to the application user.
+        Authentication failures map to `401 UNAUTHENTICATED`; an identity that
+        still needs MFA enrollment or application onboarding maps to
+        `403 MFA_REQUIRED` or `403 ONBOARDING_REQUIRED`.
     serviceToken:
       type: http
       scheme: bearer
@@ -948,7 +966,9 @@ components:
         education_unit_ids:
           type: array
           uniqueItems: true
-          maxItems: 100
+          description: |
+            No runtime upper bound is enforced. Duplicates, the nil UUID, and
+            units outside the caller's organization are rejected.
           items: { type: string, format: uuid }
     LinkStaffInvitationRequest:
       type: object
