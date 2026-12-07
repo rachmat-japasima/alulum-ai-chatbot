@@ -522,12 +522,18 @@ paths:
       operationId: failStaffInvitation
       summary: Mark an invitation as failed
       description: |
-        Super Admin only. Moves an invitation created by the caller from
-        `preparing` or `ready` to `failed`. A missing `code` or a value longer
-        than 80 bytes is replaced by `PROVISIONING_FAILED`. An unknown
-        invitation, an invitation created by another user, or any other state
-        returns `409 INVALID_INVITATION_STATE`; an expired invitation that is
-        still `preparing` or `ready` returns `410 INVITATION_EXPIRED`.
+        Super Admin only, and only for an invitation created by the caller.
+        An unknown invitation ID, or an invitation in any state other than
+        `preparing` or `ready` that is not already persisted as `expired`,
+        returns `409 INVALID_INVITATION_STATE`. Ownership is checked before
+        expiry: an invitation created by another user returns
+        `409 INVALID_INVITATION_STATE` even when it is expired or already
+        persisted as `expired`, and that caller never marks it expired. An
+        invitation created by the caller that is already persisted as
+        `expired`, or is expired and still `preparing` or `ready`, returns
+        `410 INVITATION_EXPIRED` and persists the `expired` state. A missing
+        `code`, or a value longer than 80 characters counted in runes (not
+        bytes), is stored as `PROVISIONING_FAILED`.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       requestBody:
         required: true
@@ -984,7 +990,12 @@ components:
       type: object
       additionalProperties: false
       properties:
-        code: { type: string, maxLength: 80 }
+        code:
+          type: string
+          description: |
+            Optional failure code. An empty value, or one longer than 80
+            characters counted in runes (not bytes), is stored as
+            `PROVISIONING_FAILED`.
     InvitationTransitionState:
       type: object
       additionalProperties: false
