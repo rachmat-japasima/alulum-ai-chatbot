@@ -116,6 +116,30 @@ func TestMFARecoveryConcurrencyAndTransition(t *testing.T) {
 	}
 }
 
+func TestMFARecoveryReasonRuneBoundary(t *testing.T) {
+	db := recoveryDB(t)
+	principal, targetID := recoveryUsers(t, db)
+	service := NewService(db, audit.NewService(db))
+
+	// Multibyte content so 500 runes exceed 500 bytes: a byte-counted bound
+	// would reject the accepted case below.
+	accepted := strings.Repeat("é", 500)
+	if len(accepted) <= 500 {
+		t.Fatalf("fixture must exceed 500 bytes, got %d", len(accepted))
+	}
+	rejected := strings.Repeat("é", 501)
+	if _, err := service.PrepareMFA(t.Context(), principal, targetID, rejected); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("501-rune reason error = %v, want ErrInvalidRequest", err)
+	}
+	prepared, err := service.PrepareMFA(t.Context(), principal, targetID, accepted)
+	if err != nil {
+		t.Fatalf("500-rune reason rejected: %v", err)
+	}
+	if prepared.ID == uuid.Nil {
+		t.Fatal("500-rune reason produced no recovery action")
+	}
+}
+
 func TestMFARecoveryFailureCodeTruncationKeepsValidUTF8(t *testing.T) {
 	db := recoveryDB(t)
 	principal, targetID := recoveryUsers(t, db)
