@@ -1035,7 +1035,7 @@ components:
       required: [state]
       properties:
         state: { enum: [credential_cleared, completed, failed] }
-        failure_code: { type: string, maxLength: 80 }
+        failure_code: { type: string }
     MFARecoveryState:
       type: object
       additionalProperties: false
