@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
@@ -111,6 +113,42 @@ func TestMFARecoveryConcurrencyAndTransition(t *testing.T) {
 	}
 	if err := service.Transition(t.Context(), principal, success.ID, "completed", ""); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("replay transition error = %v", err)
+	}
+}
+
+func TestMFARecoveryFailureCodeTruncationKeepsValidUTF8(t *testing.T) {
+	db := recoveryDB(t)
+	principal, targetID := recoveryUsers(t, db)
+	service := NewService(db, audit.NewService(db))
+
+	prepared, err := service.PrepareMFA(t.Context(), principal, targetID, "helpdesk verified target identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := strings.Repeat("gagal-é", 20)
+	if err := service.Transition(t.Context(), principal, prepared.ID, "failed", code); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := db.Raw(`SELECT failure_code FROM auth_recovery_actions WHERE id = ?`, prepared.ID).Row().Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(stored) || utf8.RuneCountInString(stored) != 80 {
+		t.Fatalf("stored failure_code runes=%d valid=%v", utf8.RuneCountInString(stored), utf8.ValidString(stored))
+	}
+	if stored != truncateRunes(code, 80) {
+		t.Fatalf("stored failure_code = %q", stored)
+	}
+}
+
+func TestTruncateRunesKeepsValidUTF8(t *testing.T) {
+	code := strings.Repeat("é", 100)
+	got := truncateRunes(code, 80)
+	if got != strings.Repeat("é", 80) || !utf8.ValidString(got) {
+		t.Fatalf("multibyte truncation = %q", got)
+	}
+	if short := truncateRunes("pendek", 80); short != "pendek" {
+		t.Fatalf("short value changed = %q", short)
 	}
 }
 
