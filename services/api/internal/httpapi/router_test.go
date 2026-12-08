@@ -66,6 +66,42 @@ func TestHealthAndAuthenticationEnvelopes(t *testing.T) {
 	}
 }
 
+func TestUnknownRouteAndWrongMethodUseDocumentedEnvelopes(t *testing.T) {
+	router := NewRouter(Dependencies{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test"})
+
+	for _, testCase := range []struct {
+		name   string
+		method string
+		path   string
+		status int
+		code   string
+	}{
+		{name: "unknown path", method: http.MethodGet, path: "/health/missing", status: http.StatusNotFound, code: "NOT_FOUND"},
+		{name: "wrong method", method: http.MethodPost, path: "/health/live", status: http.StatusMethodNotAllowed, code: "METHOD_NOT_ALLOWED"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(testCase.method, testCase.path, nil))
+			if recorder.Code != testCase.status {
+				t.Fatalf("status = %d, want %d", recorder.Code, testCase.status)
+			}
+			var response struct {
+				Error struct {
+					Code      string `json:"code"`
+					Message   string `json:"message"`
+					RequestID string `json:"request_id"`
+				} `json:"error"`
+			}
+			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Error.Code != testCase.code || response.Error.Message == "" || response.Error.RequestID == "" {
+				t.Fatalf("unexpected error envelope: %+v", response)
+			}
+		})
+	}
+}
+
 func TestAuthenticationErrorClassification(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, testCase := range []struct {
