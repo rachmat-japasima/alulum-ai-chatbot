@@ -64,6 +64,8 @@ func TestOpenAPIParserRejectsUnsupportedLayout(t *testing.T) {
 		"flow-style paths":         "paths: {}\n",
 		"inline path item":         "paths:\n  /x: {get: {}}\n",
 		"quoted path key":          "paths:\n  \"/x\":\n    get:\n",
+		"quoted method key":        "paths:\n  /x:\n    get:\n    \"put\":\n",
+		"quoted method indented 6": "paths:\n  /x:\n    get:\n      \"put\":\n",
 		"wrongly indented path":    "paths:\n    /x:\n      get:\n",
 		"anchored path item":       "paths:\n  /x: &item\n    get:\n",
 		"path-item ref":            "paths:\n  /x:\n    $ref: \"#/components/pathItems/X\"\n",
@@ -128,6 +130,32 @@ func TestOpenAPIParserRejectsHiddenExtraOperation(t *testing.T) {
 	}
 	if _, _, err := parseOpenAPISpec(injected); err == nil {
 		t.Fatal("parser accepted an extra operation whose method key is indented six spaces")
+	}
+}
+
+// TestOpenAPIParserRejectsQuotedMethodInRealSpec covers the case Lens found at
+// head 38e98d9: a quoted method key was skipped, so an OpenAPI-only operation
+// could be hidden. The injected spec is the real contract plus one quoted method.
+func TestOpenAPIParserRejectsQuotedMethodInRealSpec(t *testing.T) {
+	specPath := filepath.Join(repoRoot(t), "packages", "contracts", "openapi", "openapi.yaml")
+	body, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needle := "\n    get:\n"
+	if !bytes.Contains(body, []byte(needle)) {
+		t.Fatalf("spec has no %q to extend", needle)
+	}
+	hidden := strings.Replace(string(body), needle, needle+"    \"put\":  # hidden extra operation\n", 1)
+	if hidden == string(body) {
+		t.Fatal("injection did not change the spec")
+	}
+	injected := filepath.Join(t.TempDir(), "openapi.yaml")
+	if err := os.WriteFile(injected, []byte(hidden), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parseOpenAPISpec(injected); err == nil {
+		t.Fatal("parser accepted an extra operation whose method key is quoted")
 	}
 }
 
@@ -232,9 +260,11 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 				return nil, nil, fmt.Errorf("path key must be a simple block key ending in ':': %q", line)
 			case indent == 2 && strings.HasSuffix(trimmed, ":"):
 				return nil, nil, fmt.Errorf("unsupported path key: %q", line)
+			case indent == 4 && methodKey(trimmed) != "" && methodKey(trimmed) != key:
+				return nil, nil, fmt.Errorf("quoted method key is unsupported: %q", line)
 			case indent == 4 && isHTTPMethod(key):
 				operations[strings.ToUpper(key)+" "+currentPath] = struct{}{}
-			case isHTTPMethod(yamlKey(trimmed)):
+			case methodKey(trimmed) != "":
 				return nil, nil, fmt.Errorf("method key indentation must be 4 spaces: %q", line)
 			}
 			continue
@@ -268,6 +298,19 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 func yamlKey(trimmed string) string {
 	if index := strings.Index(trimmed, ":"); index >= 0 {
 		return strings.TrimSpace(trimmed[:index])
+	}
+	return ""
+}
+
+// methodKey returns the HTTP method named by a YAML key, quoted or not, so a
+// quoted key cannot hide an operation from the parity comparison.
+func methodKey(trimmed string) string {
+	name := yamlKey(trimmed)
+	if len(name) > 1 && (name[0] == '"' || name[0] == '\'') && name[len(name)-1] == name[0] {
+		name = name[1 : len(name)-1]
+	}
+	if isHTTPMethod(name) {
+		return name
 	}
 	return ""
 }
