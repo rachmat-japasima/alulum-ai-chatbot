@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateEmailConfiguration } from "./email.ts";
+import {
+  isTestEmailCaptureAllowed,
+  validateEmailConfiguration,
+} from "./email.ts";
 
 test("production email delivery fails closed without a secure provider", () => {
   assert.throws(
@@ -39,11 +42,56 @@ test("test email capture is unavailable unless the E2E profile is explicit", () 
       }),
     /absolute HTTPS URL/u,
   );
+});
+
+test("test email capture requires a local origin or CI test runtime", () => {
+  const capture = {
+    NODE_ENV: "production",
+    AUTH_E2E_TEST_MODE: "true",
+    AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/capture.ndjson",
+  };
+  assert.equal(
+    isTestEmailCaptureAllowed({
+      ...capture,
+      BETTER_AUTH_URL: "http://localhost:13000",
+    }),
+    true,
+  );
+  assert.equal(
+    isTestEmailCaptureAllowed({
+      ...capture,
+      BETTER_AUTH_URL: "http://127.0.0.1:13000",
+    }),
+    true,
+  );
+  assert.equal(
+    isTestEmailCaptureAllowed({
+      ...capture,
+      BETTER_AUTH_URL: "https://host.docker.internal:8443",
+      CI: "true",
+    }),
+    true,
+  );
+  assert.equal(
+    isTestEmailCaptureAllowed({
+      ...capture,
+      BETTER_AUTH_URL: "https://app.example.test",
+    }),
+    false,
+  );
+  assert.equal(isTestEmailCaptureAllowed(capture), false);
   assert.doesNotThrow(() =>
     validateEmailConfiguration({
-      NODE_ENV: "production",
-      AUTH_E2E_TEST_MODE: "true",
-      AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/capture.ndjson",
+      ...capture,
+      BETTER_AUTH_URL: "http://localhost:13000",
     }),
+  );
+  assert.throws(
+    () =>
+      validateEmailConfiguration({
+        ...capture,
+        BETTER_AUTH_URL: "https://app.example.test",
+      }),
+    /absolute HTTPS URL/u,
   );
 });
