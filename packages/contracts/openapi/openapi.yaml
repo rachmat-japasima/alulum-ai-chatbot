@@ -434,9 +434,11 @@ paths:
         Super Admin only. Uses the invited email and creates the application
         identity and role assignment for `auth_user_id`, moving the invitation
         from `preparing` to `ready`. An unknown invitation in the caller's
-        organization and any state other than `preparing` return
-        `409 INVALID_INVITATION_STATE`; an expired invitation that is still
-        `preparing` returns `410 INVITATION_EXPIRED`.
+        organization and any state other than `preparing` that is not already
+        persisted as `expired` return `409 INVALID_INVITATION_STATE`; an
+        invitation already persisted as `expired`, or expired and still
+        `preparing`, returns `410 INVITATION_EXPIRED`, persisting the
+        `expired` state in the latter case.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       requestBody:
         required: true
@@ -488,8 +490,11 @@ paths:
       description: |
         Super Admin only. Moves a `ready` invitation to `sent`. An unknown
         invitation in the caller's organization and any state other than
-        `ready` return `409 INVALID_INVITATION_STATE`; an expired invitation
-        that is still `ready` returns `410 INVITATION_EXPIRED`.
+        `ready` that is not already persisted as `expired` return
+        `409 INVALID_INVITATION_STATE`; an invitation already persisted as
+        `expired`, or expired and still `ready`, returns
+        `410 INVITATION_EXPIRED`, persisting the `expired` state in the latter
+        case.
       parameters: [{ $ref: "#/components/parameters/InvitationID" }]
       responses:
         "200":
@@ -622,8 +627,9 @@ paths:
       description: |
         Super Admin only. Allows `credential_cleared` and `failed` from
         `preparing`, and `completed` from `preparing` or `credential_cleared`.
-        The response echoes the requested state. A `failure_code` longer than 80
-        characters is truncated; an empty value clears it.
+        The response echoes the requested state. A `failure_code` longer than
+        80 characters, counted in runes (not bytes), is truncated; an empty
+        value clears it.
       parameters: [{ $ref: "#/components/parameters/RecoveryActionID" }]
       requestBody:
         required: true
