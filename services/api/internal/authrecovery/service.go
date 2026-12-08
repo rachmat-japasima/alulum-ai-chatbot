@@ -52,7 +52,7 @@ func (s *Service) PrepareMFA(ctx context.Context, principal access.Principal, ta
 		return Prepared{}, fmt.Errorf("%w: another target user is required", ErrInvalidRequest)
 	}
 	reason = strings.TrimSpace(reason)
-	if len(reason) < 10 || len(reason) > 500 {
+	if length := utf8.RuneCountInString(reason); length < 10 || length > 500 {
 		return Prepared{}, fmt.Errorf("%w: reason must contain 10 to 500 characters", ErrInvalidRequest)
 	}
 	var prepared Prepared

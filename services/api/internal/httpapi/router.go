@@ -49,6 +49,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := gin.New()
+	router.HandleMethodNotAllowed = true
 	router.Use(requestContext(), securityHeaders(), requestSizeLimit(1<<20), accessLog(deps.Logger), auditRequestOutcome(deps.Audit, deps.Logger), recovery(deps.Logger), cors(deps.AllowedOrigins))
 	router.NoRoute(func(c *gin.Context) {
 		writeError(c, http.StatusNotFound, "NOT_FOUND", "The requested resource was not found.", nil)
