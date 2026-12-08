@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"log/slog"
@@ -67,6 +68,8 @@ func TestOpenAPIParserRejectsUnsupportedLayout(t *testing.T) {
 		"anchored path item":       "paths:\n  /x: &item\n    get:\n",
 		"path-item ref":            "paths:\n  /x:\n    $ref: \"#/components/pathItems/X\"\n",
 		"method at wrong indent":   "paths:\n  /x:\n  get:\n",
+		"method indented six":      "paths:\n  /x:\n    get:\n      post:\n",
+		"commented method indent6": "paths:\n  /x:\n    get:\n      post:  # hidden\n",
 		"tab indented path":        "paths:\n\t/x:\n\t\tget:\n",
 		"inline operation mapping": "paths:\n  /x:\n    get: {}\n",
 	}
@@ -80,6 +83,51 @@ func TestOpenAPIParserRejectsUnsupportedLayout(t *testing.T) {
 				t.Fatalf("parser accepted unsupported layout:\n%s", body)
 			}
 		})
+	}
+}
+
+// TestOpenAPIParserReadsCommentedMethods proves the comment stripping above the
+// method check cannot hide a valid operation either: a trailing comment on a
+// method key still parses as that method.
+func TestOpenAPIParserReadsCommentedMethods(t *testing.T) {
+	body := "paths:\n  /x:\n    get:  # fetch it\n"
+	specPath := filepath.Join(t.TempDir(), "openapi.yaml")
+	if err := os.WriteFile(specPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	operations, _, err := parseOpenAPISpec(specPath)
+	if err != nil {
+		t.Fatalf("parser rejected a commented method key: %v", err)
+	}
+	if _, ok := operations["GET /x"]; !ok {
+		t.Fatalf("commented GET /x was not parsed, got %v", operations)
+	}
+}
+
+// TestOpenAPIParserRejectsHiddenExtraOperation guards the exact case Lens
+// found: an OpenAPI-only operation whose method key is indented six spaces used
+// to be skipped, so the parity comparison silently shrank. The injected spec is
+// the real contract plus one extra method one level too deep.
+func TestOpenAPIParserRejectsHiddenExtraOperation(t *testing.T) {
+	specPath := filepath.Join(repoRoot(t), "packages", "contracts", "openapi", "openapi.yaml")
+	body, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needle := "\n    get:\n"
+	if !bytes.Contains(body, []byte(needle)) {
+		t.Fatalf("spec has no %q to extend", needle)
+	}
+	hidden := strings.Replace(string(body), needle, needle+"      put:  # hidden extra operation\n", 1)
+	if hidden == string(body) {
+		t.Fatal("injection did not change the spec")
+	}
+	injected := filepath.Join(t.TempDir(), "openapi.yaml")
+	if err := os.WriteFile(injected, []byte(hidden), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parseOpenAPISpec(injected); err == nil {
+		t.Fatal("parser accepted an extra operation whose method key is indented six spaces")
 	}
 }
 
@@ -134,7 +182,7 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 		if strings.Contains(line, "\t") {
 			return nil, nil, fmt.Errorf("tab indentation is unsupported: %q", line)
 		}
-		trimmed := strings.TrimSpace(line)
+		trimmed := strings.TrimSpace(stripInlineComment(line))
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 
 		if index := strings.Index(line, "$ref: "); index >= 0 {
@@ -186,6 +234,8 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 				return nil, nil, fmt.Errorf("unsupported path key: %q", line)
 			case indent == 4 && isHTTPMethod(key):
 				operations[strings.ToUpper(key)+" "+currentPath] = struct{}{}
+			case isHTTPMethod(yamlKey(trimmed)):
+				return nil, nil, fmt.Errorf("method key indentation must be 4 spaces: %q", line)
 			}
 			continue
 		}
@@ -211,6 +261,27 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 		}
 	}
 	return operations, fileRefs, nil
+}
+
+// yamlKey returns a YAML line's block key, ignoring any inline value, so a
+// method written with a value or comment is still recognised as a method.
+func yamlKey(trimmed string) string {
+	if index := strings.Index(trimmed, ":"); index >= 0 {
+		return strings.TrimSpace(trimmed[:index])
+	}
+	return ""
+}
+
+// stripInlineComment removes a trailing YAML comment so a comment cannot hide a
+// structural key from the checks in parseOpenAPISpec. A '#' that follows a
+// quote, as in a "#/components/..." reference, is left alone.
+func stripInlineComment(line string) string {
+	for index := 1; index < len(line); index++ {
+		if line[index] == '#' && (line[index-1] == ' ' || line[index-1] == '\t') {
+			return line[:index]
+		}
+	}
+	return line
 }
 
 func isHTTPMethod(value string) bool {
