@@ -47,6 +47,7 @@ test("production auth configuration requires HTTPS", () => {
         NODE_ENV: "production",
         AUTH_E2E_TEST_MODE: "true",
         AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/alulum-auth-email-test.ndjson",
+        CI: "true",
         BETTER_AUTH_URL: "http://auth.alulum.test",
         AUTH_JWT_ISSUER: "http://auth.alulum.test",
       }),
@@ -59,6 +60,7 @@ test("production auth configuration requires HTTPS", () => {
         NODE_ENV: "production",
         AUTH_E2E_TEST_MODE: "true",
         AUTH_EMAIL_TEST_CAPTURE_PATH: "/tmp/alulum-auth-email-test.ndjson",
+        CI: "true",
         AUTH_TRUSTED_ORIGINS:
           "https://auth.alulum.test,http://insecure.example.test",
       }),

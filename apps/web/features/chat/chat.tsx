@@ -225,11 +225,9 @@ function ThinkingRow({ activity }: { activity: string | null }) {
 export function Chat({
   conversationId,
   initialMessages,
-  demo = false,
 }: {
   conversationId: string;
   initialMessages: AlulumMessage[];
-  demo?: boolean;
 }) {
   const storage = useMemo(() => browserStorage(), []);
   const [tracker] = useState(() => new SubmissionTracker());
@@ -265,11 +263,10 @@ export function Chat({
         setRetryMode("new");
       }
 
-      if (!demo) void refreshHistoryRef.current();
+      void refreshHistoryRef.current();
     },
     [
       conversationId,
-      demo,
       storage,
       tracker,
       setActionError,
@@ -334,7 +331,7 @@ export function Chat({
       clearRecovery(storage, conversationId);
       setActionError(null);
       setRetryMode(null);
-      if (!demo) void refreshHistoryRef.current();
+      void refreshHistoryRef.current();
     },
     onError: (error) => {
       sendingRef.current = false;
@@ -396,7 +393,6 @@ export function Chat({
   const isBusy = status === "submitted" || status === "streaming";
 
   const refreshHistory = useCallback(async () => {
-    if (demo) return;
     const token = historyGuard.begin();
     try {
       const persisted = await fetchConversationHistory(conversationId);
@@ -407,7 +403,7 @@ export function Chat({
     } catch {
       // Keep the current streamed or partial content if refresh fails.
     }
-  }, [conversationId, demo, historyGuard, setMessages, storage]);
+  }, [conversationId, historyGuard, setMessages, storage]);
 
   useEffect(() => {
     refreshHistoryRef.current = refreshHistory;
@@ -415,7 +411,6 @@ export function Chat({
 
   // Load persisted history and any interrupted execution after a refresh.
   useEffect(() => {
-    if (demo) return;
     let cancelled = false;
     const token = historyGuard.begin();
 
@@ -440,7 +435,7 @@ export function Chat({
     return () => {
       cancelled = true;
     };
-  }, [conversationId, demo, historyGuard, setMessages, storage]);
+  }, [conversationId, historyGuard, setMessages, storage]);
 
   // Recover an active execution using the persisted run ID. No new message
   // is ever created during recovery.
@@ -512,7 +507,7 @@ export function Chat({
 
   function submit() {
     const text = input.trim();
-    if (!text || isBusy || sendingRef.current || recovery || demo) return;
+    if (!text || isBusy || sendingRef.current || recovery) return;
 
     sendingRef.current = true;
     tracker.begin(text);
@@ -530,7 +525,7 @@ export function Chat({
   }
 
   function retrySubmission() {
-    if (isBusy || sendingRef.current || recovery || demo) return;
+    if (isBusy || sendingRef.current || recovery) return;
 
     const lastUser = [...messages]
       .reverse()
@@ -582,7 +577,7 @@ export function Chat({
     }
   }
 
-  const inputDisabled = isBusy || Boolean(recovery) || demo;
+  const inputDisabled = isBusy || Boolean(recovery);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
@@ -597,9 +592,8 @@ export function Chat({
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <p className="max-w-sm text-center text-sm text-muted-foreground">
-              {demo
-                ? "Percakapan contoh untuk pengembangan UI."
-                : "Belum ada pesan. Mulai percakapan dengan menulis pertanyaan di bawah."}
+              Belum ada pesan. Mulai percakapan dengan menulis pertanyaan di
+              bawah.
             </p>
           </div>
         ) : (
@@ -664,11 +658,7 @@ export function Chat({
           }}
           rows={1}
           placeholder={
-            demo
-              ? "Percakapan contoh — buka percakapan tersimpan untuk mengirim pesan."
-              : recovery
-                ? "Memulihkan eksekusi..."
-                : "Tulis pertanyaan..."
+            recovery ? "Memulihkan eksekusi..." : "Tulis pertanyaan..."
           }
           className="max-h-32 min-h-9 flex-1 resize-none py-2"
           disabled={inputDisabled}
@@ -681,7 +671,7 @@ export function Chat({
         ) : (
           <Button
             type="submit"
-            disabled={!input.trim() || demo || Boolean(recovery)}
+            disabled={!input.trim() || Boolean(recovery)}
           >
             <Send aria-hidden />
             Kirim

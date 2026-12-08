@@ -68,6 +68,24 @@ The exact directory structure may evolve, but service boundaries in `docs/02-arc
 | [ADRs](docs/adr/README.md) | Architecture decision records |
 | [Agent guide](AGENT_GUIDE.md) | Instructions for coding agents and contributors |
 
+## Local core MVP stack
+
+For a local-only PostgreSQL/Redis/Go API/Python ADK/Next.js stack with
+deterministic seed data, see
+[`docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md`](docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md)
+and [`deployments/compose/README.md`](deployments/compose/README.md).
+
+```bash
+make local-config
+make local-up
+make local-test
+make local-down
+```
+
+The stack is loopback-only, uses project `alulum-local-core`, and must never
+touch the legacy Alulum Docker containers or volumes. `make local-reset
+CONFIRM=1` removes only this project's three named volumes.
+
 ## Getting started
 
 1. Read `AGENT_GUIDE.md`.
