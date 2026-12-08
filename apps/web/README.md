@@ -65,7 +65,6 @@ the same UUID only when retrying the same interrupted recovery operation.
 - `lib/auth/` — Better Auth configuration, session policy, and frontend permission checks.
 - `lib/bff/` — same-origin session-authenticated proxy to Go.
 - `lib/chat/` — idempotency lifecycle, UI stream transport, replay recovery, history mapping.
-- `lib/mock/` — temporary UI fixtures, always shown with a visible notice.
 
 ## Auth status
 
@@ -121,11 +120,15 @@ the Better Auth cookie directly to Go.
 
 ## Known limitations
 
-- Conversation list and demo conversation entry points still use clearly
-  labelled mock fixtures. Real message idempotency/replay applies to persisted
-  UUID conversation IDs.
-- No UI flow yet to create a conversation or browse server conversations.
-- Dashboard pages beyond conversations are structural foundations only.
+- Conversation list pagination is offset-based; opening a deep page can shift
+  when new conversations arrive. The responses carry no contact, channel, or
+  last-message preview, so the UI shows title, status, unit, and activity time.
+- Conversation create has no idempotency key. A network failure, timeout, or
+  5xx is treated as ambiguous: the form disables submit and asks the user to
+  reload the list instead of retrying automatically. Backend follow-up: add an
+  idempotency key to `POST /api/v1/conversations`.
+- Dashboard service health, knowledge, and AI usage sections remain
+  placeholders.
 - Production email delivery still requires deployment and live provider
   verification. Local and CI use the explicit capture transport.
 - The PostgreSQL rate-limit table requires every Next.js instance to use the

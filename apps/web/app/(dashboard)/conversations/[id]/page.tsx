@@ -2,23 +2,26 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { DemoDataNotice } from "@/components/demo-data-notice";
 import { PermissionGate } from "@/components/permission-gate";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Chat } from "@/features/chat/chat";
-import { getDemoConversation, getDemoMessages } from "@/lib/mock/data";
+import { RefreshButton } from "@/features/conversations/refresh-button";
+import {
+  ConversationApiError,
+  conversationActivityAt,
+  conversationLoadErrorMessage,
+  conversationStatusLabel,
+  conversationStatusVariant,
+  formatDateTime,
+  type Conversation,
+} from "@/lib/api/conversations";
+import { getConversation, listEducationUnits } from "@/lib/api/server";
+import { requireApplicationSession } from "@/lib/auth/application-session";
+import { can } from "@/lib/auth/permissions";
+import { cn } from "@/lib/utils";
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}): Promise<Metadata> {
-  const { id } = await params;
-  return {
-    title: getDemoConversation(id)?.contactName ?? "Percakapan tersimpan",
-  };
-}
+export const metadata: Metadata = { title: "Percakapan" };
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,48 +32,91 @@ export default async function ConversationDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const demoConversation = getDemoConversation(id);
-  // A real conversation ID is loaded from the Go API by the chat component.
-  if (!demoConversation && !UUID_PATTERN.test(id)) notFound();
+  if (!UUID_PATTERN.test(id)) notFound();
 
   return (
     <PermissionGate permission="conversations.read">
-      <div className="flex min-h-0 flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/conversations"
-            className={buttonVariants({ variant: "ghost", size: "sm" })}
-          >
-            <ArrowLeft aria-hidden />
-            Kembali
-          </Link>
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold">
-              {demoConversation?.contactName ?? "Percakapan tersimpan"}
-            </h1>
-            <p className="truncate text-xs text-muted-foreground">
-              {demoConversation
-                ? `${demoConversation.phoneMasked} · ${demoConversation.unit} · ${demoConversation.channel}`
-                : `ID ${id}`}
-            </p>
-          </div>
-          {demoConversation ? (
-            <Badge variant="secondary" className="ml-auto">
-              {demoConversation.status}
-            </Badge>
-          ) : null}
-        </div>
+      <ConversationDetail id={id} />
+    </PermissionGate>
+  );
+}
 
-        {demoConversation ? <DemoDataNotice /> : null}
+async function ConversationDetail({ id }: { id: string }) {
+  const session = await requireApplicationSession();
 
-        <div className="h-[calc(100dvh-16rem)] min-h-[28rem]">
-          <Chat
-            conversationId={id}
-            initialMessages={demoConversation ? getDemoMessages(id) : []}
-            demo={Boolean(demoConversation)}
-          />
+  let conversation: Conversation;
+  try {
+    conversation = await getConversation(id);
+  } catch (error) {
+    if (error instanceof ConversationApiError && error.status === 404) {
+      notFound();
+    }
+    return (
+      <div className="space-y-4">
+        <BackLink />
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+        >
+          <span>{conversationLoadErrorMessage(error)}</span>
+          <RefreshButton />
         </div>
       </div>
-    </PermissionGate>
+    );
+  }
+
+  let unitName = "Unit tidak tersedia";
+  if (can(session, "education_units.read")) {
+    try {
+      const units = await listEducationUnits();
+      unitName =
+        units.units.find((unit) => unit.id === conversation.education_unit_id)
+          ?.name ?? unitName;
+    } catch {
+      // The conversation is still usable without the unit label.
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <BackLink />
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold">
+            {conversation.title}
+          </h1>
+          <p className="truncate text-xs text-muted-foreground">
+            {unitName} · Dibuat {formatDateTime(conversation.created_at)} ·
+            Aktivitas terakhir{" "}
+            {formatDateTime(conversationActivityAt(conversation))}
+          </p>
+        </div>
+        <Badge
+          variant={conversationStatusVariant(conversation.status)}
+          className="ml-auto"
+        >
+          {conversationStatusLabel(conversation.status)}
+        </Badge>
+      </div>
+
+      <div className="h-[calc(100dvh-16rem)] min-h-[28rem]">
+        <Chat conversationId={conversation.id} initialMessages={[]} />
+      </div>
+    </div>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link
+      href="/conversations"
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "sm" }),
+        "h-11 min-w-11",
+      )}
+    >
+      <ArrowLeft aria-hidden />
+      Kembali
+    </Link>
   );
 }
