@@ -2,11 +2,13 @@ package staffinvitation
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,6 +47,7 @@ type Invitation struct {
 	AuthUserID        *uuid.UUID `json:"auth_user_id,omitempty"`
 	ApplicationUserID *uuid.UUID `json:"application_user_id,omitempty"`
 	ExpiresAt         time.Time  `json:"expires_at"`
+	createdBy         uuid.UUID
 }
 
 type Service struct {
@@ -132,17 +135,21 @@ func (s *Service) Link(ctx context.Context, principal access.Principal, invitati
 		return Invitation{}, fmt.Errorf("%w: auth_user_id is required", ErrInvalidRequest)
 	}
 	var result Invitation
+	var expired bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		inv, err := lockInvitation(tx, principal.OrganizationID, invitationID)
+		inv, isExpired, err := lockInvitation(tx, principal.OrganizationID, invitationID)
 		if err != nil {
 			return err
+		}
+		if inv.State == "expired" {
+			return ErrExpired
 		}
 		if inv.State != "preparing" {
 			return ErrInvalidState
 		}
-		if !inv.ExpiresAt.After(s.now().UTC()) {
-			_ = tx.Table("staff_invitations").Where("id = ?", inv.ID).Update("state", "expired").Error
-			return ErrExpired
+		if isExpired {
+			expired = true
+			return markExpired(tx, inv.ID)
 		}
 		var conflicts int64
 		if err := tx.Table("users").
@@ -184,11 +191,17 @@ func (s *Service) Link(ctx context.Context, principal access.Principal, invitati
 				return fmt.Errorf("copy invitation scopes: %w", err)
 			}
 		}
-		if err := tx.Table("staff_invitations").Where("id = ?", inv.ID).Updates(map[string]any{
-			"auth_user_id": authUserID, "application_user_id": applicationUserID,
-			"state": "ready", "failure_code": nil,
-		}).Error; err != nil {
-			return fmt.Errorf("link staff invitation: %w", err)
+		linked := tx.Table("staff_invitations").
+			Where("id = ? AND state = 'preparing' AND expires_at > now()", inv.ID).
+			Updates(map[string]any{
+				"auth_user_id": authUserID, "application_user_id": applicationUserID,
+				"state": "ready", "failure_code": nil,
+			})
+		if linked.Error != nil {
+			return fmt.Errorf("link staff invitation: %w", linked.Error)
+		}
+		if linked.RowsAffected != 1 {
+			return ErrInvalidState
 		}
 		inv.AuthUserID = &authUserID
 		inv.ApplicationUserID = &applicationUserID
@@ -199,7 +212,13 @@ func (s *Service) Link(ctx context.Context, principal access.Principal, invitati
 		}
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return Invitation{}, err
+	}
+	if expired {
+		return Invitation{}, ErrExpired
+	}
+	return result, nil
 }
 
 func isUniqueViolation(err error) bool {
@@ -211,7 +230,22 @@ func (s *Service) MarkSent(ctx context.Context, principal access.Principal, invi
 	if !canManage(principal) {
 		return ErrForbidden
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var expired bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		inv, isExpired, err := lockInvitation(tx, principal.OrganizationID, invitationID)
+		if err != nil {
+			return err
+		}
+		if inv.State == "expired" {
+			return ErrExpired
+		}
+		if inv.State != "ready" {
+			return ErrInvalidState
+		}
+		if isExpired {
+			expired = true
+			return markExpired(tx, inv.ID)
+		}
 		result := tx.Table("staff_invitations").
 			Where("id = ? AND organization_id = ? AND state = 'ready' AND expires_at > now()", invitationID, principal.OrganizationID).
 			Updates(map[string]any{"state": "sent", "sent_at": s.now().UTC()})
@@ -223,18 +257,43 @@ func (s *Service) MarkSent(ctx context.Context, principal access.Principal, invi
 		}
 		return s.recordTx(tx, principal, "staff.invitation.sent", Invitation{ID: invitationID}, nil)
 	})
+	if err != nil {
+		return err
+	}
+	if expired {
+		return ErrExpired
+	}
+	return nil
 }
 
 func (s *Service) Fail(ctx context.Context, principal access.Principal, invitationID uuid.UUID, code string) error {
 	if !canManage(principal) {
 		return ErrForbidden
 	}
-	if code == "" || len(code) > 80 {
-		code = "PROVISIONING_FAILED"
-	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	code = normalizeFailureCode(code)
+	var expired bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		inv, isExpired, err := lockInvitation(tx, principal.OrganizationID, invitationID)
+		if err != nil {
+			return err
+		}
+		// Fail is creator-scoped: another user's invitation is a conflict no
+		// matter how expired it is, and it must never be marked expired by them.
+		if inv.createdBy != principal.UserID {
+			return ErrInvalidState
+		}
+		if inv.State == "expired" {
+			return ErrExpired
+		}
+		if inv.State != "preparing" && inv.State != "ready" {
+			return ErrInvalidState
+		}
+		if isExpired {
+			expired = true
+			return markExpired(tx, inv.ID)
+		}
 		result := tx.Table("staff_invitations").
-			Where("id = ? AND organization_id = ? AND created_by = ? AND state IN ('preparing', 'ready')", invitationID, principal.OrganizationID, principal.UserID).
+			Where("id = ? AND organization_id = ? AND created_by = ? AND state IN ('preparing', 'ready') AND expires_at > now()", invitationID, principal.OrganizationID, principal.UserID).
 			Updates(map[string]any{"state": "failed", "failure_code": code})
 		if result.Error != nil {
 			return result.Error
@@ -244,6 +303,33 @@ func (s *Service) Fail(ctx context.Context, principal access.Principal, invitati
 		}
 		return s.recordTx(tx, principal, "staff.invitation.failed", Invitation{ID: invitationID}, map[string]any{"failure_code": code})
 	})
+	if err != nil {
+		return err
+	}
+	if expired {
+		return ErrExpired
+	}
+	return nil
+}
+
+// normalizeFailureCode keeps failure codes within the 80-character column,
+// counting characters rather than bytes so multibyte codes are not rejected.
+func normalizeFailureCode(code string) string {
+	if code == "" || utf8.RuneCountInString(code) > 80 {
+		return "PROVISIONING_FAILED"
+	}
+	return code
+}
+
+// markExpired persists the expired lifecycle state. The enclosing transaction
+// commits it, and the caller reports ErrExpired only after that commit.
+func markExpired(tx *gorm.DB, invitationID uuid.UUID) error {
+	if err := tx.Table("staff_invitations").
+		Where("id = ? AND state <> 'expired'", invitationID).
+		Update("state", "expired").Error; err != nil {
+		return fmt.Errorf("expire staff invitation: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) recordTx(tx *gorm.DB, principal access.Principal, eventType string, invitation Invitation, metadata map[string]any) error {
@@ -263,7 +349,10 @@ func (s *Service) recordTx(tx *gorm.DB, principal access.Principal, eventType st
 	})
 }
 
-func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invitation, error) {
+// lockInvitation locks the invitation row and reports whether the database
+// considers it expired. now() is constant within a PostgreSQL transaction, so
+// the later state updates guarded by expires_at > now() agree with this read.
+func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invitation, bool, error) {
 	var row struct {
 		ID                uuid.UUID
 		Email             string
@@ -271,31 +360,39 @@ func lockInvitation(tx *gorm.DB, organizationID, invitationID uuid.UUID) (Invita
 		ScopeType         string
 		State             string
 		ExpiresAt         time.Time
+		Expired           bool
+		CreatedBy         uuid.UUID
 		AuthUserID        *uuid.UUID
 		ApplicationUserID *uuid.UUID
 	}
 	err := tx.Raw(`
 		SELECT id, email, display_name, scope_type, state, expires_at,
+		       expires_at <= now() AS expired, created_by,
 		       auth_user_id, application_user_id
 		FROM staff_invitations
 		WHERE id = ? AND organization_id = ?
 		FOR UPDATE
 	`, invitationID, organizationID).Row().Scan(
 		&row.ID, &row.Email, &row.DisplayName, &row.ScopeType, &row.State,
-		&row.ExpiresAt, &row.AuthUserID, &row.ApplicationUserID,
+		&row.ExpiresAt, &row.Expired, &row.CreatedBy, &row.AuthUserID, &row.ApplicationUserID,
 	)
 	if err != nil {
-		return Invitation{}, fmt.Errorf("lock invitation: %w", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			// An unknown invitation ID is indistinguishable from one that cannot
+			// transition; keep it a stable conflict instead of a 503.
+			return Invitation{}, false, ErrInvalidState
+		}
+		return Invitation{}, false, fmt.Errorf("lock invitation: %w", err)
 	}
 	if row.ID == uuid.Nil {
-		return Invitation{}, ErrInvalidState
+		return Invitation{}, false, ErrInvalidState
 	}
 	return Invitation{
 		ID: row.ID, Email: row.Email, DisplayName: row.DisplayName,
 		OrganizationID: organizationID, ScopeType: row.ScopeType, State: row.State,
 		ExpiresAt: row.ExpiresAt, AuthUserID: row.AuthUserID,
-		ApplicationUserID: row.ApplicationUserID,
-	}, nil
+		ApplicationUserID: row.ApplicationUserID, createdBy: row.CreatedBy,
+	}, row.Expired, nil
 }
 
 func normalizeInput(input *PrepareInput) (string, error) {
