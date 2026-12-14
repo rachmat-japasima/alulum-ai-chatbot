@@ -9,6 +9,8 @@ import type { Permission } from "../auth/types.ts";
  */
 
 export const KNOWLEDGE_UPLOAD_TIMEOUT_MS = 120_000;
+export const KNOWLEDGE_VERSION_NOTES_MAX = 2000;
+const KNOWLEDGE_REVIEW_HISTORY_MAX = 100;
 const KNOWLEDGE_READ_TIMEOUT_MS = 15_000;
 
 export type KnowledgeDocumentStatus =
@@ -95,6 +97,8 @@ export type KnowledgeVersionSummary = {
   published_by: string | null;
   published_by_display_name: string | null;
   latest_job: KnowledgeIngestionJobSummary | null;
+  content_sha256: string | null;
+  version_notes: string | null;
 };
 
 export type KnowledgeDocumentSummary = {
@@ -114,6 +118,7 @@ export type KnowledgeDocumentSummary = {
   has_published_version: boolean;
   version_count: number;
   archive_reason: string | null;
+  latest_review_decision: KnowledgeReviewDecision | null;
 };
 
 export type KnowledgeExtractionWarning = {
@@ -151,6 +156,8 @@ export type KnowledgeDocumentDetail = KnowledgeDocumentSummary & {
 export type KnowledgeVersionDetail = KnowledgeVersionSummary & {
   extraction_metadata: KnowledgeExtractionMetadata;
   last_review: KnowledgeReviewSummary | null;
+  reviews: KnowledgeReviewSummary[];
+  review_count: number;
   previous_extraction_sha256: string | null;
 };
 
@@ -246,6 +253,7 @@ export type KnowledgeUploadInput = {
   academicYear?: string;
   validFrom?: string;
   validUntil?: string;
+  versionNotes?: string;
 };
 
 export type KnowledgeVersionUploadInput = {
@@ -254,6 +262,7 @@ export type KnowledgeVersionUploadInput = {
   academicYear?: string;
   validFrom?: string;
   validUntil?: string;
+  versionNotes?: string;
 };
 
 export type UploadProgress = {
@@ -343,6 +352,30 @@ function nullableNumber(value: Record<string, unknown>, key: string): boolean {
   return value[key] === null || typeof value[key] === "number";
 }
 
+const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
+
+function isSha256(value: unknown): value is string {
+  return typeof value === "string" && SHA256_PATTERN.test(value);
+}
+
+function nullableSha256(value: Record<string, unknown>, key: string): boolean {
+  return value[key] === null || isSha256(value[key]);
+}
+
+function isVersionNotes(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    Array.from(value).length <= KNOWLEDGE_VERSION_NOTES_MAX
+  );
+}
+
+function nullableVersionNotes(
+  value: Record<string, unknown>,
+  key: string,
+): boolean {
+  return value[key] === null || isVersionNotes(value[key]);
+}
+
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
@@ -422,7 +455,9 @@ export function parseVersionSummary(value: unknown): KnowledgeVersionSummary {
     !nullableString(value, "reviewed_by") ||
     !nullableString(value, "reviewed_by_display_name") ||
     !nullableString(value, "published_by") ||
-    !nullableString(value, "published_by_display_name")
+    !nullableString(value, "published_by_display_name") ||
+    !nullableSha256(value, "content_sha256") ||
+    !nullableVersionNotes(value, "version_notes")
   ) {
     throw invalidResponse();
   }
@@ -446,7 +481,8 @@ export function parseDocumentSummary(value: unknown): KnowledgeDocumentSummary {
     !isVersionStatus(value.latest_version_status) ||
     typeof value.has_published_version !== "boolean" ||
     !isNonNegativeInteger(value.version_count) ||
-    !nullableString(value, "archive_reason")
+    !nullableString(value, "archive_reason") ||
+    !(value.latest_review_decision === null || isReviewDecision(value.latest_review_decision))
   ) {
     throw invalidResponse();
   }
@@ -512,6 +548,20 @@ function parseReviewSummary(value: unknown): KnowledgeReviewSummary | null {
   return value as KnowledgeReviewSummary;
 }
 
+function parseReviewHistory(value: unknown): KnowledgeReviewSummary[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > KNOWLEDGE_REVIEW_HISTORY_MAX
+  ) {
+    throw invalidResponse();
+  }
+  return value.map((review) => {
+    const parsed = parseReviewSummary(review);
+    if (!parsed) throw invalidResponse();
+    return parsed;
+  });
+}
+
 export function parseDocumentDetail(value: unknown): KnowledgeDocumentDetail {
   const summary = parseDocumentSummary(value);
   if (
@@ -550,15 +600,22 @@ export function parseVersionDetail(value: unknown): KnowledgeVersionDetail {
     !isRecord(value) ||
     !("extraction_metadata" in value) ||
     !("last_review" in value) ||
+    !("reviews" in value) ||
+    !("review_count" in value) ||
     !("previous_extraction_sha256" in value) ||
-    !nullableString(value, "previous_extraction_sha256")
+    !nullableString(value, "previous_extraction_sha256") ||
+    !isNonNegativeInteger(value.review_count)
   ) {
     throw invalidResponse();
   }
+  const reviews = parseReviewHistory(value.reviews);
+  if (value.review_count < reviews.length) throw invalidResponse();
   return {
     ...summary,
     extraction_metadata: parseExtractionMetadata(value.extraction_metadata),
     last_review: parseReviewSummary(value.last_review),
+    reviews,
+    review_count: value.review_count,
     previous_extraction_sha256: value.previous_extraction_sha256 as string | null,
   };
 }
@@ -760,6 +817,8 @@ function appendUploadFields(
   if (input.validUntil) {
     form.set("valid_until", dateOnlyToISO(input.validUntil, true));
   }
+  const notes = input.versionNotes?.trim();
+  if (notes) form.set("version_notes", notes);
 }
 
 /**
@@ -1032,6 +1091,7 @@ type DocumentListParams = {
   offset?: number;
   status?: KnowledgeDocumentStatus;
   latestVersionStatus?: KnowledgeVersionStatus;
+  latestReviewDecision?: KnowledgeReviewDecision | null;
   hasPublishedVersion?: boolean;
   jobAttention?: boolean;
   educationUnitId?: string;
@@ -1046,6 +1106,9 @@ function documentSearch(params: DocumentListParams): string {
   if (params.status) query.set("status", params.status);
   if (params.latestVersionStatus) {
     query.set("latest_version_status", params.latestVersionStatus);
+  }
+  if (params.latestReviewDecision) {
+    query.set("latest_review_decision", params.latestReviewDecision);
   }
   if (params.hasPublishedVersion !== undefined) {
     query.set("has_published_version", String(params.hasPublishedVersion));
@@ -1392,13 +1455,18 @@ export function documentNeedsAttention(
 }
 
 export function workflowAttentionLabel(
-  document: Pick<KnowledgeDocumentSummary, "latest_version_status">,
+  document: Pick<
+    KnowledgeDocumentSummary,
+    "latest_version_status" | "latest_review_decision"
+  >,
 ): string {
   switch (document.latest_version_status) {
     case "processing":
       return "Versi baru Diproses";
     case "pending_review":
-      return "Versi baru Menunggu tinjauan";
+      return document.latest_review_decision === "changes_requested"
+        ? "Versi baru Perlu koreksi"
+        : "Versi baru Menunggu tinjauan";
     case "approved":
       return "Versi baru Disetujui";
     case "failed":

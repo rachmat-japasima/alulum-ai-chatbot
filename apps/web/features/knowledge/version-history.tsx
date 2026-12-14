@@ -19,6 +19,7 @@ import {
   formatDateTime,
   formatValidity,
   knowledgeErrorCopy,
+  shortHash,
   versionFileMeta,
 } from "./format.ts";
 import {
@@ -177,6 +178,9 @@ export function VersionHistory({
                     Tanggal
                   </th>
                   <th scope="col" className="px-4 py-3 font-medium">
+                    Hash
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-medium">
                     Aktor
                   </th>
                   <th scope="col" className="px-4 py-3 font-medium">
@@ -217,6 +221,9 @@ export function VersionHistory({
                       <p>
                         {formatValidity(version.valid_from, version.valid_until)}
                       </p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <HashValue hash={version.content_sha256} />
                     </td>
                     <td className="px-4 py-3 text-xs text-muted-foreground">
                       <p>Unggah: {version.created_by_display_name}</p>
@@ -277,6 +284,9 @@ export function VersionHistory({
                   )}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
+                  Hash <HashValue hash={version.content_sha256} />
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
                   Unggah {version.created_by_display_name} ·{" "}
                   {formatDateTime(version.created_at)}
                 </p>
@@ -312,5 +322,14 @@ export function VersionHistory({
         </>
       )}
     </div>
+  );
+}
+
+function HashValue({ hash }: { hash: string | null }) {
+  return (
+    <span className="font-mono text-xs" title={hash ?? undefined}>
+      <span aria-hidden>{shortHash(hash)}</span>
+      <span className="sr-only">{hash ?? "Hash tidak tersedia"}</span>
+    </span>
   );
 }

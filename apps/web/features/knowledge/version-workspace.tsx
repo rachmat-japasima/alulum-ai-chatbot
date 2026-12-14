@@ -780,6 +780,9 @@ export function VersionWorkspace({
             {version.extraction_metadata.latest_extraction_transition_reason ??
               "—"}
           </MetaItem>
+          {version.version_notes ? (
+            <MetaItem label="Catatan versi">{version.version_notes}</MetaItem>
+          ) : null}
         </dl>
         {version.last_review ? (
           <div className="mt-4 rounded-lg border bg-muted/20 p-3 text-sm">
@@ -799,6 +802,49 @@ export function VersionWorkspace({
             ) : null}
           </div>
         ) : null}
+      </SectionCard>
+
+      <SectionCard
+        title="Riwayat tinjauan"
+        description={`${version.review_count} tinjauan tercatat · terbaru lebih dahulu.`}
+      >
+        {version.reviews.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Belum ada tinjauan untuk versi ini.
+          </p>
+        ) : (
+          <>
+            <ol className="space-y-3">
+              {version.reviews.map((review, index) => (
+                <li
+                  key={`${review.created_at}-${review.reviewer_id}-${index}`}
+                  className="rounded-lg border bg-muted/20 p-3 text-sm"
+                >
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">
+                      {reviewDecisionLabel(review.decision)}
+                    </span>
+                    <span>{review.reviewer_display_name}</span>
+                    <span className="text-muted-foreground">
+                      {formatDateTime(review.created_at)}
+                    </span>
+                  </p>
+                  {review.notes ? (
+                    <p className="mt-1 text-muted-foreground">
+                      “{review.notes}”
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+            {version.review_count > version.reviews.length ? (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Menampilkan {version.reviews.length} tinjauan terbaru dari{" "}
+                {version.review_count} tinjauan.
+              </p>
+            ) : null}
+          </>
+        )}
       </SectionCard>
 
       <Dialog

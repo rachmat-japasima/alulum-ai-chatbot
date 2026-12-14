@@ -77,10 +77,12 @@ export function StatusBadge({
   label?: string;
 }) {
   const tone = STATUS_TONES[status] ?? STATUS_TONES.draft;
-  const Icon = decision === "changes_requested" ? AlertTriangle : tone.icon;
+  const needsCorrection =
+    status === "pending_review" && decision === "changes_requested";
+  const Icon = needsCorrection ? AlertTriangle : tone.icon;
   return (
     <Badge
-      variant={decision === "changes_requested" ? "warning" : tone.variant}
+      variant={needsCorrection ? "warning" : tone.variant}
       className={cn("gap-1 px-2 py-1", tone.className)}
     >
       <Icon

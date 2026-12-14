@@ -97,6 +97,9 @@ export function DocumentDetail({
   const latest = doc.latest_version;
   const published = doc.published_version;
   const separateActive = Boolean(published && latest.id !== published.id);
+  const needsCorrection =
+    doc.latest_version_status === "pending_review" &&
+    doc.latest_review_decision === "changes_requested";
   const canUploadVersion =
     canCreate &&
     !archived &&
@@ -240,9 +243,14 @@ export function DocumentDetail({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={doc.status} />
-        {doc.latest_version_status !== doc.status ? (
-          <StatusBadge status={doc.latest_version_status} />
+        {needsCorrection && doc.latest_version_status === doc.status ? null : (
+          <StatusBadge status={doc.status} />
+        )}
+        {doc.latest_version_status !== doc.status || needsCorrection ? (
+          <StatusBadge
+            status={doc.latest_version_status}
+            decision={doc.latest_review_decision}
+          />
         ) : null}
         {documentNeedsAttention(doc) ? (
           <span className="text-sm font-medium text-amber-700 dark:text-amber-300">
@@ -537,6 +545,9 @@ function VersionSummaryPanel({
           {version.size_bytes ?? 0} byte · {version.mime_type}
         </MetaItem>
         <MetaItem label="Status versi">{statusLabel(version.status)}</MetaItem>
+        {version.version_notes ? (
+          <MetaItem label="Catatan versi">{version.version_notes}</MetaItem>
+        ) : null}
         <MetaItem label="Pengunggah">
           {version.created_by_display_name} ·{" "}
           {formatDateTime(version.created_at)}

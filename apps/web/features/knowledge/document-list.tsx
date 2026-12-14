@@ -57,6 +57,7 @@ type FilterDefinition = {
   label: string;
   status?: KnowledgeDocumentSummary["status"];
   latestVersionStatus?: KnowledgeDocumentSummary["latest_version_status"];
+  latestReviewDecision?: KnowledgeDocumentSummary["latest_review_decision"];
 };
 
 const FILTERS: FilterDefinition[] = [
@@ -72,6 +73,7 @@ const FILTERS: FilterDefinition[] = [
     id: "changes_requested",
     label: "Perlu koreksi",
     latestVersionStatus: "pending_review",
+    latestReviewDecision: "changes_requested",
   },
   { id: "approved", label: "Disetujui", latestVersionStatus: "approved" },
   { id: "published", label: "Dipublikasikan", status: "published" },
@@ -116,6 +118,7 @@ export function DocumentList({
       offset,
       status: filter.status,
       latestVersionStatus: filter.latestVersionStatus,
+      latestReviewDecision: filter.latestReviewDecision,
       educationUnitId: unitId || undefined,
       category: category.trim() || undefined,
       q: q.trim() || undefined,
@@ -477,11 +480,21 @@ export function DocumentList({
 }
 
 function StatusGroup({ document }: { document: KnowledgeDocumentSummary }) {
+  const decision = document.latest_review_decision;
+  const needsCorrection =
+    document.latest_version_status === "pending_review" &&
+    decision === "changes_requested";
+  const latestDiffers = document.latest_version_status !== document.status;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <StatusBadge status={document.status} />
-      {document.latest_version_status !== document.status ? (
-        <StatusBadge status={document.latest_version_status} />
+      {needsCorrection && !latestDiffers ? null : (
+        <StatusBadge status={document.status} />
+      )}
+      {latestDiffers || needsCorrection ? (
+        <StatusBadge
+          status={document.latest_version_status}
+          decision={decision}
+        />
       ) : null}
       {documentNeedsAttention(document) ? (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">

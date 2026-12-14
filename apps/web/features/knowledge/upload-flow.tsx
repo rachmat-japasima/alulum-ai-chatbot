@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
   canRetryUpload,
@@ -22,6 +23,7 @@ import {
   getIntakePolicy,
   initialUploadRecovery,
   KNOWLEDGE_UPLOAD_TIMEOUT_MS,
+  KNOWLEDGE_VERSION_NOTES_MAX,
   lookupIntake,
   retryDisabledReason,
   uploadAnnouncementBucket,
@@ -35,6 +37,7 @@ import {
   type UploadRecoveryState,
 } from "@/lib/api/knowledge.ts";
 import {
+  codePointLength,
   fileSizeLabel,
   formatBytes,
   knowledgeErrorCopy,
@@ -80,6 +83,7 @@ type MetadataFields = {
   language: string;
   validFrom: string;
   validUntil: string;
+  versionNotes: string;
 };
 
 export function UploadFlow({
@@ -108,6 +112,7 @@ export function UploadFlow({
     language: "id",
     validFrom: "",
     validUntil: "",
+    versionNotes: "",
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<UploadRecoveryState>(
@@ -188,6 +193,9 @@ export function UploadFlow({
     if (fields.validUntil && fields.validUntil < fields.validFrom) {
       return "Tanggal tidak valid. Berlaku sampai harus pada atau setelah berlaku mulai.";
     }
+    if (codePointLength(fields.versionNotes) > KNOWLEDGE_VERSION_NOTES_MAX) {
+      return `Catatan versi maksimal ${KNOWLEDGE_VERSION_NOTES_MAX} karakter.`;
+    }
     return null;
   }
 
@@ -263,6 +271,7 @@ export function UploadFlow({
                 academicYear: fields.academicYear.trim(),
                 validFrom: fields.validFrom,
                 validUntil: fields.validUntil || undefined,
+                versionNotes: fields.versionNotes.trim() || undefined,
               },
               options,
             )
@@ -276,6 +285,7 @@ export function UploadFlow({
                 academicYear: fields.academicYear.trim(),
                 validFrom: fields.validFrom,
                 validUntil: fields.validUntil || undefined,
+                versionNotes: fields.versionNotes.trim() || undefined,
               },
               options,
             );
@@ -741,6 +751,35 @@ export function UploadFlow({
                   className="h-11"
                 />
               </Field>
+              <div className="space-y-1.5 sm:col-span-2">
+                <label
+                  htmlFor="knowledge-version-notes"
+                  className="text-sm font-medium"
+                >
+                  Catatan versi
+                </label>
+                <Textarea
+                  id="knowledge-version-notes"
+                  value={fields.versionNotes}
+                  onChange={(event) =>
+                    setFields((value) => ({
+                      ...value,
+                      versionNotes: event.target.value,
+                    }))
+                  }
+                  rows={3}
+                  aria-describedby="knowledge-version-notes-help"
+                  placeholder="Opsional. Catatan internal untuk reviewer."
+                />
+                <p
+                  id="knowledge-version-notes-help"
+                  className="text-xs text-muted-foreground"
+                >
+                  {codePointLength(fields.versionNotes)} /{" "}
+                  {KNOWLEDGE_VERSION_NOTES_MAX} karakter. Opsional; tidak dipakai
+                  untuk jawaban AI.
+                </p>
+              </div>
 
               <div className="sm:col-span-2">
                 <AlertBox tone="info" title="Status awal Diproses">

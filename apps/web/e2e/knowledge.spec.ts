@@ -13,9 +13,28 @@ const VERSION_ID = "0190f5b0-0000-7000-8000-000000000101";
 const USER_ID = "0190f5b0-0000-7000-8000-000000000002";
 const JOB_ID = "0190f5b0-0000-7000-8000-000000000102";
 const HASH = "e4a9c712".padEnd(64, "0");
+const VERSION_NOTES = "Catatan versi awal";
+const REVIEWER = "Siti Rahmawati";
 
 type VersionOverrides = Partial<Record<string, unknown>>;
 type DocumentOverrides = Partial<Record<string, unknown>>;
+
+const REVIEWS = [
+  {
+    decision: "approved",
+    notes: "Sesuai sumber.",
+    reviewer_id: USER_ID,
+    reviewer_display_name: REVIEWER,
+    created_at: "2026-12-12T05:00:00Z",
+  },
+  {
+    decision: "changes_requested",
+    notes: "Rentang tanggal tabel belum konsisten.",
+    reviewer_id: USER_ID,
+    reviewer_display_name: REVIEWER,
+    created_at: "2026-12-12T04:00:00Z",
+  },
+];
 
 function version(overrides: VersionOverrides = {}) {
   return {
@@ -48,6 +67,8 @@ function version(overrides: VersionOverrides = {}) {
     reviewed_by_display_name: null,
     published_by: null,
     published_by_display_name: null,
+    content_sha256: HASH,
+    version_notes: VERSION_NOTES,
     latest_job: {
       id: JOB_ID,
       kind: "extract",
@@ -104,13 +125,14 @@ function document(overrides: DocumentOverrides = {}) {
     has_published_version: false,
     version_count: 3,
     archive_reason: null,
+    latest_review_decision: null,
     ...overrides,
   };
 }
 
 function detail(overrides: DocumentOverrides = {}) {
   return {
-    ...document(overrides),
+    ...document({ latest_review_decision: "changes_requested", ...overrides }),
     latest_review: {
       decision: "changes_requested",
       notes: "Rentang tanggal tabel belum konsisten.",
@@ -125,10 +147,13 @@ function detail(overrides: DocumentOverrides = {}) {
 
 function versionDetail(overrides: VersionOverrides = {}) {
   return {
-    ...version(overrides),
+    ...version(),
     extraction_metadata: extractionMetadata(),
-    last_review: null,
+    last_review: REVIEWS[0],
+    reviews: REVIEWS,
+    review_count: REVIEWS.length,
     previous_extraction_sha256: null,
+    ...overrides,
   };
 }
 
@@ -249,6 +274,7 @@ async function installMocks(page: Page, options: MockOptions = {}) {
         return;
       }
       const latest = url.searchParams.get("latest_version_status");
+      const decision = url.searchParams.get("latest_review_decision");
       const jobAttention = url.searchParams.get("job_attention") === "true";
       if (jobAttention) {
         await json(
@@ -260,7 +286,7 @@ async function installMocks(page: Page, options: MockOptions = {}) {
       let rows =
         options.documents?.() ??
         [
-          document(),
+          document({ latest_review_decision: "changes_requested" }),
           document({
             id: "0190f5b0-0000-7000-8000-000000000200",
             title: "Panduan PPDB 2027/2028",
@@ -278,12 +304,26 @@ async function installMocks(page: Page, options: MockOptions = {}) {
               id: "0190f5b0-0000-7000-8000-000000000301",
             }),
           }),
+          document({
+            id: "0190f5b0-0000-7000-8000-000000000400",
+            title: "Panduan Perpustakaan",
+            status: "pending_review",
+            latest_version_status: "pending_review",
+            latest_review_decision: null,
+          }),
         ];
       if (latest) {
         rows = rows.filter(
           (row) =>
             (row as { latest_version_status?: string }).latest_version_status ===
             latest,
+        );
+      }
+      if (decision) {
+        rows = rows.filter(
+          (row) =>
+            (row as { latest_review_decision?: string })
+              .latest_review_decision === decision,
         );
       }
       if (options.listMode === "empty") rows = [];
@@ -464,6 +504,15 @@ test("knowledge list, attention link, and six approved viewports", async ({
     ignoreHTTPSErrors: true,
   });
   const page = await context.newPage();
+  const listRequests: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      new URL(request.url()).pathname.endsWith("/knowledge/documents")
+    ) {
+      listRequests.push(request.url());
+    }
+  });
   await login(page);
   await installMocks(page);
   await page.goto("/knowledge");
@@ -502,6 +551,28 @@ test("knowledge list, attention link, and six approved viewports", async ({
     });
   }
 
+  await expect(
+    page.locator("table").getByText("Perlu koreksi").first(),
+  ).toBeVisible();
+  await expect(
+    page.locator("table").getByText("Menunggu tinjauan").first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Perlu koreksi", exact: true })
+    .click();
+  await expect(page).toHaveURL(/status=changes_requested/u);
+  await expect
+    .poll(() =>
+      listRequests.some((href) => {
+        const params = new URL(href).searchParams;
+        return (
+          params.get("latest_version_status") === "pending_review" &&
+          params.get("latest_review_decision") === "changes_requested"
+        );
+      }),
+    )
+    .toBe(true);
+
   await context.close();
 });
 
@@ -513,6 +584,15 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
     ignoreHTTPSErrors: true,
   });
   const page = await context.newPage();
+  const uploadBodies: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/knowledge/documents")
+    ) {
+      uploadBodies.push(request.postData() ?? "");
+    }
+  });
   await login(page);
   const calls = { lookups: 0 };
   await installMocks(page, {
@@ -537,6 +617,7 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
   await page.getByLabel(/Kategori/u).fill("Kalender Akademik");
   await page.getByLabel(/Tahun ajaran/u).fill("2027/2028");
   await page.getByLabel(/Berlaku mulai/u).fill("2027-07-01");
+  await page.getByLabel(/Catatan versi/u).fill("  Catatan uji versi  ");
   await page.getByRole("button", { name: "Unggah dan proses" }).click();
 
   await expect(
@@ -555,6 +636,14 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
     page.getByRole("heading", { name: "Unggah selesai" }),
   ).toBeVisible();
   await expect(page.getByText("Diproses").first()).toBeVisible();
+  assert.ok(
+    uploadBodies.some(
+      (body) =>
+        body.includes('name="version_notes"') &&
+        body.includes("Catatan uji versi"),
+    ),
+    "the multipart body carries the trimmed version_notes field",
+  );
 
   await context.close();
 });
@@ -638,6 +727,45 @@ test("processing, pending review, failed queues and safe error copy", async ({
     forbiddenPage.getByText(/required_permission|knowledge\.read/u),
   ).toHaveCount(0);
   await forbiddenContext.close();
+});
+
+test("version history hash, version notes, and bounded review history", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    versionDetail: () => versionDetail({ review_count: 5 }),
+  });
+
+  await page.goto(`/knowledge/${DOC_ID}/versions`);
+  await expect(
+    page.getByRole("columnheader", { name: "Hash" }),
+  ).toBeVisible();
+  await expect(page.getByText("e4a9c712…").first()).toBeVisible();
+  await expect(page.getByText(HASH, { exact: true }).first()).toBeAttached();
+
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+  await expect(page.getByText("Catatan versi", { exact: true })).toBeVisible();
+  await expect(page.getByText(VERSION_NOTES)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Riwayat tinjauan" }),
+  ).toBeVisible();
+  await expect(page.getByText(/5 tinjauan tercatat/u)).toBeVisible();
+  await expect(page.getByText(REVIEWER).first()).toBeVisible();
+  await expect(page.getByText(/Sesuai sumber/u).first()).toBeVisible();
+  await expect(
+    page.getByText(/Rentang tanggal tabel belum konsisten/u).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Menampilkan 2 tinjauan terbaru dari 5 tinjauan/u),
+  ).toBeVisible();
+
+  await context.close();
 });
 
 test("extraction edit, self-review approval, and atomic publish", async ({

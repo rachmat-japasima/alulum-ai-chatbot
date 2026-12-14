@@ -436,7 +436,10 @@ function QueueRow({
       </td>
       <td className="px-4 py-3">
         <div className="flex flex-wrap gap-1.5">
-          <StatusBadge status={doc.latest_version.status} />
+          <StatusBadge
+            status={doc.latest_version.status}
+            decision={doc.latest_review_decision}
+          />
           {doc.latest_version.latest_job?.attention ? (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
               <AlertTriangle className="size-3.5" aria-hidden />
@@ -508,7 +511,10 @@ function QueueCard({
         >
           {doc.title}
         </Link>
-        <StatusBadge status={doc.latest_version.status} />
+        <StatusBadge
+          status={doc.latest_version.status}
+          decision={doc.latest_review_decision}
+        />
       </div>
       <p className="text-xs text-muted-foreground">
         {versionFileMeta(

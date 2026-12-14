@@ -29,6 +29,7 @@ import {
   parseDocumentDetail,
   parseDocumentPage,
   parseIntakeLookup,
+  parseVersionDetail,
   parseVersionPage,
   publishVersion,
   reprocessVersion,
@@ -78,6 +79,8 @@ const version: KnowledgeVersionSummary = {
   reviewed_by_display_name: null,
   published_by: null,
   published_by_display_name: null,
+  content_sha256: "a".repeat(64),
+  version_notes: null,
   latest_job: {
     id: "0190f5b0-0000-7000-8000-000000000102",
     kind: "extract",
@@ -110,6 +113,7 @@ const document: KnowledgeDocumentSummary = {
   has_published_version: false,
   version_count: 1,
   archive_reason: null,
+  latest_review_decision: null,
 };
 
 const pageMeta = {
@@ -268,6 +272,164 @@ test("page parsers require data plus meta.pagination", () => {
   );
 });
 
+function withoutKey(value: Record<string, unknown>, key: string) {
+  const copy = { ...value };
+  delete copy[key];
+  return copy;
+}
+
+test("gen6 document fields require latest_review_decision with null support", () => {
+  const parsed = parseDocumentPage({
+    data: [{ ...document, latest_review_decision: "changes_requested" }],
+    meta: pageMeta,
+  });
+  assert.equal(parsed.documents[0].latest_review_decision, "changes_requested");
+
+  const legacy = parseDocumentPage({ data: [document], meta: pageMeta });
+  assert.equal(legacy.documents[0].latest_review_decision, null);
+
+  for (const invalid of [
+    withoutKey(document, "latest_review_decision"),
+    { ...document, latest_review_decision: "pending" },
+  ]) {
+    assert.throws(
+      () => parseDocumentPage({ data: [invalid], meta: pageMeta }),
+      /Respons pengetahuan tidak valid/u,
+    );
+  }
+});
+
+test("gen6 version summary fields require hash and notes with null support", () => {
+  const parsed = parseVersionPage({
+    data: [
+      {
+        ...version,
+        content_sha256: "0123456789abcdef".repeat(4),
+        version_notes: "Catatan versi awal",
+      },
+    ],
+    meta: pageMeta,
+  });
+  assert.equal(
+    parsed.versions[0].content_sha256,
+    "0123456789abcdef".repeat(4),
+  );
+  assert.equal(parsed.versions[0].version_notes, "Catatan versi awal");
+
+  const legacy = parseVersionPage({
+    data: [{ ...version, content_sha256: null, version_notes: null }],
+    meta: pageMeta,
+  });
+  assert.equal(legacy.versions[0].content_sha256, null);
+  assert.equal(legacy.versions[0].version_notes, null);
+
+  const maxNotes = parseVersionPage({
+    data: [{ ...version, version_notes: "😀".repeat(2000) }],
+    meta: pageMeta,
+  });
+  assert.equal(maxNotes.versions[0].version_notes, "😀".repeat(2000));
+
+  for (const invalid of [
+    withoutKey(version, "content_sha256"),
+    { ...version, content_sha256: "A".repeat(64) },
+    { ...version, content_sha256: "a".repeat(63) },
+    withoutKey(version, "version_notes"),
+    { ...version, version_notes: "😀".repeat(2001) },
+  ]) {
+    assert.throws(
+      () => parseVersionPage({ data: [invalid], meta: pageMeta }),
+      /Respons pengetahuan tidak valid/u,
+    );
+  }
+});
+
+test("version detail requires the bounded review history and total", () => {
+  const newest = {
+    decision: "approved" as const,
+    notes: "Sesuai sumber.",
+    reviewer_id: USER_ID,
+    reviewer_display_name: "Rina Maulani",
+    created_at: "2026-12-12T05:00:00Z",
+  };
+  const older = {
+    ...newest,
+    decision: "changes_requested" as const,
+    notes: "Perbaiki tanggal.",
+    created_at: "2026-12-12T04:00:00Z",
+  };
+  const body = {
+    ...version,
+    extraction_metadata: {
+      extractor: "docx-v1",
+      extractor_version: "1",
+      content_sha256: "a".repeat(64),
+      extraction_char_count: 1200,
+      extraction_byte_count: 1300,
+      warnings: [],
+      manual_edited_by: null,
+      manual_edited_at: null,
+      latest_extraction_transition_reason: null,
+      discarded_manual_edit: false,
+    },
+    last_review: newest,
+    reviews: [newest, older],
+    review_count: 2,
+    previous_extraction_sha256: null,
+  };
+
+  const parsed = parseVersionDetail(body);
+  assert.equal(parsed.reviews.length, 2);
+  assert.equal(parsed.reviews[0].decision, "approved");
+  assert.equal(parsed.review_count, 2);
+  assert.equal(parsed.last_review?.decision, "approved");
+
+  const legacy = parseVersionDetail({
+    ...body,
+    last_review: null,
+    reviews: [],
+    review_count: 0,
+  });
+  assert.deepEqual(legacy.reviews, []);
+  assert.equal(legacy.review_count, 0);
+
+  for (const invalid of [
+    withoutKey(body, "reviews"),
+    withoutKey(body, "review_count"),
+    { ...body, reviews: "none" },
+    { ...body, reviews: Array.from({ length: 101 }, () => newest) },
+    { ...body, review_count: -1 },
+    { ...body, review_count: 1 },
+  ]) {
+    assert.throws(
+      () => parseVersionDetail(invalid),
+      /Respons pengetahuan tidak valid/u,
+    );
+  }
+});
+
+test("listDocuments forwards the exact latest review decision filter", async (t) => {
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let requested = "";
+  globalThis.fetch = async (input) => {
+    requested = new URL(String(input), "http://localhost").search;
+    return new Response(
+      JSON.stringify({ data: [document], meta: pageMeta }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  await listDocuments({
+    latestVersionStatus: "pending_review",
+    latestReviewDecision: "changes_requested",
+  });
+
+  const query = new URLSearchParams(requested);
+  assert.equal(query.get("latest_version_status"), "pending_review");
+  assert.equal(query.get("latest_review_decision"), "changes_requested");
+});
+
 test("document detail validates archive shape and latest review", () => {
   const detail = parseDocumentDetail({
     ...document,
@@ -377,6 +539,7 @@ test("FormData upload streams through XHR without a manual Content-Type", async 
       educationUnitId: DOC_ID,
       category: "Admission",
       language: "id",
+      versionNotes: "  Catatan versi awal  ",
     },
     {
       idempotencyKey: "logical-upload-1",
@@ -395,6 +558,26 @@ test("FormData upload streams through XHR without a manual Content-Type", async 
   assert.equal(xhr.headers["Content-Type"], undefined);
   assert.ok(xhr.sentBody instanceof FormData);
   assert.ok((xhr.sentBody as FormData).get("file") instanceof File);
+  assert.equal(
+    (xhr.sentBody as FormData).get("version_notes"),
+    "Catatan versi awal",
+  );
+});
+
+test("blank version notes are omitted from multipart form data", async () => {
+  const xhr = new FakeXhr();
+  xhr.afterSend = () => xhr.respond(201, uploadEnvelope());
+
+  await uploadDocument(
+    { file: new File(["hello"], "policy.txt"), versionNotes: "   " },
+    {
+      idempotencyKey: "logical-upload-2",
+      attempt: 1,
+      createXhr: () => asXhr(xhr),
+    },
+  );
+
+  assert.equal((xhr.sentBody as FormData).get("version_notes"), null);
 });
 
 const uploadInput = {
@@ -856,6 +1039,8 @@ test("all 15 helpers use the exact K6 method, path, and envelope", async (t) => 
       discarded_manual_edit: false,
     },
     last_review: null,
+    reviews: [],
+    review_count: 0,
     previous_extraction_sha256: null,
   };
   const policyBody = {

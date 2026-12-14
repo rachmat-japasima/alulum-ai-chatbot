@@ -159,6 +159,11 @@ export function shortHash(hash: string | null | undefined): string {
   return hash ? `${hash.slice(0, 8)}…` : "—";
 }
 
+/** Unicode code-point count, matching the server's 2000-rune notes cap. */
+export function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
+
 export function fileTypeLabel(mimeType: string, filename: string): string {
   const extension = filename.split(".").pop()?.toUpperCase();
   if (extension) return extension;
