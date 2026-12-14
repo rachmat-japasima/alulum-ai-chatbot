@@ -1,0 +1,17 @@
+# Test-only A38 acceptance override. Use only with KNOWLEDGE_A38=1.
+# Replaces the agent-runtime command with the deterministic ADK runner mounted
+# read-only from the repository, plus read-only canonical contracts.
+services:
+  agent-runtime:
+    command: ["python", "/test-e2e/deterministic_adk.py"]
+    environment:
+      AGENT_ENVIRONMENT: e2e
+      PYTHONPATH: /app
+      AGENT_CONTRACTS_DIR: /contracts
+      E2E_ADK_HOST: 0.0.0.0
+      E2E_ADK_PORT: "8081"
+      AGENT_LLM_API_KEY: deterministic-unused
+      AGENT_LLM_MODEL: deterministic/test
+    volumes:
+      - ../../services/api/test/e2e/deterministic_adk.py:/test-e2e/deterministic_adk.py:ro
+      - ../../packages/contracts:/contracts:ro

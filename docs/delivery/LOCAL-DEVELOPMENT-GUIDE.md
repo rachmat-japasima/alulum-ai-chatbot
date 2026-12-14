@@ -348,14 +348,15 @@ label or name is not `alulum-local-core`.
 The Compose file and Dockerfiles use mutable tags. This stack does **not**
 enforce immutable base images or pin by digest. A mutable tag such as
 `pgvector/pgvector:pg16` can resolve to a different image later. The digests
-below are observations only, recorded on 2026-12-07 (`linux/amd64`):
+below are observations only, recorded on 2026-12-07 (`linux/amd64`) unless
+noted otherwise:
 
 | Image | Digest |
 |---|---|
 | `pgvector/pgvector:pg16` | `sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f` |
 | `redis:7-alpine` | `sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99` |
 | `node:22.23.5-bookworm-slim` | `sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb` |
-| `golang:1.26.11-alpine` | `sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab` |
+| `golang:1.26.12-alpine` (re-observed 2026-12-15) | `sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd` |
 | `alpine:3.22` | `sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f` |
 | `python:3.11-slim` | `sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` |
 

@@ -38,6 +38,8 @@ tags:
     description: Super Admin initiated MFA recovery actions.
   - name: Internal
     description: Private service-to-service routes guarded by a service token.
+  - name: Knowledge
+    description: Version-addressed knowledge intake, review, publish, and source download.
 security:
   - bearerAuth: []
 paths:
@@ -763,6 +765,798 @@ paths:
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /api/v1/knowledge/intake-policy:
+    get:
+      tags: [Knowledge]
+      operationId: getKnowledgeIntakePolicy
+      summary: Read server-authoritative knowledge intake limits
+      description: |
+        Returns the configured supported formats, byte and rune caps, extraction
+        window limits, body read timeout, and upload attempt budget. Any
+        authenticated principal may read the policy; the backend remains the
+        enforcement authority.
+      responses:
+        "200":
+          description: Knowledge intake policy
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeIntakePolicy" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  supported_formats: [txt, md, csv, docx]
+                  max_file_bytes: 25000000
+                  max_multipart_request_bytes: 27000000
+                  max_extraction_bytes: 5242880
+                  max_extraction_runes: 1200000
+                  max_extraction_json_bytes: 12582912
+                  extraction_default_limit: 50000
+                  extraction_max_limit: 1000000
+                  body_read_timeout_ms: 120000
+                  max_upload_attempts: 3
+                meta:
+                  request_id: req-policy-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/intake-requests/{idempotency_key}:
+    get:
+      tags: [Knowledge]
+      operationId: lookupKnowledgeIntake
+      summary: Look up an ambiguous upload by its idempotency key
+      description: |
+        Server-authoritative retry lookup scoped to the authenticated uploader
+        and the requested operation scope. A missing row returns 200 with
+        `found=false` rather than 404. `operation` is required;
+        `document_id` is required only for `create_version`. Each returned
+        row was created by the caller and never exposes another uploader's data.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeIdempotencyPath"
+        - name: operation
+          in: query
+          required: true
+          schema: { enum: [create_document, create_version] }
+        - name: document_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Lookup result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeIntakeLookup" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  found: false
+                  state: null
+                  attempts: 1
+                  result: null
+                meta:
+                  request_id: req-lookup-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents:
+    post:
+      tags: [Knowledge]
+      operationId: createKnowledgeDocument
+      summary: Create a knowledge document with its first version
+      description: |
+        Requires `knowledge.create` on the submitted education unit. Requires
+        `Idempotency-Key` and `Knowledge-Upload-Attempt` (1..3). The body is
+        multipart/form-data with a 27,000,000-byte request cap that absorbs a
+        25,000,000-byte file cap plus transport overhead. The file is streamed
+        to storage without form-memory parsing. A 120-second body read deadline
+        applies; a timed-out body commits no document, version, job, or object.
+        Same key and fingerprint replay the recorded 201 with
+        `X-Idempotency-Replay: true`; an in-progress duplicate returns
+        409 IDEMPOTENCY_IN_PROGRESS. Optional `version_notes` is trimmed,
+        validated to at most 2000 characters, persisted for audit and history,
+        and never enters extraction, chunks, or retrieval.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeIdempotencyKey"
+        - $ref: "#/components/parameters/KnowledgeUploadAttempt"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/CreateKnowledgeDocumentRequest" }
+      responses:
+        "201":
+          description: Document, version 1, and extraction job created
+          headers:
+            X-Idempotency-Replay: { $ref: "#/components/headers/IdempotencyReplay" }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/CreateKnowledgeIntakeResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  document:
+                    id: 0190f5b0-0000-7000-8000-000000000100
+                    title: Synthetic Admission Policy
+                    category: admission
+                    education_unit_id: 0190f5b0-0000-7000-8000-000000000001
+                    status: processing
+                    revision: 1
+                    created_by: 0190f5b0-0000-7000-8000-000000000002
+                    created_at: "2026-12-14T09:00:00Z"
+                    updated_at: "2026-12-14T09:00:00Z"
+                    archived_at: null
+                    latest_version:
+                      id: 0190f5b0-0000-7000-8000-000000000101
+                      document_id: 0190f5b0-0000-7000-8000-000000000100
+                      version_number: 1
+                      status: processing
+                      original_filename: synthetic-policy.txt
+                      mime_type: text/plain
+                      size_bytes: 1024
+                      extraction_char_count: null
+                      extraction_byte_count: null
+                      content_sha256: null
+                      version_notes: null
+                      language: id
+                      revision: 1
+                      created_by: 0190f5b0-0000-7000-8000-000000000002
+                      created_at: "2026-12-14T09:00:00Z"
+                      updated_at: "2026-12-14T09:00:00Z"
+                      created_by_display_name: Synthetic Reviewer
+                      academic_year: null
+                      valid_from: null
+                      valid_until: null
+                      failure_code: null
+                      extracted_at: null
+                      approved_at: null
+                      published_at: null
+                      superseded_at: null
+                      archived_at: null
+                      reviewed_by: null
+                      reviewed_by_display_name: null
+                      published_by: null
+                      published_by_display_name: null
+                      latest_job:
+                        id: 0190f5b0-0000-7000-8000-000000000102
+                        kind: extract
+                        state: queued
+                        attempts: 0
+                        max_attempts: 3
+                        available_at: "2026-12-14T09:00:00Z"
+                        lease_expires_at: null
+                        last_error_code: null
+                        updated_at: "2026-12-14T09:00:00Z"
+                        age_seconds: 0
+                        attention: false
+                    published_version: null
+                    latest_version_status: processing
+                    has_published_version: false
+                    version_count: 1
+                    archive_reason: null
+                    latest_review_decision: null
+                  version:
+                    id: 0190f5b0-0000-7000-8000-000000000101
+                    document_id: 0190f5b0-0000-7000-8000-000000000100
+                    version_number: 1
+                    status: processing
+                    original_filename: synthetic-policy.txt
+                    mime_type: text/plain
+                    size_bytes: 1024
+                    extraction_char_count: null
+                    extraction_byte_count: null
+                    content_sha256: null
+                    version_notes: null
+                    language: id
+                    revision: 1
+                    created_by: 0190f5b0-0000-7000-8000-000000000002
+                    created_at: "2026-12-14T09:00:00Z"
+                    updated_at: "2026-12-14T09:00:00Z"
+                    created_by_display_name: Synthetic Reviewer
+                    academic_year: null
+                    valid_from: null
+                    valid_until: null
+                    failure_code: null
+                    extracted_at: null
+                    approved_at: null
+                    published_at: null
+                    superseded_at: null
+                    archived_at: null
+                    reviewed_by: null
+                    reviewed_by_display_name: null
+                    published_by: null
+                    published_by_display_name: null
+                    latest_job:
+                      id: 0190f5b0-0000-7000-8000-000000000102
+                      kind: extract
+                      state: queued
+                      attempts: 0
+                      max_attempts: 3
+                      available_at: "2026-12-14T09:00:00Z"
+                      lease_expires_at: null
+                      last_error_code: null
+                      updated_at: "2026-12-14T09:00:00Z"
+                      age_seconds: 0
+                      attention: false
+                meta:
+                  request_id: req-create-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "408": { $ref: "#/components/responses/RequestTimeout" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/KnowledgeUnprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Knowledge]
+      operationId: listKnowledgeDocuments
+      summary: List knowledge documents with retrieval and workflow filters
+      description: |
+        Requires `knowledge.read` and returns only documents in the caller's
+        authorized unit scope. Document status and latest version status are
+        independent filters. `latest_review_decision` matches the newest review
+        decision of the latest version exactly; documents whose latest version
+        has no review are excluded when that filter is present. Ordering is
+        updated_at DESC, id DESC; offset pagination reports limit, offset, and
+        total. Version-less and unit-less legacy rows are omitted. An explicit
+        education unit outside scope returns SCOPE_FORBIDDEN.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeDocumentStatus" }
+        - name: latest_version_status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        - name: latest_review_decision
+          in: query
+          required: false
+          description: Exact match on the newest review decision of the latest version. Documents with no review on the latest version are excluded.
+          schema: { $ref: "#/components/schemas/KnowledgeReviewDecision" }
+        - name: has_published_version
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: job_attention
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: education_unit_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: category
+          in: query
+          required: false
+          schema: { type: string, maxLength: 100 }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Document page
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/KnowledgeDocumentSummary" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+              example:
+                data: []
+                meta:
+                  request_id: req-list-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+                  pagination: { limit: 50, offset: 0, total: 0 }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}:
+    get:
+      tags: [Knowledge]
+      operationId: getKnowledgeDocument
+      summary: Read a complete knowledge document
+      description: |
+        Requires `knowledge.read` on the document's education unit. Returns the
+        document summary, latest and published version summaries, latest review,
+        current extraction metadata, and archive provenance. `archived_at` and
+        `archive_reason` exist only at the summary level; the nested `archive`
+        object carries only `archived_by` or is null. `latest_review_decision`
+        is the newest review decision on the latest version, or null when that
+        version has never been reviewed.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+      responses:
+        "200":
+          description: Document detail
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeDocumentDetail" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions:
+    get:
+      tags: [Knowledge]
+      operationId: listKnowledgeVersions
+      summary: List a document's versions newest first
+      description: |
+        Requires `knowledge.read` on the document's education unit. Version
+        order is version_number DESC, id DESC. Each summary carries uploader,
+        reviewer, and publisher identities and timestamps.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+      responses:
+        "200":
+          description: Version page
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+              example:
+                data: []
+                meta:
+                  request_id: req-versions-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+                  pagination: { limit: 50, offset: 0, total: 0 }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [Knowledge]
+      operationId: createKnowledgeVersion
+      summary: Add a new source version to a document
+      description: |
+        Requires `knowledge.create` on the document's education unit. Allowed
+        only when the document is not archived and its highest version is
+        published, rejected, or failed; otherwise 409 INVALID_STATE_TRANSITION.
+        The new version gets max(version_number)+1, a new source object, and a
+        new extraction job; no extraction is copied. Multipart limits, the
+        120-second body deadline, and upload idempotency headers match document
+        creation. Optional `version_notes` follows the same validation and
+        audit-only behavior as document creation.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeIdempotencyKey"
+        - $ref: "#/components/parameters/KnowledgeUploadAttempt"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/CreateKnowledgeVersionRequest" }
+      responses:
+        "201":
+          description: New version and extraction job created
+          headers:
+            X-Idempotency-Replay: { $ref: "#/components/headers/IdempotencyReplay" }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/CreateKnowledgeIntakeResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "408": { $ref: "#/components/responses/RequestTimeout" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/KnowledgeUnprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}:
+    get:
+      tags: [Knowledge]
+      operationId: getKnowledgeVersion
+      summary: Read complete version workflow state
+      description: |
+        Requires `knowledge.read` on the joined document's education unit. The
+        version is looked up by the (id, version_id) tuple; a version that
+        belongs to another document returns 404 KNOWLEDGE_VERSION_NOT_FOUND.
+        Extraction metadata is typed, and the latest correction or reprocess
+        reason appears only inside `extraction_metadata`. `reviews` carries the
+        complete review history newest first, bounded to the 100 most recent
+        rows; `review_count` is the unbounded total. `last_review` remains the
+        newest review or null.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      responses:
+        "200":
+          description: Version detail
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeVersionDetail" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/extraction:
+    get:
+      tags: [Knowledge]
+      operationId: previewKnowledgeExtraction
+      summary: Read a code-point window of the current extraction
+      description: |
+        Requires `knowledge.read`. Offset and limit count Unicode code points.
+        Offset defaults to 0 and limit defaults to 50,000 within 1..1,000,000.
+        An offset past total_chars returns 400 INVALID_EXTRACTION_WINDOW.
+        Concatenating all windows in offset order reproduces the extraction.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 1000000, default: 50000 }
+      responses:
+        "200":
+          description: Extraction window
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeExtractionPreview" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              example:
+                data:
+                  version_id: 0190f5b0-0000-7000-8000-000000000101
+                  revision: 2
+                  content_sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                  offset: 0
+                  limit: 50000
+                  total_chars: 21
+                  text: Synthetic policy text.
+                  has_more: false
+                  next_offset: null
+                meta:
+                  request_id: req-extraction-1
+                  trace_id: 0123456789abcdef0123456789abcdef
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [Knowledge]
+      operationId: updateKnowledgeExtraction
+      summary: Replace the current extraction with an audited correction
+      description: |
+        Requires `knowledge.review`. The JSON request body is capped at
+        12,582,912 bytes and has a 120-second read deadline. Text must be 1 to
+        1,200,000 code points and at most 5 MiB UTF-8. The previous and
+        replacement SHA-256 values and the reason are recorded in the audit log.
+        An approved version returns to pending_review.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateKnowledgeExtractionRequest" }
+            example:
+              expected_revision: 2
+              text: Corrected synthetic policy text.
+              reason: Corrected synthetic typo.
+      responses:
+        "200":
+          description: Extraction replaced
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeExtractionUpdateResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "408": { $ref: "#/components/responses/RequestTimeout" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/KnowledgeUnprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/review:
+    post:
+      tags: [Knowledge]
+      operationId: reviewKnowledgeVersion
+      summary: Approve, request changes, or reject a version
+      description: |
+        Requires `knowledge.review`. Self-review is allowed. `approved`,
+        `changes_requested`, and `rejected` set reviewed_by to the actor and
+        increment revision; changes and rejection clear approved_at. Rejection
+        is terminal and a later publish returns 409.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReviewKnowledgeVersionRequest" }
+            example:
+              expected_revision: 2
+              decision: approved
+              notes: Synthetic review approval.
+      responses:
+        "200":
+          description: Review recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeReviewResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "422": { $ref: "#/components/responses/KnowledgeUnprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/publish:
+    post:
+      tags: [Knowledge]
+      operationId: publishKnowledgeVersion
+      summary: Publish an approved version atomically
+      description: |
+        Requires `knowledge.publish`. One transaction verifies the expected
+        revision and approved status, supersedes the current published version,
+        inserts chunks with embedding NULL, and marks the target published. A
+        partial unique index allows at most one published version per document.
+        Optional valid_from and valid_until override the version window; both
+        must satisfy valid_until >= valid_from.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublishKnowledgeVersionRequest" }
+            example:
+              expected_revision: 3
+              valid_from: "2026-01-01T00:00:00Z"
+              valid_until: null
+      responses:
+        "200":
+          description: Version published
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeVersionResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "422": { $ref: "#/components/responses/KnowledgeUnprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/reprocess:
+    post:
+      tags: [Knowledge]
+      operationId: reprocessKnowledgeVersion
+      summary: Re-read a retained source and enqueue one extraction job
+      description: |
+        Requires `knowledge.create`. Allowed from failed, pending_review, and
+        approved. One transaction invalidates approval, discards the current
+        extraction, records the previous hash and reprocess reason, and enqueues
+        a single fenced job. Returns 202; the returned job and
+        `discarded_manual_edit` describe the discarded extraction.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReprocessKnowledgeVersionRequest" }
+            example:
+              expected_revision: 5
+      responses:
+        "202":
+          description: Reprocess accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeReprocessResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/source:
+    get:
+      tags: [Knowledge]
+      operationId: downloadKnowledgeSource
+      summary: Download the original source bytes
+      description: |
+        Requires `knowledge.read` on the joined document's education unit and
+        remains available for archived and unpublished sources. The response is
+        raw bytes, not JSON, with the canonical stored MIME type, an RFC 6266
+        attachment disposition, exact Content-Length, nosniff, and
+        private/no-store caching. A missing object returns 404
+        SOURCE_OBJECT_NOT_FOUND as JSON; a size mismatch returns 503
+        STORAGE_INTEGRITY_ERROR. Range/resume is not supported.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+        - $ref: "#/components/parameters/KnowledgeVersionID"
+      responses:
+        "200":
+          description: Source bytes
+          headers:
+            Content-Type: { schema: { type: string } }
+            Content-Disposition: { schema: { type: string } }
+            Content-Length: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+            X-Content-Type-Options: { schema: { type: string } }
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+            X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+          content:
+            application/octet-stream:
+              schema: { type: string, contentEncoding: binary }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/knowledge/documents/{id}/archive:
+    post:
+      tags: [Knowledge]
+      operationId: archiveKnowledgeDocument
+      summary: Archive a document and its active workflow versions
+      description: |
+        Requires the existing `knowledge.publish` permission; no separate
+        archive permission exists. One transaction archives the document,
+        archives every processing, pending_review, approved, failed, or
+        published version, cancels active extraction jobs, and records the
+        prior states and reason. Rejected and superseded history is retained
+        and source objects are never deleted. Re-archive is not a success
+        operation; refetch the document and observe archived.
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeDocumentID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ArchiveKnowledgeDocumentRequest" }
+            example:
+              expected_revision: 4
+              reason: Superseded by synthetic replacement policy.
+      responses:
+        "200":
+          description: Document archived
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/KnowledgeArchiveResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+        "400": { $ref: "#/components/responses/KnowledgeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/KnowledgeNotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KnowledgeConflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
     bearerAuth:
@@ -834,6 +1628,46 @@ components:
         minLength: 1
         maxLength: 128
         pattern: "^[A-Za-z0-9._:-]+$"
+    KnowledgeDocumentID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KnowledgeVersionID:
+      name: version_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KnowledgeIdempotencyPath:
+      name: idempotency_key
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[A-Za-z0-9._-]+$"
+    KnowledgeIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Uploader- and operation-scoped upload retry key. Reuse the same key only
+        while the intake lookup reports no confirmed result. The key is
+        independent of conversation-scoped message idempotency keys.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[A-Za-z0-9._-]+$"
+    KnowledgeUploadAttempt:
+      name: Knowledge-Upload-Attempt
+      in: header
+      required: true
+      description: |
+        One-based attempt number for the logical upload POST. The value is
+        bounded at 3 and is excluded from the semantic fingerprint.
+      schema: { type: integer, minimum: 1, maximum: 3 }
   headers:
     RequestID:
       description: Correlation ID for support and structured logs
@@ -1057,6 +1891,375 @@ components:
         auth_user_id: { type: string, format: uuid }
         email: { type: string, format: email }
         status: { enum: [active, inactive] }
+    KnowledgeDocumentStatus:
+      type: string
+      enum: [draft, processing, pending_review, approved, published, rejected, failed, archived]
+    KnowledgeVersionStatus:
+      type: string
+      enum: [processing, pending_review, approved, published, rejected, superseded, archived, failed]
+    KnowledgeReviewDecision:
+      type: string
+      enum: [approved, changes_requested, rejected]
+    KnowledgeFailureCode:
+      type: string
+      enum: [UNSUPPORTED_TYPE, EXTRACT_CORRUPT, EXTRACT_EMPTY, EXTRACT_TOO_LARGE, SOURCE_UNAVAILABLE, INTERNAL]
+    KnowledgeIntakeLookupState:
+      type: [string, "null"]
+      enum: [in_progress, completed, null]
+    KnowledgeIngestionJobSummary:
+      type: object
+      additionalProperties: false
+      required: [id, kind, state, attempts, max_attempts, available_at, lease_expires_at, last_error_code, updated_at, age_seconds, attention]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { enum: [extract] }
+        state: { enum: [queued, leased, succeeded, failed, cancelled] }
+        attempts: { type: integer, minimum: 0, maximum: 3 }
+        max_attempts: { type: integer, minimum: 1, maximum: 3 }
+        available_at: { type: string, format: date-time }
+        lease_expires_at: { type: [string, "null"], format: date-time }
+        last_error_code: { type: [string, "null"] }
+        updated_at: { type: string, format: date-time }
+        age_seconds: { type: integer, minimum: 0 }
+        attention: { type: boolean }
+    KnowledgeVersionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job, content_sha256, version_notes]
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        version_number: { type: integer, minimum: 1 }
+        status: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        original_filename: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: [integer, "null"], minimum: 0 }
+        extraction_char_count: { type: [integer, "null"], minimum: 0 }
+        extraction_byte_count: { type: [integer, "null"], minimum: 0 }
+        language: { type: string, maxLength: 16 }
+        revision: { type: integer, minimum: 1 }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        created_by_display_name: { type: string }
+        academic_year: { type: [string, "null"], maxLength: 16 }
+        valid_from: { type: [string, "null"], format: date-time }
+        valid_until: { type: [string, "null"], format: date-time }
+        failure_code: { oneOf: [{ $ref: "#/components/schemas/KnowledgeFailureCode" }, { type: "null" }] }
+        extracted_at: { type: [string, "null"], format: date-time }
+        approved_at: { type: [string, "null"], format: date-time }
+        published_at: { type: [string, "null"], format: date-time }
+        superseded_at: { type: [string, "null"], format: date-time }
+        archived_at: { type: [string, "null"], format: date-time }
+        reviewed_by: { type: [string, "null"], format: uuid }
+        reviewed_by_display_name: { type: [string, "null"] }
+        published_by: { type: [string, "null"], format: uuid }
+        published_by_display_name: { type: [string, "null"] }
+        latest_job:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeIngestionJobSummary" }, { type: "null" }]
+        content_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+        version_notes: { type: [string, "null"], maxLength: 2000 }
+    KnowledgeExtractionWarning:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, maxLength: 80 }
+        message: { type: string, maxLength: 500 }
+    KnowledgeExtractionMetadata:
+      type: object
+      additionalProperties: false
+      required: [extractor, extractor_version, content_sha256, extraction_char_count, extraction_byte_count, warnings, manual_edited_by, manual_edited_at, latest_extraction_transition_reason, discarded_manual_edit]
+      properties:
+        extractor: { enum: [txt-v1, md-v1, csv-v1, docx-v1, manual-v1, legacy] }
+        extractor_version: { type: string }
+        content_sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        extraction_char_count: { type: integer, minimum: 0 }
+        extraction_byte_count: { type: integer, minimum: 0 }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/KnowledgeExtractionWarning" }
+        manual_edited_by: { type: [string, "null"], format: uuid }
+        manual_edited_at: { type: [string, "null"], format: date-time }
+        latest_extraction_transition_reason: { type: [string, "null"], maxLength: 500 }
+        discarded_manual_edit: { type: boolean }
+    KnowledgeReviewSummary:
+      type: object
+      additionalProperties: false
+      required: [decision, notes, reviewer_id, reviewer_display_name, created_at]
+      properties:
+        decision: { $ref: "#/components/schemas/KnowledgeReviewDecision" }
+        notes: { type: string, maxLength: 2000 }
+        reviewer_id: { type: string, format: uuid }
+        reviewer_display_name: { type: string }
+        created_at: { type: string, format: date-time }
+    KnowledgeArchiveDetail:
+      type: object
+      additionalProperties: false
+      required: [archived_by]
+      properties:
+        archived_by: { type: [string, "null"], format: uuid }
+    KnowledgeDocumentSummary:
+      type: object
+      additionalProperties: false
+      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason, latest_review_decision]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, maxLength: 300 }
+        category: { type: string, maxLength: 100 }
+        education_unit_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/KnowledgeDocumentStatus" }
+        revision: { type: integer, minimum: 1 }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        archived_at: { type: [string, "null"], format: date-time }
+        latest_version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        published_version:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeVersionSummary" }, { type: "null" }]
+        latest_version_status: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        has_published_version: { type: boolean }
+        version_count: { type: integer, minimum: 0 }
+        archive_reason: { type: [string, "null"], maxLength: 500 }
+        latest_review_decision:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewDecision" }, { type: "null" }]
+    KnowledgeVersionDetail:
+      type: object
+      additionalProperties: false
+      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job, content_sha256, version_notes, extraction_metadata, last_review, reviews, review_count, previous_extraction_sha256]
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        version_number: { type: integer, minimum: 1 }
+        status: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        original_filename: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: [integer, "null"], minimum: 0 }
+        extraction_char_count: { type: [integer, "null"], minimum: 0 }
+        extraction_byte_count: { type: [integer, "null"], minimum: 0 }
+        language: { type: string, maxLength: 16 }
+        revision: { type: integer, minimum: 1 }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        created_by_display_name: { type: string }
+        academic_year: { type: [string, "null"], maxLength: 16 }
+        valid_from: { type: [string, "null"], format: date-time }
+        valid_until: { type: [string, "null"], format: date-time }
+        failure_code: { oneOf: [{ $ref: "#/components/schemas/KnowledgeFailureCode" }, { type: "null" }] }
+        extracted_at: { type: [string, "null"], format: date-time }
+        approved_at: { type: [string, "null"], format: date-time }
+        published_at: { type: [string, "null"], format: date-time }
+        superseded_at: { type: [string, "null"], format: date-time }
+        archived_at: { type: [string, "null"], format: date-time }
+        reviewed_by: { type: [string, "null"], format: uuid }
+        reviewed_by_display_name: { type: [string, "null"] }
+        published_by: { type: [string, "null"], format: uuid }
+        published_by_display_name: { type: [string, "null"] }
+        latest_job:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeIngestionJobSummary" }, { type: "null" }]
+        content_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+        version_notes: { type: [string, "null"], maxLength: 2000 }
+        extraction_metadata: { $ref: "#/components/schemas/KnowledgeExtractionMetadata" }
+        last_review:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewSummary" }, { type: "null" }]
+        reviews:
+          type: array
+          maxItems: 100
+          description: Review history newest first, bounded to the 100 most recent rows.
+          items: { $ref: "#/components/schemas/KnowledgeReviewSummary" }
+        review_count: { type: integer, minimum: 0 }
+        previous_extraction_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+    KnowledgeDocumentDetail:
+      type: object
+      additionalProperties: false
+      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason, latest_review_decision, latest_review, latest_extraction_metadata, archive]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, maxLength: 300 }
+        category: { type: string, maxLength: 100 }
+        education_unit_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/KnowledgeDocumentStatus" }
+        revision: { type: integer, minimum: 1 }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        archived_at: { type: [string, "null"], format: date-time }
+        latest_version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        published_version:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeVersionSummary" }, { type: "null" }]
+        latest_version_status: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        has_published_version: { type: boolean }
+        version_count: { type: integer, minimum: 0 }
+        archive_reason: { type: [string, "null"], maxLength: 500 }
+        latest_review_decision:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewDecision" }, { type: "null" }]
+        latest_review:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewSummary" }, { type: "null" }]
+        latest_extraction_metadata: { $ref: "#/components/schemas/KnowledgeExtractionMetadata" }
+        archive:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeArchiveDetail" }, { type: "null" }]
+    KnowledgeExtractionPreview:
+      type: object
+      additionalProperties: false
+      required: [version_id, revision, content_sha256, offset, limit, total_chars, text, has_more, next_offset]
+      properties:
+        version_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        content_sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        offset: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 1000000 }
+        total_chars: { type: integer, minimum: 0 }
+        text: { type: string }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, "null"], minimum: 0 }
+    KnowledgeIntakePolicy:
+      type: object
+      additionalProperties: false
+      required: [supported_formats, max_file_bytes, max_multipart_request_bytes, max_extraction_bytes, max_extraction_runes, max_extraction_json_bytes, extraction_default_limit, extraction_max_limit, body_read_timeout_ms, max_upload_attempts]
+      properties:
+        supported_formats:
+          type: array
+          items: { enum: [txt, md, csv, docx] }
+        max_file_bytes: { type: integer, minimum: 1 }
+        max_multipart_request_bytes: { type: integer, minimum: 1 }
+        max_extraction_bytes: { type: integer, minimum: 1 }
+        max_extraction_runes: { type: integer, minimum: 1 }
+        max_extraction_json_bytes: { type: integer, minimum: 1 }
+        extraction_default_limit: { type: integer, minimum: 1 }
+        extraction_max_limit: { type: integer, minimum: 1 }
+        body_read_timeout_ms: { type: integer, minimum: 1 }
+        max_upload_attempts: { type: integer, minimum: 1, maximum: 3 }
+    CreateKnowledgeIntakeResult:
+      type: object
+      additionalProperties: false
+      required: [document, version]
+      properties:
+        document: { $ref: "#/components/schemas/KnowledgeDocumentSummary" }
+        version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+    KnowledgeIntakeLookup:
+      type: object
+      additionalProperties: false
+      required: [found, state, attempts, result]
+      properties:
+        found: { type: boolean }
+        state: { $ref: "#/components/schemas/KnowledgeIntakeLookupState" }
+        attempts: { type: integer, minimum: 0, maximum: 3 }
+        result:
+          oneOf: [{ $ref: "#/components/schemas/CreateKnowledgeIntakeResult" }, { type: "null" }]
+    KnowledgeExtractionUpdateResult:
+      type: object
+      additionalProperties: false
+      required: [version, previous_sha256, content_sha256, reason]
+      properties:
+        version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        previous_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+        content_sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+    KnowledgeReviewResult:
+      type: object
+      additionalProperties: false
+      required: [version, review]
+      properties:
+        version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        review: { $ref: "#/components/schemas/KnowledgeReviewSummary" }
+    KnowledgeVersionResult:
+      type: object
+      additionalProperties: false
+      required: [version, published_version]
+      properties:
+        version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        published_version:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeVersionSummary" }, { type: "null" }]
+    KnowledgeReprocessResult:
+      type: object
+      additionalProperties: false
+      required: [version, discarded_manual_edit, job]
+      properties:
+        version: { $ref: "#/components/schemas/KnowledgeVersionSummary" }
+        discarded_manual_edit: { type: boolean }
+        job: { $ref: "#/components/schemas/KnowledgeIngestionJobSummary" }
+    KnowledgeArchiveResult:
+      type: object
+      additionalProperties: false
+      required: [document, archived_version_ids, cancelled_job_ids, archive_reason]
+      properties:
+        document: { $ref: "#/components/schemas/KnowledgeDocumentSummary" }
+        archived_version_ids:
+          type: array
+          items: { type: string, format: uuid }
+        cancelled_job_ids:
+          type: array
+          items: { type: string, format: uuid }
+        archive_reason: { type: string, minLength: 3, maxLength: 500 }
+    CreateKnowledgeDocumentRequest:
+      type: object
+      additionalProperties: false
+      required: [file, title, education_unit_id, category]
+      properties:
+        file:
+          type: string
+          contentEncoding: binary
+          contentMediaType: application/octet-stream
+        title: { type: string, minLength: 1, maxLength: 300 }
+        education_unit_id: { type: string, format: uuid }
+        category: { type: string, minLength: 1, maxLength: 100 }
+        language: { type: string, maxLength: 16, default: id }
+        academic_year: { type: string, maxLength: 16 }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        version_notes: { type: string, maxLength: 2000 }
+    CreateKnowledgeVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          contentEncoding: binary
+          contentMediaType: application/octet-stream
+        language: { type: string, maxLength: 16, default: id }
+        academic_year: { type: string, maxLength: 16 }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        version_notes: { type: string, maxLength: 2000 }
+    UpdateKnowledgeExtractionRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision, text, reason]
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        text: { type: string, minLength: 1, maxLength: 1200000 }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+    ReviewKnowledgeVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision, decision]
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        decision: { $ref: "#/components/schemas/KnowledgeReviewDecision" }
+        notes: { type: string, maxLength: 2000 }
+    PublishKnowledgeVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision]
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        valid_from: { type: [string, "null"], format: date-time }
+        valid_until: { type: [string, "null"], format: date-time }
+    ReprocessKnowledgeVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision]
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+    ArchiveKnowledgeDocumentRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision, reason]
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 3, maxLength: 500 }
   responses:
     MethodNotAllowed:
       description: HTTP method is not supported for this route
@@ -1150,6 +2353,87 @@ components:
         INTERNAL_AUTH_UNAVAILABLE, INVITATION_UNAVAILABLE,
         STAFF_ADMIN_UNAVAILABLE, RECOVERY_UNAVAILABLE, ONBOARDING_UNAVAILABLE,
         and REPLAY_UNAVAILABLE.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    KnowledgeConflict:
+      description: |
+        Knowledge workflow conflict. Codes include INVALID_STATE_TRANSITION,
+        REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS,
+        and UPLOAD_ATTEMPTS_EXHAUSTED.
+      headers:
+        Retry-After: { schema: { type: string } }
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    KnowledgeUnprocessable:
+      description: |
+        Knowledge content or validity could not be processed. Codes include
+        INVALID_FILE_ENCODING, EXTRACTION_EMPTY, EXTRACTION_CHUNK_LIMIT,
+        INVALID_VALIDITY_WINDOW, and EDUCATION_UNIT_UNAVAILABLE.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    RequestTimeout:
+      description: |
+        The upload or extraction body exceeded the configured read deadline
+        before document, version, job, or object state was committed.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    TooLarge:
+      description: |
+        A request or file exceeded the documented knowledge intake cap.
+        Codes include REQUEST_TOO_LARGE, FILE_TOO_LARGE, and
+        EXTRACTION_TOO_LARGE.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    UnsupportedMediaType:
+      description: |
+        The request body is not the documented multipart or JSON media type,
+        or the uploaded file type is unsupported.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    KnowledgeBadRequest:
+      description: |
+        Invalid knowledge intake input. Codes include INVALID_REQUEST,
+        INVALID_MULTIPART, MISSING_FILE, INVALID_PAGINATION, INVALID_ID,
+        INVALID_EDUCATION_UNIT, INVALID_IDEMPOTENCY_KEY,
+        INVALID_UPLOAD_ATTEMPT, INVALID_STATUS, INVALID_DECISION,
+        INVALID_REASON, and INVALID_EXTRACTION_WINDOW. An invalid
+        latest_review_decision filter returns INVALID_DECISION with details
+        parameter=latest_review_decision and the allowed decision values.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+    KnowledgeNotFound:
+      description: |
+        The document is unavailable, the version is not part of the document,
+        or the stored source object is missing. Codes include
+        KNOWLEDGE_DOCUMENT_NOT_FOUND, KNOWLEDGE_VERSION_NOT_FOUND, and
+        SOURCE_OBJECT_NOT_FOUND.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }

@@ -81,7 +81,7 @@ class DeterministicRunner:
                     query=message, request_id=request_id
                 )
                 self.counters["knowledge_calls"] += 1
-                if result.get("status") != "ok" or not result.get("results"):
+                if result.get("status") != "ok":
                     raise RuntimeError("deterministic knowledge retrieval failed")
                 yield Event(
                     author="customer_service_agent",
@@ -98,8 +98,12 @@ class DeterministicRunner:
                         ],
                     ),
                 )
-                first = result["results"][0]
-                answer = f"Berdasarkan sumber resmi, {first['content']}"
+                if result.get("results"):
+                    first = result["results"][0]
+                    answer = f"Berdasarkan sumber resmi, {first['content']}"
+                else:
+                    self.counters["knowledge_empty"] += 1
+                    answer = "Tidak ditemukan sumber resmi yang relevan."
             elif mode == "failure":
                 yield Event(
                     author="customer_service_agent",

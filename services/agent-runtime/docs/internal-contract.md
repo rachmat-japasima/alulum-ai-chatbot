@@ -3,9 +3,10 @@
 **Canonical owner: Go backend.** The canonical schemas are
 `packages/contracts/events/agent-runtime.request.v1.schema.json` and
 `packages/contracts/events/agent-runtime.event.v1.schema.json` (contract
-version **1.1**), plus the error schema. This document records how the Python
-runtime implements them and the one remaining provisional endpoint. Do not
-treat this file as canonical.
+version **1.1**), plus the error schema, and the knowledge search schemas
+`packages/contracts/events/knowledge-search.{request,response,error}.v1.schema.json`.
+This document records how the Python runtime implements them. Do not treat this
+file as canonical.
 
 ## Transport and security
 
@@ -115,7 +116,14 @@ Stable codes used here: `INVALID_REQUEST`, `UNAUTHORIZED`,
 `REQUEST_TOO_LARGE`, `RUN_CONFLICT`, `ADK_UNAVAILABLE`, `INTERNAL_ERROR`.
 `RUN_CONFLICT` is returned for a duplicate `request_id` within the TTL window.
 
-## Runtime → Go knowledge retrieval (provisional)
+## Runtime → Go knowledge retrieval (canonical)
+
+Canonical schemas, owned by Go, in `packages/contracts`:
+
+- `events/knowledge-search.request.v1.schema.json`
+- `events/knowledge-search.response.v1.schema.json`
+- `events/knowledge-search.error.v1.schema.json` (shared error envelope)
+- openapi: `POST /internal/v1/knowledge/search`
 
 `POST {AGENT_GO_API_BASE_URL}/internal/v1/knowledge/search` with
 `Authorization: Bearer {AGENT_GO_INTERNAL_TOKEN}`.
@@ -124,10 +132,11 @@ Stable codes used here: `INVALID_REQUEST`, `UNAUTHORIZED`,
 {"request_id": "6f39d0c2-...", "query": "syarat ppdb sd", "limit": 5}
 ```
 
-**The runtime deliberately does not send scope or unit IDs.** Go resolves the
-validated scope from the persisted run identified by `request_id` (or uses a
-signed short-lived scope token). This prevents caller-supplied scope from
-becoming privilege escalation.
+The outgoing body carries exactly `request_id`, trimmed `query`, and `limit`.
+**The runtime deliberately does not send scope, caller identity, permissions,
+or unit IDs.** Go resolves the validated scope from the persisted run
+identified by `request_id`, so caller-supplied scope cannot become privilege
+escalation.
 
 ```json
 {
@@ -144,13 +153,35 @@ becoming privilege escalation.
 }
 ```
 
-Only Published, valid, unit-authorized knowledge may be returned by Go. The
-runtime keeps at most 5 results of 1200 characters each, drops unknown fields,
-and surfaces upstream failure as `KNOWLEDGE_UNAVAILABLE` to the model without
-leaking internal details.
+Only published, valid, unit-authorized knowledge is returned by Go. The
+runtime keeps at most 5 results, truncates `title` to 300 and `content` to 1,200
+characters, drops unknown fields and results missing canonical metadata, and
+keeps `score` as a ranking signal only — never as confidence.
 
-**Open item:** this endpoint is not yet in `packages/contracts`. The Go backend
-must add it (or define the canonical alternative) before merge.
+Contract enforcement in `tools/knowledge.py`:
+
+- The outgoing payload is validated against the canonical request schema
+  before any HTTP call; a violation returns `INVALID_REQUEST` without a request.
+- The normalized response (`{"results": [...]}`) is validated against the
+  canonical response schema; a violation returns `KNOWLEDGE_INVALID_RESPONSE`.
+- Payloads that cannot be normalized at all (no `results` array) return
+  `KNOWLEDGE_INVALID_RESPONSE`.
+- HTTP errors, transport errors, timeouts, and non-JSON bodies return the
+  sanitized `{"status": "error", "error_code": "KNOWLEDGE_UNAVAILABLE"}`;
+  upstream error text, SQL, filesystem paths, and credentials are never
+  forwarded.
+- Schema source: `AGENT_CONTRACTS_DIR`, otherwise the repository default
+  `packages/contracts`. Validation is skipped only when both are absent (a
+  local checkout without the package). A configured directory that lacks the
+  schemas raises instead of skipping, so CI cannot quietly disable the check.
+
+Current limitations, stated exactly:
+
+- Retrieval is PostgreSQL full-text only. The runtime sends no embedding and
+  there is no vector or hybrid retrieval path in this endpoint.
+- The runtime does not authenticate users or compute scope; Go owns both.
+- Contract behavior is covered by deterministic mock-transport tests only. No
+  live Go API or published-corpus acceptance run is claimed here.
 
 ## Alignment log (provisional v1.0 → canonical v1.1)
 
@@ -173,11 +204,13 @@ Resolved mismatches:
 | Terminal events | `run.completed`/`run.failed` | plus `run.cancelled`; exactly one, no events after |
 | Idempotency | none | duplicate `request_id` → `409 RUN_CONFLICT` (TTL memory) |
 | Error envelope | `request_id` optional | `request_id` always included |
-| Tool input | forwarded caller scope | `request_id` only; Go resolves scope |
+| Tool input | forwarded caller scope | `request_id`, trimmed `query`, `limit` only; Go resolves scope |
 | Session mapping | absent | `session_id` on `run.started` |
 
-Remaining external action: the Go backend must add the runtime→Go
-`/internal/v1/knowledge/search` schema to `packages/contracts` before merge.
+Knowledge search is now canonical: `packages/contracts/events/knowledge-search.*.v1.schema.json`
+plus the OpenAPI route exist in this repository, and the runtime validates both
+the request and the normalized response against them when the schemas are
+reachable.
 
 ## Timeouts, cancellation, idempotency
 

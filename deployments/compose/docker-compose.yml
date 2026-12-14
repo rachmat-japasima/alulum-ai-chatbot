@@ -13,6 +13,26 @@ x-web-image: &web-image alulum-local-core-web:local
 x-web-tools-image: &web-tools-image alulum-local-core-web-tools:local
 x-agent-image: &agent-image alulum-local-core-agent:local
 
+# Shared knowledge intake settings. The API and worker must agree on storage
+# and every contract limit, so both services merge this anchor.
+x-knowledge-env: &knowledge-env
+  KNOWLEDGE_STORAGE_DRIVER: ${KNOWLEDGE_STORAGE_DRIVER:-fs}
+  KNOWLEDGE_STORAGE_LOCAL_ROOT: ${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}
+  KNOWLEDGE_MAX_FILE_BYTES: ${KNOWLEDGE_MAX_FILE_BYTES:-25000000}
+  KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES: ${KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES:-27000000}
+  KNOWLEDGE_MAX_EXTRACTION_BYTES: ${KNOWLEDGE_MAX_EXTRACTION_BYTES:-5242880}
+  KNOWLEDGE_MAX_EXTRACTION_RUNES: ${KNOWLEDGE_MAX_EXTRACTION_RUNES:-1200000}
+  KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES: ${KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES:-12582912}
+  KNOWLEDGE_MAX_UPLOAD_ATTEMPTS: ${KNOWLEDGE_MAX_UPLOAD_ATTEMPTS:-3}
+  KNOWLEDGE_MAX_CHUNK_RUNES: ${KNOWLEDGE_MAX_CHUNK_RUNES:-1200}
+  KNOWLEDGE_MAX_CHUNKS: ${KNOWLEDGE_MAX_CHUNKS:-1000}
+  KNOWLEDGE_MAX_DOCX_ENTRIES: ${KNOWLEDGE_MAX_DOCX_ENTRIES:-500}
+  KNOWLEDGE_MAX_DOCX_ENTRY_BYTES: ${KNOWLEDGE_MAX_DOCX_ENTRY_BYTES:-20971520}
+  KNOWLEDGE_MAX_DOCX_TOTAL_BYTES: ${KNOWLEDGE_MAX_DOCX_TOTAL_BYTES:-52428800}
+  KNOWLEDGE_BODY_READ_TIMEOUT: ${KNOWLEDGE_BODY_READ_TIMEOUT:-120s}
+  KNOWLEDGE_JOB_ATTENTION_AFTER: ${KNOWLEDGE_JOB_ATTENTION_AFTER:-10m}
+  KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL: ${KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL:-130s}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -117,8 +137,11 @@ services:
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE}
       AUTH_JWT_ALGORITHM: ${AUTH_JWT_ALGORITHM}
       AUTH_JWT_JWKS_URL: ${AUTH_JWT_JWKS_URL}
+      <<: *knowledge-env
     ports:
       - "127.0.0.1:18080:8080"
+    volumes:
+      - knowledgedata:${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}
     depends_on:
       postgres:
         condition: service_healthy
@@ -136,6 +159,38 @@ services:
       timeout: 3s
       retries: 12
       start_period: 15s
+    mem_limit: 256m
+    logging: *default-logging
+    networks: [internal]
+
+  knowledge-worker:
+    image: *api-image
+    restart: unless-stopped
+    entrypoint: ["/app/knowledge-worker"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL}
+      KNOWLEDGE_WORKER_OWNER: ${KNOWLEDGE_WORKER_OWNER:-local-core-knowledge-worker}
+      KNOWLEDGE_WORKER_BATCH: ${KNOWLEDGE_WORKER_BATCH:-5}
+      KNOWLEDGE_WORKER_INTERVAL: ${KNOWLEDGE_WORKER_INTERVAL:-2s}
+      KNOWLEDGE_WORKER_LEASE: ${KNOWLEDGE_WORKER_LEASE:-60s}
+      KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: ${KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT:-10s}
+      <<: *knowledge-env
+    volumes:
+      - knowledgedata:${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "test -w \"$${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}\""]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 15s
     mem_limit: 256m
     logging: *default-logging
     networks: [internal]
@@ -245,6 +300,8 @@ services:
       AUTH_BOOTSTRAP_NAME: ${AUTH_BOOTSTRAP_NAME}
       LOCAL_SEED_STAFF_EMAIL: ${LOCAL_SEED_STAFF_EMAIL}
       LOCAL_SEED_STAFF_PASSWORD: ${LOCAL_SEED_STAFF_PASSWORD}
+      LOCAL_SEED_ADMIN_EMAIL: ${LOCAL_SEED_ADMIN_EMAIL:-local-admin@example.test}
+      LOCAL_SEED_ADMIN_PASSWORD: ${LOCAL_SEED_ADMIN_PASSWORD:-local-test-only-admin-password-12345}
     depends_on:
       postgres:
         condition: service_healthy
@@ -263,6 +320,8 @@ volumes:
     name: alulum-local-core-redisdata
   agentdata:
     name: alulum-local-core-agentdata
+  knowledgedata:
+    name: alulum-local-core-knowledgedata
 
 networks:
   internal:

@@ -6,6 +6,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - Baseline dokumen: `6be5f167cda8d2ac9b51fbb7960b2b5b68d4e21e` (merge PR #9)
 - Lingkup: MVP lokal; production eksplisit di luar lingkup
 - Tanggal baseline: 2026-12-07
+- Rekonsiliasi K10: 2026-12-14 (termasuk evidence K8 browser/axe lokal dengan API knowledge di-mock)
 
 ## Prinsip urutan
 
@@ -20,10 +21,10 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 | ID | Item | Dependensi | Status | Stream |
 |---|---|---|---|---|
-| DLV-01 | Local core stack dan idempotent dev seed | — | `NOT STARTED` | Rig |
+| DLV-01 | Local core stack dan idempotent dev seed | — | `LOCALLY VERIFIED` | Rig |
 | DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `PARTIAL` | Forge |
 | DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `PARTIAL` | Forge |
-| DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `NOT STARTED` | Anvil + Forge |
+| DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock) | Anvil + Forge |
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
 | DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 | `BLOCKED` | Anvil + owner |
 | DLV-07 | WAHA adapter, webhook, inbound, outbox, delivery status | DLV-01; WAHA/nomor menyusul | `NOT STARTED` | Anvil + Rig |
@@ -37,12 +38,11 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 - **Dependensi:** tidak ada.
 - **Unblock condition:** keputusan owner untuk menyediakan stack lokal; tidak ada keputusan teknis lain yang menahan.
-- **Lingkup:** satu jalur start untuk PostgreSQL/pgvector, Redis, Go API, ADK, dan Next.js; seed idempotent untuk education unit, web channel, dan super admin; bootstrap terdokumentasi; health/readiness yang dapat diperiksa.
+- **Lingkup:** satu jalur start untuk PostgreSQL/pgvector, Redis, Go API, ADK, knowledge worker, dan Next.js; seed idempotent untuk education unit, web channel, super admin, dan identitas admin unit; bootstrap terdokumentasi; health/readiness yang dapat diperiksa.
 - **Exit criteria:** clean install berhasil dalam satu jalur perintah, seed dapat dijalankan berulang tanpa duplikasi, seluruh service sehat, dan acceptance browser lokal dapat dijalankan tanpa langkah manual yang tidak terdokumentasi.
-- **Status:** `NOT STARTED`. Root Compose, root Makefile, web image, web health route, proxy, worker, backup, monitoring, dan one-command startup belum ada; PostgreSQL, Redis, dan ADK masih dirakit manual.
+- **Status:** `LOCALLY VERIFIED`. Root Compose, Makefile, seed deterministik, worker knowledge, shared knowledge volume, dan acceptance satu perintah ada serta lulus lokal termasuk A38 pada `fd52ab7`/`055e71c`; panduan operasional ada di [LOCAL-DEVELOPMENT-GUIDE.md](LOCAL-DEVELOPMENT-GUIDE.md) dan [Compose README](../../deployments/compose/README.md). Acceptance browser A–E penuh belum dijalankan.
 - **Owner/stream:** Rig.
-- **Catatan:** panduan lokal untuk item ini dimiliki Rig dan sengaja **tidak** dibuat di PR delivery ini.
-- **Referensi:** [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [risiko R-02](MVP-RISK-REGISTER.md), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
+- **Referensi:** [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [Compose README](../../deployments/compose/README.md), [acceptance script](../../scripts/local/acceptance.sh), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
 
 ### DLV-02 — Conversation create/list/detail wiring
 
@@ -50,7 +50,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seed education unit dan super admin dari DLV-01 agar percakapan baru dapat dibuat tanpa SQL.
 - **Lingkup:** kontrol create conversation, list server-backed, detail server-backed, dan dashboard count; fixture demo hanya di belakang flag eksplisit.
 - **Exit criteria:** pengguna yang baru login dapat membuat percakapan, melihatnya di list, membuka detail, dan mengirim pesan melalui jalur nyata; satu browser E2E produk lolos secara lokal.
-- **Status:** `PARTIAL`. API, SSE, idempotency, history, recovery, dan BFF sudah ada; list, detail, dan dashboard UI masih memakai fixture mock dan belum ada create flow.
+- **Status:** `PARTIAL`. API, SSE, idempotency, history, recovery, dan BFF sudah ada; list, detail, dan dashboard UI masih memakai fixture mock dan belum ada create flow UI. A38 membuat/membaca conversation lewat BFF untuk retrieval published-only.
 - **Owner/stream:** Forge.
 - **Referensi:** [apps/web/README.md](../../apps/web/README.md), [BFF policy](../../apps/web/lib/bff/policy.ts), [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [acceptance C](MVP-ACCEPTANCE-TEST-PLAN.md).
 
@@ -60,7 +60,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** inventaris rute live dari router Go dan handler Next.js.
 - **Lingkup:** selaraskan `packages/contracts/openapi/openapi.yaml` dengan rute auth, staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal yang benar-benar berjalan; tandai rute internal sebagai private dan jangan mengekspos payload provider.
 - **Exit criteria:** setiap rute live yang dikonsumsi web atau runtime memiliki kontrak; tidak ada rute terdokumentasi yang tidak ada; contract test tetap lulus.
-- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, dan ai/runs; rute staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal belum tercermin.
+- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, ai/runs, dan 15 operasi knowledge v1; rute staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal belum tercermin.
 - **Owner/stream:** Forge.
 - **Referensi:** [OpenAPI](../../packages/contracts/openapi/openapi.yaml), [contracts README](../../packages/contracts/README.md), [risk R-10](MVP-RISK-REGISTER.md).
 
@@ -68,11 +68,11 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 - **Dependensi:** DLV-01.
 - **Unblock condition:** stack lokal dan seed dari DLV-01. Gate 3A **tidak** diperlukan untuk intake, review, publish, dan full-text retrieval tanpa embedding.
-- **Lingkup:** upload atau controlled text intake, storage adapter lokal, extraction placeholder, document/version record, review, approve, publish atomik, dan retrieval hanya dari versi published. OCR boleh ditunda.
-- **Exit criteria:** dokumen dapat masuk, direview, dipublikasikan, dan muncul di retrieval tanpa SQL manual; draft dan versi superseded tidak muncul; perubahan versi tercatat.
-- **Status:** `NOT STARTED`. Skema relasional dan FTS published-only sudah ada, tetapi upload, object storage, extraction/OCR, chunking, review, approve, dan publish belum ada; worker hanya `.gitkeep`.
+- **Lingkup:** upload TXT/MD/CSV/DOCX, storage adapter lokal, worker extraction PostgreSQL, intake idempotensi dan lookup-before-retry, document/version record, koreksi extraction beraudit, review (self-review diizinkan), publish atomik dengan chunk dibentuk saat publish, archive via `knowledge.publish` dengan source retention, dan retrieval hanya dari versi published. PDF ditunda; OCR/structured-table extraction di luar v1.
+- **Exit criteria:** dokumen dapat masuk, direview, dipublikasikan, dan muncul di retrieval tanpa SQL manual; draft dan versi superseded tidak muncul; perubahan versi dan koreksi tercatat.
+- **Status:** `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock; A38 membuktikan backend nyata lokal). Bukti K1–K10: migration `000012_knowledge_intake`/`000013_knowledge_version_notes`, worker [services/api/cmd/knowledge-worker/main.go](../../services/api/cmd/knowledge-worker/main.go), 15 operasi OpenAPI, test integrasi/handler/worker, UI knowledge, ADK `KnowledgeClient`, dan A38 lokal deterministik pada `fd52ab7`/`055e71c`: upload → processing (label **`Diproses`**) → worker extraction → `pending_review` → self-review → publish → supersede → source download → published-only retrieval, tanpa SQL manual dan dengan real TOTP MFA. Batas tercatat: berkas **25,000,000 byte** (multipart 27,000,000 byte), timeout **120 detik**, **tiga attempt** unggahan dan ekstraksi, **lookup-before-retry**, token low-emphasis light **4.60:1** (`#6B756D` pada `#F9FBF9`), archive memakai `knowledge.publish` dan mempertahankan source object. K8 browser E2E `apps/web/e2e/knowledge.spec.ts` pada commit `e825e3fd28839a01a96d2c8191eb053af7e4a734` (byte-identik terintegrasi di primary `1f2d788`) lulus lokal: Playwright 7/7 di Chromium, axe 20 run pada 10 layar (`1280x800`, `390x844`) dengan 0 violation, 144/144 unit test, lint, dan typecheck; evidence `/home/rachmat/.orca/agent-session-attachments/k8-evidence/app-shell-fix/k8-junit.xml` (`tests=7`, `failures=0`, `errors=0`), `/home/rachmat/.orca/agent-session-attachments/k8-evidence/app-shell-fix/axe-results.json`, dan enam screenshot `/home/rachmat/.orca/agent-session-attachments/k8-evidence/knowledge-list-*.png` (`360x800`, `390x844`, `768x1024`, `1024x768`, `1280x800`, `1920x1080`). K8 memakai mock respons knowledge API di browser; autentikasi/BFF/login lokal nyata, dan A38 terpisah membuktikan backend, worker, storage, FTS, serta ADK deterministik nyata; K8 tidak menggantikan A38.
 - **Owner/stream:** Anvil + Forge.
-- **Referensi:** [docs/06](../06-knowledge-rag.md), [router Go](../../services/api/internal/httpapi/router.go), [worker placeholder](../../services/workers/document-processing/.gitkeep), [seed SQL](../../services/api/test/e2e/seed.sql), [acceptance B](MVP-ACCEPTANCE-TEST-PLAN.md).
+- **Referensi:** [docs/06](../06-knowledge-rag.md), [OpenAPI](../../packages/contracts/openapi/openapi.yaml), [worker](../../services/api/cmd/knowledge-worker/main.go), [migration 000012](../../services/api/migrations/000012_knowledge_intake.up.sql), [migration 000013](../../services/api/migrations/000013_knowledge_version_notes.up.sql), [acceptance script](../../scripts/local/acceptance.sh), [acceptance B](MVP-ACCEPTANCE-TEST-PLAN.md).
 
 ### DLV-05 — Real provider spike dan evaluasi grounded Indonesian
 
@@ -80,7 +80,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** dokumen published dari DLV-04 dan kredensial provider yang disetujui owner.
 - **Lingkup:** jalankan `provider_spike.py`, verifikasi tool calling/streaming/structured output/timeout/fallback, dan susun eval set FAQ Indonesia dengan citation dan refusal case.
 - **Exit criteria:** setidaknya satu panggilan provider nyata terdokumentasi; eval set dijalankan dengan hasil yang dapat direproduksi; kegagalan provider menghasilkan fallback/error terkontrol.
-- **Status:** `PARTIAL`. Script spike ada, tetapi tidak dijalankan CI; seluruh E2E memakai runtime deterministik dan tidak ada evaluasi grounded Indonesia.
+- **Status:** `PARTIAL`. Script spike ada, tetapi tidak dijalankan CI; seluruh E2E termasuk A38 memakai runtime deterministik dan tidak ada evaluasi grounded Indonesia/provider nyata.
 - **Owner/stream:** Anvil.
 - **Referensi:** [docs/05](../05-agent-runtime.md), [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [provider spike](../../services/agent-runtime/scripts/provider_spike.py), [deterministic ADK](../../services/api/test/e2e/deterministic_adk.py), [risk R-04](MVP-RISK-REGISTER.md).
 
@@ -90,7 +90,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** Gate 3A disetujui owner. Sebelum itu, jangan memilih dimensi/provider embedding atau menambah skema vector persisten.
 - **Lingkup:** keputusan embedding provider/model/dimensi, strategi re-index, backfill, hybrid retrieval (FTS + pgvector), dan evaluasi kualitas retrieval Indonesia.
 - **Exit criteria:** keputusan Gate 3A tercatat; index konsisten dengan dimensi yang disetujui; hybrid retrieval menggantikan FTS-only pada jalur yang disepakati; eval retrieval membaik tanpa menurunkan citation/refusal.
-- **Status:** `BLOCKED`. Gate 3A belum disetujui; `knowledge_chunks.embedding` sengaja tanpa dimensi dan retrieval hanya full-text.
+- **Status:** `BLOCKED`. Gate 3A belum disetujui; tidak ada perubahan provider/dimensi/index. Kolom `knowledge_chunks.embedding` sengaja nullable tanpa dimensi dan retrieval v1 hanya full-text.
 - **Owner/stream:** Anvil + owner (Gate 3A); review Lens.
 - **Referensi:** [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [docs/06](../06-knowledge-rag.md), [contracts README](../../packages/contracts/README.md), [keputusan D-04](MVP-DECISION-LOG.md), [risk R-05](MVP-RISK-REGISTER.md).
 
@@ -120,7 +120,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** data conversation dan channel nyata tersedia untuk dibaca.
 - **Lingkup:** user/role/scope listing dan editing, audit read API/UI, knowledge admin, conversation operations, monitoring health/metrics, dan provider connection status.
 - **Exit criteria:** admin dapat mengoperasikan sistem tanpa akses langsung ke database; read surface memakai otorisasi Go; monitoring menampilkan status nyata, bukan placeholder.
-- **Status:** `PARTIAL`. Staff invitation/status dan MFA recovery berjalan; user/role/scope listing, audit read, knowledge admin, conversation operations, monitoring aggregate, dan provider status masih kosong atau shell.
+- **Status:** `PARTIAL`. Staff invitation/status, MFA recovery, UI knowledge admin, dan stack lokal berjalan; user/role/scope listing, audit read, conversation operations, monitoring aggregate, dan provider status masih kosong atau shell.
 - **Owner/stream:** Forge + Anvil.
 - **Referensi:** [docs/15](../15-dashboard.md), [docs/16](../16-monitoring.md), [apps/web/README.md](../../apps/web/README.md), [acceptance E](MVP-ACCEPTANCE-TEST-PLAN.md).
 
@@ -130,13 +130,13 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seluruh prasyarat scenario tersedia dan stack lokal dapat dijalankan ulang dari clean state.
 - **Lingkup:** eksekusi Scenario A–E di environment lokal, pengumpulan bukti, klasifikasi PASS/FAIL, dan release report.
 - **Exit criteria:** setiap scenario memiliki bukti lokal yang dapat direproduksi; tidak ada verdict yang bersandar pada CI hosted saja; release report mencatat gap yang tersisa.
-- **Status:** `BLOCKED`. Acceptance lokal belum dijalankan; A baru terbukti di hosted CI, B dan D gagal, C dan E parsial.
+- **Status:** `BLOCKED`. Acceptance A–E lokal belum lengkap: B lulus lokal deterministik A38 dan K8 browser+axe (API knowledge di-mock); A baru terbukti hosted CI (subset MFA lokal via A38); C dan E parsial; D gagal/blocked. Run browser terintegrasi ke backend nyata, provider nyata, WAHA, takeover, dan admin surfaces lebih luas masih gap.
 - **Owner/stream:** Rig + Lens.
 - **Referensi:** [acceptance plan](MVP-ACCEPTANCE-TEST-PLAN.md), [docs/13](../13-testing-acceptance.md), [progress report](PROGRESS-REPORT.md).
 
 ## Gate dan keputusan yang mengikat roadmap
 
-- Gate 3A mendahului DLV-06 dan setiap keputusan dimensi/provider embedding atau skema vector persisten. DLV-04 boleh berjalan tanpa embedding.
+- Gate 3A mendahului DLV-06 dan setiap keputusan dimensi/provider embedding atau skema vector persisten. DLV-04 boleh berjalan tanpa embedding dan sudah dibuktikan lokal dengan FTS-only.
 - Nomor WhatsApp resmi, instance WAHA, dan kredensial provider adalah keputusan owner yang lebih lambat; core stack tidak menunggu.
 - Human takeover adalah tambahan scope dari direktif owner yang lebih baru dan menggantikan teks pengecualian lama.
-- PR delivery ini hanya menerbitkan enam dokumen. Panduan lokal untuk DLV-01 dimiliki Rig dan tidak diduplikasi di sini.
+- Rekonsiliasi dokumen K10 memperbarui tujuh dokumen dan menghapus placeholder lama; panduan lokal untuk DLV-01 tetap dimiliki Rig di [LOCAL-DEVELOPMENT-GUIDE.md](LOCAL-DEVELOPMENT-GUIDE.md).

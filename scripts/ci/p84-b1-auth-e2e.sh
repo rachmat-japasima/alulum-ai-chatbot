@@ -13,6 +13,7 @@ postgres_container="p84b1-postgres-$run_key"
 redis_container="p84b1-redis-$run_key"
 caddy_container="p84b1-caddy-$run_key"
 test_root="$(mktemp -d /tmp/alulum-p84b1-e2e.XXXXXX)"
+knowledge_storage_root="$test_root/knowledge-storage"
 storage_state="$test_root/authenticated-state.json"
 python_bin="${E2E_PYTHON_BIN:-python3}"
 postgres_image="${P84B1_POSTGRES_IMAGE:-pgvector/pgvector:pg16}"
@@ -287,6 +288,8 @@ grep -q 'BOOTSTRAP_ALREADY_COMPLETED' "$evidence_dir/bootstrap-repeat.log"
 	cd "$api_root"
 	go build -o "$test_root/go-api" ./cmd/api
 )
+mkdir -p "$knowledge_storage_root"
+printf '%s\n' "$knowledge_storage_root" >"$evidence_dir/knowledge-storage-root.txt"
 
 (
 	cd "$runtime_root"
@@ -331,6 +334,8 @@ runtime_pid=$!
 		RECOVERY_RUNTIME_GRACE=2s \
 		SHUTDOWN_DRAIN=1s \
 		SHUTDOWN_TIMEOUT=10s \
+		KNOWLEDGE_STORAGE_DRIVER=fs \
+		KNOWLEDGE_STORAGE_LOCAL_ROOT="$knowledge_storage_root" \
 		"$test_root/go-api"
 ) >"$evidence_dir/go-api.log" 2>&1 &
 go_pid=$!

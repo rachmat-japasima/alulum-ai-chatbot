@@ -31,6 +31,8 @@
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -43,7 +45,8 @@
 :root {
   --radius: 0.625rem;
 
-  --background: oklch(0.985 0.003 145);
+  /* Approved Gate 2 tokens: #6B756D on #F9FBF9 measures 4.60:1. */
+  --background: #f9fbf9;
   --foreground: oklch(0.23 0.015 150);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.23 0.015 150);
@@ -54,15 +57,17 @@
   --secondary: oklch(0.955 0.008 150);
   --secondary-foreground: oklch(0.3 0.02 150);
   --muted: oklch(0.96 0.006 150);
-  --muted-foreground: oklch(0.52 0.015 150);
+  --muted-foreground: #6b756d;
   --accent: oklch(0.94 0.02 160);
   --accent-foreground: oklch(0.3 0.04 160);
-  --destructive: oklch(0.55 0.2 27);
+  --destructive: oklch(0.5 0.2 27);
   --destructive-foreground: oklch(0.985 0.01 27);
   --success: oklch(0.5 0.1 155);
   --success-foreground: oklch(0.985 0.01 155);
   --warning: oklch(0.62 0.13 75);
   --warning-foreground: oklch(0.22 0.03 75);
+  --info: #1f5f8b;
+  --info-foreground: #e8f1f8;
   --border: oklch(0.9 0.008 150);
   --input: oklch(0.9 0.008 150);
   --ring: oklch(0.55 0.09 160);
@@ -74,7 +79,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.19 0.012 160);
+    /* Approved Gate 2 tokens: #9AA9A0 on #18231D measures 6.60:1. */
+    --background: #18231d;
     --foreground: oklch(0.93 0.005 150);
     --card: oklch(0.23 0.012 160);
     --card-foreground: oklch(0.93 0.005 150);
@@ -85,7 +91,7 @@
     --secondary: oklch(0.28 0.012 160);
     --secondary-foreground: oklch(0.93 0.005 150);
     --muted: oklch(0.27 0.01 160);
-    --muted-foreground: oklch(0.7 0.01 150);
+    --muted-foreground: #9aa9a0;
     --accent: oklch(0.3 0.03 160);
     --accent-foreground: oklch(0.93 0.01 160);
     --destructive: oklch(0.65 0.18 25);
@@ -94,6 +100,8 @@
     --success-foreground: oklch(0.17 0.02 155);
     --warning: oklch(0.75 0.13 75);
     --warning-foreground: oklch(0.2 0.03 75);
+    --info: #8cb8d6;
+    --info-foreground: #102332;
     --border: oklch(0.32 0.012 160);
     --input: oklch(0.34 0.012 160);
     --ring: oklch(0.65 0.09 160);

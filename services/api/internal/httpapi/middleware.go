@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -23,6 +24,10 @@ const (
 	principalKey = "authenticated_principal"
 	requestIDKey = "request_id"
 	traceIDKey   = "trace_id"
+
+	// originalRequestBodyKey keeps the unwrapped request body so knowledge
+	// routes can replace the default 1 MiB cap with their contract limit.
+	originalRequestBodyKey = "http_original_request_body"
 )
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
@@ -58,10 +63,57 @@ func securityHeaders() gin.HandlerFunc {
 func requestSizeLimit(limit int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Body != nil && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			// Preserve the unwrapped body so a knowledge route can install its
+			// larger contract cap instead of nesting under the 1 MiB default.
+			c.Set(originalRequestBodyKey, c.Request.Body)
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		}
 		c.Next()
 	}
+}
+
+// knowledgeBodyLimit is the K6 route-wiring seam for multipart uploads
+// (27,000,000) and extraction edits (12,582,912). It replaces the default body
+// cap rather than nesting a second limit, so the global 1 MiB middleware does
+// not block knowledge routes. Knowledge handlers also call
+// applyKnowledgeBodyLimit defensively, so the contract holds even if a route is
+// wired without this middleware.
+func knowledgeBodyLimit(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		applyKnowledgeBodyLimit(c, maxBytes)
+		c.Next()
+	}
+}
+
+func applyKnowledgeBodyLimit(c *gin.Context, maxBytes int64) {
+	if maxBytes <= 0 || c.Request.Body == nil {
+		return
+	}
+	body := c.Request.Body
+	if preserved, ok := c.Get(originalRequestBodyKey); ok {
+		if original, ok := preserved.(io.ReadCloser); ok {
+			body = original
+		}
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, body, maxBytes)
+}
+
+// knowledgeBodyDeadline sets the 120s knowledge body read deadline. K6 installs
+// it per knowledge route; handlers call setKnowledgeBodyDeadline as well. A
+// response writer that does not support deadlines (httptest) is ignored and the
+// server-level timeout still applies in production.
+func knowledgeBodyDeadline(timeout time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		setKnowledgeBodyDeadline(c, timeout)
+		c.Next()
+	}
+}
+
+func setKnowledgeBodyDeadline(c *gin.Context, timeout time.Duration) {
+	if timeout <= 0 {
+		return
+	}
+	_ = http.NewResponseController(c.Writer).SetReadDeadline(time.Now().Add(timeout))
 }
 
 func accessLog(logger *slog.Logger) gin.HandlerFunc {

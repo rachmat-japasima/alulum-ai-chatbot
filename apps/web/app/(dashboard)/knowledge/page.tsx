@@ -1,62 +1,36 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
-import { BookOpen } from "lucide-react";
-import { PageHeader } from "@/components/page-header";
 import { PermissionGate } from "@/components/permission-gate";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { DocumentList } from "@/features/knowledge/document-list";
+import { knowledgePageContext } from "./context";
 
 export const metadata: Metadata = { title: "Basis Pengetahuan" };
-
-const lifecycle = [
-  { label: "Draf", variant: "outline" as const },
-  { label: "Diproses", variant: "secondary" as const },
-  { label: "Menunggu tinjauan", variant: "warning" as const },
-  { label: "Dipublikasikan", variant: "success" as const },
-  { label: "Gagal", variant: "destructive" as const },
-  { label: "Diarsipkan", variant: "outline" as const },
-];
 
 export default function KnowledgePage() {
   return (
     <PermissionGate permission="knowledge.read">
-      <div className="space-y-6">
-        <PageHeader
-          title="Basis Pengetahuan"
-          description="Dokumen sumber, versi, dan status publikasi yang dipakai untuk jawaban AI."
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Siklus hidup dokumen</CardTitle>
-            <CardDescription>
-              Hanya versi berstatus dipublikasikan yang boleh dipakai
-              retrieval.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="flex flex-wrap gap-2">
-              {lifecycle.map((state) => (
-                <li key={state.label}>
-                  <Badge variant={state.variant}>{state.label}</Badge>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-
-        <EmptyState
-          icon={<BookOpen className="size-8" />}
-          title="Belum ada dokumen"
-          description="Unggah, ekstraksi, tinjauan, dan publikasi akan tersedia setelah kontrak API pengetahuan dan penyimpanan objek siap."
-        />
-      </div>
+      <Suspense fallback={<KnowledgeListSkeleton />}>
+        <KnowledgeList />
+      </Suspense>
     </PermissionGate>
+  );
+}
+
+async function KnowledgeList() {
+  const { session, units } = await knowledgePageContext();
+  return <DocumentList permissions={session.permissions} units={units} />;
+}
+
+function KnowledgeListSkeleton() {
+  return (
+    <div className="space-y-6" role="status">
+      <span className="sr-only">Memuat daftar dokumen…</span>
+      <div className="space-y-2">
+        <div className="h-8 w-56 animate-pulse rounded-md bg-muted" />
+        <div className="h-4 w-96 max-w-full animate-pulse rounded-md bg-muted" />
+      </div>
+      <div className="h-40 animate-pulse rounded-xl border bg-card" />
+      <div className="h-80 animate-pulse rounded-xl border bg-card" />
+    </div>
   );
 }
