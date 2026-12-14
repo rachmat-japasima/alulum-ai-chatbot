@@ -179,12 +179,20 @@ func insertKnowledgeDocument(t *testing.T, db *gorm.DB, userID, unitID uuid.UUID
 func insertKnowledgeVersion(t *testing.T, db *gorm.DB, documentID uuid.UUID, number int, status, validFrom, validUntil string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
+	var createdByValue string
+	if err := db.Raw("SELECT created_by FROM knowledge_documents WHERE id = ?", documentID).Scan(&createdByValue).Error; err != nil {
+		t.Fatal(err)
+	}
+	createdBy, err := uuid.Parse(createdByValue)
+	if err != nil {
+		t.Fatal(err)
+	}
 	publishClause := "NULL"
 	if status == "published" {
 		publishClause = "now()"
 	}
-	query := "INSERT INTO knowledge_document_versions (id,document_id,version_number,status,source_object_key,original_filename,mime_type,published_at,valid_from,valid_until) VALUES (?, ?, ?, ?, ?, 'source.pdf', 'application/pdf', " + publishClause + ", " + validFrom + ", " + validUntil + ")"
-	if err := db.Exec(query, id, documentID, number, status, "knowledge/"+id.String()).Error; err != nil {
+	query := "INSERT INTO knowledge_document_versions (id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,published_at,approved_at,valid_from,valid_until) VALUES (?, ?, ?, ?, ?, 'source.pdf', 'application/pdf', ?, " + publishClause + ", " + publishClause + ", " + validFrom + ", " + validUntil + ")"
+	if err := db.Exec(query, id, documentID, number, status, "knowledge/"+id.String(), createdBy).Error; err != nil {
 		t.Fatal(err)
 	}
 	return id
