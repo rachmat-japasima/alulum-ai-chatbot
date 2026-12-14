@@ -266,10 +266,10 @@ test("document and version creation forward multipart version_notes untouched", 
     "",
     "Catatan versi awal",
     `--${boundary}`,
-    'Content-Disposition: form-data; name="file"; filename="doc.pdf"',
-    "Content-Type: application/pdf",
+    'Content-Disposition: form-data; name="file"; filename="doc.txt"',
+    "Content-Type: text/plain",
     "",
-    "PDFBYTES",
+    "TXTBYTES",
     `--${boundary}--`,
     "",
   ].join("\r\n");
@@ -306,39 +306,100 @@ test("document and version creation forward multipart version_notes untouched", 
 });
 
 test("documents list and version detail forward gen6 query and additive JSON unchanged", async () => {
+  const sha =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const reviewer = {
+    decision: "changes_requested",
+    notes: "Perjelas bagian ruang lingkup",
+    reviewer_id: "10000000-0000-4000-8000-000000000001",
+    reviewer_display_name: "Rina Reviewer",
+    created_at: "2026-01-02T03:04:05Z",
+  };
+  const versionSummary = {
+    id: version,
+    document_id: document,
+    version_number: 1,
+    status: "pending_review",
+    original_filename: "doc.txt",
+    mime_type: "text/plain",
+    size_bytes: 8,
+    extraction_char_count: 8,
+    extraction_byte_count: 8,
+    language: "id",
+    revision: 1,
+    created_by: "10000000-0000-4000-8000-000000000001",
+    created_at: "2026-01-01T03:04:05Z",
+    updated_at: "2026-01-01T03:04:05Z",
+    created_by_display_name: "Rina Reviewer",
+    academic_year: "2026/2027",
+    valid_from: null,
+    valid_until: null,
+    failure_code: null,
+    extracted_at: "2026-01-01T03:05:05Z",
+    approved_at: null,
+    published_at: null,
+    superseded_at: null,
+    archived_at: null,
+    reviewed_by: null,
+    reviewed_by_display_name: null,
+    published_by: null,
+    published_by_display_name: null,
+    latest_job: null,
+    content_sha256: sha,
+    version_notes: "Catatan versi awal",
+  };
   const query =
     "status=pending_review&latest_version_status=pending_review" +
-    "&latest_review_decision=changes_requested&page=2&page_size=25";
+    "&latest_review_decision=changes_requested&limit=25&offset=25";
   const listPayload = {
-    data: {
-      items: [
-        {
-          id: document,
-          status: "pending_review",
-          latest_version_status: "pending_review",
-          latest_review_decision: "changes_requested",
-        },
-      ],
+    data: [
+      {
+        id: document,
+        title: "Kebijakan Akademik",
+        category: "Kebijakan",
+        education_unit_id: "44444444-4444-4444-8444-444444444444",
+        status: "pending_review",
+        revision: 1,
+        created_by: "10000000-0000-4000-8000-000000000001",
+        created_at: "2026-01-01T03:04:05Z",
+        updated_at: "2026-01-01T03:04:05Z",
+        archived_at: null,
+        latest_version: versionSummary,
+        published_version: null,
+        latest_version_status: "pending_review",
+        has_published_version: false,
+        version_count: 1,
+        archive_reason: null,
+        latest_review_decision: "changes_requested",
+      },
+    ],
+    meta: {
+      request_id: "req-list-1",
+      trace_id: TRACE,
+      pagination: { limit: 25, offset: 25, total: 1 },
     },
-    meta: { page: 2, page_size: 25, total: 1 },
   };
   const versionPayload = {
     data: {
-      id: version,
-      content_sha256:
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      version_notes: "Catatan versi awal",
+      ...versionSummary,
+      extraction_metadata: {
+        extractor: "txt-v1",
+        extractor_version: "1",
+        content_sha256: sha,
+        extraction_char_count: 8,
+        extraction_byte_count: 8,
+        warnings: [],
+        manual_edited_by: null,
+        manual_edited_at: null,
+        latest_extraction_transition_reason: null,
+        discarded_manual_edit: false,
+      },
+      last_review: reviewer,
+      previous_extraction_sha256: null,
+      reviews: [reviewer],
       review_count: 1,
-      reviews: [
-        {
-          decision: "approved",
-          notes: "ok",
-          reviewer_id: "10000000-0000-4000-8000-000000000001",
-          reviewer_display_name: "Rina Reviewer",
-          created_at: "2026-01-02T03:04:05Z",
-        },
-      ],
     },
+    meta: { request_id: "req-version-1", trace_id: TRACE },
   };
 
   const list = capture(Response.json(listPayload, { status: 200 }));
