@@ -121,7 +121,12 @@ export function AppShell({
               {initials(session.user.name)}
             </div>
             <form action={logout}>
-              <Button type="submit" variant="ghost" size="sm">
+              <Button
+                type="submit"
+                variant="ghost"
+                size="sm"
+                aria-label="Keluar"
+              >
                 <LogOut aria-hidden />
                 <span className="hidden sm:inline">Keluar</span>
               </Button>
