@@ -178,7 +178,7 @@ export function ErrorPanel({
       role="alert"
       className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 text-sm text-destructive"
     >
-      <p className="font-semibold">{title}</p>
+      <h2 className="font-semibold">{title}</h2>
       <p className="mt-1">{message}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {onRetry ? (

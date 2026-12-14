@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { test, expect, type Page, type Route } from "@playwright/test";
+import {
+  test,
+  expect,
+  type BrowserContext,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 const webBaseURL = process.env.PLAYWRIGHT_BASE_URL;
 const staffPassword = process.env.E2E_STAFF_PASSWORD;
@@ -10,7 +16,7 @@ const password: string = staffPassword;
 
 const DOC_ID = "0190f5b0-0000-7000-8000-000000000100";
 const VERSION_ID = "0190f5b0-0000-7000-8000-000000000101";
-const USER_ID = "0190f5b0-0000-7000-8000-000000000002";
+const USER_ID = "20000000-0000-4000-8000-000000000001";
 const JOB_ID = "0190f5b0-0000-7000-8000-000000000102";
 const HASH = "e4a9c712".padEnd(64, "0");
 const VERSION_NOTES = "Catatan versi awal";
@@ -195,17 +201,30 @@ async function json(route: Route, body: unknown, status = 200) {
   });
 }
 
+let cachedCookies:
+  | Awaited<ReturnType<BrowserContext["storageState"]>>["cookies"]
+  | null = null;
+
 async function login(page: Page, email = "staff-a@alulum.test") {
+  if (cachedCookies && email === "staff-a@alulum.test") {
+    await page.context().addCookies(cachedCookies);
+    return;
+  }
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Kata sandi").fill(password);
   await page.getByRole("button", { name: "Masuk" }).click();
   await page.waitForURL("**/dashboard");
+  if (email === "staff-a@alulum.test") {
+    cachedCookies = (await page.context().storageState()).cookies;
+  }
 }
 
 type MockOptions = {
   uploadResponse?: () => { status: number; body: unknown };
-  lookup?: () => { status?: number; body: unknown };
+  lookup?: () =>
+    | { status?: number; body: unknown }
+    | Promise<{ status?: number; body: unknown }>;
   listMode?: "ready" | "error" | "empty" | "forbidden";
   documents?: () => unknown[];
   documentDetail?: () => unknown;
@@ -247,7 +266,7 @@ async function installMocks(page: Page, options: MockOptions = {}) {
 
     if (path.includes("/intake-requests/")) {
       lookups += 1;
-      const result = options.lookup?.();
+      const result = await options.lookup?.();
       const body =
         result?.body ??
         (lookups === 1
@@ -524,8 +543,10 @@ test("knowledge list, attention link, and six approved viewports", async ({
   await expect(
     page.getByText("Kalender Akademik 2027/2028").first(),
   ).toBeVisible();
-  await expect(page.getByText("Dipublikasikan").first()).toBeVisible();
-  await expect(page.getByText("Gagal").first()).toBeVisible();
+  await expect(
+    page.locator("table").getByText("Dipublikasikan").first(),
+  ).toBeVisible();
+  await expect(page.locator("table").getByText("Gagal").first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Buka antrean" })).toBeVisible();
 
   for (const [width, height] of [
@@ -596,8 +617,9 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
   await login(page);
   const calls = { lookups: 0 };
   await installMocks(page, {
-    lookup: () => {
+    lookup: async () => {
       calls.lookups += 1;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
       return {
         body: {
           found: false,
@@ -633,7 +655,7 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
 
   await retry.click();
   await expect(
-    page.getByRole("heading", { name: "Unggah selesai" }),
+    page.getByRole("status").filter({ hasText: "Unggah selesai" }).first(),
   ).toBeVisible();
   await expect(page.getByText("Diproses").first()).toBeVisible();
   assert.ok(
@@ -859,7 +881,10 @@ test("extraction edit, self-review approval, and atomic publish", async ({
     .getByRole("button", { name: "Publikasikan", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: /Versi 3 telah dipublikasikan/u }),
+    page.getByRole("heading", { name: "Publikasi berhasil" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Versi 3 telah dipublikasikan/u).first(),
   ).toBeVisible();
 
   await context.close();

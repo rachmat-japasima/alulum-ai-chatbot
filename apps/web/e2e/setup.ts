@@ -105,7 +105,10 @@ try {
        'conversations.read',
        'conversations.reply',
        'education_units.read',
-       'knowledge.read'
+       'knowledge.read',
+       'knowledge.create',
+       'knowledge.review',
+       'knowledge.publish'
      )
      ON CONFLICT DO NOTHING`,
     [roleId],

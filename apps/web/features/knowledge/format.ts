@@ -307,7 +307,7 @@ export function knowledgeErrorCopy(error: unknown): string {
     case "STORAGE_INTEGRITY_ERROR":
       return "Berkas sumber memerlukan perhatian administrator.";
     case "KNOWLEDGE_UNAVAILABLE":
-      return "Manajemen pengetahuan sementara tidak tersedia. Coba lagi.";
+      return "Layanan pengetahuan sementara tidak tersedia. Coba lagi.";
     case "INVALID_RESPONSE":
       return "Respons pengetahuan tidak valid. Muat ulang halaman.";
     default:
