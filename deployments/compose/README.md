@@ -6,7 +6,7 @@ Go knowledge worker, Python ADK runtime, Next.js/BFF web, and a deterministic
 seed identity.
 
 ```bash
-make local-config   # once; appends missing K9 knowledge defaults to an existing .env.local
+make local-config   # once; appends missing K9 and local seed defaults to an existing .env.local
 make local-up
 make local-status
 make local-logs
@@ -69,7 +69,15 @@ shutdown. It logs stable identifiers and codes only. Redis remains part of the
 API stack for cache/readiness but is not required for knowledge ingestion.
 
 The ADK `agent-runtime`, provider settings, Gate 3A, embeddings, and retrieval
-behavior are unchanged.
+behavior are unchanged in the default mode.
+
+Deterministic local seed identities (test-only; passwords are never logged):
+`LOCAL_SEED_STAFF_EMAIL`/`LOCAL_SEED_STAFF_PASSWORD`
+(default `local-staff@example.test`, `local-test-only-staff-password-12345`,
+role `authorized_staff`) and `LOCAL_SEED_ADMIN_EMAIL`/`LOCAL_SEED_ADMIN_PASSWORD`
+(default `local-admin@example.test`, `local-test-only-admin-password-12345`,
+role `administrator`, unit scope `21000000-0000-4000-8000-000000000001`). The
+admin seed does not enroll MFA; A38 enrolls TOTP through the BFF.
 
 ## Knowledge acceptance
 
@@ -81,21 +89,34 @@ only for the isolated project database. The fixture proves worker claim,
 lease, extraction completion, and `pending_review` transition. It is explicitly
 a K9 readiness fixture, not A38.
 
-The final A38 full workflow gate is separate and off by default:
-`KNOWLEDGE_A38=1 make local-test`. It signs in through the BFF, uploads TXT via
-the API, waits for worker extraction, self-reviews, publishes, downloads the
-source, and exercises published-only FTS retrieval. On the default run the
-acceptance prints `SKIP: A38 full workflow not run` and records
+The final A38 full workflow gate is on only when requested:
+```bash
+make local-config
+KNOWLEDGE_A38=1 ACCEPT_RESET=1 EVIDENCE_DIR=/tmp/knowledge-a38-evidence make local-test
+```
+It uses the real BFF/HTTP flow as the seeded `administrator` identity: sign-in
+through the BFF, prove `/api/v1/auth/me` is `403 MFA_REQUIRED` before
+enrollment, enroll TOTP via `/api/auth/two-factor/enable` and
+`/api/auth/two-factor/verify-totp` with a stdlib-only helper
+(`scripts/local/totp.mjs`), then upload TXT v1, wait for worker extraction to
+`pending_review`, self-review, publish, upload v2, extract, review, publish
+(v1 becomes `superseded`, v1 chunks remain), download v2 source, and exercise
+published-only retrieval through a real conversation run and the real ADK
+`KnowledgeClient`. Default `KNOWLEDGE_A38=0` never mounts the deterministic
+runtime and prints `SKIP: A38 full workflow not run` with
 `knowledge-a38=not-run`; it does not claim A38 passed.
 
-At the K9 base, A38 awaits integration of the committed identity/gen6 contract:
-the seeded `authorized_staff` identity has only `knowledge.read` (no
-`knowledge.create`, `knowledge.review`, or `knowledge.publish`), the super
-admin is MFA-gated, and `/internal/v1/knowledge/search` requires an active
-running execution. `KNOWLEDGE_A38_EMAIL`/`KNOWLEDGE_A38_PASSWORD` can point the
-gate at an approved committed identity, and `KNOWLEDGE_A38_REQUEST_ID` at a
-committed active run, without manual SQL. Do not grant permissions or seed an
-active run with SQL inside acceptance.
+When `KNOWLEDGE_A38=1`, Make and acceptance add the test-only Compose override
+`deployments/compose/docker-compose.a38.yml`. It runs
+`services/api/test/e2e/deterministic_adk.py` inside the existing
+`agent-runtime` image (mounted read-only at
+`/test-e2e/deterministic_adk.py`), mounts `packages/contracts` read-only at
+`/contracts` with `AGENT_CONTRACTS_DIR=/contracts`, sets `PYTHONPATH=/app`,
+`E2E_ADK_HOST=0.0.0.0`, `E2E_ADK_PORT=8081`, and deterministic no-live-provider
+values. The override adds no host port and does not bake the script into the
+image. No manual SQL writes, MFA bypass, RBAC changes, or live provider calls
+are used by A38; the separate K9 worker readiness SQL fixture is explicitly not
+A38.
 
 Evidence files under `EVIDENCE_DIR` include `knowledge.txt`,
 `knowledge-worker-fixture.txt`, and `knowledge-a38.txt` in addition to the

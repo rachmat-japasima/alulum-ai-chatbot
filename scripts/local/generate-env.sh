@@ -31,6 +31,11 @@ K9_DEFAULTS=(
   "KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT=10s"
 )
 
+LOCAL_SEED_DEFAULTS=(
+  "LOCAL_SEED_ADMIN_EMAIL=local-admin@example.test"
+  "LOCAL_SEED_ADMIN_PASSWORD=local-test-only-admin-password-12345"
+)
+
 append_k9_block() {
   local target=$1
   shift
@@ -40,12 +45,22 @@ append_k9_block() {
   } >> "$target"
 }
 
+append_local_seed_block() {
+  local target=$1
+  shift
+  {
+    printf '\n# --- Local seed test-only identity defaults ---\n'
+    printf '%s\n' "$@"
+  } >> "$target"
+}
+
 if [ -f .env.local ]; then
   mapfile -t existing_keys < <(
     sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' .env.local |
       sort -u
   )
-  missing=()
+  missing_k9=()
+  missing_seed=()
   for entry in "${K9_DEFAULTS[@]}"; do
     key="${entry%%=*}"
     found=0
@@ -56,22 +71,40 @@ if [ -f .env.local ]; then
       fi
     done
     if [ "$found" != "1" ]; then
-      missing+=("$entry")
+      missing_k9+=("$entry")
     fi
   done
-  if [ "${#missing[@]}" -eq 0 ]; then
-    echo ".env.local already defines all K9 knowledge defaults; leaving it unchanged"
+  for entry in "${LOCAL_SEED_DEFAULTS[@]}"; do
+    key="${entry%%=*}"
+    found=0
+    for existing in "${existing_keys[@]}"; do
+      if [ "$existing" = "$key" ]; then
+        found=1
+        break
+      fi
+    done
+    if [ "$found" != "1" ]; then
+      missing_seed+=("$entry")
+    fi
+  done
+  if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ]; then
+    echo ".env.local already defines all K9 knowledge defaults and local seed defaults; leaving it unchanged"
     exit 0
   fi
   tmp="$(mktemp "$ROOT/.env.local.XXXXXX")"
   cleanup() { rm -f "$tmp"; }
   trap cleanup EXIT
   cat .env.local > "$tmp"
-  append_k9_block "$tmp" "${missing[@]}"
+  if [ "${#missing_k9[@]}" -gt 0 ]; then
+    append_k9_block "$tmp" "${missing_k9[@]}"
+  fi
+  if [ "${#missing_seed[@]}" -gt 0 ]; then
+    append_local_seed_block "$tmp" "${missing_seed[@]}"
+  fi
   chmod 600 "$tmp"
   mv "$tmp" .env.local
   trap - EXIT
-  echo "appended ${#missing[@]} missing K9 knowledge defaults to .env.local (existing values preserved, mode 600)"
+  echo "appended ${#missing_k9[@]} missing K9 knowledge defaults and ${#missing_seed[@]} local seed defaults to .env.local (existing values preserved, mode 600)"
   exit 0
 fi
 
@@ -96,6 +129,9 @@ sed \
   .env.local.example > "$tmp"
 
 append_k9_block "$tmp" "${K9_DEFAULTS[@]}"
+if ! grep -q '^LOCAL_SEED_ADMIN_EMAIL=' "$tmp" || ! grep -q '^LOCAL_SEED_ADMIN_PASSWORD=' "$tmp"; then
+  append_local_seed_block "$tmp" "${LOCAL_SEED_DEFAULTS[@]}"
+fi
 
 if grep -q '__GENERATED_[A-Z][A-Z_]*__' "$tmp"; then
   echo "error: .env.local still contains an unreplaced generated placeholder" >&2

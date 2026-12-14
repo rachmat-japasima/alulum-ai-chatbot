@@ -9,7 +9,15 @@ cd "$ROOT"
 
 ENV_FILE="$ROOT/.env.local"
 PROJECT=alulum-local-core
-COMPOSE=(docker compose --project-name "$PROJECT" -f deployments/compose/docker-compose.yml --env-file "$ENV_FILE")
+KEEP="${KEEP:-0}"
+ACCEPT_RESET="${ACCEPT_RESET:-0}"
+KNOWLEDGE_A38="${KNOWLEDGE_A38:-0}"
+EVIDENCE_DIR="${EVIDENCE_DIR:-}"
+COMPOSE_FILES=(-f deployments/compose/docker-compose.yml)
+if [ "$KNOWLEDGE_A38" = "1" ]; then
+  COMPOSE_FILES+=(-f deployments/compose/docker-compose.a38.yml)
+fi
+COMPOSE=(docker compose --project-name "$PROJECT" "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE")
 PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
 LEGACY_CONTAINERS=(
   alulum-local-postgres
@@ -30,10 +38,6 @@ LEGACY_VOLUMES=(
   alulum-p83i-full-data
   alulum-p81-pgdata-20261203
 )
-KEEP="${KEEP:-0}"
-ACCEPT_RESET="${ACCEPT_RESET:-0}"
-KNOWLEDGE_A38="${KNOWLEDGE_A38:-0}"
-EVIDENCE_DIR="${EVIDENCE_DIR:-}"
 TMP="$(mktemp -d)"
 if [ -n "$EVIDENCE_DIR" ]; then
   mkdir -p "$EVIDENCE_DIR"
@@ -144,129 +148,328 @@ a38_error_summary() {
   jq -r '[(.error.code // empty), (.error.message // empty), (.error.details.required_permission // empty)] | map(select(. != "")) | join("; ")' "$file" 2>/dev/null || true
 }
 
+A38_REVISION=""
+A38_SSE_FILE=""
+A38_ANSWER=""
+
+a38_wait_pending_review() {
+  local label=$1 doc_id=$2 version_id=$3 cookie=$4
+  local status version_status
+  A38_REVISION=""
+  for _ in $(seq 1 60); do
+    status="$(curl -sS -o "$TMP/a38-version-$label.json" -w '%{http_code}' -b "$cookie" \
+      "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id")"
+    [ "$status" = "200" ] || a38_fail "A38 $label version read returned HTTP $status: $(a38_error_summary "$TMP/a38-version-$label.json")"
+    version_status="$(jq -r '.data.status // empty' "$TMP/a38-version-$label.json")"
+    if [ "$version_status" = "pending_review" ]; then
+      A38_REVISION="$(jq -r '.data.revision // empty' "$TMP/a38-version-$label.json")"
+      [[ "$A38_REVISION" =~ ^[0-9]+$ ]] || a38_fail "A38 $label version returned no revision"
+      return 0
+    fi
+    if [ "$version_status" = "failed" ]; then
+      a38_fail "A38 $label worker extraction failed: $(jq -r '.data.failure_code // empty' "$TMP/a38-version-$label.json")"
+    fi
+    sleep 2
+  done
+  a38_fail "A38 $label worker extraction did not reach pending_review in 120s"
+}
+
+a38_review_publish() {
+  local label=$1 doc_id=$2 version_id=$3 revision=$4 cookie=$5
+  local status review_revision published_status
+  status="$(curl -sS -o "$TMP/a38-review-$label.json" -w '%{http_code}' -b "$cookie" \
+    -X POST "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id/review" \
+    -H 'content-type: application/json' \
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    --data "$(jq -nc --argjson rev "$revision" --arg notes "A38 $label self-review" '{expected_revision:$rev,decision:"approved",notes:$notes}')")"
+  [ "$status" = "200" ] || a38_fail "A38 $label review returned HTTP $status: $(a38_error_summary "$TMP/a38-review-$label.json")"
+  jq -e '.data.version.status == "approved"' "$TMP/a38-review-$label.json" >/dev/null \
+    || a38_fail "A38 $label review status is $(jq -r '.data.version.status // empty' "$TMP/a38-review-$label.json")"
+  review_revision="$(jq -r '.data.version.revision // empty' "$TMP/a38-review-$label.json")"
+  [[ "$review_revision" =~ ^[0-9]+$ ]] || a38_fail "A38 $label review returned no revision"
+
+  status="$(curl -sS -o "$TMP/a38-publish-$label.json" -w '%{http_code}' -b "$cookie" \
+    -X POST "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id/publish" \
+    -H 'content-type: application/json' \
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    --data "$(jq -nc --argjson rev "$review_revision" '{expected_revision:$rev}')")"
+  [ "$status" = "200" ] || a38_fail "A38 $label publish returned HTTP $status: $(a38_error_summary "$TMP/a38-publish-$label.json")"
+  published_status="$(jq -r '.data.version.status // empty' "$TMP/a38-publish-$label.json")"
+  [ "$published_status" = "published" ] || a38_fail "A38 $label publish returned status $published_status"
+}
+
+a38_send_message() {
+  local label=$1 message=$2 key=$3 cookie=$4 conversation_id=$5
+  local status payload="$TMP/a38-$label-payload.json" sse="$TMP/a38-$label.sse" headers="$TMP/a38-$label.headers"
+  jq -nc --arg message "$message" '{message:$message}' > "$payload"
+  chmod 600 "$payload"
+  if ! status="$(curl -sS -N --max-time 90 -D "$headers" -o "$sse" -w '%{http_code}' -b "$cookie" \
+    -X POST "http://localhost:13000/api/v1/conversations/$conversation_id/messages" \
+    -H 'content-type: application/json' \
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    -H "Idempotency-Key: $key" \
+    --data-binary @"$payload")"; then
+    rm -f "$payload"
+    a38_fail "A38 $label message SSE request failed"
+  fi
+  rm -f "$payload"
+  [ "$status" = "200" ] || a38_fail "A38 $label message returned HTTP $status"
+  grep -qi '^content-type: *text/event-stream' "$headers" || a38_fail "A38 $label response is not text/event-stream"
+  A38_SSE_FILE="$sse"
+}
+
+a38_parse_sse() {
+  local label=$1 file=$2
+  local events="$TMP/a38-$label.events.jsonl"
+  A38_ANSWER=""
+  sed -n 's/^data: //p' "$file" > "$events"
+  [ -s "$events" ] || a38_fail "A38 $label SSE stream had no JSON events"
+  jq -s -e 'any(.[]; .type == "finish") and (all(.[]; .type != "error"))' "$events" >/dev/null \
+    || a38_fail "A38 $label SSE stream did not complete with finish"
+  A38_ANSWER="$(jq -rs '[.[] | select(.type == "text-delta") | .delta] | join("")' "$events")"
+}
+
+a38_adk_stats() {
+  "${COMPOSE[@]}" exec -T agent-runtime python -c \
+    'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/test/stats", timeout=5).read().decode())'
+}
+
 run_knowledge_a38() {
-  local email="${KNOWLEDGE_A38_EMAIL:-$LOCAL_SEED_STAFF_EMAIL}"
-  local password="${KNOWLEDGE_A38_PASSWORD:-$LOCAL_SEED_STAFF_PASSWORD}"
+  local admin_email="${LOCAL_SEED_ADMIN_EMAIL:-local-admin@example.test}"
+  local admin_password="${LOCAL_SEED_ADMIN_PASSWORD:-local-test-only-admin-password-12345}"
   local unit_id="21000000-0000-4000-8000-000000000001"
-  local cookie="$TMP/a38-cookies" status code permission doc_id version_id version_status revision
-  local source_text="A38 workflow fixture unique retrieval token k9-a38-published-workflow"
-  local request_id="${KNOWLEDGE_A38_REQUEST_ID:-}"
-  [ -n "$email" ] && [ -n "$password" ] \
-    || a38_fail "A38 blocked: set KNOWLEDGE_A38_EMAIL/KNOWLEDGE_A38_PASSWORD or LOCAL_SEED_STAFF_EMAIL/PASSWORD"
+  local cookie="$TMP/a38-cookies" status code revision
+  local doc_id v1_id v2_id conv_id v1_chunks calls empty_count stats_json
+  local admin_permissions totp_code run_key v1_token v2_token v1_text v2_text
+  local v1_source="$TMP/a38-source-v1.txt" v2_source="$TMP/a38-source-v2.txt"
+  local expected_no_source="Tidak ditemukan sumber resmi yang relevan."
+
+  umask 077
+  [ "${#admin_password}" -ge 12 ] || a38_fail "A38 admin seed password must be at least 12 characters"
   if [ -n "$EVIDENCE_DIR" ]; then
     : > "$EVIDENCE_DIR/knowledge-a38.txt"
   fi
   a38_evidence "knowledge-a38=running"
 
-  status="$(curl -sS -o "$TMP/a38-signin.json" -w '%{http_code}' -c "$cookie" \
+  A38_ADMIN_EMAIL="$admin_email" A38_ADMIN_PASSWORD="$admin_password" node -e \
+    'process.stdout.write(JSON.stringify({email: process.env.A38_ADMIN_EMAIL, password: process.env.A38_ADMIN_PASSWORD}))' \
+    > "$TMP/a38-admin-signin-payload.json"
+  status="$(curl -sS -o "$TMP/a38-admin-signin-response.json" -w '%{http_code}' -c "$cookie" \
     -X POST http://localhost:13000/api/auth/sign-in/email \
     -H 'content-type: application/json' \
     -H 'origin: http://localhost:13000' \
     -H 'sec-fetch-site: same-origin' \
-    --data "$(jq -nc --arg email "$email" --arg password "$password" '{email:$email,password:$password}')")"
-  [ "$status" = "200" ] || a38_fail "A38 blocked: BFF sign-in returned HTTP $status for $email"
+    --data-binary @"$TMP/a38-admin-signin-payload.json")"
+  rm -f "$TMP/a38-admin-signin-payload.json"
+  [ "$status" = "200" ] || a38_fail "A38 admin sign-in returned HTTP $status"
   a38_evidence "sign_in=ok"
 
-  printf '%s' "$source_text" > "$TMP/a38-source.txt"
-  status="$(curl -sS -o "$TMP/a38-upload.json" -w '%{http_code}' -b "$cookie" \
+  status="$(curl -sS -o "$TMP/a38-pre-mfa.json" -w '%{http_code}' -b "$cookie" \
+    http://localhost:13000/api/v1/auth/me)"
+  [ "$status" = "403" ] || a38_fail "A38 pre-MFA gate returned HTTP $status, expected 403"
+  code="$(jq -r '.error.code // empty' "$TMP/a38-pre-mfa.json")"
+  [ "$code" = "MFA_REQUIRED" ] || a38_fail "A38 pre-MFA gate code is '${code:-empty}', expected MFA_REQUIRED"
+  a38_evidence "pre_mfa_gate=403 $code"
+  a38_evidence "pre_mfa_gate_code=$code"
+
+  A38_ADMIN_PASSWORD="$admin_password" node -e \
+    'process.stdout.write(JSON.stringify({password: process.env.A38_ADMIN_PASSWORD, method: "totp"}))' \
+    > "$TMP/a38-mfa-enable-payload.json"
+  status="$(curl -sS -o "$TMP/a38-mfa-enable.json" -w '%{http_code}' -b "$cookie" -c "$cookie" \
+    -X POST http://localhost:13000/api/auth/two-factor/enable \
+    -H 'content-type: application/json' \
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    --data-binary @"$TMP/a38-mfa-enable-payload.json")"
+  rm -f "$TMP/a38-mfa-enable-payload.json"
+  chmod 600 "$TMP/a38-mfa-enable.json" 2>/dev/null || true
+  if [ "$status" != "200" ]; then
+    rm -f "$TMP/a38-mfa-enable.json"
+    a38_fail "A38 MFA enrollment returned HTTP $status"
+  fi
+  if ! totp_code="$(node "$ROOT/scripts/local/totp.mjs" "$TMP/a38-mfa-enable.json")"; then
+    rm -f "$TMP/a38-mfa-enable.json"
+    a38_fail "A38 MFA enrollment response did not contain a usable TOTP URI"
+  fi
+  rm -f "$TMP/a38-mfa-enable.json"
+  [ -n "$totp_code" ] || a38_fail "A38 TOTP helper returned no code"
+
+  A38_TOTP_CODE="$totp_code" node -e \
+    'process.stdout.write(JSON.stringify({code: process.env.A38_TOTP_CODE, trustDevice: false}))' \
+    > "$TMP/a38-mfa-verify-payload.json"
+  totp_code=""
+  status="$(curl -sS -o "$TMP/a38-mfa-verify.json" -w '%{http_code}' -b "$cookie" -c "$cookie" \
+    -X POST http://localhost:13000/api/auth/two-factor/verify-totp \
+    -H 'content-type: application/json' \
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    --data-binary @"$TMP/a38-mfa-verify-payload.json")"
+  rm -f "$TMP/a38-mfa-verify-payload.json" "$TMP/a38-mfa-verify.json"
+  [ "$status" = "200" ] || a38_fail "A38 TOTP verification returned HTTP $status"
+  a38_evidence "mfa_enrolled=ok"
+
+  status="$(curl -sS -o "$TMP/a38-me.json" -w '%{http_code}' -b "$cookie" \
+    http://localhost:13000/api/v1/auth/me)"
+  [ "$status" = "200" ] || a38_fail "A38 post-MFA /auth/me returned HTTP $status: $(a38_error_summary "$TMP/a38-me.json")"
+  jq -e --arg email "$admin_email" '.data.user.email == $email' "$TMP/a38-me.json" >/dev/null \
+    || a38_fail "A38 admin /auth/me returned an unexpected identity"
+  jq -e '
+    (.data.permissions | index("knowledge.create") != null) and
+    (.data.permissions | index("knowledge.review") != null) and
+    (.data.permissions | index("knowledge.publish") != null)
+  ' "$TMP/a38-me.json" >/dev/null || a38_fail "A38 admin lacks knowledge permissions"
+  jq -e --arg unit "$unit_id" '
+    [.data.roles[] | select(.role_key == "administrator" and .scope_type == "unit" and ((.education_unit_ids // []) | index($unit) != null))] | length > 0
+  ' "$TMP/a38-me.json" >/dev/null || a38_fail "A38 admin lacks the active unit-scoped administrator assignment"
+  admin_permissions="$(jq -r '[.data.permissions[] | select(. == "knowledge.create" or . == "knowledge.review" or . == "knowledge.publish")] | join(",")' "$TMP/a38-me.json")"
+  a38_evidence "admin_permissions=$admin_permissions"
+  a38_evidence "unit_scope=$unit_id role=administrator scope_type=unit"
+
+  run_key="$(openssl rand -hex 6)"
+  v1_token="a38v1token${run_key}"
+  v2_token="a38v2token${run_key}"
+  v1_text="Syarat PPDB pendaftaran versi satu ${v1_token}"
+  v2_text="Syarat PPDB pendaftaran versi dua ${v2_token}"
+  printf '%s' "$v1_text" > "$v1_source"
+
+  status="$(curl -sS -o "$TMP/a38-upload-v1.json" -w '%{http_code}' -b "$cookie" \
     -X POST http://localhost:13000/api/v1/knowledge/documents \
     -H 'origin: http://localhost:13000' \
     -H 'sec-fetch-site: same-origin' \
-    -H 'Idempotency-Key: k9-a38-upload-1' \
+    -H "Idempotency-Key: a38-${run_key}-v1-upload" \
     -H 'Knowledge-Upload-Attempt: 1' \
-    -F 'title=K9 A38 workflow fixture' \
+    -F 'title=A38 published knowledge workflow fixture' \
     -F 'category=acceptance' \
+    -F 'language=id' \
     -F "education_unit_id=$unit_id" \
-    -F "file=@$TMP/a38-source.txt;type=text/plain")"
-  if [ "$status" != "201" ]; then
-    code="$(jq -r '.error.code // empty' "$TMP/a38-upload.json" 2>/dev/null || true)"
-    permission="$(jq -r '.error.details.required_permission // empty' "$TMP/a38-upload.json" 2>/dev/null || true)"
-    if [ "$status" = "403" ] && [ -z "$permission" ] \
-      && { [ "$code" = "FORBIDDEN" ] || [ "$code" = "SCOPE_FORBIDDEN" ]; }; then
-      permission="knowledge.create"
-    fi
-    a38_fail "A38 blocked at upload: HTTP $status ${code}${permission:+ (required_permission=$permission)} for $email; $(a38_error_summary "$TMP/a38-upload.json")"
-  fi
-  doc_id="$(jq -r '.data.document.id // empty' "$TMP/a38-upload.json")"
-  version_id="$(jq -r '.data.version.id // empty' "$TMP/a38-upload.json")"
-  [[ "$doc_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 upload returned no document UUID"
-  [[ "$version_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 upload returned no version UUID"
-  a38_evidence "upload=ok document_id=$doc_id version_id=$version_id"
+    -F "file=@$v1_source;type=text/plain;filename=a38-v1.txt")"
+  [ "$status" = "201" ] || a38_fail "A38 v1 upload returned HTTP $status: $(a38_error_summary "$TMP/a38-upload-v1.json")"
+  doc_id="$(jq -r '.data.document.id // empty' "$TMP/a38-upload-v1.json")"
+  v1_id="$(jq -r '.data.version.id // empty' "$TMP/a38-upload-v1.json")"
+  [[ "$doc_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 v1 upload returned no document UUID"
+  [[ "$v1_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 v1 upload returned no version UUID"
+  a38_evidence "upload=ok document_id=$doc_id version_id=$v1_id"
+  a38_evidence "v1_upload=ok document_id=$doc_id version_id=$v1_id"
 
-  revision=""
-  for _ in $(seq 1 60); do
-    status="$(curl -sS -o "$TMP/a38-version.json" -w '%{http_code}' -b "$cookie" \
-      "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id")"
-    [ "$status" = "200" ] || a38_fail "A38 blocked reading version: HTTP $status $(a38_error_summary "$TMP/a38-version.json")"
-    version_status="$(jq -r '.data.status // empty' "$TMP/a38-version.json")"
-    if [ "$version_status" = "pending_review" ]; then
-      revision="$(jq -r '.data.revision // empty' "$TMP/a38-version.json")"
-      break
-    fi
-    if [ "$version_status" = "failed" ]; then
-      a38_fail "A38 worker extraction failed: $(jq -r '.data.failure_code // empty' "$TMP/a38-version.json")"
-    fi
-    sleep 2
-  done
-  [ -n "$revision" ] || a38_fail "A38 blocked: worker extraction did not reach pending_review in 120s"
+  a38_wait_pending_review v1 "$doc_id" "$v1_id" "$cookie"
+  revision="$A38_REVISION"
   a38_evidence "worker_extraction=pending_review"
-
-  status="$(curl -sS -o "$TMP/a38-review.json" -w '%{http_code}' -b "$cookie" \
-    -X POST "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id/review" \
-    -H 'content-type: application/json' \
-    -H 'origin: http://localhost:13000' \
-    -H 'sec-fetch-site: same-origin' \
-    --data "$(jq -nc --argjson rev "$revision" '{expected_revision:$rev,decision:"approved",notes:"K9 A38 self-review"}')")"
-  if [ "$status" != "200" ]; then
-    permission=""
-    if [ "$status" = "403" ]; then
-      permission="; required_permission=knowledge.review"
-    fi
-    a38_fail "A38 blocked at review: HTTP $status $(a38_error_summary "$TMP/a38-review.json")$permission"
-  fi
-  revision="$(jq -r '.data.version.revision // empty' "$TMP/a38-review.json")"
+  a38_evidence "v1_worker_extraction=pending_review"
+  a38_review_publish v1 "$doc_id" "$v1_id" "$revision" "$cookie"
   a38_evidence "self_review=approved"
+  a38_evidence "v1_self_review=approved"
+  a38_evidence "publish=published"
+  a38_evidence "v1_publish=published"
 
-  status="$(curl -sS -o "$TMP/a38-publish.json" -w '%{http_code}' -b "$cookie" \
-    -X POST "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id/publish" \
-    -H 'content-type: application/json' \
+  status="$(curl -sS -o "$TMP/a38-version-v1-published.json" -w '%{http_code}' -b "$cookie" \
+    "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$v1_id")"
+  [ "$status" = "200" ] || a38_fail "A38 v1 published confirmation returned HTTP $status"
+  jq -e '.data.status == "published"' "$TMP/a38-version-v1-published.json" >/dev/null \
+    || a38_fail "A38 v1 status is $(jq -r '.data.status // empty' "$TMP/a38-version-v1-published.json"), expected published"
+
+  printf '%s' "$v2_text" > "$v2_source"
+  status="$(curl -sS -o "$TMP/a38-upload-v2.json" -w '%{http_code}' -b "$cookie" \
+    -X POST "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions" \
     -H 'origin: http://localhost:13000' \
     -H 'sec-fetch-site: same-origin' \
-    --data "$(jq -nc --argjson rev "$revision" '{expected_revision:$rev}')")"
-  if [ "$status" != "200" ]; then
-    permission=""
-    if [ "$status" = "403" ]; then
-      permission="; required_permission=knowledge.publish"
-    fi
-    a38_fail "A38 blocked at publish: HTTP $status $(a38_error_summary "$TMP/a38-publish.json")$permission"
-  fi
-  jq -e '.data.version.status == "published"' "$TMP/a38-publish.json" >/dev/null \
-    || a38_fail "A38 publish returned status $(jq -r '.data.version.status // empty' "$TMP/a38-publish.json")"
-  a38_evidence "publish=published"
+    -H "Idempotency-Key: a38-${run_key}-v2-upload" \
+    -H 'Knowledge-Upload-Attempt: 1' \
+    -F 'version_notes=A38 version two' \
+    -F 'language=id' \
+    -F "file=@$v2_source;type=text/plain;filename=a38-v2.txt")"
+  [ "$status" = "201" ] || a38_fail "A38 v2 upload returned HTTP $status: $(a38_error_summary "$TMP/a38-upload-v2.json")"
+  v2_id="$(jq -r '.data.version.id // empty' "$TMP/a38-upload-v2.json")"
+  [[ "$v2_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 v2 upload returned no version UUID"
+  [ "$v2_id" != "$v1_id" ] || a38_fail "A38 v2 upload reused the v1 version UUID"
+  jq -e '.data.version.version_number == 2' "$TMP/a38-upload-v2.json" >/dev/null \
+    || a38_fail "A38 v2 upload did not create version number 2"
+  a38_evidence "v2_upload=ok document_id=$doc_id version_id=$v2_id"
 
-  status="$(curl -sS -D "$TMP/a38-source.headers" -o "$TMP/a38-downloaded.txt" -w '%{http_code}' -b "$cookie" \
-    "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$version_id/source")"
-  [ "$status" = "200" ] || a38_fail "A38 blocked at source download: HTTP $status"
-  cmp -s "$TMP/a38-source.txt" "$TMP/a38-downloaded.txt" \
-    || a38_fail "A38 source download bytes differ from upload"
-  grep -qi '^content-type: *text/plain' "$TMP/a38-source.headers" \
-    || a38_fail "A38 source download Content-Type is not text/plain"
-  grep -qi '^content-disposition: *attachment' "$TMP/a38-source.headers" \
-    || a38_fail "A38 source download Content-Disposition is not attachment"
+  a38_wait_pending_review v2 "$doc_id" "$v2_id" "$cookie"
+  revision="$A38_REVISION"
+  a38_evidence "worker_extraction=pending_review"
+  a38_evidence "v2_worker_extraction=pending_review"
+  a38_review_publish v2 "$doc_id" "$v2_id" "$revision" "$cookie"
+  a38_evidence "self_review=approved"
+  a38_evidence "v2_self_review=approved"
+  a38_evidence "publish=published"
+  a38_evidence "v2_publish=published"
+
+  status="$(curl -sS -o "$TMP/a38-version-v1-after-v2.json" -w '%{http_code}' -b "$cookie" \
+    "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$v1_id")"
+  [ "$status" = "200" ] || a38_fail "A38 v1 superseded check returned HTTP $status"
+  jq -e '.data.status == "superseded"' "$TMP/a38-version-v1-after-v2.json" >/dev/null \
+    || a38_fail "A38 v1 status is $(jq -r '.data.status // empty' "$TMP/a38-version-v1-after-v2.json"), expected superseded"
+  a38_evidence "v1_superseded=true"
+
+  status="$(curl -sS -o "$TMP/a38-version-v2-published.json" -w '%{http_code}' -b "$cookie" \
+    "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$v2_id")"
+  [ "$status" = "200" ] || a38_fail "A38 v2 published check returned HTTP $status"
+  jq -e '.data.status == "published"' "$TMP/a38-version-v2-published.json" >/dev/null \
+    || a38_fail "A38 v2 status is $(jq -r '.data.status // empty' "$TMP/a38-version-v2-published.json"), expected published"
+  a38_evidence "v2_published=true"
+
+  v1_chunks="$("${COMPOSE[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+    "SELECT count(*) FROM knowledge_chunks WHERE version_id = '$v1_id'" | tr -d '[:space:]')"
+  [[ "$v1_chunks" =~ ^[0-9]+$ ]] || a38_fail "A38 v1 chunk count query returned '$v1_chunks'"
+  [ "$v1_chunks" -gt 0 ] || a38_fail "A38 v1 chunks are missing after supersede"
+  a38_evidence "v1_chunks_exist=true count=$v1_chunks"
+
+  status="$(curl -sS -D "$TMP/a38-source-v2.headers" -o "$TMP/a38-downloaded-v2.txt" -w '%{http_code}' -b "$cookie" \
+    "http://localhost:13000/api/v1/knowledge/documents/$doc_id/versions/$v2_id/source")"
+  [ "$status" = "200" ] || a38_fail "A38 v2 source download returned HTTP $status"
+  cmp -s "$v2_source" "$TMP/a38-downloaded-v2.txt" \
+    || a38_fail "A38 v2 source download bytes differ from upload"
+  grep -qi '^content-type: *text/plain' "$TMP/a38-source-v2.headers" \
+    || a38_fail "A38 v2 source download Content-Type is not text/plain"
+  grep -qi '^content-disposition: *attachment' "$TMP/a38-source-v2.headers" \
+    || a38_fail "A38 v2 source download Content-Disposition is not attachment"
   a38_evidence "source_download=ok"
 
-  if [ -z "$request_id" ]; then
-    a38_fail "A38 blocked at published-only FTS retrieval: /internal/v1/knowledge/search requires an active running execution request_id; K9 base has no API-only active-run seam. Set KNOWLEDGE_A38_REQUEST_ID from a committed active run to complete retrieval"
-  fi
-  status="$(curl -sS -o "$TMP/a38-search.json" -w '%{http_code}' \
-    -X POST http://127.0.0.1:18080/internal/v1/knowledge/search \
-    -H "authorization: Bearer $AGENT_GO_INTERNAL_TOKEN" \
+  "${COMPOSE[@]}" exec -T agent-runtime python -c \
+    'import urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8081/test/reset", data=b"{}", method="POST"), timeout=5).read()' \
+    >/dev/null
+  status="$(curl -sS -o "$TMP/a38-conversation.json" -w '%{http_code}' -b "$cookie" \
+    -X POST http://localhost:13000/api/v1/conversations \
     -H 'content-type: application/json' \
-    --data "$(jq -nc --arg request_id "$request_id" --arg query "A38 workflow fixture unique retrieval token" '{request_id:$request_id,query:$query,limit:5}')")"
-  [ "$status" = "200" ] || a38_fail "A38 blocked at published-only FTS retrieval: HTTP $status $(a38_error_summary "$TMP/a38-search.json")"
-  jq -e --arg doc "$doc_id" '.results | map(.document_id) | index($doc) != null' "$TMP/a38-search.json" >/dev/null \
-    || a38_fail "A38 published-only FTS retrieval did not return the published document"
-  a38_evidence "fts_retrieval=ok"
+    -H 'origin: http://localhost:13000' \
+    -H 'sec-fetch-site: same-origin' \
+    --data "$(jq -nc --arg unit "$unit_id" '{education_unit_id:$unit,title:"A38 published-only retrieval"}')")"
+  [ "$status" = "201" ] || a38_fail "A38 conversation create returned HTTP $status: $(a38_error_summary "$TMP/a38-conversation.json")"
+  conv_id="$(jq -r '.data.id // empty' "$TMP/a38-conversation.json")"
+  [[ "$conv_id" =~ ^[0-9a-f-]{36}$ ]] || a38_fail "A38 conversation create returned no UUID"
+
+  a38_send_message v2 "syarat $v2_token" "a38-${run_key}-msg-v2" "$cookie" "$conv_id"
+  a38_parse_sse v2 "$A38_SSE_FILE"
+  [ -n "$A38_ANSWER" ] || a38_fail "A38 published retrieval returned an empty answer"
+  [[ "$A38_ANSWER" == *"versi dua"* && "$A38_ANSWER" == *"$v2_token"* ]] \
+    || a38_fail "A38 published retrieval answer did not contain v2 content and token"
+  calls="$(a38_adk_stats | jq -r '.counters.knowledge_calls // 0')"
+  [ "$calls" = "1" ] || a38_fail "A38 published retrieval knowledge_calls is $calls, expected 1"
+  a38_evidence "published_retrieval=ok"
+  a38_evidence "knowledge_calls_after_published=$calls"
+
+  a38_send_message superseded "syarat $v1_token" "a38-${run_key}-msg-v1" "$cookie" "$conv_id"
+  a38_parse_sse superseded "$A38_SSE_FILE"
+  [ "$A38_ANSWER" = "$expected_no_source" ] \
+    || a38_fail "A38 superseded retrieval did not return the fixed no-source answer"
+  [[ "$A38_ANSWER" != *"$v1_token"* ]] || a38_fail "A38 superseded retrieval leaked the v1 token"
+  stats_json="$(a38_adk_stats)"
+  calls="$(jq -r '.counters.knowledge_calls // 0' <<< "$stats_json")"
+  empty_count="$(jq -r '.counters.knowledge_empty // 0' <<< "$stats_json")"
+  [ "$calls" = "2" ] || a38_fail "A38 superseded retrieval knowledge_calls is $calls, expected 2"
+  [ "$empty_count" = "1" ] || a38_fail "A38 superseded retrieval knowledge_empty is $empty_count, expected 1"
+  a38_evidence "superseded_exclusion=ok"
+  a38_evidence "no_source=ok"
+  a38_evidence "knowledge_empty=$empty_count"
+  a38_evidence "knowledge_calls=$calls"
+
+  if "${COMPOSE[@]}" logs --no-color | grep -Fq -- "$admin_password"; then
+    a38_fail "A38 logs contain the admin seed password"
+  fi
   a38_evidence "knowledge-a38=passed"
   pass "A38 full knowledge workflow passed without manual SQL"
 }
@@ -277,6 +480,8 @@ set -a
 . "$ENV_FILE"
 set +a
 KNOWLEDGE_ROOT="${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}"
+LOCAL_SEED_ADMIN_EMAIL="${LOCAL_SEED_ADMIN_EMAIL:-local-admin@example.test}"
+LOCAL_SEED_ADMIN_PASSWORD="${LOCAL_SEED_ADMIN_PASSWORD:-local-test-only-admin-password-12345}"
 
 for name in "${LEGACY_CONTAINERS[@]}"; do
   LEGACY_BEFORE["$name"]="$(legacy_state "$name")"
@@ -355,6 +560,30 @@ jq -e '
   || fail "published ports are not loopback-only or a backend service has a host port"
 pass "published ports are loopback-only; ADK has no host port"
 
+if [ "$KNOWLEDGE_A38" = "1" ]; then
+  jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg contracts "$ROOT/packages/contracts" '
+    (.services["agent-runtime"].volumes // []) as $volumes |
+    (.services["agent-runtime"].command // []) as $command |
+    ($volumes | any(.type == "bind" and .source == $script and .target == "/test-e2e/deterministic_adk.py" and .read_only == true)) and
+    ($volumes | any(.type == "bind" and .source == $contracts and .target == "/contracts" and .read_only == true)) and
+    ($command | index("/test-e2e/deterministic_adk.py") != null) and
+    (.services["agent-runtime"].environment.AGENT_CONTRACTS_DIR == "/contracts") and
+    (.services["agent-runtime"].environment.PYTHONPATH == "/app") and
+    (.services["agent-runtime"].environment.E2E_ADK_HOST == "0.0.0.0") and
+    (.services["agent-runtime"].environment.E2E_ADK_PORT == "8081") and
+    ((.services["agent-runtime"].ports // []) | length == 0)
+  ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
+    || fail "A38 compose override wiring drifted from the deterministic ADK contract"
+  pass "A38 override mounts deterministic ADK and contracts read-only with no host port"
+else
+  jq -e '
+    ((.services["agent-runtime"].volumes // []) | all(.target != "/contracts" and .target != "/test-e2e/deterministic_adk.py")) and
+    ((.services["agent-runtime"].environment.AGENT_CONTRACTS_DIR // "") == "")
+  ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
+    || fail "default compose config must not mount A38 deterministic ADK or contracts"
+  pass "default compose config has no A38 mounts"
+fi
+
 existing=0
 for volume in "${PROJECT_VOLUMES[@]}"; do
   docker volume inspect "$volume" >/dev/null 2>&1 && existing=1
@@ -367,6 +596,11 @@ if [ "$existing" = "1" ]; then
   fi
 fi
 pass "starting from fresh project volumes"
+
+if [ "$KNOWLEDGE_A38" = "1" ]; then
+  "${COMPOSE[@]}" build >/dev/null
+  pass "built images for A38 acceptance"
+fi
 
 "${COMPOSE[@]}" up -d --wait --wait-timeout 600
 pass "compose up -d --wait completed"
@@ -585,7 +819,7 @@ fi
 
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs were empty"
-for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED; do
+for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED; do
   value="${!name:-}"
   if [ -z "$value" ]; then
     echo "skipping empty secret variable $name"
