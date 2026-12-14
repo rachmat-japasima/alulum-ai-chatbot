@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,55 +16,73 @@ const defaultAgentTimeout = 60 * time.Second
 // Config is loaded once at process startup. Environment-specific secrets are
 // intentionally absent from this value's string representation.
 type Config struct {
-	Environment           string
-	HTTPAddr              string
-	DatabaseURL           string
-	RedisURL              string
-	LogLevel              string
-	CORSAllowedOrigins    []string
-	AgentTimeout          time.Duration
-	AgentHeartbeat        time.Duration
-	AgentLease            time.Duration
-	RecoveryInterval      time.Duration
-	RecoveryGrace         time.Duration
-	RecoveryBatchSize     int
-	ShutdownDrain         time.Duration
-	ShutdownTimeout       time.Duration
-	AgentRuntimeURL       string
-	AgentRuntimeToken     string
-	KnowledgeServiceToken string
-	DevAuthBearerToken    string
-	DevAuthUserID         string
-	AuthMode              string
-	JWTIssuer             string
-	JWTAudience           string
-	JWTAlgorithm          string
-	JWKSURL               string
-	JWKSHTTPTimeout       time.Duration
-	JWKSCacheTTL          time.Duration
-	JWKSNegativeTTL       time.Duration
-	JWTMaximumLifetime    time.Duration
-	JWTClockSkew          time.Duration
+	Environment                       string
+	HTTPAddr                          string
+	DatabaseURL                       string
+	RedisURL                          string
+	LogLevel                          string
+	CORSAllowedOrigins                []string
+	AgentTimeout                      time.Duration
+	AgentHeartbeat                    time.Duration
+	AgentLease                        time.Duration
+	RecoveryInterval                  time.Duration
+	RecoveryGrace                     time.Duration
+	RecoveryBatchSize                 int
+	ShutdownDrain                     time.Duration
+	ShutdownTimeout                   time.Duration
+	AgentRuntimeURL                   string
+	AgentRuntimeToken                 string
+	KnowledgeServiceToken             string
+	DevAuthBearerToken                string
+	DevAuthUserID                     string
+	AuthMode                          string
+	JWTIssuer                         string
+	JWTAudience                       string
+	JWTAlgorithm                      string
+	JWKSURL                           string
+	JWKSHTTPTimeout                   time.Duration
+	JWKSCacheTTL                      time.Duration
+	JWKSNegativeTTL                   time.Duration
+	JWTMaximumLifetime                time.Duration
+	JWTClockSkew                      time.Duration
+	KnowledgeStorageDriver            string
+	KnowledgeStorageLocalRoot         string
+	KnowledgeMaxFileBytes             int64
+	KnowledgeMaxMultipartRequestBytes int64
+	KnowledgeMaxExtractionBytes       int64
+	KnowledgeMaxExtractionRunes       int
+	KnowledgeMaxExtractionJSONBytes   int64
+	KnowledgeMaxUploadAttempts        int
+	KnowledgeMaxChunkRunes            int
+	KnowledgeMaxChunks                int
+	KnowledgeMaxDOCXEntries           int
+	KnowledgeMaxDOCXEntryBytes        int64
+	KnowledgeMaxDOCXTotalBytes        int64
+	KnowledgeBodyReadTimeout          time.Duration
+	KnowledgeJobAttentionAfter        time.Duration
+	KnowledgeIdempotencyInProgressTTL time.Duration
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Environment:           env("APP_ENV", "development"),
-		HTTPAddr:              env("HTTP_ADDR", ":8080"),
-		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		RedisURL:              env("REDIS_URL", "redis://localhost:6379/0"),
-		LogLevel:              strings.ToLower(env("LOG_LEVEL", "info")),
-		CORSAllowedOrigins:    splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
-		AgentRuntimeURL:       strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
-		AgentRuntimeToken:     strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
-		KnowledgeServiceToken: strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
-		DevAuthBearerToken:    strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
-		DevAuthUserID:         strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
-		AuthMode:              strings.ToLower(env("AUTH_MODE", "disabled")),
-		JWTIssuer:             strings.TrimSpace(os.Getenv("AUTH_JWT_ISSUER")),
-		JWTAudience:           strings.TrimSpace(os.Getenv("AUTH_JWT_AUDIENCE")),
-		JWTAlgorithm:          strings.TrimSpace(env("AUTH_JWT_ALGORITHM", "EdDSA")),
-		JWKSURL:               strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
+		Environment:               env("APP_ENV", "development"),
+		HTTPAddr:                  env("HTTP_ADDR", ":8080"),
+		DatabaseURL:               strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		RedisURL:                  env("REDIS_URL", "redis://localhost:6379/0"),
+		LogLevel:                  strings.ToLower(env("LOG_LEVEL", "info")),
+		CORSAllowedOrigins:        splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
+		AgentRuntimeURL:           strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
+		AgentRuntimeToken:         strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
+		KnowledgeServiceToken:     strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
+		DevAuthBearerToken:        strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
+		DevAuthUserID:             strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
+		AuthMode:                  strings.ToLower(env("AUTH_MODE", "disabled")),
+		JWTIssuer:                 strings.TrimSpace(os.Getenv("AUTH_JWT_ISSUER")),
+		JWTAudience:               strings.TrimSpace(os.Getenv("AUTH_JWT_AUDIENCE")),
+		JWTAlgorithm:              strings.TrimSpace(env("AUTH_JWT_ALGORITHM", "EdDSA")),
+		JWKSURL:                   strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
+		KnowledgeStorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
+		KnowledgeStorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
 	}
 
 	var err error
@@ -101,6 +120,48 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.JWTClockSkew, err = durationEnvAllowZero("AUTH_JWT_CLOCK_SKEW", 5*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxFileBytes, err = int64Env("KNOWLEDGE_MAX_FILE_BYTES", 25_000_000); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxMultipartRequestBytes, err = int64Env("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", 27_000_000); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxExtractionBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_BYTES", 5_242_880); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxExtractionJSONBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES", 12_582_912); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxDOCXEntryBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_ENTRY_BYTES", 20*1024*1024); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxDOCXTotalBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_TOTAL_BYTES", 50*1024*1024); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxExtractionRunes, err = intEnv("KNOWLEDGE_MAX_EXTRACTION_RUNES", 1_200_000); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxUploadAttempts, err = intEnv("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", 3); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxChunkRunes, err = intEnv("KNOWLEDGE_MAX_CHUNK_RUNES", 1200); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxChunks, err = intEnv("KNOWLEDGE_MAX_CHUNKS", 1000); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeMaxDOCXEntries, err = intEnv("KNOWLEDGE_MAX_DOCX_ENTRIES", 500); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeBodyReadTimeout, err = durationEnv("KNOWLEDGE_BODY_READ_TIMEOUT", 120*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeJobAttentionAfter, err = durationEnv("KNOWLEDGE_JOB_ATTENTION_AFTER", 10*time.Minute); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeIdempotencyInProgressTTL, err = durationEnv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", 130*time.Second); err != nil {
 		return Config{}, err
 	}
 	cfg.RecoveryBatchSize = 20
@@ -187,6 +248,21 @@ func Load() (Config, error) {
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return Config{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
+	if cfg.KnowledgeStorageDriver != "fs" {
+		return Config{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs")
+	}
+	if !filepath.IsAbs(cfg.KnowledgeStorageLocalRoot) {
+		return Config{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+	}
+	if cfg.KnowledgeMaxMultipartRequestBytes <= cfg.KnowledgeMaxFileBytes {
+		return Config{}, errors.New("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed KNOWLEDGE_MAX_FILE_BYTES")
+	}
+	if cfg.KnowledgeMaxUploadAttempts > 3 {
+		return Config{}, errors.New("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS must not exceed 3")
+	}
+	if cfg.KnowledgeIdempotencyInProgressTTL < cfg.KnowledgeBodyReadTimeout+10*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL must provide at least 10s after KNOWLEDGE_BODY_READ_TIMEOUT")
+	}
 	return cfg, nil
 }
 
@@ -237,6 +313,30 @@ func durationEnvAllowZero(key string, fallback time.Duration) (time.Duration, er
 	parsed, err := time.ParseDuration(raw)
 	if err != nil || parsed < 0 {
 		return 0, fmt.Errorf("%s must be a non-negative duration", key)
+	}
+	return parsed, nil
+}
+
+func int64Env(key string, fallback int64) (int64, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return parsed, nil
+}
+
+func intEnv(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
 	}
 	return parsed, nil
 }
