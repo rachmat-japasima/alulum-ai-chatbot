@@ -6,6 +6,7 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 
 - `cmd/api` starts the HTTP server and shuts it down gracefully.
 - `cmd/migrate` applies embedded, versioned SQL migrations.
+- `cmd/knowledge-worker` runs the knowledge extraction worker against the PostgreSQL ingestion queue.
 - `internal/httpapi` owns transport concerns and standard response envelopes.
 - `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
 - `internal/education` is the first scoped application service.
@@ -52,6 +53,13 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `SHUTDOWN_DRAIN` | no | `5s` | Time allowed for request draining after readiness turns 503 |
 | `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
 | `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
+| `KNOWLEDGE_STORAGE_DRIVER` | no | `fs` | Knowledge source storage driver. `fs` is the only v1 value. |
+| `KNOWLEDGE_STORAGE_LOCAL_ROOT` | no | `/var/lib/alulum/knowledge` | Absolute root shared by the API and worker. Must be writable by UID 65532. |
+| `KNOWLEDGE_WORKER_OWNER` | no | hostname and PID | Stable lease owner identity for the worker instance. |
+| `KNOWLEDGE_WORKER_BATCH` | no | `5` | Maximum jobs claimed per poll. |
+| `KNOWLEDGE_WORKER_INTERVAL` | no | `2s` | Idle poll interval. |
+| `KNOWLEDGE_WORKER_LEASE` | no | `60s` | Claimed job lease duration. |
+| `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` | no | `10s` | Budget for releasing a claimed job during shutdown. |
 
 Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
 
@@ -75,6 +83,37 @@ The API does not run migrations automatically, so replicas cannot race each othe
 During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart.
 
 Current migration version is 5. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation. Migration 5 adds PostgreSQL execution leases, heartbeats, fencing generations, durable event prefixes, and recovery audit records. Existing active rows at migration time are marked for manual review instead of being assumed dead.
+
+## Knowledge worker
+
+`cmd/knowledge-worker` consumes the PostgreSQL extraction queue that the API writes when it creates a document or version. PostgreSQL is the queue; Redis is not required. The worker is the same image with a command override and must share `KNOWLEDGE_STORAGE_LOCAL_ROOT` with the API:
+
+```sh
+go run ./cmd/knowledge-worker
+
+docker build --tag alulum-api:dev .
+docker run --rm --env-file .env \
+  --entrypoint /app/knowledge-worker \
+  -v alulum-knowledge:/var/lib/alulum/knowledge \
+  alulum-api:dev
+```
+
+The image creates `/var/lib/alulum/knowledge` owned by UID/GID 65532 and keeps the API as the default entrypoint. Compose wiring for the worker is owned by K9 and is not started automatically by the current local stack.
+
+Queue and lease behavior: the worker polls `KNOWLEDGE_WORKER_INTERVAL`, claims up to `KNOWLEDGE_WORKER_BATCH` jobs that are queued or whose lease has expired using `FOR UPDATE SKIP LOCKED`, and leases each claim for `KNOWLEDGE_WORKER_LEASE`. A claim increments `attempts` and `fencing_generation` and records `KNOWLEDGE_WORKER_OWNER`. Every completion or failure write is fenced by the claimed generation and also verifies the version is still processing and the document is not archived, so a reclaim, archive, or stale worker cannot write.
+
+Extraction: TXT, MD, CSV, and DOCX sources are opened through the K2 `ObjectStore`, validated, and extracted with the configured limits. Logs contain job, version, and document IDs, attempts, fencing generation, and stable codes only. Object keys, filesystem paths, parser internals, secrets, and extracted content are never logged.
+
+Retry and failure: permanent validation or extraction errors record one stable failure code (`UNSUPPORTED_TYPE`, `EXTRACT_CORRUPT`, `EXTRACT_EMPTY`, `EXTRACT_TOO_LARGE`) and finish the job. Transient storage and database failures keep or release the lease and retry after 5s on attempt 1 and 30s on attempt 2. After the third attempt the job and version are terminal with `SOURCE_UNAVAILABLE` or `INTERNAL`. Archive cancels queued and leased jobs and increments their fencing generation. On SIGTERM or SIGINT the worker stops claiming and releases a claimed job back to the queue as retryable; the job identity is stable, so shutdown never creates a duplicate job or partial extraction.
+
+Focused worker tests:
+
+```sh
+go test -race ./internal/knowledge -run 'TestKnowledgeWorker' -count=1
+TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/knowledge -run 'TestKnowledgeWorker' -count=1
+```
+
+The PostgreSQL-enabled run creates its own temporary schema and drops it afterwards.
 
 ## Development identity and RBAC seed
 
