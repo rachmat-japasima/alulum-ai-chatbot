@@ -13,14 +13,17 @@ import (
 )
 
 type fakeQueue struct {
-	claimFunc  func(context.Context, ClaimJobsInput) ([]JobLease, error)
-	completeFn func(context.Context, ExtractSuccessInput) (VersionSummary, error)
-	failFn     func(context.Context, ExtractFailureInput) error
+	claimFunc   func(context.Context, ClaimJobsInput) ([]JobLease, error)
+	completeFn  func(context.Context, ExtractSuccessInput) (VersionSummary, error)
+	failFn      func(context.Context, ExtractFailureInput) error
+	releaseFunc func(context.Context, ExtractReleaseInput) error
 
 	claimInputs    []ClaimJobsInput
 	completeInputs []ExtractSuccessInput
 	failInputs     []ExtractFailureInput
 	failCtxErrs    []error
+	releaseInputs  []ExtractReleaseInput
+	releaseCtxErrs []error
 }
 
 func (q *fakeQueue) Claim(ctx context.Context, input ClaimJobsInput) ([]JobLease, error) {
@@ -44,6 +47,15 @@ func (q *fakeQueue) Fail(ctx context.Context, input ExtractFailureInput) error {
 	q.failCtxErrs = append(q.failCtxErrs, ctx.Err())
 	if q.failFn != nil {
 		return q.failFn(ctx, input)
+	}
+	return nil
+}
+
+func (q *fakeQueue) Release(ctx context.Context, input ExtractReleaseInput) error {
+	q.releaseInputs = append(q.releaseInputs, input)
+	q.releaseCtxErrs = append(q.releaseCtxErrs, ctx.Err())
+	if q.releaseFunc != nil {
+		return q.releaseFunc(ctx, input)
 	}
 	return nil
 }
@@ -214,15 +226,42 @@ func TestKnowledgeWorkerShutdownReleasesLeaseWithoutCompletion(t *testing.T) {
 	if len(queue.completeInputs) != 0 {
 		t.Fatalf("shutdown completed a claimed job")
 	}
-	if len(queue.failInputs) != 1 {
-		t.Fatalf("shutdown release calls = %d", len(queue.failInputs))
+	if len(queue.failInputs) != 0 {
+		t.Fatalf("shutdown used failure instead of release: %+v", queue.failInputs)
 	}
-	release := queue.failInputs[0]
-	if !release.Retryable || release.FailureCode != FailureInternal {
+	if len(queue.releaseInputs) != 1 {
+		t.Fatalf("shutdown release calls = %d", len(queue.releaseInputs))
+	}
+	release := queue.releaseInputs[0]
+	if release.JobID != lease.JobID || release.LeaseOwner != lease.LeaseOwner || release.FencingGeneration != lease.FencingGeneration {
 		t.Fatalf("shutdown release = %+v", release)
 	}
-	if queue.failCtxErrs[0] != nil {
-		t.Fatalf("release used a cancelled context: %v", queue.failCtxErrs[0])
+	if queue.releaseCtxErrs[0] != nil {
+		t.Fatalf("release used a cancelled context: %v", queue.releaseCtxErrs[0])
+	}
+}
+
+func TestKnowledgeWorkerShutdownReleaseAtFinalPermittedAttempt(t *testing.T) {
+	lease := testLease("source.txt", "text/plain")
+	lease.Attempts = lease.MaxAttempts
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	queue := &fakeQueue{claimFunc: func(context.Context, ClaimJobsInput) ([]JobLease, error) {
+		cancel()
+		return []JobLease{lease}, nil
+	}}
+	worker := testWorker(t, queue, &fakeObjects{data: []byte("knowledge")}, WorkerOptions{ShutdownTimeout: time.Second})
+
+	claimed, err := worker.ProcessBatch(ctx)
+	if err != nil || claimed != 1 {
+		t.Fatalf("process batch = %d, %v", claimed, err)
+	}
+	if len(queue.releaseInputs) != 1 || len(queue.failInputs) != 0 || len(queue.completeInputs) != 0 {
+		t.Fatalf("release=%d fail=%d complete=%d", len(queue.releaseInputs), len(queue.failInputs), len(queue.completeInputs))
+	}
+	release := queue.releaseInputs[0]
+	if release.JobID != lease.JobID || release.LeaseOwner != lease.LeaseOwner || release.FencingGeneration != lease.FencingGeneration {
+		t.Fatalf("final-attempt shutdown release = %+v", release)
 	}
 }
 

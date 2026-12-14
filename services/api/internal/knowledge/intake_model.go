@@ -20,6 +20,7 @@ const (
 	MaxReviewNotesRunes    = 2_000
 	MaxReasonRunes         = 500
 	MinReasonRunes         = 3
+	MaxMetadataFieldRunes  = 16
 	ReviewHistoryLimit     = 100
 )
 
@@ -343,7 +344,7 @@ type SourceLookup struct {
 	ObjectKey  string
 	Filename   string
 	MIMEType   string
-	SizeBytes  int64
+	SizeBytes  *int64
 }
 
 type DocumentScope struct {
@@ -516,6 +517,13 @@ type ExtractFailureInput struct {
 	Request           RequestMeta
 }
 
+type ExtractReleaseInput struct {
+	JobID             uuid.UUID
+	LeaseOwner        string
+	FencingGeneration int64
+	Request           RequestMeta
+}
+
 type ClaimJobsInput struct {
 	LeaseOwner string
 	Limit      int
@@ -558,6 +566,7 @@ type IntakeRepository interface {
 	ArchiveDocument(context.Context, ArchiveParams) (ArchiveResult, error)
 	CompleteExtraction(context.Context, CompleteExtractionParams) (VersionSummary, error)
 	FailExtraction(context.Context, FailExtractionParams) error
+	ReleaseExtraction(context.Context, ReleaseExtractionParams) error
 	ClaimJobs(context.Context, ClaimJobsInput) ([]JobLease, error)
 }
 
@@ -669,6 +678,13 @@ type FailExtractionParams struct {
 	FencingGeneration int64
 	FailureCode       string
 	Retryable         bool
+	Request           RequestMeta
+}
+
+type ReleaseExtractionParams struct {
+	JobID             uuid.UUID
+	LeaseOwner        string
+	FencingGeneration int64
 	Request           RequestMeta
 }
 

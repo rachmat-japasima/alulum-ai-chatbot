@@ -245,6 +245,8 @@ func errorCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
 	return fmt.Sprint(envelope["code"])
 }
 
+func int64Ptr(value int64) *int64 { return &value }
+
 type uploadFixture struct {
 	body        *bytes.Buffer
 	contentType string
@@ -603,6 +605,88 @@ func TestKnowledgeCreateValidation(t *testing.T) {
 				t.Fatalf("status=%d code=%s body=%s", recorder.Code, errorCode(t, recorder), recorder.Body.String())
 			}
 			assertTempDirEmpty(t, tempDir)
+		})
+	}
+}
+
+func TestKnowledgeMetadataFieldBounds(t *testing.T) {
+	unitID := uuid.New()
+	documentID := uuid.New()
+	for _, testCase := range []struct {
+		name             string
+		field            string
+		value            string
+		wantStatus       int
+		wantField        string
+		wantStored       string
+		wantAcademicYear string
+	}{
+		{name: "language 16 runes accepted", field: "language", value: strings.Repeat("😀", knowledgeMaxMetadataFieldRunes), wantStatus: http.StatusCreated, wantStored: strings.Repeat("😀", knowledgeMaxMetadataFieldRunes)},
+		{name: "language 17 runes rejected", field: "language", value: strings.Repeat("😀", knowledgeMaxMetadataFieldRunes+1), wantStatus: http.StatusBadRequest, wantField: "language"},
+		{name: "academic year 16 runes accepted", field: "academic_year", value: "  " + strings.Repeat("😀", knowledgeMaxMetadataFieldRunes) + "  ", wantStatus: http.StatusCreated, wantAcademicYear: strings.Repeat("😀", knowledgeMaxMetadataFieldRunes)},
+		{name: "academic year 17 runes rejected", field: "academic_year", value: strings.Repeat("😀", knowledgeMaxMetadataFieldRunes+1), wantStatus: http.StatusBadRequest, wantField: "academic_year"},
+	} {
+		t.Run("document/"+testCase.name, func(t *testing.T) {
+			fake := &fakeKnowledgeIntake{policy: testPolicyView()}
+			handlers, _ := newTestHandlers(t, fake, nil)
+			fields := documentFields(unitID)
+			fields[testCase.field] = testCase.value
+			upload := newUpload(t, fields, "policy.txt", "text/plain", []byte("x"))
+			c, recorder := newTestContext(t, http.MethodPost, "/", upload.body)
+			c.Request.Header.Set("Content-Type", upload.contentType)
+			c.Request.Header.Set("Idempotency-Key", "key-1")
+			c.Request.Header.Set("Knowledge-Upload-Attempt", "1")
+			handlers.createDocument(c)
+			if recorder.Code != testCase.wantStatus {
+				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+			}
+			if testCase.wantStatus == http.StatusBadRequest {
+				if errorCode(t, recorder) != "INVALID_REQUEST" || fake.createDocumentInput.Title != "" {
+					t.Fatalf("code=%s input=%#v", errorCode(t, recorder), fake.createDocumentInput)
+				}
+				details := decodeBody(t, recorder)["error"].(map[string]any)["details"].(map[string]any)
+				if details["field"] != testCase.wantField || details["maximum"].(float64) != knowledgeMaxMetadataFieldRunes {
+					t.Fatalf("details=%#v", details)
+				}
+				return
+			}
+			if testCase.field == "language" && fake.createDocumentInput.Language != testCase.wantStored {
+				t.Fatalf("language=%q", fake.createDocumentInput.Language)
+			}
+			if testCase.field == "academic_year" && (fake.createDocumentInput.AcademicYear == nil || *fake.createDocumentInput.AcademicYear != testCase.wantAcademicYear) {
+				t.Fatalf("academic_year=%v", fake.createDocumentInput.AcademicYear)
+			}
+		})
+		t.Run("version/"+testCase.name, func(t *testing.T) {
+			fake := &fakeKnowledgeIntake{policy: testPolicyView()}
+			handlers, _ := newTestHandlers(t, fake, nil)
+			fields := map[string]string{"language": "id", testCase.field: testCase.value}
+			upload := newUpload(t, fields, "update.txt", "text/plain", []byte("x"))
+			c, recorder := newTestContext(t, http.MethodPost, "/", upload.body)
+			setParams(c, "id", documentID.String())
+			c.Request.Header.Set("Content-Type", upload.contentType)
+			c.Request.Header.Set("Idempotency-Key", "key-2")
+			c.Request.Header.Set("Knowledge-Upload-Attempt", "1")
+			handlers.createVersion(c)
+			if recorder.Code != testCase.wantStatus {
+				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+			}
+			if testCase.wantStatus == http.StatusBadRequest {
+				if errorCode(t, recorder) != "INVALID_REQUEST" || fake.createVersionInput.DocumentID != uuid.Nil {
+					t.Fatalf("code=%s input=%#v", errorCode(t, recorder), fake.createVersionInput)
+				}
+				details := decodeBody(t, recorder)["error"].(map[string]any)["details"].(map[string]any)
+				if details["field"] != testCase.wantField || details["maximum"].(float64) != knowledgeMaxMetadataFieldRunes {
+					t.Fatalf("details=%#v", details)
+				}
+				return
+			}
+			if testCase.field == "language" && fake.createVersionInput.Language != testCase.wantStored {
+				t.Fatalf("language=%q", fake.createVersionInput.Language)
+			}
+			if testCase.field == "academic_year" && (fake.createVersionInput.AcademicYear == nil || *fake.createVersionInput.AcademicYear != testCase.wantAcademicYear) {
+				t.Fatalf("academic_year=%v", fake.createVersionInput.AcademicYear)
+			}
 		})
 	}
 }
@@ -972,7 +1056,7 @@ func TestKnowledgeSourceDownload(t *testing.T) {
 	payload := []byte("source bytes")
 	fake := &fakeKnowledgeIntake{policy: testPolicyView(), source: knowledge.SourceLookup{
 		DocumentID: documentID, VersionID: versionID, ObjectKey: "knowledge/x/y/v1/z.txt",
-		Filename: filename, MIMEType: "text/plain", SizeBytes: int64(len(payload)),
+		Filename: filename, MIMEType: "text/plain", SizeBytes: int64Ptr(int64(len(payload))),
 	}}
 	handlers, _ := newTestHandlers(t, fake, &fakeObjectStore{data: payload})
 	c, recorder := newTestContext(t, http.MethodGet, "/", nil)
@@ -1016,13 +1100,22 @@ func TestKnowledgeSourceErrorsStayJSON(t *testing.T) {
 	}
 
 	fake.sourceErr = nil
-	fake.source = knowledge.SourceLookup{DocumentID: documentID, VersionID: versionID, Filename: "a.txt", MIMEType: "text/plain", SizeBytes: 99}
+	fake.source = knowledge.SourceLookup{DocumentID: documentID, VersionID: versionID, Filename: "a.txt", MIMEType: "text/plain", SizeBytes: int64Ptr(99)}
 	handlers, _ = newTestHandlers(t, fake, &fakeObjectStore{data: []byte("short")})
 	c, recorder = newTestContext(t, http.MethodGet, "/", nil)
 	setParams(c, "id", documentID.String(), "version_id", versionID.String())
 	handlers.sourceDownload(c)
 	if recorder.Code != http.StatusServiceUnavailable || errorCode(t, recorder) != "STORAGE_INTEGRITY_ERROR" {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	fake.source.SizeBytes = nil
+	handlers, _ = newTestHandlers(t, fake, &fakeObjectStore{data: []byte("short")})
+	c, recorder = newTestContext(t, http.MethodGet, "/", nil)
+	setParams(c, "id", documentID.String(), "version_id", versionID.String())
+	handlers.sourceDownload(c)
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "short" || recorder.Header().Get("Content-Length") != "5" {
+		t.Fatalf("nil size status=%d body=%q headers=%v", recorder.Code, recorder.Body.String(), recorder.Header())
 	}
 }
 

@@ -27,6 +27,10 @@ func (c *JobCoordinator) Fail(ctx context.Context, input ExtractFailureInput) er
 	return c.intake.FailExtraction(ctx, input)
 }
 
+func (c *JobCoordinator) Release(ctx context.Context, input ExtractReleaseInput) error {
+	return c.intake.ReleaseExtraction(ctx, input)
+}
+
 func jobNeedsAttention(summary *IngestionJobSummary, createdAt, now time.Time, queuedAfter time.Duration) bool {
 	if summary == nil {
 		return false

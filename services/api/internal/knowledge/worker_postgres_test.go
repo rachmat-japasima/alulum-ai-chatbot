@@ -166,20 +166,103 @@ func TestKnowledgeWorkerPostgresLeaseFencingRetry(t *testing.T) {
 		}
 		worker.releaseOnShutdown(leases[0])
 		state, attempts, leaseOwner, lastError := fixture.jobState(t, created.Version.ID)
-		if state != "queued" || attempts != 1 || leaseOwner != nil || lastError == nil || *lastError != FailureInternal {
+		if state != "queued" || attempts != 0 || leaseOwner != nil || lastError != nil {
 			t.Fatalf("released job = %q attempts=%d lease=%v error=%v", state, attempts, leaseOwner, lastError)
 		}
 		if jobs := fixture.jobCount(t, created.Version.ID); jobs != 1 {
 			t.Fatalf("jobs = %d", jobs)
 		}
-		if err := fixture.client.DB.Exec(`UPDATE knowledge_ingestion_jobs SET available_at = now() WHERE version_id = ?`, created.Version.ID).Error; err != nil {
+		var finishedAt *time.Time
+		var fencing int64
+		if err := fixture.client.DB.Raw(`SELECT finished_at, fencing_generation FROM knowledge_ingestion_jobs WHERE id = ?`, leases[0].JobID).Row().Scan(&finishedAt, &fencing); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := worker.ProcessBatch(fixture.ctx); err != nil {
+		if finishedAt != nil || fencing <= leases[0].FencingGeneration {
+			t.Fatalf("released job finished_at=%v fencing=%d old=%d", finishedAt, fencing, leases[0].FencingGeneration)
+		}
+		if _, err := fixture.service.CompleteExtraction(fixture.ctx, ExtractSuccessInput{JobID: leases[0].JobID, LeaseOwner: leases[0].LeaseOwner, FencingGeneration: leases[0].FencingGeneration, Text: "stale shutdown write", Extractor: "txt-v1", ExtractorVersion: "1"}); err == nil {
+			t.Fatal("stale shutdown lease completed after release")
+		} else {
+			assertDomainCode(t, err, "REVISION_CONFLICT")
+		}
+		if err := fixture.service.ReleaseExtraction(fixture.ctx, ExtractReleaseInput{JobID: leases[0].JobID, LeaseOwner: leases[0].LeaseOwner, FencingGeneration: leases[0].FencingGeneration}); err == nil {
+			t.Fatal("stale shutdown lease released twice")
+		} else {
+			assertDomainCode(t, err, "REVISION_CONFLICT")
+		}
+		reclaimed, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "worker-pg", Limit: 1, LeaseFor: time.Minute, Now: time.Now().UTC()})
+		if err != nil || len(reclaimed) != 1 || reclaimed[0].JobID != leases[0].JobID || reclaimed[0].Attempts != 1 || reclaimed[0].FencingGeneration <= fencing {
+			t.Fatalf("reclaimed = %+v err=%v", reclaimed, err)
+		}
+		if _, err := fixture.service.CompleteExtraction(fixture.ctx, ExtractSuccessInput{JobID: reclaimed[0].JobID, LeaseOwner: reclaimed[0].LeaseOwner, FencingGeneration: reclaimed[0].FencingGeneration, Text: "shutdown knowledge", Extractor: "txt-v1", ExtractorVersion: "1"}); err != nil {
 			t.Fatal(err)
 		}
 		if status, extraction := fixture.versionState(t, created.Version.ID); status != "pending_review" || extraction != "shutdown knowledge" {
 			t.Fatalf("retried job = %q extraction=%q", status, extraction)
+		}
+		if jobs := fixture.jobCount(t, created.Version.ID); jobs != 1 {
+			t.Fatalf("reclaimed jobs = %d", jobs)
+		}
+	})
+
+	t.Run("release reclaims final permitted attempt and archive fences release", func(t *testing.T) {
+		created := fixture.create(t, "Worker final attempt", "final attempt knowledge")
+		for attempt := 1; attempt <= 2; attempt++ {
+			leases, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "worker-pg", Limit: 1, LeaseFor: time.Minute, Now: time.Now().UTC()})
+			if err != nil || len(leases) != 1 || leases[0].Attempts != attempt {
+				t.Fatalf("attempt %d claim = %+v err=%v", attempt, leases, err)
+			}
+			if err := fixture.service.FailExtraction(fixture.ctx, ExtractFailureInput{JobID: leases[0].JobID, LeaseOwner: leases[0].LeaseOwner, FencingGeneration: leases[0].FencingGeneration, FailureCode: FailureSourceUnavailable, Retryable: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.client.DB.Exec(`UPDATE knowledge_ingestion_jobs SET available_at = now() WHERE id = ?`, leases[0].JobID).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		leases, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "worker-pg", Limit: 1, LeaseFor: time.Minute, Now: time.Now().UTC()})
+		if err != nil || len(leases) != 1 || leases[0].Attempts != 3 || leases[0].Attempts != leases[0].MaxAttempts {
+			t.Fatalf("final attempt claim = %+v err=%v", leases, err)
+		}
+		finalLease := leases[0]
+		if err := fixture.service.ReleaseExtraction(fixture.ctx, ExtractReleaseInput{JobID: finalLease.JobID, LeaseOwner: finalLease.LeaseOwner, FencingGeneration: finalLease.FencingGeneration}); err != nil {
+			t.Fatal(err)
+		}
+		state, attempts, leaseOwner, lastError := fixture.jobState(t, created.Version.ID)
+		if state != "queued" || attempts != 2 || leaseOwner != nil || lastError != nil {
+			t.Fatalf("final attempt release = %q attempts=%d lease=%v error=%v", state, attempts, leaseOwner, lastError)
+		}
+		var jobs int
+		if err := fixture.client.DB.Raw(`SELECT count(*) FROM knowledge_ingestion_jobs WHERE version_id = ?`, created.Version.ID).Scan(&jobs).Error; err != nil || jobs != 1 {
+			t.Fatalf("release created duplicate jobs=%d err=%v", jobs, err)
+		}
+		reclaimed, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "worker-pg", Limit: 1, LeaseFor: time.Minute, Now: time.Now().UTC()})
+		if err != nil || len(reclaimed) != 1 || reclaimed[0].JobID != finalLease.JobID || reclaimed[0].Attempts != 3 || reclaimed[0].FencingGeneration <= finalLease.FencingGeneration {
+			t.Fatalf("final attempt reclaim = %+v err=%v", reclaimed, err)
+		}
+		if _, err := fixture.service.CompleteExtraction(fixture.ctx, ExtractSuccessInput{JobID: reclaimed[0].JobID, LeaseOwner: reclaimed[0].LeaseOwner, FencingGeneration: reclaimed[0].FencingGeneration, Text: "final attempt knowledge", Extractor: "txt-v1", ExtractorVersion: "1"}); err != nil {
+			t.Fatal(err)
+		}
+		state, attempts, _, _ = fixture.jobState(t, created.Version.ID)
+		if state != "succeeded" || attempts != 3 {
+			t.Fatalf("final attempt completion = %q attempts=%d", state, attempts)
+		}
+
+		archiveCreated := fixture.create(t, "Worker archive release", "archive release knowledge")
+		archiveLease, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "worker-pg", Limit: 1, LeaseFor: time.Minute, Now: time.Now().UTC()})
+		if err != nil || len(archiveLease) != 1 || archiveLease[0].VersionID != archiveCreated.Version.ID {
+			t.Fatalf("archive release claim = %+v err=%v", archiveLease, err)
+		}
+		if _, err := fixture.service.Archive(fixture.ctx, ArchiveInput{Actor: fixture.actor, Request: RequestMeta{RequestID: "archive-release"}, DocumentID: archiveCreated.Document.ID, ExpectedRevision: 1, Reason: "archive before shutdown release"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.service.ReleaseExtraction(fixture.ctx, ExtractReleaseInput{JobID: archiveLease[0].JobID, LeaseOwner: archiveLease[0].LeaseOwner, FencingGeneration: archiveLease[0].FencingGeneration}); err == nil {
+			t.Fatal("release succeeded after archive")
+		} else {
+			assertDomainCode(t, err, "REVISION_CONFLICT")
+		}
+		state, _, _, _ = fixture.jobState(t, archiveCreated.Version.ID)
+		if state != "cancelled" {
+			t.Fatalf("archived job state = %q", state)
 		}
 	})
 }

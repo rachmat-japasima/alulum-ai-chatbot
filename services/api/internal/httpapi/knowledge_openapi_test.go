@@ -221,7 +221,7 @@ func TestKnowledgeSourceDownloadResponse(t *testing.T) {
 	intake.source = knowledge.SourceLookup{
 		DocumentID: uuid.New(), VersionID: uuid.New(), UnitID: uuid.New(),
 		ObjectKey: "knowledge/unit/document/v1/object.txt",
-		Filename:  "policy.txt", MIMEType: "text/plain", SizeBytes: int64(len(payload)),
+		Filename:  "policy.txt", MIMEType: "text/plain", SizeBytes: int64Ptr(int64(len(payload))),
 	}
 	router := NewRouter(Dependencies{
 		Logger: logger, Environment: "test", Authenticator: staticAuthenticator{principal: testPrincipal()},

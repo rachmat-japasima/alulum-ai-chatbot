@@ -86,18 +86,20 @@ type claimedJobRow struct {
 func (r *PostgresIntakeRepository) CompleteExtraction(ctx context.Context, params CompleteExtractionParams) (VersionSummary, error) {
 	var summary VersionSummary
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		job, err := lockClaimedJob(tx, params.JobID, params.LeaseOwner, params.FencingGeneration)
+		job, version, err := lockClaimedLease(tx, params.JobID, params.LeaseOwner, params.FencingGeneration)
 		if err != nil {
 			return err
 		}
-		version, err := lockVersion(tx, job.DocumentID, job.VersionID)
-		if err != nil {
-			return leaseLost(err)
-		}
-		if version.VersionStatus != "processing" {
-			return leaseLost(nil)
-		}
 		metadata := ExtractionMetadata{Extractor: params.Extractor, ExtractorVersion: params.ExtractorVersion, ContentSHA256: params.ContentSHA256, ExtractionCharCount: utf8.RuneCountInString(params.Text), ExtractionByteCount: int64(len(params.Text)), Warnings: params.Warnings}
+		if len(version.ExtractionMetadata) > 0 {
+			var existing ExtractionMetadata
+			if json.Unmarshal(version.ExtractionMetadata, &existing) == nil {
+				// Preserve transition provenance from reprocess while clearing
+				// any stale manual editor identity from the previous extraction.
+				metadata.LatestExtractionTransitionReason = existing.LatestExtractionTransitionReason
+				metadata.DiscardedManualEdit = existing.DiscardedManualEdit
+			}
+		}
 		if metadata.Warnings == nil {
 			metadata.Warnings = []ExtractionWarning{}
 		}
@@ -127,16 +129,9 @@ func (r *PostgresIntakeRepository) CompleteExtraction(ctx context.Context, param
 
 func (r *PostgresIntakeRepository) FailExtraction(ctx context.Context, params FailExtractionParams) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		job, err := lockClaimedJob(tx, params.JobID, params.LeaseOwner, params.FencingGeneration)
+		job, _, err := lockClaimedLease(tx, params.JobID, params.LeaseOwner, params.FencingGeneration)
 		if err != nil {
 			return err
-		}
-		version, err := lockVersion(tx, job.DocumentID, job.VersionID)
-		if err != nil {
-			return leaseLost(err)
-		}
-		if version.VersionStatus != "processing" {
-			return leaseLost(nil)
 		}
 		if params.Retryable && job.Attempts < job.MaxAttempts {
 			delay := 5 * time.Second
@@ -159,6 +154,58 @@ func (r *PostgresIntakeRepository) FailExtraction(ctx context.Context, params Fa
 		}
 		return recordKnowledgeAudit(tx, knowledgeAuditParams{Action: "knowledge.extraction.failed", ResourceType: "knowledge_version", ResourceID: job.VersionID, UnitID: job.UnitID, ActorUserID: nil, Request: params.Request, Metadata: map[string]any{"job_id": job.ID, "attempts": job.Attempts, "failure_code": params.FailureCode}})
 	})
+}
+
+func (r *PostgresIntakeRepository) ReleaseExtraction(ctx context.Context, params ReleaseExtractionParams) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		job, _, err := lockClaimedLease(tx, params.JobID, params.LeaseOwner, params.FencingGeneration)
+		if err != nil {
+			return err
+		}
+		// Claim increments attempts on lease; release is attempt-neutral so the
+		// same attempt budget remains available after shutdown.
+		if err := tx.Exec(`
+			UPDATE knowledge_ingestion_jobs
+			SET state = 'queued', attempts = GREATEST(attempts - 1, 0), available_at = now(),
+				lease_owner = NULL, lease_expires_at = NULL, finished_at = NULL,
+				last_error_code = NULL, fencing_generation = fencing_generation + 1
+			WHERE id = ?`, job.ID).Error; err != nil {
+			return err
+		}
+		return recordKnowledgeAudit(tx, knowledgeAuditParams{Action: "knowledge.extraction.released", ResourceType: "knowledge_version", ResourceID: job.VersionID, UnitID: job.UnitID, ActorUserID: nil, Request: params.Request, Metadata: map[string]any{"job_id": job.ID, "document_id": job.DocumentID, "fencing_generation": job.FencingGeneration}})
+	})
+}
+
+// lockClaimedLease locks the document and version first, then the job row. Every
+// document-mutating transaction uses this document/version-before-job order so
+// worker completion, failure, release, and archive cannot deadlock each other.
+func lockClaimedLease(tx *gorm.DB, jobID uuid.UUID, owner string, generation int64) (claimedJobRow, VersionScope, error) {
+	var identity struct {
+		VersionID  uuid.UUID
+		DocumentID uuid.UUID
+	}
+	if err := tx.Raw(`
+		SELECT jobs.version_id, versions.document_id
+		FROM knowledge_ingestion_jobs AS jobs
+		JOIN knowledge_document_versions AS versions ON versions.id = jobs.version_id
+		WHERE jobs.id = ?`, jobID).Scan(&identity).Error; err != nil {
+		return claimedJobRow{}, VersionScope{}, err
+	}
+	if identity.VersionID == uuid.Nil {
+		return claimedJobRow{}, VersionScope{}, leaseLost(nil)
+	}
+	version, err := lockVersion(tx, identity.DocumentID, identity.VersionID)
+	if err != nil {
+		return claimedJobRow{}, VersionScope{}, leaseLost(err)
+	}
+	if version.VersionStatus != "processing" {
+		return claimedJobRow{}, VersionScope{}, leaseLost(nil)
+	}
+	job, err := lockClaimedJob(tx, jobID, owner, generation)
+	if err != nil {
+		return claimedJobRow{}, VersionScope{}, err
+	}
+	return job, version, nil
 }
 
 func lockClaimedJob(tx *gorm.DB, jobID uuid.UUID, owner string, generation int64) (claimedJobRow, error) {

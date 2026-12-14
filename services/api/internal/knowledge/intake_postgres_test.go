@@ -940,6 +940,260 @@ func (f *k3Fixture) unitInsertOtherDocument(t *testing.T, documentID uuid.UUID) 
 		versionID, documentID, key, f.otherActor.UserID, f.otherActor.UserID).Error
 }
 
+func TestKnowledgeIntakeNullableSizeSourceFallback(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	fixture := newK3Fixture(t, databaseURL)
+	created, err := fixture.service.CreateDocument(fixture.ctx, fixture.documentInput("Nullable size source", "general", "source fallback"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := fixture.objectKeyForVersion(t, created.Version.ID)
+	stat, err := fixture.objects().Stat(fixture.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertLegacyVersion := func(title string, sizeBytes any) (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		documentID, versionID := uuid.New(), uuid.New()
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_documents (id,title,education_unit_id,category,status,created_by)
+			VALUES (?, ?, ?, 'general', 'processing', ?)`, documentID, title, fixture.unitID, fixture.actor.UserID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_document_versions
+				(id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,size_bytes)
+			VALUES (?, ?, 1, 'processing', ?, 'legacy.txt', 'text/plain', ?, ?)`, versionID, documentID, key, fixture.actor.UserID, sizeBytes).Error; err != nil {
+			t.Fatal(err)
+		}
+		return documentID, versionID
+	}
+	nullDocumentID, nullVersionID := insertLegacyVersion("Migrated null size", nil)
+	source, err := fixture.service.Source(fixture.ctx, fixture.actor, nullDocumentID, nullVersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.SizeBytes == nil || *source.SizeBytes != stat.Size || *source.SizeBytes != int64(len("source fallback")) {
+		t.Fatalf("fallback size = %v stat=%d", source.SizeBytes, stat.Size)
+	}
+	mismatchDocumentID, mismatchVersionID := insertLegacyVersion("Stored mismatch", stat.Size+1)
+	if _, err := fixture.service.Source(fixture.ctx, fixture.actor, mismatchDocumentID, mismatchVersionID); err == nil {
+		t.Fatal("stored size mismatch was accepted")
+	} else {
+		assertDomainCode(t, err, "STORAGE_INTEGRITY_ERROR")
+	}
+	if err := fixture.objects().Delete(fixture.ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Source(fixture.ctx, fixture.actor, nullDocumentID, nullVersionID); err == nil {
+		t.Fatal("nullable metadata accepted missing source object")
+	} else {
+		assertDomainCode(t, err, "SOURCE_OBJECT_NOT_FOUND")
+	}
+}
+
+func TestKnowledgeIntakeCompletionPreservesReprocessTransitionMetadata(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, testCase := range []struct {
+		name        string
+		manualFirst bool
+	}{
+		{name: "manual edit discarded", manualFirst: true},
+		{name: "non-manual reprocess", manualFirst: false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newK3Fixture(t, databaseURL)
+			created, err := fixture.service.CreateDocument(fixture.ctx, fixture.documentInput("Transition metadata", "general", "initial extraction"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			leases, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "metadata-worker", Limit: 1, LeaseFor: time.Minute})
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("initial claim = %+v err=%v", leases, err)
+			}
+			completed, err := fixture.service.CompleteExtraction(fixture.ctx, ExtractSuccessInput{JobID: leases[0].JobID, LeaseOwner: leases[0].LeaseOwner, FencingGeneration: leases[0].FencingGeneration, Text: "initial extraction", Extractor: "txt-v1", ExtractorVersion: "1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			revision := completed.Revision
+			if testCase.manualFirst {
+				updated, err := fixture.service.UpdateExtraction(fixture.ctx, UpdateExtractionInput{Actor: fixture.actor, DocumentID: created.Document.ID, VersionID: created.Version.ID, ExpectedRevision: revision, Text: "manual extraction", Reason: "manual correction"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				revision = updated.Version.Revision
+				before, err := fixture.service.GetVersion(fixture.ctx, fixture.actor, created.Document.ID, created.Version.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if before.ExtractionMetadata.ManualEditedBy == nil || before.ExtractionMetadata.ManualEditedAt == nil {
+					t.Fatalf("manual edit metadata missing before reprocess: %+v", before.ExtractionMetadata)
+				}
+			}
+			reprocess, err := fixture.service.Reprocess(fixture.ctx, ReprocessInput{Actor: fixture.actor, Request: RequestMeta{RequestID: "metadata-reprocess"}, DocumentID: created.Document.ID, VersionID: created.Version.ID, ExpectedRevision: revision})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reprocess.DiscardedManualEdit != testCase.manualFirst || reprocess.Job.ID == uuid.Nil {
+				t.Fatalf("reprocess = %+v", reprocess)
+			}
+			leases, err = fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "metadata-worker", Limit: 1, LeaseFor: time.Minute})
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("reprocess claim = %+v err=%v", leases, err)
+			}
+			if _, err := fixture.service.CompleteExtraction(fixture.ctx, ExtractSuccessInput{JobID: leases[0].JobID, LeaseOwner: leases[0].LeaseOwner, FencingGeneration: leases[0].FencingGeneration, Text: "reprocessed extraction", Extractor: "txt-v1", ExtractorVersion: "1"}); err != nil {
+				t.Fatal(err)
+			}
+			detail, err := fixture.service.GetVersion(fixture.ctx, fixture.actor, created.Document.ID, created.Version.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata := detail.ExtractionMetadata
+			if metadata.LatestExtractionTransitionReason == nil || *metadata.LatestExtractionTransitionReason != "reprocess" {
+				t.Fatalf("transition reason lost: %+v", metadata.LatestExtractionTransitionReason)
+			}
+			if metadata.DiscardedManualEdit != testCase.manualFirst {
+				t.Fatalf("discarded manual edit = %t want %t", metadata.DiscardedManualEdit, testCase.manualFirst)
+			}
+			if metadata.ManualEditedBy != nil || metadata.ManualEditedAt != nil {
+				t.Fatalf("stale manual editor metadata survived completion: %+v", metadata)
+			}
+			if detail.ExtractionMetadata.ContentSHA256 != sha256Hex([]byte("reprocessed extraction")) || detail.Status != "pending_review" {
+				t.Fatalf("completed detail = %+v", detail)
+			}
+		})
+	}
+}
+
+func TestKnowledgeArchiveWorkerLeaseConcurrencyNoDeadlock(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, testCase := range []struct {
+		name   string
+		action string
+	}{
+		{name: "archive versus complete", action: "complete"},
+		{name: "archive versus fail", action: "fail"},
+		{name: "archive versus release", action: "release"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newK3Fixture(t, databaseURL)
+			created, err := fixture.service.CreateDocument(fixture.ctx, fixture.documentInput("Archive race", "general", "race extraction"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			leases, err := fixture.service.ClaimJobs(fixture.ctx, ClaimJobsInput{LeaseOwner: "race-worker", Limit: 1, LeaseFor: time.Minute})
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("claim = %+v err=%v", leases, err)
+			}
+			lease := leases[0]
+			workerClient := openK3SchemaClient(t, databaseURL, fixture.schema)
+			workerService := NewIntakeService(NewPostgresIntakeRepository(workerClient.DB), fixture.objects(), DefaultIntakePolicy())
+
+			archiveLocked := make(chan struct{})
+			proceedArchive := make(chan struct{})
+			fixture.store.afterArchiveDocumentLock = func(*gorm.DB) error {
+				close(archiveLocked)
+				select {
+				case <-proceedArchive:
+					return nil
+				case <-time.After(2 * time.Second):
+					return errors.New("archive hook timed out")
+				}
+			}
+			archiveDone := make(chan error, 1)
+			go func() {
+				_, err := fixture.service.Archive(fixture.ctx, ArchiveInput{Actor: fixture.actor, Request: RequestMeta{RequestID: "race-archive"}, DocumentID: created.Document.ID, ExpectedRevision: 1, Reason: "archive during worker write"})
+				archiveDone <- err
+			}()
+			select {
+			case <-archiveLocked:
+			case <-time.After(2 * time.Second):
+				t.Fatal("archive never reached post-lock hook")
+			}
+
+			workerCtx, cancel := context.WithTimeout(fixture.ctx, 5*time.Second)
+			defer cancel()
+			workerDone := make(chan error, 1)
+			go func() {
+				switch testCase.action {
+				case "fail":
+					workerDone <- workerService.FailExtraction(workerCtx, ExtractFailureInput{JobID: lease.JobID, LeaseOwner: lease.LeaseOwner, FencingGeneration: lease.FencingGeneration, FailureCode: FailureInternal, Retryable: true, Request: RequestMeta{RequestID: "race-fail"}})
+				case "release":
+					workerDone <- workerService.ReleaseExtraction(workerCtx, ExtractReleaseInput{JobID: lease.JobID, LeaseOwner: lease.LeaseOwner, FencingGeneration: lease.FencingGeneration, Request: RequestMeta{RequestID: "race-release"}})
+				default:
+					_, err := workerService.CompleteExtraction(workerCtx, ExtractSuccessInput{JobID: lease.JobID, LeaseOwner: lease.LeaseOwner, FencingGeneration: lease.FencingGeneration, Text: "late write", Extractor: "txt-v1", ExtractorVersion: "1", Request: RequestMeta{RequestID: "race-complete"}})
+					workerDone <- err
+				}
+			}()
+			time.Sleep(200 * time.Millisecond)
+			close(proceedArchive)
+
+			select {
+			case err := <-archiveDone:
+				if err != nil {
+					t.Fatalf("archive failed: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("archive deadlocked or timed out")
+			}
+			select {
+			case err := <-workerDone:
+				if err == nil {
+					t.Fatal("worker write succeeded after archive")
+				}
+				assertDomainCode(t, err, "REVISION_CONFLICT")
+			case <-time.After(5 * time.Second):
+				t.Fatal("worker deadlocked or timed out")
+			}
+
+			var row struct {
+				DocumentStatus string
+				VersionStatus  string
+				Extraction     *string
+				JobState       string
+				Attempts       int
+			}
+			if err := fixture.client.DB.Raw(`
+				SELECT documents.status AS document_status, versions.status AS version_status,
+					versions.extraction, jobs.state AS job_state, jobs.attempts
+				FROM knowledge_documents AS documents
+				JOIN knowledge_document_versions AS versions ON versions.document_id = documents.id
+				JOIN knowledge_ingestion_jobs AS jobs ON jobs.version_id = versions.id
+				WHERE documents.id = ? AND versions.id = ? AND jobs.id = ?`, created.Document.ID, created.Version.ID, lease.JobID).Scan(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.DocumentStatus != "archived" || row.VersionStatus != "archived" || row.JobState != "cancelled" || row.Attempts != 1 || row.Extraction != nil {
+				t.Fatalf("post-race state = %+v extraction=%v", row, row.Extraction)
+			}
+		})
+	}
+}
+
+func openK3SchemaClient(t *testing.T, databaseURL, schema string) *database.Client {
+	t.Helper()
+	ctx := context.Background()
+	client, err := database.Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SQL.SetMaxOpenConns(1)
+	client.SQL.SetMaxIdleConns(1)
+	if _, err := client.SQL.ExecContext(ctx, "SET search_path TO "+schema+", public"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
 func newK3Fixture(t *testing.T, databaseURL string) *k3Fixture {
 	t.Helper()
 	ctx := context.Background()

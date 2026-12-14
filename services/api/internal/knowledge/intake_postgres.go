@@ -18,8 +18,10 @@ import (
 type PostgresIntakeRepository struct {
 	db             *gorm.DB
 	attentionAfter time.Duration
-	// afterSupersede is a test-only fault injection point. Production leaves it nil.
-	afterSupersede func(*gorm.DB) error
+	// afterSupersede and afterArchiveDocumentLock are test-only fault injection points.
+	// Production leaves them nil.
+	afterSupersede           func(*gorm.DB) error
+	afterArchiveDocumentLock func(*gorm.DB) error
 }
 
 var _ IntakeRepository = (*PostgresIntakeRepository)(nil)
@@ -211,10 +213,7 @@ func (r *PostgresIntakeRepository) LoadSource(ctx context.Context, documentID, v
 	if row.VersionID == uuid.Nil {
 		return SourceLookup{}, versionNotFound(documentID, versionID)
 	}
-	if row.SizeBytes == nil {
-		return SourceLookup{}, domainError("STORAGE_INTEGRITY_ERROR", "The source requires administrator attention.", map[string]any{"version_id": versionID}, nil)
-	}
-	return SourceLookup{DocumentID: row.DocumentID, VersionID: row.VersionID, UnitID: row.UnitID, ObjectKey: row.ObjectKey, Filename: row.Filename, MIMEType: row.MIMEType, SizeBytes: *row.SizeBytes}, nil
+	return SourceLookup{DocumentID: row.DocumentID, VersionID: row.VersionID, UnitID: row.UnitID, ObjectKey: row.ObjectKey, Filename: row.Filename, MIMEType: row.MIMEType, SizeBytes: row.SizeBytes}, nil
 }
 
 func (r *PostgresIntakeRepository) ListDocuments(ctx context.Context, input ListDocumentsInput, all bool, unitIDs []uuid.UUID) ([]DocumentSummary, int64, error) {
@@ -956,12 +955,28 @@ func recomputeDocumentStatus(tx *gorm.DB, documentID uuid.UUID) error {
 }
 
 func lockVersion(tx *gorm.DB, documentID, versionID uuid.UUID) (VersionScope, error) {
+	var document struct {
+		DocumentID       uuid.UUID
+		UnitID           uuid.UUID
+		DocumentRevision int
+		DocumentStatus   string
+		ArchivedAt       *time.Time
+	}
+	// Always lock document then version, then job. Archive locks the document
+	// first, so a single join lock could invert the order under a versions-first plan.
+	if err := tx.Raw(`
+		SELECT id AS document_id, education_unit_id AS unit_id, revision AS document_revision,
+			status AS document_status, archived_at
+		FROM knowledge_documents WHERE id = ? FOR UPDATE`, documentID).Scan(&document).Error; err != nil {
+		return VersionScope{}, err
+	}
+	if document.DocumentID == uuid.Nil {
+		return VersionScope{}, versionNotFound(documentID, versionID)
+	}
+	if document.ArchivedAt != nil {
+		return VersionScope{}, invalidDocumentTransition(documentID, "archived")
+	}
 	var row struct {
-		DocumentID         uuid.UUID
-		UnitID             uuid.UUID
-		DocumentRevision   int
-		DocumentStatus     string
-		ArchivedAt         *time.Time
 		VersionNumber      int
 		VersionStatus      string
 		VersionRevision    int
@@ -972,23 +987,17 @@ func lockVersion(tx *gorm.DB, documentID, versionID uuid.UUID) (VersionScope, er
 		PreviousHash       *string
 	}
 	if err := tx.Raw(`
-		SELECT documents.id AS document_id, documents.education_unit_id AS unit_id,
-			documents.revision AS document_revision, documents.status AS document_status,
-			documents.archived_at, versions.version_number, versions.status AS version_status,
-			versions.revision AS version_revision, versions.extraction, versions.extraction_metadata,
-			versions.valid_from, versions.valid_until, versions.previous_extraction_sha256 AS previous_hash
-		FROM knowledge_documents AS documents
-		JOIN knowledge_document_versions AS versions ON versions.document_id = documents.id
-		WHERE documents.id = ? AND versions.id = ? FOR UPDATE OF documents, versions`, documentID, versionID).Scan(&row).Error; err != nil {
+		SELECT version_number, status AS version_status, revision AS version_revision,
+			extraction, extraction_metadata, valid_from, valid_until,
+			previous_extraction_sha256 AS previous_hash
+		FROM knowledge_document_versions
+		WHERE document_id = ? AND id = ? FOR UPDATE`, documentID, versionID).Scan(&row).Error; err != nil {
 		return VersionScope{}, err
 	}
-	if row.DocumentID == uuid.Nil {
+	if row.VersionNumber == 0 {
 		return VersionScope{}, versionNotFound(documentID, versionID)
 	}
-	if row.ArchivedAt != nil {
-		return VersionScope{}, invalidDocumentTransition(documentID, "archived")
-	}
-	return VersionScope{DocumentScope: DocumentScope{DocumentID: row.DocumentID, UnitID: row.UnitID, Revision: row.DocumentRevision, Status: row.DocumentStatus}, VersionID: versionID, VersionNumber: row.VersionNumber, VersionStatus: row.VersionStatus, VersionRevision: row.VersionRevision, Extraction: row.Extraction, ExtractionMetadata: row.ExtractionMetadata, ValidFrom: row.ValidFrom, ValidUntil: row.ValidUntil}, nil
+	return VersionScope{DocumentScope: DocumentScope{DocumentID: document.DocumentID, UnitID: document.UnitID, Revision: document.DocumentRevision, Status: document.DocumentStatus}, VersionID: versionID, VersionNumber: row.VersionNumber, VersionStatus: row.VersionStatus, VersionRevision: row.VersionRevision, Extraction: row.Extraction, ExtractionMetadata: row.ExtractionMetadata, ValidFrom: row.ValidFrom, ValidUntil: row.ValidUntil}, nil
 }
 
 func (r *PostgresIntakeRepository) UpdateExtraction(ctx context.Context, params UpdateExtractionParams) (ExtractionUpdateResult, error) {
@@ -1270,6 +1279,11 @@ func (r *PostgresIntakeRepository) ArchiveDocument(ctx context.Context, params A
 		}
 		if document.Revision != params.ExpectedRevision {
 			return domainError("REVISION_CONFLICT", "This item changed after it was loaded. Reload and retry.", map[string]any{"resource_type": "document", "current_revision": document.Revision, "expected_revision": params.ExpectedRevision, "current_status": document.Status}, nil)
+		}
+		if r.afterArchiveDocumentLock != nil {
+			if err := r.afterArchiveDocumentLock(tx); err != nil {
+				return err
+			}
 		}
 		var prior []struct {
 			ID     uuid.UUID

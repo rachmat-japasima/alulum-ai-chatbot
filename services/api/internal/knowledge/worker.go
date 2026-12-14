@@ -27,6 +27,7 @@ type JobQueue interface {
 	Claim(context.Context, ClaimJobsInput) ([]JobLease, error)
 	Complete(context.Context, ExtractSuccessInput) (VersionSummary, error)
 	Fail(context.Context, ExtractFailureInput) error
+	Release(context.Context, ExtractReleaseInput) error
 }
 
 // WorkerOptions carries the bounded polling and lease settings from
@@ -234,16 +235,14 @@ func (w *Worker) extract(ctx context.Context, lease JobLease) (ExtractionResult,
 	}, w.policy)
 }
 
-// releaseOnShutdown returns a claimed lease to the queue without completing it.
-// K3 has no attempt-neutral release, so shutdown consumes one attempt of the
-// existing three-attempt budget. The job identity is stable, so no duplicate
+// releaseOnShutdown returns a claimed lease to the queue without completing it
+// or consuming an attempt. The job identity is stable, so no duplicate
 // extraction is created.
 func (w *Worker) releaseOnShutdown(lease JobLease) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.options.ShutdownTimeout)
 	defer cancel()
-	err := w.queue.Fail(ctx, ExtractFailureInput{
+	err := w.queue.Release(ctx, ExtractReleaseInput{
 		JobID: lease.JobID, LeaseOwner: lease.LeaseOwner, FencingGeneration: lease.FencingGeneration,
-		FailureCode: FailureInternal, Retryable: true,
 	})
 	if err != nil {
 		w.logger.Warn("knowledge_worker_shutdown_release_failed",

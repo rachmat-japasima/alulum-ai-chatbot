@@ -28,6 +28,7 @@ const (
 	knowledgeMaxCategoryRunes      = 100
 	knowledgeMaxQueryRunes         = 200
 	knowledgeMaxVersionNotesRunes  = knowledge.MaxReviewNotesRunes
+	knowledgeMaxMetadataFieldRunes = knowledge.MaxMetadataFieldRunes
 	knowledgeExtractionWindowError = "INVALID_EXTRACTION_WINDOW"
 )
 
@@ -163,6 +164,11 @@ func (h *knowledgeHandlers) createDocument(c *gin.Context) {
 		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": "version_notes", "maximum": knowledgeMaxVersionNotesRunes})
 		return
 	}
+	language, academicYear, invalidField := knowledgeMetadataFields(upload.Fields)
+	if invalidField != "" {
+		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": invalidField, "maximum": knowledgeMaxMetadataFieldRunes})
+		return
+	}
 	unitRaw := strings.TrimSpace(upload.Fields["education_unit_id"])
 	unitID, err := uuid.Parse(unitRaw)
 	if err != nil {
@@ -177,7 +183,7 @@ func (h *knowledgeHandlers) createDocument(c *gin.Context) {
 	result, err := h.intake.CreateDocument(c.Request.Context(), knowledge.CreateDocumentInput{
 		Actor: currentPrincipal(c), Request: h.requestMeta(c), IdempotencyKey: key, UploadAttempt: attempt,
 		Title: title, EducationUnitID: unitID, Category: category,
-		Language: upload.Fields["language"], AcademicYear: optionalString(upload.Fields["academic_year"]),
+		Language: language, AcademicYear: academicYear,
 		ValidFrom: validFrom, ValidUntil: validUntil, VersionNotes: versionNotes,
 		Filename: upload.Filename, DeclaredContentType: upload.DeclaredContentType, Size: upload.Size, Source: upload.File,
 	})
@@ -328,10 +334,15 @@ func (h *knowledgeHandlers) createVersion(c *gin.Context) {
 		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": "version_notes", "maximum": knowledgeMaxVersionNotesRunes})
 		return
 	}
+	language, academicYear, invalidField := knowledgeMetadataFields(upload.Fields)
+	if invalidField != "" {
+		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": invalidField, "maximum": knowledgeMaxMetadataFieldRunes})
+		return
+	}
 	result, err := h.intake.CreateVersion(c.Request.Context(), knowledge.CreateVersionInput{
 		Actor: currentPrincipal(c), Request: h.requestMeta(c), DocumentID: documentID,
 		IdempotencyKey: key, UploadAttempt: attempt,
-		Language: upload.Fields["language"], AcademicYear: optionalString(upload.Fields["academic_year"]),
+		Language: language, AcademicYear: academicYear,
 		ValidFrom: validFrom, ValidUntil: validUntil, VersionNotes: versionNotes,
 		Filename: upload.Filename, DeclaredContentType: upload.DeclaredContentType, Size: upload.Size, Source: upload.File,
 	})
@@ -587,10 +598,10 @@ func (h *knowledgeHandlers) sourceDownload(c *gin.Context) {
 		return
 	}
 	defer func() { _ = reader.Close() }()
-	if size != source.SizeBytes {
+	if source.SizeBytes != nil && size != *source.SizeBytes {
 		h.logger.ErrorContext(c.Request.Context(), "knowledge_source_size_mismatch",
 			"request_id", c.GetString(requestIDKey), "version_id", versionID,
-			"metadata_bytes", source.SizeBytes, "object_bytes", size)
+			"metadata_bytes", *source.SizeBytes, "object_bytes", size)
 		h.writeKnowledgeFailure(c, "STORAGE_INTEGRITY_ERROR", "The source needs administrator attention.", gin.H{"version_id": versionID})
 		return
 	}
@@ -856,6 +867,21 @@ func optionalString(value string) *string {
 		return nil
 	}
 	return &trimmed
+}
+
+func knowledgeMetadataFields(fields map[string]string) (string, *string, string) {
+	language := strings.TrimSpace(fields["language"])
+	if utf8.RuneCountInString(language) > knowledgeMaxMetadataFieldRunes {
+		return "", nil, "language"
+	}
+	var academicYear *string
+	if value := strings.TrimSpace(fields["academic_year"]); value != "" {
+		if utf8.RuneCountInString(value) > knowledgeMaxMetadataFieldRunes {
+			return "", nil, "academic_year"
+		}
+		academicYear = &value
+	}
+	return language, academicYear, ""
 }
 
 func parseKnowledgeValidity(rawFrom, rawUntil string) (*time.Time, *time.Time, error) {

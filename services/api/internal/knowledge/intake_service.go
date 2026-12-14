@@ -45,6 +45,28 @@ func normalizeVersionNotes(value *string) (*string, error) {
 	return &trimmed, nil
 }
 
+func normalizeIntakeMetadataFields(language string, academicYear *string) (string, *string, error) {
+	language = strings.TrimSpace(language)
+	if language == "" {
+		language = "id"
+	}
+	if utf8.RuneCountInString(language) > MaxMetadataFieldRunes {
+		return "", nil, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "language", "maximum": MaxMetadataFieldRunes}, nil)
+	}
+	if academicYear != nil {
+		trimmed := strings.TrimSpace(*academicYear)
+		if trimmed == "" {
+			academicYear = nil
+		} else {
+			if utf8.RuneCountInString(trimmed) > MaxMetadataFieldRunes {
+				return "", nil, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "academic_year", "maximum": MaxMetadataFieldRunes}, nil)
+			}
+			academicYear = &trimmed
+		}
+	}
+	return language, academicYear, nil
+}
+
 func (s *IntakeService) Policy() IntakePolicyView {
 	return IntakePolicyView{
 		SupportedFormats: []string{"txt", "md", "csv", "docx"},
@@ -76,6 +98,9 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 		return CreateIntakeResult{}, err
 	}
 	input.VersionNotes = versionNotes
+	if input.Language, input.AcademicYear, err = normalizeIntakeMetadataFields(input.Language, input.AcademicYear); err != nil {
+		return CreateIntakeResult{}, err
+	}
 	if err := s.validateSourceAndIdempotency(input.IdempotencyKey, input.UploadAttempt, input.ValidFrom, input.ValidUntil); err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -94,7 +119,7 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 		VersionNotes     *string    `json:"version_notes"`
 		OriginalFilename string     `json:"original_filename"`
 		MIME             string     `json:"mime_type"`
-	}{input.Title, input.EducationUnitID, input.Category, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
+	}{input.Title, input.EducationUnitID, input.Category, input.Language, input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
 	if err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -119,7 +144,7 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 	return s.store.FinalizeIntake(ctx, FinalizeIntakeParams{
 		Actor: input.Actor, Request: input.Request, Reservation: reservation,
 		Title: input.Title, EducationUnitID: input.EducationUnitID, Category: input.Category,
-		Language: defaultLanguage(input.Language), AcademicYear: input.AcademicYear,
+		Language: input.Language, AcademicYear: input.AcademicYear,
 		ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil, VersionNotes: input.VersionNotes,
 		Filename: input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
 	})
@@ -141,6 +166,9 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 		return CreateIntakeResult{}, err
 	}
 	input.VersionNotes = versionNotes
+	if input.Language, input.AcademicYear, err = normalizeIntakeMetadataFields(input.Language, input.AcademicYear); err != nil {
+		return CreateIntakeResult{}, err
+	}
 	if err := s.validateSourceAndIdempotency(input.IdempotencyKey, input.UploadAttempt, input.ValidFrom, input.ValidUntil); err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -157,7 +185,7 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 		VersionNotes     *string    `json:"version_notes"`
 		OriginalFilename string     `json:"original_filename"`
 		MIME             string     `json:"mime_type"`
-	}{input.DocumentID, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
+	}{input.DocumentID, input.Language, input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
 	if err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -182,7 +210,7 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 	}
 	return s.store.FinalizeIntake(ctx, FinalizeIntakeParams{
 		Actor: input.Actor, Request: input.Request, Reservation: reservation,
-		EducationUnitID: scope.UnitID, Language: defaultLanguage(input.Language),
+		EducationUnitID: scope.UnitID, Language: input.Language,
 		AcademicYear: input.AcademicYear, ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil,
 		VersionNotes: input.VersionNotes,
 		Filename:     input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
@@ -294,8 +322,17 @@ func (s *IntakeService) Source(ctx context.Context, actor access.Principal, docu
 	if s.objects == nil {
 		return SourceLookup{}, domainError("STORAGE_UNAVAILABLE", "Knowledge storage is unavailable.", nil, nil)
 	}
-	if _, err := s.objects.Stat(ctx, source.ObjectKey); err != nil {
+	stat, err := s.objects.Stat(ctx, source.ObjectKey)
+	if err != nil {
 		return SourceLookup{}, domainErrorFrom(err)
+	}
+	if source.SizeBytes != nil {
+		if *source.SizeBytes != stat.Size {
+			return SourceLookup{}, domainError("STORAGE_INTEGRITY_ERROR", "The source requires administrator attention.", map[string]any{"version_id": versionID}, nil)
+		}
+	} else {
+		size := stat.Size
+		source.SizeBytes = &size
 	}
 	return source, nil
 }
@@ -482,6 +519,10 @@ func (s *IntakeService) FailExtraction(ctx context.Context, input ExtractFailure
 		return domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "failure_code"}, nil)
 	}
 	return s.store.FailExtraction(ctx, FailExtractionParams{JobID: input.JobID, LeaseOwner: input.LeaseOwner, FencingGeneration: input.FencingGeneration, FailureCode: input.FailureCode, Retryable: input.Retryable, Request: input.Request})
+}
+
+func (s *IntakeService) ReleaseExtraction(ctx context.Context, input ExtractReleaseInput) error {
+	return s.store.ReleaseExtraction(ctx, ReleaseExtractionParams{JobID: input.JobID, LeaseOwner: input.LeaseOwner, FencingGeneration: input.FencingGeneration, Request: input.Request})
 }
 
 func (s *IntakeService) ClaimJobs(ctx context.Context, input ClaimJobsInput) ([]JobLease, error) {

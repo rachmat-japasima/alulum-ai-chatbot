@@ -1,8 +1,10 @@
 package knowledge
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +228,133 @@ func TestNormalizeVersionNotesTrimsAndBounds(t *testing.T) {
 		t.Fatal("over-limit notes were accepted")
 	} else {
 		assertDomainCode(t, err, "INVALID_REQUEST")
+	}
+}
+
+func TestNormalizeIntakeMetadataFields(t *testing.T) {
+	language, academicYear, err := normalizeIntakeMetadataFields("", nil)
+	if err != nil || language != "id" || academicYear != nil {
+		t.Fatalf("default = %q %v %v", language, academicYear, err)
+	}
+	language, academicYear, err = normalizeIntakeMetadataFields("  en  ", nil)
+	if err != nil || language != "en" || academicYear != nil {
+		t.Fatalf("trim language = %q %v %v", language, academicYear, err)
+	}
+	blank := "  \t "
+	language, academicYear, err = normalizeIntakeMetadataFields("id", &blank)
+	if err != nil || language != "id" || academicYear != nil {
+		t.Fatalf("blank academic year = %q %v %v", language, academicYear, err)
+	}
+	atLimit := strings.Repeat("😀", MaxMetadataFieldRunes)
+	spacedLimit := "  " + atLimit + "  "
+	language, academicYear, err = normalizeIntakeMetadataFields(atLimit, &spacedLimit)
+	if err != nil || language != atLimit || academicYear == nil || *academicYear != atLimit {
+		t.Fatalf("16-rune fields rejected: %q %v %v", language, academicYear, err)
+	}
+	overLimit := strings.Repeat("😀", MaxMetadataFieldRunes+1)
+	for _, testCase := range []struct {
+		name      string
+		language  string
+		academic  *string
+		wantField string
+	}{
+		{name: "language", language: overLimit, wantField: "language"},
+		{name: "academic year", language: "id", academic: &overLimit, wantField: "academic_year"},
+	} {
+		_, _, err := normalizeIntakeMetadataFields(testCase.language, testCase.academic)
+		assertDomainCode(t, err, "INVALID_REQUEST")
+		var domain *DomainError
+		if !errors.As(err, &domain) || domain.Details["field"] != testCase.wantField || domain.Details["maximum"] != MaxMetadataFieldRunes {
+			t.Fatalf("%s details = %#v", testCase.name, domain)
+		}
+	}
+}
+
+type metadataValidationStore struct {
+	IntakeRepository
+	scope        DocumentScope
+	loadCalls    int
+	reserveCalls int
+}
+
+func (s *metadataValidationStore) LoadDocumentScope(context.Context, uuid.UUID) (DocumentScope, error) {
+	s.loadCalls++
+	return s.scope, nil
+}
+
+func (s *metadataValidationStore) ReserveIntake(context.Context, IntakeReservationRequest) (IntakeReservation, error) {
+	s.reserveCalls++
+	return IntakeReservation{}, errors.New("unexpected reservation")
+}
+
+type recordingObjectStore struct {
+	putCalls  int
+	statCalls int
+}
+
+func (s *recordingObjectStore) Put(context.Context, string, io.Reader, int64, string) error {
+	s.putCalls++
+	return errors.New("unexpected object write")
+}
+
+func (s *recordingObjectStore) Open(context.Context, string) (io.ReadCloser, int64, error) {
+	s.statCalls++
+	return nil, 0, errors.New("unexpected object open")
+}
+
+func (s *recordingObjectStore) Stat(context.Context, string) (ObjectStat, error) {
+	s.statCalls++
+	return ObjectStat{}, errors.New("unexpected object stat")
+}
+
+func TestIntakeMetadataValidationRunsBeforeReservationOrObjectWrite(t *testing.T) {
+	unitID := uuid.New()
+	actor := access.Principal{UserID: uuid.New(), Assignments: []access.Assignment{{
+		Scope: access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitID}}, Permissions: []string{PermissionCreate},
+	}}}
+	overLimit := strings.Repeat("😀", MaxMetadataFieldRunes+1)
+	for _, testCase := range []struct {
+		name     string
+		language string
+		academic *string
+		field    string
+	}{
+		{name: "document language", language: overLimit, field: "language"},
+		{name: "document academic year", language: "id", academic: &overLimit, field: "academic_year"},
+		{name: "version language", language: overLimit, field: "language"},
+		{name: "version academic year", language: "id", academic: &overLimit, field: "academic_year"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := &metadataValidationStore{scope: DocumentScope{DocumentID: uuid.New(), UnitID: unitID}}
+			objects := &recordingObjectStore{}
+			service := NewIntakeService(store, objects, DefaultIntakePolicy())
+			var err error
+			if strings.HasPrefix(testCase.name, "document") {
+				_, err = service.CreateDocument(context.Background(), CreateDocumentInput{
+					Actor: actor, IdempotencyKey: "metadata-key", UploadAttempt: 1, Title: "Policy", EducationUnitID: unitID,
+					Category: "general", Language: testCase.language, AcademicYear: testCase.academic,
+					Filename: "source.txt", DeclaredContentType: "text/plain", Size: 3, Source: bytes.NewReader([]byte("abc")),
+				})
+			} else {
+				_, err = service.CreateVersion(context.Background(), CreateVersionInput{
+					Actor: actor, DocumentID: uuid.New(), IdempotencyKey: "metadata-key", UploadAttempt: 1,
+					Language: testCase.language, AcademicYear: testCase.academic,
+					Filename: "source.txt", DeclaredContentType: "text/plain", Size: 3, Source: bytes.NewReader([]byte("abc")),
+				})
+			}
+			assertDomainCode(t, err, "INVALID_REQUEST")
+			var domain *DomainError
+			if !errors.As(err, &domain) || domain.Details["field"] != testCase.field || domain.Details["maximum"] != MaxMetadataFieldRunes {
+				t.Fatalf("details = %#v", domain)
+			}
+			wantLoadCalls := 0
+			if strings.HasPrefix(testCase.name, "version") {
+				wantLoadCalls = 1
+			}
+			if store.loadCalls != wantLoadCalls || store.reserveCalls != 0 || objects.putCalls != 0 || objects.statCalls != 0 {
+				t.Fatalf("invalid metadata touched store/objects: %+v %+v", store, objects)
+			}
+		})
 	}
 }
 
