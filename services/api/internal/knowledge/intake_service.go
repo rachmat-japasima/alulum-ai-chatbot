@@ -179,7 +179,17 @@ func (s *IntakeService) ListDocuments(ctx context.Context, input ListDocumentsIn
 			return DocumentPage{}, domainError("INVALID_STATUS", "Choose a valid status filter.", map[string]any{"status": status}, nil)
 		}
 	}
+	if len([]rune(input.Category)) > 100 {
+		return DocumentPage{}, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "category", "maximum": 100}, nil)
+	}
 	all, units := input.Actor.AuthorizedUnits(PermissionRead)
+	if input.EducationUnitID != nil {
+		if !input.Actor.AllowsUnit(PermissionRead, *input.EducationUnitID) {
+			return DocumentPage{}, domainError("SCOPE_FORBIDDEN", "This item is outside your authorized unit scope.", map[string]any{"resource_type": "education_unit", "resource_id": *input.EducationUnitID, "education_unit_id": *input.EducationUnitID}, nil)
+		}
+		all = false
+		units = []uuid.UUID{*input.EducationUnitID}
+	}
 	if !all && len(units) == 0 {
 		return DocumentPage{}, domainError("FORBIDDEN", "You do not have the required permission.", map[string]any{"required_permission": PermissionRead}, nil)
 	}

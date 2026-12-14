@@ -592,6 +592,122 @@ func TestKnowledgeArchiveEveryLifecycleState(t *testing.T) {
 	}
 }
 
+func TestKnowledgeListDocumentFilters(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	fixture := newK3Fixture(t, databaseURL)
+	insertDocument := func(title, category, documentStatus, versionStatus string) (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		documentID, versionID := uuid.New(), uuid.New()
+		key := fmt.Sprintf("knowledge/%s/%s/v1/%s.txt", fixture.unitID, documentID, versionID)
+		var publishedBy any
+		var publishedAt, approvedAt any
+		if versionStatus == "published" {
+			publishedBy = fixture.actor.UserID
+			publishedAt, approvedAt = time.Now().UTC(), time.Now().UTC()
+		}
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_documents (id,title,education_unit_id,category,status,created_by)
+			VALUES (?, ?, ?, ?, ?, ?)`, documentID, title, fixture.unitID, category, documentStatus, fixture.actor.UserID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_document_versions
+				(id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,
+				 extraction,published_by,published_at,approved_at)
+			VALUES (?, ?, 1, ?, ?, 'source.txt', 'text/plain', ?, 'seeded', ?, ?, ?)`,
+			versionID, documentID, versionStatus, key, fixture.actor.UserID, publishedBy, publishedAt, approvedAt).Error; err != nil {
+			t.Fatal(err)
+		}
+		return documentID, versionID
+	}
+
+	publishedID, _ := insertDocument("Alpha policy handbook", "alpha", "published", "published")
+	insertDocument("Alpha pending rule", "alpha", "processing", "pending_review")
+	staleID, failedVersionID := insertDocument("Alpha stale policy", "alpha", "processing", "failed")
+	if err := fixture.client.DB.Exec(`INSERT INTO knowledge_ingestion_jobs (version_id, state, last_error_code) VALUES (?, 'failed', 'EXTRACT_CORRUPT')`, failedVersionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	insertDocument("Beta policy handbook", "beta", "processing", "failed")
+	otherDocumentID := uuid.New()
+	if err := fixture.unitInsertOtherDocument(t, otherDocumentID); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(input ListDocumentsInput) DocumentPage {
+		t.Helper()
+		input.Actor = fixture.actor
+		input.Request = RequestMeta{RequestID: "filter-list"}
+		if input.Limit == 0 {
+			input.Limit = 20
+		}
+		page, err := fixture.service.ListDocuments(fixture.ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+
+	alpha := list(ListDocumentsInput{Category: "alpha"})
+	if alpha.Meta.Pagination.Total != 3 || len(alpha.Data) != 3 {
+		t.Fatalf("alpha total=%d len=%d", alpha.Meta.Pagination.Total, len(alpha.Data))
+	}
+	published := true
+	withPublished := list(ListDocumentsInput{HasPublishedVersion: &published})
+	if withPublished.Meta.Pagination.Total != 1 || len(withPublished.Data) != 1 || withPublished.Data[0].ID != publishedID {
+		t.Fatalf("published filter = %+v", withPublished)
+	}
+	unpublished := false
+	withoutPublished := list(ListDocumentsInput{HasPublishedVersion: &unpublished})
+	if withoutPublished.Meta.Pagination.Total != 3 {
+		t.Fatalf("unpublished total=%d", withoutPublished.Meta.Pagination.Total)
+	}
+	explicitUnit := list(ListDocumentsInput{EducationUnitID: &fixture.unitID})
+	if explicitUnit.Meta.Pagination.Total != 4 {
+		t.Fatalf("explicit unit total=%d", explicitUnit.Meta.Pagination.Total)
+	}
+	otherUnitID := fixture.otherActor.Assignments[0].Scope.EducationUnitIDs[0]
+	if _, err := fixture.service.ListDocuments(fixture.ctx, ListDocumentsInput{Actor: fixture.actor, EducationUnitID: &otherUnitID, Limit: 20}); err == nil {
+		t.Fatal("out-of-scope unit filter was accepted")
+	} else {
+		assertDomainCode(t, err, "SCOPE_FORBIDDEN")
+	}
+
+	combined := list(ListDocumentsInput{Category: "alpha", HasPublishedVersion: &unpublished, LatestStatuses: []string{"failed"}, Query: "policy", JobAttention: true, Limit: 1})
+	if combined.Meta.Pagination.Total != 1 || len(combined.Data) != 1 || combined.Data[0].ID != staleID || combined.Data[0].PublishedVersion != nil {
+		t.Fatalf("combined filter total=%d data=%+v", combined.Meta.Pagination.Total, combined.Data)
+	}
+	paged := list(ListDocumentsInput{Category: "alpha", Limit: 2, Offset: 2})
+	if paged.Meta.Pagination.Total != 3 || len(paged.Data) != 1 {
+		t.Fatalf("paged total=%d len=%d", paged.Meta.Pagination.Total, len(paged.Data))
+	}
+	if _, err := fixture.service.ListDocuments(fixture.ctx, ListDocumentsInput{Actor: fixture.actor, Category: strings.Repeat("😀", 101), Limit: 20}); err == nil {
+		t.Fatal("101-rune category filter was accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_REQUEST")
+	}
+}
+
+func (f *k3Fixture) unitInsertOtherDocument(t *testing.T, documentID uuid.UUID) error {
+	t.Helper()
+	otherUnitID := f.otherActor.Assignments[0].Scope.EducationUnitIDs[0]
+	versionID := uuid.New()
+	key := fmt.Sprintf("knowledge/%s/%s/v1/%s.txt", otherUnitID, documentID, versionID)
+	if err := f.client.DB.Exec(`
+		INSERT INTO knowledge_documents (id,title,education_unit_id,category,status,created_by)
+		VALUES (?, 'Other unit alpha policy', ?, 'alpha', 'published', ?)`, documentID, otherUnitID, f.otherActor.UserID).Error; err != nil {
+		return err
+	}
+	return f.client.DB.Exec(`
+		INSERT INTO knowledge_document_versions
+			(id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,
+			 extraction,published_by,published_at,approved_at)
+		VALUES (?, ?, 1, 'published', ?, 'source.txt', 'text/plain', ?, 'seeded', ?, now(), now())`,
+		versionID, documentID, key, f.otherActor.UserID, f.otherActor.UserID).Error
+}
+
 func newK3Fixture(t *testing.T, databaseURL string) *k3Fixture {
 	t.Helper()
 	ctx := context.Background()

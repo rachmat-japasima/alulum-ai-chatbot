@@ -270,6 +270,21 @@ func documentListWhere(input ListDocumentsInput, all bool, unitIDs []uuid.UUID) 
 		conditions = append(conditions, "documents.title ILIKE ?")
 		args = append(args, "%"+query+"%")
 	}
+	if input.Category != "" {
+		conditions = append(conditions, "documents.category = ?")
+		args = append(args, input.Category)
+	}
+	if input.EducationUnitID != nil {
+		conditions = append(conditions, "documents.education_unit_id = ?")
+		args = append(args, *input.EducationUnitID)
+	}
+	if input.HasPublishedVersion != nil {
+		if *input.HasPublishedVersion {
+			conditions = append(conditions, "published.id IS NOT NULL")
+		} else {
+			conditions = append(conditions, "published.id IS NULL")
+		}
+	}
 	if input.JobAttention {
 		conditions = append(conditions, "(latest_job.state = 'failed' OR (latest_job.state = 'queued' AND latest_job.created_at < now() - interval '10 minutes') OR (latest_job.state = 'leased' AND latest_job.lease_expires_at < now()))")
 	}

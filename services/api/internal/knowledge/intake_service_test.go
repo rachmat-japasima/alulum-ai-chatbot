@@ -107,6 +107,48 @@ func TestDomainValidationAndStableErrors(t *testing.T) {
 	}
 }
 
+func TestListDocumentFiltersValidateBeforeStore(t *testing.T) {
+	unitA, unitB := uuid.New(), uuid.New()
+	actor := access.Principal{UserID: uuid.New(), Assignments: []access.Assignment{{
+		Scope: access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitA}}, Permissions: []string{PermissionRead},
+	}}}
+	store := &listDocumentsStub{unitIDs: []uuid.UUID{unitA}}
+	service := NewIntakeService(store, nil, DefaultIntakePolicy())
+
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, Category: strings.Repeat("😀", 101), Limit: 1}); err == nil {
+		t.Fatal("101-rune category was accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_REQUEST")
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, Category: strings.Repeat("😀", 100), Limit: 1}); err != nil {
+		t.Fatalf("100-rune category was rejected: %v", err)
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, EducationUnitID: &unitB, Limit: 1}); err == nil {
+		t.Fatal("out-of-scope unit filter was accepted")
+	} else {
+		assertDomainCode(t, err, "SCOPE_FORBIDDEN")
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, EducationUnitID: &unitA, Limit: 1}); err != nil {
+		t.Fatalf("authorized unit filter was rejected: %v", err)
+	}
+	if !store.sawExplicitUnit || len(store.unitIDs) != 1 || store.unitIDs[0] != unitA || store.all {
+		t.Fatalf("explicit unit filter did not intersect scope: all=%t units=%v", store.all, store.unitIDs)
+	}
+}
+
+type listDocumentsStub struct {
+	IntakeRepository
+	all             bool
+	unitIDs         []uuid.UUID
+	sawExplicitUnit bool
+}
+
+func (s *listDocumentsStub) ListDocuments(_ context.Context, input ListDocumentsInput, all bool, unitIDs []uuid.UUID) ([]DocumentSummary, int64, error) {
+	s.all, s.unitIDs = all, unitIDs
+	s.sawExplicitUnit = input.EducationUnitID != nil
+	return []DocumentSummary{}, 0, nil
+}
+
 func TestJobAttentionRulesAndPolicyExposure(t *testing.T) {
 	now := time.Now().UTC()
 	queued := &IngestionJobSummary{State: JobQueued, UpdatedAt: now}
