@@ -126,6 +126,8 @@ export function UploadFlow({
   const pollTimerRef = useRef<number | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const lookupAbortRef = useRef<AbortController | null>(null);
+  const lookupGenerationRef = useRef(0);
   const announcedBucketRef = useRef(-1);
 
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
@@ -146,12 +148,25 @@ export function UploadFlow({
 
   useEffect(() => {
     return () => {
-      if (pollTimerRef.current !== null) {
-        window.clearTimeout(pollTimerRef.current);
-      }
+      invalidateLookup();
       uploadAbortRef.current?.abort();
     };
   }, []);
+
+  /**
+   * Stops every consequence of the current lookup: the request, its scheduled
+   * retry, and any late response that would otherwise write state for the
+   * upload that replaced it.
+   */
+  function invalidateLookup() {
+    lookupGenerationRef.current += 1;
+    lookupAbortRef.current?.abort();
+    lookupAbortRef.current = null;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }
 
   function scheduleLookup(delay = 2500) {
     if (pollTimerRef.current !== null) {
@@ -251,10 +266,7 @@ export function UploadFlow({
       logicalUploadRef.current &&
       logicalUploadRef.current.fingerprint !== fingerprint
     ) {
-      if (pollTimerRef.current !== null) {
-        window.clearTimeout(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      invalidateLookup();
       logicalUploadRef.current = null;
       const reset = initialUploadRecovery(maxAttempts);
       recoveryRef.current = reset;
@@ -265,7 +277,18 @@ export function UploadFlow({
     const current = recoveryRef.current;
     if (retry && !canRetryUpload(current)) return;
     const next = uploadRecoveryNext(current, { type: "start" });
-    if (next.phase !== "uploading") return;
+    if (next.phase !== "uploading") {
+      // An unchanged source keeps its key; resubmitting resumes the lookup
+      // instead of posting a duplicate.
+      if (
+        recoveryRef.current.phase === "checking" &&
+        logicalUploadRef.current?.fingerprint === fingerprint
+      ) {
+        setStep("checking");
+        void checkQueue();
+      }
+      return;
+    }
 
     if (!logicalUploadRef.current) {
       logicalUploadRef.current = {
@@ -367,6 +390,17 @@ export function UploadFlow({
   async function checkQueue() {
     const logical = logicalUploadRef.current;
     if (!logical) return;
+    const generation = lookupGenerationRef.current;
+    const key = logical.key;
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+    // A response is applied only while it still belongs to the active logical
+    // upload and generation; replacement, reset, or unmount makes it stale.
+    const isCurrent = () =>
+      lookupGenerationRef.current === generation &&
+      logicalUploadRef.current?.key === key &&
+      !controller.signal.aborted;
     setLookupBusy(true);
     setLookupError(null);
     try {
@@ -374,7 +408,9 @@ export function UploadFlow({
         logical.key,
         logical.operation,
         logical.documentId,
+        controller.signal,
       );
+      if (!isCurrent()) return;
       if (lookup.found && lookup.state === "completed" && lookup.result) {
         setResult(lookup.result);
         setRecovery((value) => {
@@ -400,6 +436,7 @@ export function UploadFlow({
         return next;
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setRecovery((value) => {
         const next = uploadRecoveryNext(value, { type: "lookup_error" });
         recoveryRef.current = next;
@@ -407,19 +444,20 @@ export function UploadFlow({
       });
       setLookupError(knowledgeErrorCopy(error));
     } finally {
-      setLookupBusy(false);
+      if (lookupAbortRef.current === controller) {
+        lookupAbortRef.current = null;
+        if (isCurrent()) setLookupBusy(false);
+      }
     }
   }
 
   function resetForNewLogicalUpload() {
-    if (pollTimerRef.current !== null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
+    invalidateLookup();
     logicalUploadRef.current = null;
     setRecovery(initialUploadRecovery(maxAttempts));
     setResult(null);
     setReplayed(false);
+    setLookupBusy(false);
     setLookupError(null);
     setFile(null);
     setFileError(null);
@@ -1000,7 +1038,14 @@ export function UploadFlow({
               <Button
                 variant="ghost"
                 className="h-11 min-w-11"
-                onClick={() => setStep("metadata")}
+                onClick={() => {
+                  // Leaving the queue check invalidates its pending request so
+                  // an old result cannot land on a replacement upload.
+                  invalidateLookup();
+                  setLookupBusy(false);
+                  setLookupError(null);
+                  setStep("metadata");
+                }}
               >
                 Ganti berkas
               </Button>

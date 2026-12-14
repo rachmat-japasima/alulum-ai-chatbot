@@ -4,6 +4,7 @@ import {
   expect,
   type BrowserContext,
   type Page,
+  type Request,
   type Route,
 } from "@playwright/test";
 
@@ -221,8 +222,11 @@ async function login(page: Page, email = "staff-a@alulum.test") {
 }
 
 type MockOptions = {
-  uploadResponse?: () => { status: number; body: unknown };
-  lookup?: () =>
+  uploadResponse?: (
+    request: Request,
+    attempt: number,
+  ) => { status: number; body: unknown };
+  lookup?: (request: Request) =>
     | { status?: number; body: unknown }
     | Promise<{ status?: number; body: unknown }>;
   listMode?: "ready" | "error" | "empty" | "forbidden";
@@ -266,7 +270,7 @@ async function installMocks(page: Page, options: MockOptions = {}) {
 
     if (path.includes("/intake-requests/")) {
       lookups += 1;
-      const result = await options.lookup?.();
+      const result = await options.lookup?.(request);
       const body =
         result?.body ??
         (lookups === 1
@@ -277,7 +281,11 @@ async function installMocks(page: Page, options: MockOptions = {}) {
               attempts: 1,
               result: { document: document(), version: version() },
             });
-      await json(route, resource(body), result?.status ?? 200);
+      try {
+        await json(route, resource(body), result?.status ?? 200);
+      } catch {
+        // The client aborted a superseded lookup; nothing left to deliver.
+      }
       return;
     }
 
@@ -352,7 +360,7 @@ async function installMocks(page: Page, options: MockOptions = {}) {
 
     if (path.endsWith("/knowledge/documents") && method === "POST") {
       uploadPosts += 1;
-      const result = options.uploadResponse?.();
+      const result = options.uploadResponse?.(request, uploadPosts);
       if (result) {
         await json(route, result.body, result.status);
         return;
@@ -1136,6 +1144,137 @@ test("upload recovery mints a new key when notes or source changes", async ({
     "replacing the source file mints a new idempotency key",
   );
   await sourceContext.close();
+});
+
+test("stale queue lookup cannot leak into a replacement upload", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  const uploadKeys: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/knowledge/documents")
+    ) {
+      uploadKeys.push(request.headers()["idempotency-key"] ?? "");
+    }
+  });
+  await login(page);
+  const timeoutBody = JSON.parse(
+    error("REQUEST_TIMEOUT", 408, { phase: "body", timeout_ms: 120_000 })
+      .body as string,
+  );
+  const unavailableBody = JSON.parse(
+    error("KNOWLEDGE_UNAVAILABLE", 503).body as string,
+  );
+  const pending: Array<{
+    key: string;
+    resolve: (result: { status?: number; body: unknown }) => void;
+  }> = [];
+  await installMocks(page, {
+    uploadResponse: () => ({ status: 408, body: timeoutBody }),
+    lookup: (request) =>
+      new Promise((resolve) => {
+        pending.push({
+          key: new URL(request.url()).pathname.split("/").pop() ?? "",
+          resolve,
+        });
+      }),
+  });
+  await page.goto("/knowledge/upload");
+  await uploadFile(page);
+  await page.getByLabel(/Judul dokumen/u).fill("Kalender Akademik 2027/2028");
+  await page.getByLabel(/Kategori/u).fill("Kalender Akademik");
+  await page.getByLabel(/Tahun ajaran/u).fill("2027/2028");
+  await page.getByLabel(/Berlaku mulai/u).fill("2027-07-01");
+
+  async function replaceSource(name: string, notes: string) {
+    await page.getByRole("button", { name: "Ganti", exact: true }).click();
+    await uploadFile(page, name, `${name} synthetic bytes`);
+    await page.getByLabel(/Catatan versi/u).fill(notes);
+    await page.getByRole("button", { name: "Unggah dan proses" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+    ).toBeVisible();
+  }
+
+  await page.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect.poll(() => pending.length).toBe(1);
+  const firstKey = pending[0].key;
+
+  await page.getByRole("button", { name: "Ganti berkas" }).click();
+  await replaceSource("kalender-revisi-2027.docx", "Catatan kedua");
+  await expect.poll(() => pending.length).toBe(2);
+  const secondKey = pending[1].key;
+  assert.notEqual(secondKey, firstKey, "replacement mints a new key");
+  await expect(page.getByText(secondKey, { exact: true })).toBeVisible();
+
+  // Stale failure from the replaced upload must not set lookup error or allow
+  // retry for the new upload.
+  pending[0].resolve({ status: 503, body: unavailableBody });
+  await page.waitForTimeout(500);
+  await expect(
+    page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Coba lagi" })).toBeDisabled();
+  await expect(page.getByText(firstKey, { exact: true })).toHaveCount(0);
+
+  // Only the replacement upload's lookup may drive recovery state.
+  pending[1].resolve({
+    body: { found: false, state: null, attempts: 1, result: null },
+  });
+  await expect(page.getByRole("button", { name: "Coba lagi" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "Coba lagi" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect.poll(() => pending.length).toBe(3);
+  assert.equal(
+    pending[2].key,
+    secondKey,
+    "an unchanged retry keeps the current key",
+  );
+
+  await page.getByRole("button", { name: "Ganti berkas" }).click();
+  await replaceSource("kalender-final-2027.docx", "Catatan ketiga");
+  await expect.poll(() => pending.length).toBe(4);
+  const thirdKey = pending[3].key;
+  assert.notEqual(thirdKey, secondKey, "replacement mints a new key");
+
+  // Stale completed result from the previous key must not show success.
+  pending[2].resolve({
+    body: {
+      found: true,
+      state: "completed",
+      attempts: 1,
+      result: { document: document(), version: version() },
+    },
+  });
+  await page.waitForTimeout(500);
+  await expect(
+    page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Unggah selesai" })).toHaveCount(0);
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Coba lagi" })).toBeDisabled();
+  await expect(page.getByText(secondKey, { exact: true })).toHaveCount(0);
+
+  pending[3].resolve({
+    body: { found: false, state: null, attempts: 2, result: null },
+  });
+  await expect(page.getByRole("button", { name: "Coba lagi" })).toBeEnabled();
+  expect(uploadKeys).toHaveLength(4);
+
+  await context.close();
 });
 
 test("unit-scoped roles hide actions for out-of-scope documents", async ({
