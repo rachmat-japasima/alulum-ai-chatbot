@@ -91,6 +91,7 @@ instead of crashing the container.
 | `AGENT_LLM_STREAMING` | `true` | request provider streaming |
 | `AGENT_RUN_TIMEOUT_SECONDS` | `300` | upper bound on the request `timeout_ms` budget |
 | `AGENT_TOOL_TIMEOUT_SECONDS` | `10` | knowledge tool HTTP timeout |
+| `AGENT_CONTRACTS_DIR` | repo `packages/contracts` | canonical schema root. The knowledge client validates its request and normalized response against it. Validation is skipped only when it is unset *and* the repository default is absent; a configured directory without the schemas is a hard failure. |
 | `AGENT_SSE_HEARTBEAT_SECONDS` | `15` | `: keepalive` interval while waiting for the next event |
 | `AGENT_DATA_DIR` | `./data` | runtime data root. The container image sets `/data`. |
 | `AGENT_RUN_REGISTRY_DB` | `<AGENT_DATA_DIR>/adk_runs.db` | deterministic durable run registry. An override must use that exact file below the data root. |
@@ -112,17 +113,19 @@ instead of crashing the container.
 .venv/bin/ruff format --check .
 ```
 
-The canonical schemas are owned by the backend branch. To validate events and
-requests against them without copying them:
+The canonical schemas live in this repository at `packages/contracts`. To
+validate events and requests against another checkout:
 
 ```bash
-# Point at a checkout/worktree that contains packages/contracts (backend branch)
-AGENT_CONTRACTS_DIR=../../../backend/packages/contracts .venv/bin/python -m pytest -q
+# Point at another checkout/worktree that contains packages/contracts
+AGENT_CONTRACTS_DIR=../../../packages/contracts .venv/bin/python -m pytest -q
 ```
 
-Without that variable, the schema test skips and the suite still checks the
-canonical field/status sets directly. Tests use scripted ADK runners and
-mocked HTTP — no LLM or network calls.
+Without that variable the runtime uses the repository default
+`packages/contracts`; the schema tests and the knowledge client's own request
+and response validation run against it. A skip happens only in a checkout where
+neither the variable nor the repository default directory exists. Tests use
+scripted ADK runners and mocked HTTP — no LLM or network calls.
 
 CI sets `AGENT_CONTROL_SCHEMA`, `AGENT_CONTRACTS_DIR`, and
 `AGENT_REQUIRE_CONTRACT_SCHEMAS=true`. In that mode a missing or invalid schema
@@ -174,8 +177,21 @@ Do not use NFS, SMB, or another network filesystem for this SQLite volume.
 
 - Provider spike not executed: no credential was explicitly approved. DeepSeek
   tool-calling/streaming/usage remains unverified live.
-- `POST /internal/v1/knowledge/search` is implemented provisionally but is not
-  yet in `packages/contracts`; the Go backend must add it before merge.
+- `POST /internal/v1/knowledge/search` follows the canonical contract in
+  `packages/contracts`:
+  `events/knowledge-search.request.v1.schema.json`,
+  `events/knowledge-search.response.v1.schema.json`, and
+  `events/knowledge-search.error.v1.schema.json`. The runtime sends only
+  `request_id`, trimmed `query`, and `limit`; Go answers with published,
+  same-unit chunks of at most 1,200 characters. The client validates its own
+  request and its normalized response against those schemas when they are
+  reachable (`AGENT_CONTRACTS_DIR`, otherwise the repository default).
+- Knowledge search limitations that still hold: retrieval is PostgreSQL
+  full-text only, there is no embedding or vector retrieval path in the
+  runtime, and the runtime does not authenticate users or scope — Go resolves
+  `request_id` to the persisted run before searching. No end-to-end
+  published-corpus acceptance run against a live Go API has been executed in
+  this repository; the contract is exercised with mock transports.
 - Durable registry is SQLite and single-replica; keep `AGENT_DATA_DIR` on one
   local persistent volume. A shared PostgreSQL registry and distributed task
   ownership are required before multiple runtime replicas.
