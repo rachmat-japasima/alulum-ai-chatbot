@@ -12,12 +12,12 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Permission } from "@/lib/auth/types.ts";
 import {
-  hasPermission,
+  hasKnowledgeUnitPermission,
   listDocuments,
   reprocessVersion,
   type KnowledgeDocumentSummary,
+  type KnowledgeRoleScope,
   type KnowledgeUnit,
   type KnowledgeVersionStatus,
 } from "@/lib/api/knowledge.ts";
@@ -51,11 +51,11 @@ const QUEUE_TABS: Array<{ id: QueueTab; label: string }> = [
 
 export function QueueView({
   variant,
-  permissions,
+  roles,
   units,
 }: {
   variant: "queue" | "review";
-  permissions: Permission[];
+  roles: KnowledgeRoleScope[];
   units: KnowledgeUnit[];
 }) {
   const router = useRouter();
@@ -86,8 +86,6 @@ export function QueueView({
   const unitId = searchParams.get("unit") ?? "";
   const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
 
-  const canCreate = hasPermission(permissions, "knowledge.create");
-  const canReview = hasPermission(permissions, "knowledge.review");
   const { state, reload } = useAsync(
     `${variant}:${searchParams.toString()}`,
     () =>
@@ -292,13 +290,21 @@ export function QueueView({
                     doc={doc}
                     unitName={unitNames.get(doc.education_unit_id)}
                     canReprocess={
-                      canCreate &&
+                      hasKnowledgeUnitPermission(
+                        roles,
+                        "knowledge.create",
+                        doc.education_unit_id,
+                      ) &&
                       ["failed", "pending_review", "approved"].includes(
                         doc.latest_version.status,
                       )
                     }
                     canReview={
-                      canReview &&
+                      hasKnowledgeUnitPermission(
+                        roles,
+                        "knowledge.review",
+                        doc.education_unit_id,
+                      ) &&
                       ["pending_review", "approved"].includes(
                         doc.latest_version.status,
                       )
@@ -321,13 +327,21 @@ export function QueueView({
                   doc={doc}
                   unitName={unitNames.get(doc.education_unit_id)}
                   canReprocess={
-                    canCreate &&
+                    hasKnowledgeUnitPermission(
+                      roles,
+                      "knowledge.create",
+                      doc.education_unit_id,
+                    ) &&
                     ["failed", "pending_review", "approved"].includes(
                       doc.latest_version.status,
                     )
                   }
                   canReview={
-                    canReview &&
+                    hasKnowledgeUnitPermission(
+                      roles,
+                      "knowledge.review",
+                      doc.education_unit_id,
+                    ) &&
                     ["pending_review", "approved"].includes(
                       doc.latest_version.status,
                     )

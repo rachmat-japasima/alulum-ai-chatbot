@@ -20,9 +20,13 @@ import {
   getExtraction,
   getIntakePolicy,
   getVersion,
+  hasKnowledgeUnitPermission,
   hasPermission,
   initialUploadRecovery,
   knowledgeCreateScope,
+  knowledgeExtractionEditable,
+  knowledgePermissionScope,
+  knowledgeUploadFingerprint,
   listDocuments,
   listVersions,
   lookupIntake,
@@ -907,6 +911,126 @@ test("permission helpers use existing principal permissions and unit scope", () 
       ],
     ),
     [{ id: "u2", name: "Unit 2" }],
+  );
+
+  assert.deepEqual(
+    knowledgePermissionScope(
+      [
+        {
+          role_key: "staff",
+          scope_type: "selected_units",
+          education_unit_ids: ["u1", "u2"],
+          permissions: ["knowledge.review", "knowledge.publish"],
+        },
+      ],
+      "knowledge.review",
+    ),
+    { allUnits: false, unitIds: ["u1", "u2"], allowed: true },
+  );
+  const unitScopedRoles = [
+    {
+      role_key: "staff",
+      scope_type: "selected_units",
+      education_unit_ids: ["u1"],
+      permissions: ["knowledge.review", "knowledge.publish"],
+    },
+    {
+      role_key: "staff",
+      scope_type: "all_units",
+      permissions: ["knowledge.create"],
+    },
+  ];
+  assert.equal(hasKnowledgeUnitPermission(unitScopedRoles, "knowledge.review", "u1"), true);
+  assert.equal(hasKnowledgeUnitPermission(unitScopedRoles, "knowledge.review", "u2"), false);
+  assert.equal(hasKnowledgeUnitPermission(unitScopedRoles, "knowledge.publish", "u2"), false);
+  assert.equal(hasKnowledgeUnitPermission(unitScopedRoles, "knowledge.create", "u2"), true);
+  assert.equal(
+    hasKnowledgeUnitPermission(
+      [
+        {
+          role_key: "staff",
+          scope_type: "unit",
+          education_unit_ids: ["u1"],
+          permissions: ["knowledge.read"],
+        },
+      ],
+      "knowledge.review",
+      "u1",
+    ),
+    false,
+  );
+});
+
+test("extraction correction is limited to pending_review and approved", () => {
+  for (const status of ["pending_review", "approved"] as const) {
+    assert.equal(knowledgeExtractionEditable(status), true, status);
+  }
+  for (const status of [
+    "processing",
+    "published",
+    "rejected",
+    "superseded",
+    "archived",
+    "failed",
+  ] as const) {
+    assert.equal(knowledgeExtractionEditable(status), false, status);
+  }
+});
+
+test("upload fingerprint changes with source or metadata, stable for retry", () => {
+  const base = {
+    operation: "create_document" as const,
+    file: { name: "kalender.docx", size: 120, lastModified: 10, type: "text/plain" },
+    title: "Kalender",
+    educationUnitId: "u1",
+    category: "Kalender",
+    language: "id",
+    academicYear: "2027/2028",
+    validFrom: "2027-07-01",
+    validUntil: "2028-06-30",
+    versionNotes: "Catatan awal",
+  };
+  const initial = knowledgeUploadFingerprint(base);
+  assert.equal(
+    knowledgeUploadFingerprint({ ...base, title: " Kalender " }),
+    initial,
+  );
+  assert.equal(
+    knowledgeUploadFingerprint({ ...base, versionNotes: "Catatan awal" }),
+    initial,
+  );
+  assert.notEqual(
+    knowledgeUploadFingerprint({
+      ...base,
+      file: { ...base.file, lastModified: 11 },
+    }),
+    initial,
+  );
+  assert.notEqual(
+    knowledgeUploadFingerprint({ ...base, versionNotes: "Catatan baru" }),
+    initial,
+  );
+  assert.notEqual(
+    knowledgeUploadFingerprint({ ...base, title: "Kalender Baru" }),
+    initial,
+  );
+  const versionBase = {
+    operation: "create_version" as const,
+    documentId: DOC_ID,
+    file: base.file,
+    language: "id",
+    academicYear: "2027/2028",
+    validFrom: "2027-07-01",
+    validUntil: "2028-06-30",
+    versionNotes: "",
+  };
+  assert.equal(
+    knowledgeUploadFingerprint({ ...versionBase, versionNotes: "   " }),
+    knowledgeUploadFingerprint(versionBase),
+  );
+  assert.notEqual(
+    knowledgeUploadFingerprint({ ...versionBase, validFrom: "2027-07-02" }),
+    knowledgeUploadFingerprint(versionBase),
   );
 });
 

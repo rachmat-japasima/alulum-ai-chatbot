@@ -1498,14 +1498,15 @@ export type KnowledgeCreateScope = {
   allowed: boolean;
 };
 
-/** Mirrors the server unit scope for the create/reprocess permission. */
-export function knowledgeCreateScope(
+/** Mirrors the server unit scope for one knowledge permission. */
+export function knowledgePermissionScope(
   roles: readonly KnowledgeRoleScope[],
+  permission: Permission,
 ): KnowledgeCreateScope {
   let allUnits = false;
   const unitIds = new Set<string>();
   for (const role of roles) {
-    if (!role.permissions.includes("knowledge.create")) continue;
+    if (!role.permissions.includes(permission)) continue;
     if (role.scope_type === "all_units") {
       allUnits = true;
     } else if (
@@ -1520,6 +1521,78 @@ export function knowledgeCreateScope(
     unitIds: Array.from(unitIds),
     allowed: allUnits || unitIds.size > 0,
   };
+}
+
+/** Mirrors the server unit scope for the create/reprocess permission. */
+export function knowledgeCreateScope(
+  roles: readonly KnowledgeRoleScope[],
+): KnowledgeCreateScope {
+  return knowledgePermissionScope(roles, "knowledge.create");
+}
+
+/** Same unit-scope rule as Go's Principal.AllowsUnit. */
+export function hasKnowledgeUnitPermission(
+  roles: readonly KnowledgeRoleScope[],
+  permission: Permission,
+  unitId: string,
+): boolean {
+  const scope = knowledgePermissionScope(roles, permission);
+  return scope.allUnits || scope.unitIds.includes(unitId);
+}
+
+/** Extraction corrections are accepted only in these version states. */
+export function knowledgeExtractionEditable(
+  status: KnowledgeVersionStatus,
+): boolean {
+  return status === "pending_review" || status === "approved";
+}
+
+export type KnowledgeUploadFingerprintInput = {
+  operation: "create_document" | "create_version";
+  documentId?: string;
+  file: { name: string; size: number; lastModified: number; type: string };
+  title?: string;
+  educationUnitId?: string;
+  category?: string;
+  language?: string;
+  academicYear?: string;
+  validFrom?: string;
+  validUntil?: string;
+  versionNotes?: string;
+};
+
+/**
+ * Identity of the multipart request that an idempotency key was minted for.
+ * Mirrors the server fingerprint inputs available in the browser so a changed
+ * source or metadata never reuses an old key.
+ */
+export function knowledgeUploadFingerprint(
+  input: KnowledgeUploadFingerprintInput,
+): string {
+  const shared = [
+    input.language ?? "",
+    input.academicYear?.trim() ?? "",
+    input.validFrom ?? "",
+    input.validUntil ?? "",
+    input.versionNotes?.trim() ?? "",
+    input.file.name,
+    input.file.type,
+  ];
+  const metadata =
+    input.operation === "create_version"
+      ? [input.documentId ?? "", ...shared]
+      : [
+          input.title?.trim() ?? "",
+          input.educationUnitId ?? "",
+          input.category?.trim() ?? "",
+          ...shared,
+        ];
+  return JSON.stringify([
+    input.operation,
+    input.file.size,
+    input.file.lastModified,
+    ...metadata,
+  ]);
 }
 
 export function creatableKnowledgeUnits(

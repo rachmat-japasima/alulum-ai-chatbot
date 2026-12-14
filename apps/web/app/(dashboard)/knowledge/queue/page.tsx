@@ -21,10 +21,6 @@ export default function KnowledgeQueuePage() {
 async function QueueContent() {
   const { session, units } = await knowledgePageContext();
   return (
-    <QueueView
-      variant="queue"
-      permissions={session.permissions}
-      units={units}
-    />
+    <QueueView variant="queue" roles={session.roles} units={units} />
   );
 }

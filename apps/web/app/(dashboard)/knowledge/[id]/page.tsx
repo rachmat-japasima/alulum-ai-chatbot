@@ -34,7 +34,7 @@ async function DetailContent({ documentId }: { documentId: string }) {
   return (
     <DocumentDetail
       documentId={documentId}
-      permissions={session.permissions}
+      roles={session.roles}
       units={units}
     />
   );

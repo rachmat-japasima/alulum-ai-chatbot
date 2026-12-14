@@ -41,7 +41,7 @@ async function WorkspaceContent({
     <VersionWorkspace
       documentId={documentId}
       versionId={versionId}
-      permissions={session.permissions}
+      roles={session.roles}
       userId={session.user.id}
     />
   );

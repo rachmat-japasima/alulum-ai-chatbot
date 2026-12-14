@@ -17,19 +17,20 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/lib/api/client.ts";
-import type { Permission } from "@/lib/auth/types.ts";
 import {
   downloadSource,
   getDocument,
   getExtraction,
   getVersion,
-  hasPermission,
+  hasKnowledgeUnitPermission,
+  knowledgeExtractionEditable,
   publishVersion,
   reprocessVersion,
   reviewVersion,
   updateExtraction,
   type KnowledgeDocumentDetail,
   type KnowledgeExtractionPreview,
+  type KnowledgeRoleScope,
   type KnowledgeVersionDetail,
 } from "@/lib/api/knowledge.ts";
 import {
@@ -64,12 +65,12 @@ type WorkspaceData = {
 export function VersionWorkspace({
   documentId,
   versionId,
-  permissions,
+  roles,
   userId,
 }: {
   documentId: string;
   versionId: string;
-  permissions: Permission[];
+  roles: KnowledgeRoleScope[];
   userId: string;
 }) {
   const { state, reload } = useAsync(
@@ -132,13 +133,24 @@ export function VersionWorkspace({
   }
 
   const { doc, version, preview, previewError } = state.data;
-  const canReview = hasPermission(permissions, "knowledge.review");
-  const canPublish = hasPermission(permissions, "knowledge.publish");
-  const canCreate = hasPermission(permissions, "knowledge.create");
+  const unitId = doc.education_unit_id;
+  const canReview = hasKnowledgeUnitPermission(roles, "knowledge.review", unitId);
+  const canPublish = hasKnowledgeUnitPermission(
+    roles,
+    "knowledge.publish",
+    unitId,
+  );
+  const canCreate = hasKnowledgeUnitPermission(
+    roles,
+    "knowledge.create",
+    unitId,
+  );
   const selfReview = version.created_by === userId;
   const isPending = version.status === "pending_review";
   const isApproved = version.status === "approved";
   const isFailed = version.status === "failed";
+  const canEditExtraction =
+    canReview && knowledgeExtractionEditable(version.status);
   const canReprocess =
     canCreate &&
     ["failed", "pending_review", "approved"].includes(version.status);
@@ -519,7 +531,7 @@ export function VersionWorkspace({
           version.extraction_metadata.content_sha256,
         )}`}
         actions={
-          canReview && !editMode ? (
+          canEditExtraction && !editMode ? (
             <Button
               variant="outline"
               size="sm"

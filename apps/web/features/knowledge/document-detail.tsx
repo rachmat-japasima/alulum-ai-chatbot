@@ -16,15 +16,15 @@ import { PageHeader } from "@/components/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { Permission } from "@/lib/auth/types.ts";
 import {
   archiveDocument,
   documentNeedsAttention,
   downloadSource,
   getDocument,
-  hasPermission,
+  hasKnowledgeUnitPermission,
   reprocessVersion,
   workflowAttentionLabel,
+  type KnowledgeRoleScope,
   type KnowledgeUnit,
   type KnowledgeVersionSummary,
 } from "@/lib/api/knowledge.ts";
@@ -54,11 +54,11 @@ import {
 
 export function DocumentDetail({
   documentId,
-  permissions,
+  roles,
   units,
 }: {
   documentId: string;
-  permissions: Permission[];
+  roles: KnowledgeRoleScope[];
   units: KnowledgeUnit[];
 }) {
   const { state, reload } = useAsync(`document:${documentId}`, () =>
@@ -90,9 +90,22 @@ export function DocumentDetail({
   const unitName =
     units.find((unit) => unit.id === doc.education_unit_id)?.name ??
     "Unit tidak tersedia";
-  const canCreate = hasPermission(permissions, "knowledge.create");
-  const canReview = hasPermission(permissions, "knowledge.review");
-  const canPublish = hasPermission(permissions, "knowledge.publish");
+  const unitId = doc.education_unit_id;
+  const canCreate = hasKnowledgeUnitPermission(
+    roles,
+    "knowledge.create",
+    unitId,
+  );
+  const canReview = hasKnowledgeUnitPermission(
+    roles,
+    "knowledge.review",
+    unitId,
+  );
+  const canPublish = hasKnowledgeUnitPermission(
+    roles,
+    "knowledge.publish",
+    unitId,
+  );
   const archived = doc.status === "archived";
   const latest = doc.latest_version;
   const published = doc.published_version;

@@ -506,12 +506,16 @@ async function installMocks(page: Page, options: MockOptions = {}) {
   });
 }
 
-async function uploadFile(page: Page) {
+async function uploadFile(
+  page: Page,
+  name = "kalender-akademik-2027.docx",
+  buffer = "synthetic source bytes",
+) {
   await page.getByLabel("Pilih berkas sumber").setInputFiles({
-    name: "kalender-akademik-2027.docx",
+    name,
     mimeType:
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    buffer: Buffer.from("synthetic source bytes"),
+    buffer: Buffer.from(buffer),
   });
 }
 
@@ -539,6 +543,12 @@ test("knowledge list, attention link, and six approved viewports", async ({
   await expect(
     page.getByRole("heading", { name: "Basis Pengetahuan", level: 1 }),
   ).toBeVisible();
+  await expect(
+    page.getByPlaceholder("Cari judul dokumen"),
+  ).toBeVisible();
+  await expect(
+    page.getByPlaceholder("Cari judul atau isi dokumen"),
+  ).toHaveCount(0);
   await expect(page.getByText("Perlu tindakan").first()).toBeVisible();
   await expect(
     page.getByText("Kalender Akademik 2027/2028").first(),
@@ -606,12 +616,14 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
   });
   const page = await context.newPage();
   const uploadBodies: string[] = [];
+  const uploadKeys: string[] = [];
   page.on("request", (request) => {
     if (
       request.method() === "POST" &&
       new URL(request.url()).pathname.endsWith("/knowledge/documents")
     ) {
       uploadBodies.push(request.postData() ?? "");
+      uploadKeys.push(request.headers()["idempotency-key"] ?? "");
     }
   });
   await login(page);
@@ -658,6 +670,12 @@ test("upload timeout enters checking, performs lookup before retry, then succeed
     page.getByRole("status").filter({ hasText: "Unggah selesai" }).first(),
   ).toBeVisible();
   await expect(page.getByText("Diproses").first()).toBeVisible();
+  expect(uploadKeys.length).toBeGreaterThanOrEqual(2);
+  assert.equal(
+    uploadKeys[1],
+    uploadKeys[0],
+    "an unchanged retry reuses the same idempotency key",
+  );
   assert.ok(
     uploadBodies.some(
       (body) =>
@@ -999,6 +1017,289 @@ test("review conflict refetches and presents the current revision", async ({
   await expect(
     page.getByRole("button", { name: "Muat ulang versi terbaru" }),
   ).toBeVisible();
+
+  await context.close();
+});
+
+test("upload recovery mints a new key when notes or source changes", async ({
+  browser,
+}) => {
+  const notesContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const notesPage = await notesContext.newPage();
+  const notesKeys: string[] = [];
+  notesPage.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/knowledge/documents")
+    ) {
+      notesKeys.push(request.headers()["idempotency-key"] ?? "");
+    }
+  });
+  await login(notesPage);
+  await installMocks(notesPage, {
+    lookup: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return {
+        body: { found: false, state: null, attempts: 1, result: null },
+      };
+    },
+  });
+  await notesPage.goto("/knowledge/upload");
+  await uploadFile(notesPage);
+  await notesPage.getByLabel(/Judul dokumen/u).fill("Kalender Akademik 2027/2028");
+  await notesPage.getByLabel(/Kategori/u).fill("Kalender Akademik");
+  await notesPage.getByLabel(/Tahun ajaran/u).fill("2027/2028");
+  await notesPage.getByLabel(/Berlaku mulai/u).fill("2027-07-01");
+  await notesPage.getByLabel(/Catatan versi/u).fill("Catatan awal");
+  await notesPage.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    notesPage.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect(
+    notesPage.getByRole("button", { name: "Coba lagi" }),
+  ).toBeEnabled();
+  await notesPage.getByRole("button", { name: "Ganti berkas" }).click();
+  await notesPage.getByLabel(/Catatan versi/u).fill("Catatan berubah");
+  await notesPage.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    notesPage.getByRole("status").filter({ hasText: "Unggah selesai" }).first(),
+  ).toBeVisible();
+  expect(notesKeys.length).toBeGreaterThanOrEqual(2);
+  assert.notEqual(
+    notesKeys[1],
+    notesKeys[0],
+    "changing version notes mints a new idempotency key",
+  );
+  await notesContext.close();
+
+  const sourceContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const sourcePage = await sourceContext.newPage();
+  const sourceKeys: string[] = [];
+  sourcePage.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/knowledge/documents")
+    ) {
+      sourceKeys.push(request.headers()["idempotency-key"] ?? "");
+    }
+  });
+  await login(sourcePage);
+  await installMocks(sourcePage, {
+    lookup: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return {
+        body: { found: false, state: null, attempts: 1, result: null },
+      };
+    },
+  });
+  await sourcePage.goto("/knowledge/upload");
+  await uploadFile(sourcePage);
+  await sourcePage
+    .getByLabel(/Judul dokumen/u)
+    .fill("Kalender Akademik 2027/2028");
+  await sourcePage.getByLabel(/Kategori/u).fill("Kalender Akademik");
+  await sourcePage.getByLabel(/Tahun ajaran/u).fill("2027/2028");
+  await sourcePage.getByLabel(/Berlaku mulai/u).fill("2027-07-01");
+  await sourcePage.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    sourcePage.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect(
+    sourcePage.getByRole("button", { name: "Coba lagi" }),
+  ).toBeEnabled();
+  await sourcePage.getByRole("button", { name: "Ganti berkas" }).click();
+  await sourcePage
+    .getByRole("button", { name: "Ganti", exact: true })
+    .click();
+  await uploadFile(
+    sourcePage,
+    "kalender-revisi-2027.docx",
+    "revised synthetic source bytes",
+  );
+  await sourcePage.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    sourcePage
+      .getByRole("status")
+      .filter({ hasText: "Unggah selesai" })
+      .first(),
+  ).toBeVisible();
+  expect(sourceKeys.length).toBeGreaterThanOrEqual(2);
+  assert.notEqual(
+    sourceKeys[1],
+    sourceKeys[0],
+    "replacing the source file mints a new idempotency key",
+  );
+  await sourceContext.close();
+});
+
+test("unit-scoped roles hide actions for out-of-scope documents", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page, "staff-b@alulum.test");
+  const approved = version({
+    status: "approved",
+    revision: 4,
+    approved_at: "2026-12-12T05:00:00Z",
+    reviewed_by: USER_ID,
+    reviewed_by_display_name: "Rina Maulani",
+  });
+  await installMocks(page, {
+    documentDetail: () =>
+      detail({
+        status: "approved",
+        latest_version_status: "approved",
+        latest_version: approved,
+      }),
+    versionDetail: () => versionDetail({ status: "approved" }),
+  });
+
+  await page.goto(`/knowledge/${DOC_ID}`);
+  await expect(
+    page.getByRole("heading", {
+      name: "Kalender Akademik 2027/2028",
+      level: 1,
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Unggah versi baru" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Tinjau ekstraksi" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Arsipkan dokumen" })).toHaveCount(0);
+
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+  await expect(
+    page.getByRole("heading", {
+      name: "Kalender Akademik 2027/2028",
+      level: 1,
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit koreksi" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publikasikan" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Proses ulang" })).toHaveCount(0);
+
+  await page.goto("/knowledge/review");
+  await expect(
+    page.getByRole("heading", { name: "Tinjauan Pengetahuan", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Tinjau", exact: true })).toHaveCount(0);
+
+  await page.goto("/knowledge/queue?status=failed");
+  await expect(
+    page.getByText("Kontak & Jam Layanan Sekretariat").first(),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Proses ulang" })).toHaveCount(0);
+
+  await context.close();
+});
+
+test("edit-correction action appears only for editable lifecycle states", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  let status = "pending_review";
+  await login(page);
+  await installMocks(page, {
+    versionDetail: () => versionDetail({ status }),
+  });
+
+  for (const next of [
+    "pending_review",
+    "approved",
+    "published",
+    "rejected",
+    "superseded",
+    "archived",
+    "failed",
+    "processing",
+  ]) {
+    status = next;
+    await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+    const edit = page.getByRole("button", { name: "Edit koreksi" });
+    if (next === "pending_review" || next === "approved") {
+      await expect(edit, `${next} should allow edit-correction`).toBeVisible();
+    } else {
+      await expect(edit, `${next} must hide edit-correction`).toHaveCount(0);
+    }
+  }
+
+  await context.close();
+});
+
+test("dialogs keep focus while typing on parent re-renders", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  let status = "pending_review";
+  await login(page);
+  await installMocks(page, {
+    versionDetail: () => versionDetail({ status }),
+  });
+
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+  await page.getByRole("button", { name: "Setujui", exact: true }).click();
+  let dialog = page.getByRole("dialog");
+  const firstCheckbox = dialog.getByLabel(
+    /Saya memeriksa ekstraksi dan berkas sumber/u,
+  );
+  await expect(firstCheckbox).toBeFocused();
+  const approveNotes = dialog.getByLabel(/Catatan keputusan \(opsional\)/u);
+  await approveNotes.focus();
+  await page.keyboard.type("Catatan persetujuan");
+  await page.waitForTimeout(50);
+  await expect(approveNotes).toBeFocused();
+  await expect(approveNotes).toHaveValue("Catatan persetujuan");
+  await dialog.getByRole("button", { name: "Batal" }).click();
+
+  await page.getByRole("button", { name: "Minta koreksi" }).click();
+  dialog = page.getByRole("dialog");
+  const changesReason = dialog.getByLabel(/Alasan koreksi/u);
+  await expect(changesReason).toBeFocused();
+  await changesReason.fill("");
+  await changesReason.focus();
+  await page.keyboard.type("Perbaiki tanggal");
+  await page.waitForTimeout(50);
+  await expect(changesReason).toBeFocused();
+  await expect(changesReason).toHaveValue("Perbaiki tanggal");
+  await dialog.getByRole("button", { name: "Batal" }).click();
+
+  status = "approved";
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+  await page.getByRole("button", { name: "Publikasikan" }).click();
+  dialog = page.getByRole("dialog");
+  const publishCheckbox = dialog.getByLabel(/Saya memahami bahwa/u);
+  await expect(publishCheckbox).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(50);
+  await expect(publishCheckbox).toBeFocused();
+  await expect(publishCheckbox).toBeChecked();
+  await dialog.getByRole("button", { name: "Batal" }).click();
+
+  await page.goto(`/knowledge/${DOC_ID}`);
+  await page.getByRole("button", { name: "Arsipkan dokumen" }).click();
+  dialog = page.getByRole("dialog");
+  const archiveReason = dialog.getByLabel(/Alasan arsip/u);
+  await expect(archiveReason).toBeFocused();
+  await page.keyboard.type("Digantikan kebijakan baru.");
+  await page.waitForTimeout(50);
+  await expect(archiveReason).toBeFocused();
+  await expect(archiveReason).toHaveValue("Digantikan kebijakan baru.");
 
   await context.close();
 });

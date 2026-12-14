@@ -238,7 +238,7 @@ export function DocumentList({
                 value={q}
                 onChange={(event) => setQ(event.target.value)}
                 maxLength={200}
-                placeholder="Cari judul atau isi dokumen"
+                placeholder="Cari judul dokumen"
                 className="h-11 pl-9"
               />
             </div>

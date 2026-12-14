@@ -24,6 +24,7 @@ import {
   initialUploadRecovery,
   KNOWLEDGE_UPLOAD_TIMEOUT_MS,
   KNOWLEDGE_VERSION_NOTES_MAX,
+  knowledgeUploadFingerprint,
   lookupIntake,
   retryDisabledReason,
   uploadAnnouncementBucket,
@@ -73,6 +74,7 @@ type LogicalUpload = {
   key: string;
   operation: "create_document" | "create_version";
   documentId?: string;
+  fingerprint: string;
 };
 
 type MetadataFields = {
@@ -226,8 +228,40 @@ export function UploadFlow({
     uploadAbortRef.current?.abort();
   }
 
+  function uploadFingerprint(selected: File): string {
+    return knowledgeUploadFingerprint({
+      operation: versionMode ? "create_version" : "create_document",
+      documentId,
+      file: selected,
+      title: fields.title,
+      educationUnitId: fields.educationUnitId,
+      category: fields.category,
+      language: fields.language,
+      academicYear: fields.academicYear,
+      validFrom: fields.validFrom,
+      validUntil: fields.validUntil,
+      versionNotes: fields.versionNotes,
+    });
+  }
+
   async function startUpload(retry: boolean) {
     if (!file) return;
+    const fingerprint = uploadFingerprint(file);
+    if (
+      logicalUploadRef.current &&
+      logicalUploadRef.current.fingerprint !== fingerprint
+    ) {
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      logicalUploadRef.current = null;
+      const reset = initialUploadRecovery(maxAttempts);
+      recoveryRef.current = reset;
+      setRecovery(reset);
+      setLookupError(null);
+      setLookupBusy(false);
+    }
     const current = recoveryRef.current;
     if (retry && !canRetryUpload(current)) return;
     const next = uploadRecoveryNext(current, { type: "start" });
@@ -238,6 +272,7 @@ export function UploadFlow({
         key: globalThis.crypto.randomUUID(),
         operation: versionMode ? "create_version" : "create_document",
         documentId,
+        fingerprint,
       };
     }
     const logical = logicalUploadRef.current;

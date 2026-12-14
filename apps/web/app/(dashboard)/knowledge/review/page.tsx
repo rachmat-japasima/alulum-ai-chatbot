@@ -21,10 +21,6 @@ export default function KnowledgeReviewPage() {
 async function ReviewQueue() {
   const { session, units } = await knowledgePageContext();
   return (
-    <QueueView
-      variant="review"
-      permissions={session.permissions}
-      units={units}
-    />
+    <QueueView variant="review" roles={session.roles} units={units} />
   );
 }
