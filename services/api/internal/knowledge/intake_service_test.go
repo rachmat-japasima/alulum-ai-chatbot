@@ -1,0 +1,139 @@
+package knowledge
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+)
+
+type previewRepository struct {
+	IntakeRepository
+	scope VersionScope
+}
+
+func (r *previewRepository) LoadVersionScope(context.Context, uuid.UUID, uuid.UUID) (VersionScope, error) {
+	return r.scope, nil
+}
+
+func TestExtractionPreviewUsesUnicodeCodePoints(t *testing.T) {
+	documentID, versionID, unitID := uuid.New(), uuid.New(), uuid.New()
+	text := "A😀e\u0301قZ"
+	repo := &previewRepository{scope: VersionScope{
+		DocumentScope: DocumentScope{DocumentID: documentID, UnitID: unitID},
+		VersionID:     versionID, VersionRevision: 7, Extraction: &text, ContentSHA256: sha256Hex([]byte(text)),
+	}}
+	service := NewIntakeService(repo, nil, DefaultIntakePolicy())
+	actor := access.Principal{UserID: uuid.New(), Assignments: []access.Assignment{{Scope: access.Scope{Type: access.ScopeUnit, EducationUnitIDs: []uuid.UUID{unitID}}, Permissions: []string{PermissionRead}}}}
+	var rebuilt strings.Builder
+	offset := 0
+	for {
+		preview, err := service.ExtractionPreview(context.Background(), ExtractionPreviewInput{Actor: actor, DocumentID: documentID, VersionID: versionID, Offset: offset, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.TotalChars != len([]rune(text)) {
+			t.Fatalf("total chars = %d", preview.TotalChars)
+		}
+		rebuilt.WriteString(preview.Text)
+		if !preview.HasMore {
+			if preview.NextOffset != nil {
+				t.Fatal("next offset should be null at end")
+			}
+			break
+		}
+		offset = *preview.NextOffset
+	}
+	if rebuilt.String() != text {
+		t.Fatalf("windows = %q, want %q", rebuilt.String(), text)
+	}
+	preview, err := service.ExtractionPreview(context.Background(), ExtractionPreviewInput{Actor: actor, DocumentID: documentID, VersionID: versionID, Offset: len([]rune(text)), Limit: 2})
+	if err != nil || preview.Text != "" || preview.HasMore {
+		t.Fatalf("offset==total preview = %+v err=%v", preview, err)
+	}
+	_, err = service.ExtractionPreview(context.Background(), ExtractionPreviewInput{Actor: actor, DocumentID: documentID, VersionID: versionID, Offset: len([]rune(text)) + 1, Limit: 2})
+	assertDomainCode(t, err, "INVALID_EXTRACTION_WINDOW")
+}
+
+func TestFingerprintExcludesUploadAttemptAndCoversFileIdentity(t *testing.T) {
+	metadata := []byte(`{"title":"Rules","education_unit_id":"one"}`)
+	fileHash := strings.Repeat("a", 64)
+	first := intakeFingerprint(OperationCreateDocument, "/api/v1/knowledge/documents", metadata, fileHash)
+	second := intakeFingerprint(OperationCreateDocument, "/api/v1/knowledge/documents", metadata, fileHash)
+	if first != second || len(first) != 64 {
+		t.Fatalf("fingerprints are not stable: %s %s", first, second)
+	}
+	if first == intakeFingerprint(OperationCreateDocument, "/api/v1/knowledge/documents", metadata, strings.Repeat("b", 64)) {
+		t.Fatal("file hash did not affect the request fingerprint")
+	}
+	if first == intakeFingerprint(OperationCreateVersion, "/api/v1/knowledge/documents/one/versions", metadata, fileHash) {
+		t.Fatal("operation or canonical path did not affect the request fingerprint")
+	}
+}
+
+func TestDomainValidationAndStableErrors(t *testing.T) {
+	if err := validateReason("no"); err == nil {
+		t.Fatal("short reason accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_REASON")
+	}
+	if err := validateReason("valid reason"); err != nil {
+		t.Fatal(err)
+	}
+	from, until := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := validateValidity(&from, &until); err == nil {
+		t.Fatal("invalid validity window accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_VALIDITY_WINDOW")
+	}
+	if validExtractor("manual-v1") != true || validExtractor("parser-v9") != false {
+		t.Fatal("extractor validation mismatch")
+	}
+	if validFailureCode(FailureExtractCorrupt) != true || validFailureCode("RAW_ERROR") != false {
+		t.Fatal("failure validation mismatch")
+	}
+	if err := domainErrorFrom(&KnowledgeError{Code: CodeUnsupportedFileType, message: "safe"}); err == nil {
+		assertDomainCode(t, err, string(CodeUnsupportedFileType))
+	}
+	actor := access.Principal{UserID: uuid.New(), Assignments: []access.Assignment{{Scope: access.Scope{Type: access.ScopeAllUnits}, Permissions: []string{PermissionRead}}}}
+	service := NewIntakeService(nil, nil, DefaultIntakePolicy())
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, LatestStatuses: []string{"draft"}, Limit: 1}); err == nil {
+		t.Fatal("document status accepted as a latest-version filter")
+	} else {
+		assertDomainCode(t, err, "INVALID_STATUS")
+	}
+}
+
+func TestJobAttentionRulesAndPolicyExposure(t *testing.T) {
+	now := time.Now().UTC()
+	queued := &IngestionJobSummary{State: JobQueued, UpdatedAt: now}
+	if !jobNeedsAttention(queued, now.Add(-11*time.Minute), now, 10*time.Minute) {
+		t.Fatal("aged queued job did not need attention")
+	}
+	leased := &IngestionJobSummary{State: JobLeased, LeaseExpiresAt: ptrTime(now.Add(-time.Minute)), UpdatedAt: now}
+	if !jobNeedsAttention(leased, now, now, 10*time.Minute) {
+		t.Fatal("expired leased job did not need attention")
+	}
+	healthy := &IngestionJobSummary{State: JobQueued, UpdatedAt: now}
+	if jobNeedsAttention(healthy, now.Add(-time.Minute), now, 10*time.Minute) {
+		t.Fatal("healthy job needed attention")
+	}
+	service := NewIntakeService(nil, nil, DefaultIntakePolicy())
+	policy := service.Policy()
+	if policy.MaxFileBytes != 25_000_000 || policy.MaxMultipartRequestBytes != 27_000_000 || policy.MaxExtractionRunes != 1_200_000 {
+		t.Fatalf("unexpected policy view: %+v", policy)
+	}
+}
+
+func assertDomainCode(t *testing.T, err error, want string) {
+	t.Helper()
+	code, ok := DomainErrorCode(err)
+	if !ok || code != want {
+		t.Fatalf("domain code = %q ok=%t, want %q: %v", code, ok, want, err)
+	}
+}
+
+func ptrTime(value time.Time) *time.Time { return &value }
