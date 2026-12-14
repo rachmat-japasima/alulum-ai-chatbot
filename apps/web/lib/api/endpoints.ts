@@ -12,4 +12,26 @@ export const endpoints = {
   executions: {
     detail: (id: string) => `/ai/runs/${encodeURIComponent(id)}`,
   },
+  knowledge: {
+    intakePolicy: "/knowledge/intake-policy",
+    intakeLookup: (idempotencyKey: string) =>
+      `/knowledge/intake-requests/${encodeURIComponent(idempotencyKey)}`,
+    documents: "/knowledge/documents",
+    document: (id: string) => `/knowledge/documents/${encodeURIComponent(id)}`,
+    versions: (id: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions`,
+    version: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`,
+    extraction: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/extraction`,
+    review: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/review`,
+    publish: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/publish`,
+    reprocess: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/reprocess`,
+    source: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/source`,
+    archive: (id: string) => `/knowledge/documents/${encodeURIComponent(id)}/archive`,
+  },
 } as const;

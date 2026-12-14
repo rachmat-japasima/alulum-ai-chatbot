@@ -1,0 +1,851 @@
+import assert from "node:assert/strict";
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+const webBaseURL = process.env.PLAYWRIGHT_BASE_URL;
+const staffPassword = process.env.E2E_STAFF_PASSWORD;
+
+assert.ok(webBaseURL, "PLAYWRIGHT_BASE_URL is required");
+assert.ok(staffPassword, "E2E_STAFF_PASSWORD is required");
+const password: string = staffPassword;
+
+const DOC_ID = "0190f5b0-0000-7000-8000-000000000100";
+const VERSION_ID = "0190f5b0-0000-7000-8000-000000000101";
+const USER_ID = "0190f5b0-0000-7000-8000-000000000002";
+const JOB_ID = "0190f5b0-0000-7000-8000-000000000102";
+const HASH = "e4a9c712".padEnd(64, "0");
+
+type VersionOverrides = Partial<Record<string, unknown>>;
+type DocumentOverrides = Partial<Record<string, unknown>>;
+
+function version(overrides: VersionOverrides = {}) {
+  return {
+    id: VERSION_ID,
+    document_id: DOC_ID,
+    version_number: 3,
+    status: "pending_review",
+    original_filename: "kalender-akademik-2027.docx",
+    mime_type:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    size_bytes: 421_888,
+    extraction_char_count: 1200,
+    extraction_byte_count: 1300,
+    language: "id",
+    revision: 3,
+    created_by: USER_ID,
+    created_at: "2026-12-12T03:40:00Z",
+    updated_at: "2026-12-12T04:00:00Z",
+    created_by_display_name: "Rina Maulani",
+    academic_year: "2027/2028",
+    valid_from: "2027-07-01T00:00:00Z",
+    valid_until: "2028-06-30T23:59:59Z",
+    failure_code: null,
+    extracted_at: "2026-12-12T04:00:00Z",
+    approved_at: null,
+    published_at: null,
+    superseded_at: null,
+    archived_at: null,
+    reviewed_by: null,
+    reviewed_by_display_name: null,
+    published_by: null,
+    published_by_display_name: null,
+    latest_job: {
+      id: JOB_ID,
+      kind: "extract",
+      state: "queued",
+      attempts: 1,
+      max_attempts: 3,
+      available_at: "2026-12-12T04:00:00Z",
+      lease_expires_at: null,
+      last_error_code: null,
+      updated_at: "2026-12-12T04:00:00Z",
+      age_seconds: 12,
+      attention: false,
+    },
+    ...overrides,
+  };
+}
+
+function extractionMetadata(overrides: Record<string, unknown> = {}) {
+  return {
+    extractor: "docx-v1",
+    extractor_version: "1",
+    content_sha256: HASH,
+    extraction_char_count: 1200,
+    extraction_byte_count: 1300,
+    warnings: [
+      {
+        code: "DATE",
+        message: "Dua tanggal pada tabel perlu diperiksa.",
+      },
+    ],
+    manual_edited_by: null,
+    manual_edited_at: null,
+    latest_extraction_transition_reason: null,
+    discarded_manual_edit: false,
+    ...overrides,
+  };
+}
+
+function document(overrides: DocumentOverrides = {}) {
+  return {
+    id: DOC_ID,
+    title: "Kalender Akademik 2027/2028",
+    category: "Kalender Akademik",
+    education_unit_id: "21000000-0000-4000-8000-000000000001",
+    status: "pending_review",
+    revision: 3,
+    created_by: USER_ID,
+    created_at: "2026-12-12T03:40:00Z",
+    updated_at: "2026-12-12T04:00:00Z",
+    archived_at: null,
+    latest_version: version(),
+    published_version: null,
+    latest_version_status: "pending_review",
+    has_published_version: false,
+    version_count: 3,
+    archive_reason: null,
+    ...overrides,
+  };
+}
+
+function detail(overrides: DocumentOverrides = {}) {
+  return {
+    ...document(overrides),
+    latest_review: {
+      decision: "changes_requested",
+      notes: "Rentang tanggal tabel belum konsisten.",
+      reviewer_id: USER_ID,
+      reviewer_display_name: "Siti Rahmawati",
+      created_at: "2026-12-12T04:00:00Z",
+    },
+    latest_extraction_metadata: extractionMetadata(),
+    archive: null,
+  };
+}
+
+function versionDetail(overrides: VersionOverrides = {}) {
+  return {
+    ...version(overrides),
+    extraction_metadata: extractionMetadata(),
+    last_review: null,
+    previous_extraction_sha256: null,
+  };
+}
+
+function pageEnvelope(data: unknown[]) {
+  return {
+    data,
+    meta: {
+      request_id: "req-e2e",
+      trace_id: "0123456789abcdef0123456789abcdef",
+      pagination: { limit: 50, offset: 0, total: data.length },
+    },
+  };
+}
+
+function resource(data: unknown) {
+  return { data, meta: { request_id: "req-e2e", trace_id: "trace-e2e" } };
+}
+
+function error(code: string, status: number, details?: unknown) {
+  return {
+    status,
+    contentType: "application/json",
+    body: JSON.stringify({
+      error: {
+        code,
+        message: code,
+        request_id: "req-e2e",
+        details,
+      },
+    }),
+  };
+}
+
+async function json(route: Route, body: unknown, status = 200) {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  });
+}
+
+async function login(page: Page, email = "staff-a@alulum.test") {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Kata sandi").fill(password);
+  await page.getByRole("button", { name: "Masuk" }).click();
+  await page.waitForURL("**/dashboard");
+}
+
+type MockOptions = {
+  uploadResponse?: () => { status: number; body: unknown };
+  lookup?: () => { status?: number; body: unknown };
+  listMode?: "ready" | "error" | "empty" | "forbidden";
+  documents?: () => unknown[];
+  documentDetail?: () => unknown;
+  versionDetail?: () => unknown;
+  review?: () => { status: number; body: unknown };
+  publish?: () => { status: number; body: unknown };
+  archive?: () => { status: number; body: unknown };
+  reprocess?: () => { status: number; body: unknown };
+};
+
+async function installMocks(page: Page, options: MockOptions = {}) {
+  let uploadPosts = 0;
+  let lookups = 0;
+
+  await page.route("**/api/v1/knowledge/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+
+    if (path.endsWith("/intake-policy")) {
+      await json(
+        route,
+        resource({
+          supported_formats: ["txt", "md", "csv", "docx"],
+          max_file_bytes: 25_000_000,
+          max_multipart_request_bytes: 27_000_000,
+          max_extraction_bytes: 5_242_880,
+          max_extraction_runes: 1_200_000,
+          max_extraction_json_bytes: 12_582_912,
+          extraction_default_limit: 50_000,
+          extraction_max_limit: 1_000_000,
+          body_read_timeout_ms: 120_000,
+          max_upload_attempts: 3,
+        }),
+      );
+      return;
+    }
+
+    if (path.includes("/intake-requests/")) {
+      lookups += 1;
+      const result = options.lookup?.();
+      const body =
+        result?.body ??
+        (lookups === 1
+          ? { found: false, state: null, attempts: 1, result: null }
+          : {
+              found: true,
+              state: "completed",
+              attempts: 1,
+              result: { document: document(), version: version() },
+            });
+      await json(route, resource(body), result?.status ?? 200);
+      return;
+    }
+
+    if (path.endsWith("/knowledge/documents") && method === "GET") {
+      if (options.listMode === "error") {
+        await route.fulfill(error("KNOWLEDGE_UNAVAILABLE", 503));
+        return;
+      }
+      if (options.listMode === "forbidden") {
+        await route.fulfill(
+          error("FORBIDDEN", 403, { required_permission: "knowledge.read" }),
+        );
+        return;
+      }
+      const latest = url.searchParams.get("latest_version_status");
+      const jobAttention = url.searchParams.get("job_attention") === "true";
+      if (jobAttention) {
+        await json(
+          route,
+          pageEnvelope([document({ latest_version_status: "failed" })]),
+        );
+        return;
+      }
+      let rows =
+        options.documents?.() ??
+        [
+          document(),
+          document({
+            id: "0190f5b0-0000-7000-8000-000000000200",
+            title: "Panduan PPDB 2027/2028",
+            status: "processing",
+            latest_version_status: "processing",
+            has_published_version: false,
+          }),
+          document({
+            id: "0190f5b0-0000-7000-8000-000000000300",
+            title: "Kontak & Jam Layanan Sekretariat",
+            status: "published",
+            latest_version_status: "failed",
+            has_published_version: true,
+            published_version: version({
+              id: "0190f5b0-0000-7000-8000-000000000301",
+            }),
+          }),
+        ];
+      if (latest) {
+        rows = rows.filter(
+          (row) =>
+            (row as { latest_version_status?: string }).latest_version_status ===
+            latest,
+        );
+      }
+      if (options.listMode === "empty") rows = [];
+      await json(route, pageEnvelope(rows));
+      return;
+    }
+
+    if (path.endsWith("/knowledge/documents") && method === "POST") {
+      uploadPosts += 1;
+      const result = options.uploadResponse?.();
+      if (result) {
+        await json(route, result.body, result.status);
+        return;
+      }
+      if (uploadPosts === 1) {
+        await route.fulfill(
+          error("REQUEST_TIMEOUT", 408, {
+            phase: "body",
+            timeout_ms: 120_000,
+          }),
+        );
+        return;
+      }
+      await json(
+        route,
+        resource({ document: document(), version: version() }),
+        201,
+      );
+      return;
+    }
+
+    if (path.match(/\/knowledge\/documents\/[^/]+\/archive$/u)) {
+      const result = options.archive?.();
+      await json(
+        route,
+        result?.body ??
+          resource({
+            document: document({ status: "archived" }),
+            archived_version_ids: [VERSION_ID],
+            cancelled_job_ids: [],
+            archive_reason: "Digantikan kebijakan baru.",
+          }),
+        result?.status ?? 200,
+      );
+      return;
+    }
+
+    if (path.endsWith("/versions") && method === "GET") {
+      await json(
+        route,
+        pageEnvelope([version(), version({ id: "v2", version_number: 2 })]),
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/extraction$/u) && method === "GET") {
+      await json(
+        route,
+        resource({
+          version_id: VERSION_ID,
+          revision: 3,
+          content_sha256: HASH,
+          offset: 0,
+          limit: 50_000,
+          total_chars: 34,
+          text: "Tahun ajaran dimulai 13 Juli 2027.",
+          has_more: false,
+          next_offset: null,
+        }),
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/extraction$/u) && method === "PUT") {
+      await json(
+        route,
+        resource({
+          version: version({ revision: 4, status: "pending_review" }),
+          previous_sha256: HASH,
+          content_sha256: "1".repeat(64),
+          reason: "Tanggal dikoreksi.",
+        }),
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/review$/u)) {
+      const result = options.review?.();
+      await json(
+        route,
+        result?.body ??
+          resource({
+            version: version({ status: "approved", revision: 4 }),
+            review: {
+              decision: "approved",
+              notes: "Sesuai sumber.",
+              reviewer_id: USER_ID,
+              reviewer_display_name: "Rina Maulani",
+              created_at: "2026-12-12T05:00:00Z",
+            },
+          }),
+        result?.status ?? 200,
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/publish$/u)) {
+      const result = options.publish?.();
+      await json(
+        route,
+        result?.body ??
+          resource({
+            version: version({ status: "published", revision: 5 }),
+            published_version: null,
+          }),
+        result?.status ?? 200,
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/reprocess$/u)) {
+      const result = options.reprocess?.();
+      await json(
+        route,
+        result?.body ??
+          resource({
+            version: version({ status: "processing", revision: 4 }),
+            discarded_manual_edit: false,
+            job: version().latest_job,
+          }),
+        result?.status ?? 202,
+      );
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+\/source$/u)) {
+      await route.fulfill({
+        status: 200,
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "content-disposition":
+            'attachment; filename="kalender-akademik-2027.docx"',
+        },
+        body: "synthetic source bytes",
+      });
+      return;
+    }
+
+    if (path.match(/\/versions\/[^/]+$/u) && method === "GET") {
+      await json(route, resource(options.versionDetail?.() ?? versionDetail()));
+      return;
+    }
+
+    if (path.match(/\/knowledge\/documents\/[^/]+$/u) && method === "GET") {
+      await json(route, resource(options.documentDetail?.() ?? detail()));
+      return;
+    }
+
+    await route.fulfill(error("NOT_FOUND", 404));
+  });
+}
+
+async function uploadFile(page: Page) {
+  await page.getByLabel("Pilih berkas sumber").setInputFiles({
+    name: "kalender-akademik-2027.docx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: Buffer.from("synthetic source bytes"),
+  });
+}
+
+test("knowledge list, attention link, and six approved viewports", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page);
+  await page.goto("/knowledge");
+
+  await expect(
+    page.getByRole("heading", { name: "Basis Pengetahuan", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Perlu tindakan").first()).toBeVisible();
+  await expect(
+    page.getByText("Kalender Akademik 2027/2028").first(),
+  ).toBeVisible();
+  await expect(page.getByText("Dipublikasikan").first()).toBeVisible();
+  await expect(page.getByText("Gagal").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Buka antrean" })).toBeVisible();
+
+  for (const [width, height] of [
+    [360, 800],
+    [390, 844],
+    [768, 1024],
+    [1024, 768],
+    [1280, 800],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(150);
+    const overflow = await page.evaluate(
+      () => globalThis.document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(
+      overflow,
+      `${width}x${height} must not scroll horizontally`,
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: `test-results/knowledge-list-${width}x${height}.png`,
+      fullPage: true,
+    });
+  }
+
+  await context.close();
+});
+
+test("upload timeout enters checking, performs lookup before retry, then succeeds", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  const calls = { lookups: 0 };
+  await installMocks(page, {
+    lookup: () => {
+      calls.lookups += 1;
+      return {
+        body: {
+          found: false,
+          state: null,
+          attempts: 1,
+          result: null,
+        },
+      };
+    },
+  });
+  await page.goto("/knowledge/upload");
+  await uploadFile(page);
+
+  await page
+    .getByLabel(/Judul dokumen/u)
+    .fill("Kalender Akademik 2027/2028");
+  await page.getByLabel(/Kategori/u).fill("Kalender Akademik");
+  await page.getByLabel(/Tahun ajaran/u).fill("2027/2028");
+  await page.getByLabel(/Berlaku mulai/u).fill("2027-07-01");
+  await page.getByRole("button", { name: "Unggah dan proses" }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "Unggahan tidak selesai" }),
+  ).toBeVisible();
+  await expect(page.getByText(/120 detik/u).first()).toBeVisible();
+  await expect(page.getByText("60 detik")).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "Coba lagi" });
+  await expect(retry).toBeDisabled();
+  await expect(page.getByText("Belum ada")).toBeVisible();
+  expect(calls.lookups).toBeGreaterThan(0);
+  await expect(retry).toBeEnabled();
+
+  await retry.click();
+  await expect(
+    page.getByRole("heading", { name: "Unggah selesai" }),
+  ).toBeVisible();
+  await expect(page.getByText("Diproses").first()).toBeVisible();
+
+  await context.close();
+});
+
+test("processing, pending review, failed queues and safe error copy", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page);
+  await page.goto("/knowledge/queue");
+
+  await expect(
+    page.getByRole("heading", { name: "Antrean pemrosesan", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Diproses" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "Gagal" }).click();
+  await expect(
+    page.getByText("Kontak & Jam Layanan Sekretariat").first(),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Menunggu tinjauan" }).click();
+  await expect(
+    page.getByText("Kalender Akademik 2027/2028").first(),
+  ).toBeVisible();
+
+  await page.goto("/knowledge/review");
+  await expect(
+    page.getByRole("heading", { name: "Tinjauan Pengetahuan", level: 1 }),
+  ).toBeVisible();
+
+  await context.close();
+
+  const errorContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const errorPage = await errorContext.newPage();
+  await login(errorPage);
+  await installMocks(errorPage, { listMode: "error" });
+  await errorPage.goto("/knowledge");
+  await expect(
+    errorPage.getByRole("heading", {
+      name: "Daftar dokumen tidak dapat dimuat",
+    }),
+  ).toBeVisible();
+  await expect(
+    errorPage.getByText(/Layanan pengetahuan sementara tidak tersedia/u),
+  ).toBeVisible();
+  await errorContext.close();
+
+  const emptyContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const emptyPage = await emptyContext.newPage();
+  await login(emptyPage);
+  await installMocks(emptyPage, { listMode: "empty" });
+  await emptyPage.goto("/knowledge");
+  await expect(emptyPage.getByText("Belum ada dokumen")).toBeVisible();
+  await emptyContext.close();
+
+  const forbiddenContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const forbiddenPage = await forbiddenContext.newPage();
+  await login(forbiddenPage);
+  await installMocks(forbiddenPage, { listMode: "forbidden" });
+  await forbiddenPage.goto("/knowledge");
+  await expect(
+    forbiddenPage.getByText(/Anda tidak memiliki izin untuk tindakan ini/u),
+  ).toBeVisible();
+  await expect(
+    forbiddenPage.getByText(/required_permission|knowledge\.read/u),
+  ).toHaveCount(0);
+  await forbiddenContext.close();
+});
+
+test("extraction edit, self-review approval, and atomic publish", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+
+  let approved = false;
+  let published = false;
+  await installMocks(page, {
+    versionDetail: () =>
+      versionDetail(
+        approved
+          ? {
+              status: published ? "published" : "approved",
+              revision: published ? 5 : 4,
+            }
+          : {},
+      ),
+    review: () => {
+      approved = true;
+      return {
+        status: 200,
+        body: resource({
+          version: version({ status: "approved", revision: 4 }),
+          review: {
+            decision: "approved",
+            notes: "Sesuai sumber.",
+            reviewer_id: USER_ID,
+            reviewer_display_name: "Rina Maulani",
+            created_at: "2026-12-12T05:00:00Z",
+          },
+        }),
+      };
+    },
+    publish: () => {
+      published = true;
+      return {
+        status: 200,
+        body: resource({
+          version: version({ status: "published", revision: 5 }),
+          published_version: null,
+        }),
+      };
+    },
+  });
+
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+
+  await expect(
+    page.getByRole("heading", {
+      name: "Kalender Akademik 2027/2028",
+      level: 1,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText(/Pengunggah = reviewer/u).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit koreksi" }).click();
+  const editor = page.getByLabel(/Teks ekstraksi/u);
+  await editor.fill(
+    "Tahun ajaran dimulai 13 Juli 2027. Tanggal telah dikoreksi.",
+  );
+  await page
+    .getByLabel(/Alasan koreksi/u)
+    .fill("Tanggal dikoreksi sesuai sumber.");
+  await page.getByRole("button", { name: "Simpan koreksi" }).click();
+  await expect(page.getByText(/Koreksi tersimpan/u).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Setujui", exact: true }).click();
+  const approveDialog = page.getByRole("dialog");
+  await approveDialog
+    .getByLabel(/Saya memeriksa ekstraksi dan berkas sumber/u)
+    .check();
+  await approveDialog
+    .getByLabel(/Metadata dan masa berlaku sesuai tujuan dokumen/u)
+    .check();
+  await approveDialog.getByRole("button", { name: "Setujui v3" }).click();
+  await expect(page.getByText(/Persetujuan tercatat/u).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Publikasikan" }).click();
+  const publishDialog = page.getByRole("dialog");
+  await publishDialog
+    .getByLabel(/Saya memahami bahwa/u)
+    .check();
+  await publishDialog
+    .getByRole("button", { name: "Publikasikan", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Versi 3 telah dipublikasikan/u }),
+  ).toBeVisible();
+
+  await context.close();
+});
+
+test("failed version reprocess, archive dialog, and source download", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    documentDetail: () =>
+      detail({
+        status: "published",
+        has_published_version: true,
+        latest_version_status: "failed",
+        published_version: version({
+          id: "v2",
+          version_number: 2,
+          status: "published",
+        }),
+        latest_version: version({
+          status: "failed",
+          failure_code: "EXTRACT_CORRUPT",
+          revision: 4,
+        }),
+      }),
+    archive: () => ({
+      status: 200,
+      body: resource({
+        document: document({ status: "archived" }),
+        archived_version_ids: [VERSION_ID],
+        cancelled_job_ids: [],
+        archive_reason: "Digantikan kebijakan baru.",
+      }),
+    }),
+  });
+  await page.goto(`/knowledge/${DOC_ID}`);
+
+  await expect(
+    page.getByText(/Konten aktif tetap aman/u).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Berkas tidak dapat dibaca/u).first(),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Proses ulang" }).first().click();
+  await expect(page.getByText(/Proses ulang diterima/u).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Arsipkan dokumen" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/Alasan arsip/u).fill("Digantikan kebijakan baru.");
+  await dialog
+    .getByRole("button", { name: "Arsipkan", exact: true })
+    .click();
+  await expect(page.getByText(/Dokumen diarsipkan/u).first()).toBeVisible();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Unduh sumber" }).first().click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("kalender-akademik-2027.docx");
+
+  await context.close();
+});
+
+test("review conflict refetches and presents the current revision", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    review: () => ({
+      status: 409,
+      body: {
+        error: {
+          code: "REVISION_CONFLICT",
+          message: "This item changed after it was loaded.",
+          request_id: "req-409",
+          details: {
+            resource_type: "version",
+            current_revision: 4,
+            expected_revision: 3,
+            current_status: "pending_review",
+            latest_version_status: "pending_review",
+          },
+        },
+      },
+    }),
+  });
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+
+  await page.getByRole("button", { name: "Setujui", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByLabel(/Saya memeriksa ekstraksi dan berkas sumber/u)
+    .check();
+  await dialog
+    .getByLabel(/Metadata dan masa berlaku sesuai tujuan dokumen/u)
+    .check();
+  await dialog.getByRole("button", { name: "Setujui v3" }).click();
+
+  await expect(page.getByText("Data telah berubah").first()).toBeVisible();
+  await expect(page.getByText(/Revisi saat ini 4/u).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Muat ulang versi terbaru" }),
+  ).toBeVisible();
+
+  await context.close();
+});
