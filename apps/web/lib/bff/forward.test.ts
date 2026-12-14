@@ -239,6 +239,129 @@ test("multipart boundary is forwarded byte-for-byte", async () => {
   assert.equal(headers.get("knowledge-upload-attempt"), "2");
 });
 
+async function readRequestBody(init: RequestInit): Promise<Uint8Array> {
+  const reader = (init.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    length += value.byteLength;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+test("document and version creation forward multipart version_notes untouched", async () => {
+  const boundary = "custom-boundary-123";
+  const body = [
+    `--${boundary}`,
+    'Content-Disposition: form-data; name="version_notes"',
+    "",
+    "Catatan versi awal",
+    `--${boundary}`,
+    'Content-Disposition: form-data; name="file"; filename="doc.pdf"',
+    "Content-Type: application/pdf",
+    "",
+    "PDFBYTES",
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+
+  for (const path of [
+    "/api/v1/knowledge/documents",
+    `/api/v1/knowledge/documents/${document}/versions`,
+  ]) {
+    let received: { body?: Uint8Array; contentType?: string | null } = {};
+    const fetchImpl: typeof fetch = async (_input, init = {}) => {
+      received = {
+        body: await readRequestBody(init),
+        contentType: new Headers(init.headers).get("content-type"),
+      };
+      return Response.json({ data: {} }, { status: 201 });
+    };
+    const response = await forwardWithDependencies(
+      request("POST", path, {
+        body,
+        headers: {
+          "content-type": `multipart/form-data; boundary=${boundary}`,
+          "idempotency-key": "upload-key-1",
+          "knowledge-upload-attempt": "1",
+        },
+      }),
+      dependencies(fetchImpl),
+    );
+    assert.equal(response.status, 201, path);
+    assert.equal(received.contentType, `multipart/form-data; boundary=${boundary}`);
+    const forwarded = new TextDecoder().decode(received.body);
+    assert.equal(forwarded, body, path);
+    assert.match(forwarded, /name="version_notes"\r\n\r\nCatatan versi awal/u);
+  }
+});
+
+test("documents list and version detail forward gen6 query and additive JSON unchanged", async () => {
+  const query =
+    "status=pending_review&latest_version_status=pending_review" +
+    "&latest_review_decision=changes_requested&page=2&page_size=25";
+  const listPayload = {
+    data: {
+      items: [
+        {
+          id: document,
+          status: "pending_review",
+          latest_version_status: "pending_review",
+          latest_review_decision: "changes_requested",
+        },
+      ],
+    },
+    meta: { page: 2, page_size: 25, total: 1 },
+  };
+  const versionPayload = {
+    data: {
+      id: version,
+      content_sha256:
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      version_notes: "Catatan versi awal",
+      review_count: 1,
+      reviews: [
+        {
+          decision: "approved",
+          notes: "ok",
+          reviewer_id: "10000000-0000-4000-8000-000000000001",
+          reviewer_display_name: "Rina Reviewer",
+          created_at: "2026-01-02T03:04:05Z",
+        },
+      ],
+    },
+  };
+
+  const list = capture(Response.json(listPayload, { status: 200 }));
+  const listResponse = await forwardWithDependencies(
+    request("GET", `/api/v1/knowledge/documents?${query}`),
+    dependencies(list.fetchImpl),
+  );
+  assert.equal(listResponse.status, 200);
+  assert.equal(list.calls[0].url, `${UPSTREAM}/api/v1/knowledge/documents?${query}`);
+  assert.deepEqual(await listResponse.json(), listPayload);
+
+  const detail = capture(Response.json(versionPayload, { status: 200 }));
+  const detailResponse = await forwardWithDependencies(
+    request(
+      "GET",
+      `/api/v1/knowledge/documents/${document}/versions/${version}`,
+    ),
+    dependencies(detail.fetchImpl),
+  );
+  assert.equal(detailResponse.status, 200);
+  assert.deepEqual(await detailResponse.json(), versionPayload);
+});
+
 test("content-type rules cover upload, extraction, and existing POST routes", async () => {
   const rejected = [
     ["POST", "/api/v1/knowledge/documents", "application/json", "UNSUPPORTED_MEDIA_TYPE"],
