@@ -24,12 +24,14 @@ import {
   KNOWLEDGE_UPLOAD_TIMEOUT_MS,
   lookupIntake,
   retryDisabledReason,
+  uploadAnnouncementBucket,
   uploadDocument,
   uploadRecoveryNext,
   uploadVersion,
   type CreateKnowledgeIntakeResult,
   type KnowledgeIntakePolicy,
   type KnowledgeUnit,
+  type UploadProgress,
   type UploadRecoveryState,
 } from "@/lib/api/knowledge.ts";
 import {
@@ -45,7 +47,6 @@ import {
   AlertBox,
   ErrorPanel,
   LoadingPanel,
-  ProgressBar,
   StatusBadge,
   useAsync,
 } from "./ui.tsx";
@@ -117,8 +118,13 @@ export function UploadFlow({
   const logicalUploadRef = useRef<LogicalUpload | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const announcedBucketRef = useRef(-1);
 
-  const [progress, setProgress] = useState(0);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
+    null,
+  );
+  const [announcement, setAnnouncement] = useState("Mengunggah berkas…");
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [result, setResult] = useState<CreateKnowledgeIntakeResult | null>(null);
@@ -132,22 +138,11 @@ export function UploadFlow({
   }, [step]);
 
   useEffect(() => {
-    if (step !== "uploading") return;
-    const timer = window.setInterval(() => {
-      setProgress((value) =>
-        value >= 90
-          ? 90
-          : Math.min(90, value + Math.max(2, Math.round((90 - value) / 8))),
-      );
-    }, 400);
-    return () => window.clearInterval(timer);
-  }, [step]);
-
-  useEffect(() => {
     return () => {
       if (pollTimerRef.current !== null) {
         window.clearTimeout(pollTimerRef.current);
       }
+      uploadAbortRef.current?.abort();
     };
   }, []);
 
@@ -196,6 +191,33 @@ export function UploadFlow({
     return null;
   }
 
+  function reportUploadProgress(next: UploadProgress) {
+    setUploadProgress(next);
+    const bucket = uploadAnnouncementBucket(next);
+    if (bucket === null) {
+      if (announcedBucketRef.current !== -2) {
+        announcedBucketRef.current = -2;
+        setAnnouncement(
+          "Mengunggah berkas. Ukuran total belum tersedia.",
+        );
+      }
+      return;
+    }
+    if (bucket === announcedBucketRef.current) return;
+    announcedBucketRef.current = bucket;
+    setAnnouncement(
+      bucket >= 100
+        ? "Unggahan 100 persen. Menunggu konfirmasi server."
+        : `Mengunggah ${bucket} persen. ${formatBytes(
+            next.loaded,
+          )} dari ${formatBytes(next.total ?? 0)}.`,
+    );
+  }
+
+  function cancelUpload() {
+    uploadAbortRef.current?.abort();
+  }
+
   async function startUpload(retry: boolean) {
     if (!file) return;
     const current = recoveryRef.current;
@@ -212,18 +234,24 @@ export function UploadFlow({
     }
     const logical = logicalUploadRef.current;
 
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    announcedBucketRef.current = -1;
+    setUploadProgress(null);
+    setAnnouncement("Mengunggah berkas…");
     setRecovery(next);
     recoveryRef.current = next;
     setLookupError(null);
     setLookupBusy(false);
-    setProgress(4);
     setStep("uploading");
 
     try {
       const options = {
         idempotencyKey: logical.key,
         attempt: next.attempt,
-        signal: AbortSignal.timeout(policy.body_read_timeout_ms),
+        signal: controller.signal,
+        timeoutMs: policy.body_read_timeout_ms,
+        onProgress: reportUploadProgress,
       };
       const uploaded =
         logical.operation === "create_version" && logical.documentId
@@ -251,6 +279,12 @@ export function UploadFlow({
               },
               options,
             );
+      setUploadProgress({
+        loaded: file.size,
+        total: file.size,
+        lengthComputable: true,
+        percent: 100,
+      });
       setResult(uploaded.result);
       setReplayed(uploaded.replayed);
       setRecovery((value) =>
@@ -274,6 +308,10 @@ export function UploadFlow({
       setRecovery((value) => uploadRecoveryNext(value, { type: "ambiguous" }));
       setStep("checking");
       void checkQueue();
+    } finally {
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
     }
   }
 
@@ -751,10 +789,16 @@ export function UploadFlow({
                 </p>
               </div>
             ) : null}
-            <ProgressBar value={progress} label="Progres unggahan berkas" />
-            <p className="text-sm text-muted-foreground" role="status">
-              {progress}% · Jangan tutup halaman ini. Batas waktu{" "}
-              {timeoutSeconds} detik.
+            <UploadProgressMeter progress={uploadProgress} />
+            <p
+              className="text-sm text-muted-foreground"
+              role="status"
+              aria-live="polite"
+            >
+              {announcement}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Jangan tutup halaman ini. Batas waktu {timeoutSeconds} detik.
             </p>
             <ol className="space-y-2 text-sm">
               <li className="flex items-center justify-between gap-3">
@@ -776,6 +820,15 @@ export function UploadFlow({
                 <span className="text-xs">Menunggu</span>
               </li>
             </ol>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                className="h-11 min-w-11"
+                onClick={cancelUpload}
+              >
+                Batalkan unggahan
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
               Jika koneksi terputus, periksa antrean sebelum mencoba lagi.
             </p>
@@ -981,6 +1034,50 @@ export function UploadFlow({
           </CardContent>
         </Card>
       ) : null}
+    </div>
+  );
+}
+
+function UploadProgressMeter({
+  progress,
+}: {
+  progress: UploadProgress | null;
+}) {
+  const known =
+    progress !== null &&
+    progress.percent !== null &&
+    progress.total !== null;
+  const percent = progress?.percent ?? null;
+
+  return (
+    <div className="space-y-2">
+      <div
+        role="progressbar"
+        aria-label="Progres unggahan berkas"
+        aria-valuemin={known ? 0 : undefined}
+        aria-valuemax={known ? 100 : undefined}
+        aria-valuenow={known ? percent ?? undefined : undefined}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        {known ? (
+          <div
+            className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
+            style={{ width: `${percent}%` }}
+          />
+        ) : (
+          <div className="h-full w-1/3 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
+        )}
+      </div>
+      {known ? (
+        <p className="text-right text-xs font-medium text-muted-foreground">
+          {formatBytes(progress.loaded)} dari {formatBytes(progress.total ?? 0)}{" "}
+          · {percent}%
+        </p>
+      ) : (
+        <p className="text-right text-xs font-medium text-muted-foreground">
+          Ukuran total belum tersedia
+        </p>
+      )}
     </div>
   );
 }

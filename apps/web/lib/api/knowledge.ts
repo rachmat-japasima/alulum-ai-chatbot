@@ -1,4 +1,4 @@
-import { ApiError, apiDownload, apiRequest } from "./client.ts";
+import { ApiError, apiDownload, apiRequest, apiUrl } from "./client.ts";
 import { endpoints } from "./endpoints.ts";
 import type { Permission } from "../auth/types.ts";
 
@@ -256,10 +256,22 @@ export type KnowledgeVersionUploadInput = {
   validUntil?: string;
 };
 
+export type UploadProgress = {
+  loaded: number;
+  total: number | null;
+  lengthComputable: boolean;
+  percent: number | null;
+};
+
 export type UploadAttemptOptions = {
   idempotencyKey: string;
   attempt: number;
   signal?: AbortSignal;
+  /** XHR timeout. Defaults to the approved 120-second upload deadline. */
+  timeoutMs?: number;
+  onProgress?: (progress: UploadProgress) => void;
+  /** Test seam; production uses the platform XMLHttpRequest. */
+  createXhr?: () => XMLHttpRequest;
 };
 
 const DOCUMENT_STATUSES: readonly KnowledgeDocumentStatus[] = [
@@ -750,10 +762,202 @@ function appendUploadFields(
   }
 }
 
-function uploadHeaders(options: UploadAttemptOptions): Headers {
-  return new Headers({
-    "Idempotency-Key": options.idempotencyKey,
-    "Knowledge-Upload-Attempt": String(options.attempt),
+/**
+ * Converts one XHR upload progress event into exact byte data. A percentage
+ * exists only when the browser marks the total as computable.
+ */
+export function uploadProgressFromEvent(event: {
+  loaded: number;
+  total: number;
+  lengthComputable: boolean;
+}): UploadProgress {
+  const known =
+    Boolean(event.lengthComputable) &&
+    Number.isFinite(event.total) &&
+    event.total > 0;
+  const total = known ? event.total : null;
+  const rawLoaded =
+    Number.isFinite(event.loaded) && event.loaded > 0 ? event.loaded : 0;
+  const loaded = total === null ? rawLoaded : Math.min(rawLoaded, total);
+  return {
+    loaded,
+    total,
+    lengthComputable: known,
+    percent:
+      total === null
+        ? null
+        : Math.max(0, Math.min(100, Math.round((loaded / total) * 100))),
+  };
+}
+
+/**
+ * Meaningful screen-reader milestones: 0, 25, 50, 75, 100. The visual meter
+ * follows every event, but the live region changes only when this bucket does.
+ */
+export function uploadAnnouncementBucket(
+  progress: UploadProgress,
+): number | null {
+  if (progress.percent === null) return null;
+  return Math.min(100, Math.floor(progress.percent / 25) * 25);
+}
+
+function abortUploadError(): Error {
+  const error = new Error("Unggahan dibatalkan.");
+  error.name = "AbortError";
+  return error;
+}
+
+function timeoutUploadError(): Error {
+  const error = new Error("Unggahan melewati batas waktu.");
+  error.name = "TimeoutError";
+  return error;
+}
+
+function headersFromRaw(raw: string): Headers {
+  const headers = new Headers();
+  for (const line of raw.split(/[\r\n]+/u)) {
+    const separator = line.indexOf(":");
+    if (separator <= 0) continue;
+    headers.append(
+      line.slice(0, separator).trim().toLowerCase(),
+      line.slice(separator + 1).trim(),
+    );
+  }
+  return headers;
+}
+
+function uploadErrorFromXhr(
+  status: number,
+  text: string,
+  headers: Headers,
+): ApiError {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Non-JSON error body; fall back to the status code.
+  }
+  const error =
+    isRecord(body) && isRecord(body.error) ? body.error : {};
+  const details = isRecord(error.details) ? error.details : undefined;
+  return new ApiError(
+    typeof error.message === "string"
+      ? error.message
+      : `Permintaan gagal (${status})`,
+    status,
+    typeof error.code === "string" ? error.code : "UNKNOWN",
+    typeof error.request_id === "string" ? error.request_id : undefined,
+    details,
+    headers,
+  );
+}
+
+/**
+ * Streams one multipart request through XHR so the browser reports actual
+ * uploaded bytes. Content-Type is intentionally unset: the browser supplies
+ * `multipart/form-data; boundary=...`. The K7 BFF still receives the same
+ * headers, body shape, idempotency key, attempt, and replay header.
+ */
+async function uploadMultipart(
+  path: string,
+  form: FormData,
+  options: UploadAttemptOptions,
+): Promise<{ body: unknown; replayed: boolean }> {
+  const createXhr =
+    options.createXhr ??
+    (() => {
+      if (typeof XMLHttpRequest === "undefined") {
+        throw new Error("XMLHttpRequest tidak tersedia.");
+      }
+      return new XMLHttpRequest();
+    });
+  const xhr = createXhr();
+
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    let onAbort = () => {};
+    const finish = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      options.signal?.removeEventListener("abort", onAbort);
+      action();
+    };
+
+    if (options.signal?.aborted) {
+      finish(() => reject(abortUploadError()));
+      return;
+    }
+
+    onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        finish(() => reject(abortUploadError()));
+      }
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      xhr.open("POST", apiUrl(path), true);
+      xhr.withCredentials = true;
+      xhr.timeout = options.timeoutMs ?? KNOWLEDGE_UPLOAD_TIMEOUT_MS;
+      xhr.setRequestHeader("Accept", "application/json");
+      xhr.setRequestHeader("Idempotency-Key", options.idempotencyKey);
+      xhr.setRequestHeader(
+        "Knowledge-Upload-Attempt",
+        String(options.attempt),
+      );
+
+      xhr.upload.onprogress = (event) => {
+        if (settled) return;
+        options.onProgress?.(uploadProgressFromEvent(event));
+      };
+
+      xhr.onload = () => {
+        const headers = headersFromRaw(xhr.getAllResponseHeaders());
+        if (xhr.status >= 200 && xhr.status < 300) {
+          let body: unknown;
+          try {
+            body = JSON.parse(xhr.responseText);
+          } catch {
+            finish(() =>
+              reject(
+                new ApiError(
+                  "Respons pengetahuan tidak valid.",
+                  502,
+                  "INVALID_RESPONSE",
+                  undefined,
+                  undefined,
+                  headers,
+                ),
+              ),
+            );
+            return;
+          }
+          finish(() =>
+            resolve({
+              body,
+              replayed:
+                headers.get("x-idempotency-replay") === "true",
+            }),
+          );
+          return;
+        }
+        finish(() =>
+          reject(uploadErrorFromXhr(xhr.status, xhr.responseText, headers)),
+        );
+      };
+
+      xhr.onerror = () =>
+        finish(() => reject(new TypeError("Network request failed")));
+      xhr.ontimeout = () =>
+        finish(() => reject(timeoutUploadError()));
+      xhr.onabort = () => finish(() => reject(abortUploadError()));
+
+      xhr.send(form);
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }
 
@@ -769,20 +973,12 @@ export async function uploadDocument(
   if (input.category) form.set("category", input.category);
   appendUploadFields(form, input);
 
-  const { data, response } = await apiRequest<unknown>(
+  const { body, replayed } = await uploadMultipart(
     endpoints.knowledge.documents,
-    {
-      method: "POST",
-      body: form,
-      headers: uploadHeaders(options),
-      signal:
-        options.signal ?? AbortSignal.timeout(KNOWLEDGE_UPLOAD_TIMEOUT_MS),
-    },
+    form,
+    options,
   );
-  return {
-    ...parseIntakeResult(data),
-    replayed: response.headers.get("x-idempotency-replay") === "true",
-  };
+  return { ...parseIntakeResult(body), replayed };
 }
 
 /** Operation 7: add a new source version to an existing document. */
@@ -795,20 +991,12 @@ export async function uploadVersion(
   form.set("file", input.file);
   appendUploadFields(form, input);
 
-  const { data, response } = await apiRequest<unknown>(
+  const { body, replayed } = await uploadMultipart(
     endpoints.knowledge.versions(documentId),
-    {
-      method: "POST",
-      body: form,
-      headers: uploadHeaders(options),
-      signal:
-        options.signal ?? AbortSignal.timeout(KNOWLEDGE_UPLOAD_TIMEOUT_MS),
-    },
+    form,
+    options,
   );
-  return {
-    ...parseIntakeResult(data),
-    replayed: response.headers.get("x-idempotency-replay") === "true",
-  };
+  return { ...parseIntakeResult(body), replayed };
 }
 
 /** Operation 1: server-authoritative intake policy. */

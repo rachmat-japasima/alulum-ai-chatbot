@@ -12,6 +12,7 @@ import { endpoints } from "./endpoints.ts";
 import {
   archiveDocument,
   canRetryUpload,
+  classifyUploadFailure,
   creatableKnowledgeUnits,
   documentNeedsAttention,
   downloadSource,
@@ -33,11 +34,14 @@ import {
   reprocessVersion,
   reviewVersion,
   updateExtraction,
+  uploadAnnouncementBucket,
   uploadDocument,
+  uploadProgressFromEvent,
   uploadRecoveryNext,
   uploadVersion,
   type KnowledgeDocumentSummary,
   type KnowledgeVersionSummary,
+  type UploadProgress,
 } from "./knowledge.ts";
 
 const UUID = "0190f5b0-0000-7000-8000-000000000101";
@@ -118,6 +122,81 @@ const originalFetch = globalThis.fetch;
 
 function stubFetch(response: Response) {
   globalThis.fetch = async () => response;
+}
+
+type FakeProgressEvent = {
+  loaded: number;
+  total: number;
+  lengthComputable: boolean;
+};
+
+class FakeXhr {
+  upload: {
+    onprogress: ((event: FakeProgressEvent) => void) | null;
+  } = { onprogress: null };
+  status = 0;
+  responseText = "";
+  timeout = 0;
+  withCredentials = false;
+  method = "";
+  url = "";
+  headers: Record<string, string> = {};
+  responseHeaders = "";
+  sentBody: unknown = null;
+  sends = 0;
+  afterSend: (() => void) | null = null;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  ontimeout: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+  }
+
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+
+  getAllResponseHeaders() {
+    return this.responseHeaders;
+  }
+
+  send(body?: unknown) {
+    this.sentBody = body;
+    this.sends += 1;
+    this.afterSend?.();
+  }
+
+  abort() {
+    this.onabort?.();
+  }
+
+  progress(loaded: number, total: number, lengthComputable = true) {
+    this.upload.onprogress?.({ loaded, total, lengthComputable });
+  }
+
+  respond(status: number, body: unknown, headers: Record<string, string> = {}) {
+    this.status = status;
+    this.responseText =
+      typeof body === "string" ? body : JSON.stringify(body);
+    this.responseHeaders = Object.entries(headers)
+      .map(([key, value]) => `${key}: ${value}`)
+      .join("\r\n");
+    this.onload?.();
+  }
+}
+
+function asXhr(fake: FakeXhr): XMLHttpRequest {
+  return fake as unknown as XMLHttpRequest;
+}
+
+function uploadEnvelope() {
+  return {
+    data: { document, version },
+    meta: { request_id: "r", trace_id: "t" },
+  };
 }
 
 test("endpoints expose every knowledge path with lower-case placeholders", () => {
@@ -286,27 +365,10 @@ test("intake policy uses the approved limits", async (t) => {
   assert.equal(policy.max_upload_attempts, 3);
 });
 
-test("FormData upload never sets JSON Content-Type and exposes replay", async (t) => {
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  let captured: RequestInit | undefined;
-  globalThis.fetch = async (_input, init) => {
-    captured = init;
-    return new Response(
-      JSON.stringify({
-        data: { document, version },
-        meta: { request_id: "r", trace_id: "t" },
-      }),
-      {
-        status: 201,
-        headers: {
-          "content-type": "application/json",
-          "x-idempotency-replay": "true",
-        },
-      },
-    );
-  };
+test("FormData upload streams through XHR without a manual Content-Type", async () => {
+  const xhr = new FakeXhr();
+  xhr.afterSend = () =>
+    xhr.respond(201, uploadEnvelope(), { "x-idempotency-replay": "true" });
 
   const result = await uploadDocument(
     {
@@ -316,16 +378,157 @@ test("FormData upload never sets JSON Content-Type and exposes replay", async (t
       category: "Admission",
       language: "id",
     },
-    { idempotencyKey: "logical-upload-1", attempt: 1 },
+    {
+      idempotencyKey: "logical-upload-1",
+      attempt: 1,
+      createXhr: () => asXhr(xhr),
+    },
   );
 
   assert.equal(result.replayed, true);
   assert.equal(result.result.document.id, DOC_ID);
-  const headers = new Headers(captured?.headers);
-  assert.equal(headers.get("Idempotency-Key"), "logical-upload-1");
-  assert.equal(headers.get("Knowledge-Upload-Attempt"), "1");
-  assert.equal(headers.get("Content-Type"), null);
-  assert.ok(captured?.body instanceof FormData);
+  assert.equal(xhr.method, "POST");
+  assert.match(new URL(xhr.url, "http://localhost").pathname, /\/knowledge\/documents$/u);
+  assert.equal(xhr.headers["Idempotency-Key"], "logical-upload-1");
+  assert.equal(xhr.headers["Knowledge-Upload-Attempt"], "1");
+  assert.equal(xhr.headers["Accept"], "application/json");
+  assert.equal(xhr.headers["Content-Type"], undefined);
+  assert.ok(xhr.sentBody instanceof FormData);
+  assert.ok((xhr.sentBody as FormData).get("file") instanceof File);
+});
+
+const uploadInput = {
+  file: new File([new Uint8Array(421_888)], "kalender.docx"),
+  title: "Policy",
+  educationUnitId: DOC_ID,
+  category: "Admission",
+};
+
+test("upload progress follows real byte events, milestones, and completion", async () => {
+  const seen: UploadProgress[] = [];
+  const buckets: Array<number | null> = [];
+  const xhr = new FakeXhr();
+  xhr.afterSend = () => {
+    xhr.progress(0, 421_888);
+    xhr.progress(270_336, 421_888);
+    xhr.progress(421_888, 421_888);
+    xhr.respond(201, uploadEnvelope());
+  };
+
+  const uploaded = await uploadDocument(uploadInput, {
+    idempotencyKey: "logical-upload-1",
+    attempt: 1,
+    createXhr: () => asXhr(xhr),
+    onProgress: (progress) => {
+      seen.push(progress);
+      buckets.push(uploadAnnouncementBucket(progress));
+    },
+  });
+
+  assert.deepEqual(
+    seen.map((progress) => progress.percent),
+    [0, 64, 100],
+  );
+  assert.equal(seen[1].loaded, 270_336);
+  assert.equal(seen[1].total, 421_888);
+  assert.deepEqual(buckets, [0, 50, 100]);
+  assert.equal(xhr.sends, 1, "one request per upload attempt");
+  assert.equal(uploaded.result.document.id, DOC_ID);
+});
+
+test("unknown total stays indeterminate instead of guessing a percentage", () => {
+  const progress = uploadProgressFromEvent({
+    loaded: 1024,
+    total: 0,
+    lengthComputable: false,
+  });
+  assert.equal(progress.total, null);
+  assert.equal(progress.percent, null);
+  assert.equal(progress.lengthComputable, false);
+  assert.equal(uploadAnnouncementBucket(progress), null);
+});
+
+test("cancel, timeout, and network failure stay ambiguous for lookup", async () => {
+  const controller = new AbortController();
+  const cancelXhr = new FakeXhr();
+  cancelXhr.afterSend = () => controller.abort();
+  await assert.rejects(
+    uploadDocument(uploadInput, {
+      idempotencyKey: "logical-upload-1",
+      attempt: 1,
+      signal: controller.signal,
+      createXhr: () => asXhr(cancelXhr),
+    }),
+    (error: unknown) => {
+      assert.equal((error as Error).name, "AbortError");
+      assert.equal(classifyUploadFailure(error).kind, "ambiguous");
+      return true;
+    },
+  );
+
+  const timeoutXhr = new FakeXhr();
+  timeoutXhr.afterSend = () => timeoutXhr.ontimeout?.();
+  await assert.rejects(
+    uploadDocument(uploadInput, {
+      idempotencyKey: "logical-upload-1",
+      attempt: 1,
+      createXhr: () => asXhr(timeoutXhr),
+    }),
+    (error: unknown) => {
+      assert.equal((error as Error).name, "TimeoutError");
+      assert.equal(classifyUploadFailure(error).kind, "ambiguous");
+      return true;
+    },
+  );
+
+  const networkXhr = new FakeXhr();
+  networkXhr.afterSend = () => networkXhr.onerror?.();
+  await assert.rejects(
+    uploadDocument(uploadInput, {
+      idempotencyKey: "logical-upload-1",
+      attempt: 1,
+      createXhr: () => asXhr(networkXhr),
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof TypeError);
+      assert.equal(classifyUploadFailure(error).kind, "ambiguous");
+      return true;
+    },
+  );
+});
+
+test("upload error responses keep status, code, request id, and headers", async () => {
+  const xhr = new FakeXhr();
+  xhr.afterSend = () =>
+    xhr.respond(
+      413,
+      {
+        error: {
+          code: "FILE_TOO_LARGE",
+          message: "Berkas terlalu besar.",
+          request_id: "req-9",
+          details: { max_file_bytes: 25_000_000 },
+        },
+      },
+      { "x-request-id": "req-9" },
+    );
+
+  await assert.rejects(
+    uploadDocument(uploadInput, {
+      idempotencyKey: "logical-upload-1",
+      attempt: 1,
+      createXhr: () => asXhr(xhr),
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 413);
+      assert.equal(error.code, "FILE_TOO_LARGE");
+      assert.equal(error.requestId, "req-9");
+      assert.equal(error.headers.get("x-request-id"), "req-9");
+      assert.equal(classifyUploadFailure(error).kind, "fatal");
+      return true;
+    },
+  );
 });
 
 test("ApiError exposes details and response headers", async (t) => {
@@ -811,7 +1014,23 @@ test("all 15 helpers use the exact K6 method, path, and envelope", async (t) => 
   };
 
   const file = new File(["hello"], "policy.txt", { type: "text/plain" });
-  const options = { idempotencyKey: "key-1", attempt: 1 };
+  const options = {
+    idempotencyKey: "key-1",
+    attempt: 1,
+    createXhr: () => {
+      const xhr = new FakeXhr();
+      const open = xhr.open.bind(xhr);
+      xhr.open = (method: string, url: string) => {
+        open(method, url);
+        calls.push({
+          method,
+          path: new URL(url, "http://localhost").pathname,
+        });
+      };
+      xhr.afterSend = () => xhr.respond(201, uploadEnvelope());
+      return asXhr(xhr);
+    },
+  };
 
   await getIntakePolicy();
   await lookupIntake("key-1", "create_document");
