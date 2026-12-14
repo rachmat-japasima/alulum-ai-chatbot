@@ -627,7 +627,7 @@ func TestKnowledgeListDocuments(t *testing.T) {
 	}}
 	handlers, _ := newTestHandlers(t, fake, nil)
 	unitID := uuid.New()
-	target := "/api/v1/knowledge/documents?limit=10&offset=5&status=published&latest_version_status=pending_review&q=policy&job_attention=true&category=policy&has_published_version=false&education_unit_id=" + unitID.String()
+	target := "/api/v1/knowledge/documents?limit=10&offset=5&status=published&latest_version_status=pending_review&latest_review_decision=changes_requested&q=policy&job_attention=true&category=policy&has_published_version=false&education_unit_id=" + unitID.String()
 	c, recorder := newTestContext(t, http.MethodGet, target, nil)
 	handlers.listDocuments(c)
 	if recorder.Code != http.StatusOK {
@@ -637,13 +637,13 @@ func TestKnowledgeListDocuments(t *testing.T) {
 	if input.Limit != 10 || input.Offset != 5 || len(input.Statuses) != 1 || input.Statuses[0] != "published" || !input.JobAttention || input.Query != "policy" {
 		t.Fatalf("unexpected filters: %#v", input)
 	}
-	if input.Category != "policy" || input.HasPublishedVersion == nil || *input.HasPublishedVersion || input.EducationUnitID == nil || *input.EducationUnitID != unitID {
+	if input.Category != "policy" || input.HasPublishedVersion == nil || *input.HasPublishedVersion || input.EducationUnitID == nil || *input.EducationUnitID != unitID || input.LatestReviewDecision != "changes_requested" {
 		t.Fatalf("flow filters not passed: %#v", input)
 	}
 
 	c, recorder = newTestContext(t, http.MethodGet, "/api/v1/knowledge/documents", nil)
 	handlers.listDocuments(c)
-	if fake.listDocumentsInput.HasPublishedVersion != nil || fake.listDocumentsInput.EducationUnitID != nil || fake.listDocumentsInput.Category != "" {
+	if fake.listDocumentsInput.HasPublishedVersion != nil || fake.listDocumentsInput.EducationUnitID != nil || fake.listDocumentsInput.Category != "" || fake.listDocumentsInput.LatestReviewDecision != "" {
 		t.Fatalf("absent filters were applied: %#v", fake.listDocumentsInput)
 	}
 	body := decodeBody(t, recorder)
@@ -681,6 +681,48 @@ func TestKnowledgeListDocumentsInvalidQueries(t *testing.T) {
 			t.Fatalf("query=%s status=%d code=%s", testCase.query, recorder.Code, errorCode(t, recorder))
 		}
 	}
+}
+
+func TestKnowledgeListDocumentsReviewDecisionValidationAndAuth(t *testing.T) {
+	service := knowledge.NewIntakeService(&knowledgeListStub{}, nil, knowledge.DefaultIntakePolicy())
+	handlers := newKnowledgeHandlers(service, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
+	c, recorder := newTestContext(t, http.MethodGet, "/api/v1/knowledge/documents?latest_review_decision=maybe", nil)
+	handlers.listDocuments(c)
+	if recorder.Code != http.StatusBadRequest || errorCode(t, recorder) != "INVALID_DECISION" {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	details := decodeBody(t, recorder)["error"].(map[string]any)["details"].(map[string]any)
+	if details["parameter"] != "latest_review_decision" {
+		t.Fatalf("details parameter = %#v", details["parameter"])
+	}
+	allowed, ok := details["allowed"].([]any)
+	if !ok || len(allowed) != 3 || allowed[0] != "approved" || allowed[1] != "changes_requested" || allowed[2] != "rejected" {
+		t.Fatalf("details allowed = %#v", details["allowed"])
+	}
+
+	for _, decision := range []string{"approved", "changes_requested", "rejected"} {
+		c, recorder = newTestContext(t, http.MethodGet, "/api/v1/knowledge/documents?latest_review_decision="+decision, nil)
+		handlers.listDocuments(c)
+		if recorder.Code != http.StatusOK || service == nil {
+			t.Fatalf("decision=%s status=%d body=%s", decision, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	router := NewRouter(Dependencies{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test", Authenticator: staticAuthenticator{principal: testPrincipal()}})
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge/documents?latest_review_decision=changes_requested", nil)
+	authRecorder := httptest.NewRecorder()
+	router.ServeHTTP(authRecorder, request)
+	if authRecorder.Code != http.StatusUnauthorized || !strings.Contains(authRecorder.Body.String(), `"code":"UNAUTHENTICATED"`) {
+		t.Fatalf("unauthenticated status=%d body=%s", authRecorder.Code, authRecorder.Body.String())
+	}
+}
+
+type knowledgeListStub struct {
+	knowledge.IntakeRepository
+}
+
+func (s *knowledgeListStub) ListDocuments(context.Context, knowledge.ListDocumentsInput, bool, []uuid.UUID) ([]knowledge.DocumentSummary, int64, error) {
+	return []knowledge.DocumentSummary{}, 0, nil
 }
 
 func TestKnowledgeDocumentDetail(t *testing.T) {

@@ -411,17 +411,18 @@ type CreateVersionInput struct {
 }
 
 type ListDocumentsInput struct {
-	Actor               access.Principal
-	Request             RequestMeta
-	Statuses            []string
-	LatestStatuses      []string
-	Query               string
-	Category            string
-	HasPublishedVersion *bool
-	EducationUnitID     *uuid.UUID
-	JobAttention        bool
-	Limit               int
-	Offset              int
+	Actor                access.Principal
+	Request              RequestMeta
+	Statuses             []string
+	LatestStatuses       []string
+	LatestReviewDecision string
+	Query                string
+	Category             string
+	HasPublishedVersion  *bool
+	EducationUnitID      *uuid.UUID
+	JobAttention         bool
+	Limit                int
+	Offset               int
 }
 
 type ListVersionsInput struct {

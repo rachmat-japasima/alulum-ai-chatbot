@@ -738,6 +738,190 @@ func TestKnowledgeListDocumentFilters(t *testing.T) {
 	}
 }
 
+func TestKnowledgeListDocumentReviewDecisionFilter(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	fixture := newK3Fixture(t, databaseURL)
+	now := time.Now().UTC()
+	insertDocument := func(actor access.Principal, unitID uuid.UUID, title, documentStatus, versionStatus string) (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		documentID, versionID := uuid.New(), uuid.New()
+		key := fmt.Sprintf("knowledge/%s/%s/v1/%s.txt", unitID, documentID, versionID)
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_documents (id,title,education_unit_id,category,status,created_by)
+			VALUES (?, ?, ?, 'policy', ?, ?)`, documentID, title, unitID, documentStatus, actor.UserID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_document_versions
+				(id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,extraction)
+			VALUES (?, ?, 1, ?, ?, 'source.txt', 'text/plain', ?, 'seeded')`,
+			versionID, documentID, versionStatus, key, actor.UserID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return documentID, versionID
+	}
+	insertReview := func(actor access.Principal, versionID uuid.UUID, decision string, createdAt time.Time) {
+		t.Helper()
+		if err := fixture.client.DB.Exec(`
+			INSERT INTO knowledge_reviews (id,version_id,reviewer_id,decision,notes,created_at)
+			VALUES (?, ?, ?, ?, '', ?)`, uuid.New(), versionID, actor.UserID, decision, createdAt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nullID, _ := insertDocument(fixture.actor, fixture.unitID, "Never reviewed", "pending_review", "pending_review")
+	changesID, changesVersionID := insertDocument(fixture.actor, fixture.unitID, "Changes correction", "pending_review", "pending_review")
+	insertReview(fixture.actor, changesVersionID, "approved", now.Add(-2*time.Hour))
+	insertReview(fixture.actor, changesVersionID, "changes_requested", now.Add(-time.Hour))
+	changesTwoID, changesTwoVersionID := insertDocument(fixture.actor, fixture.unitID, "Changes correction two", "pending_review", "pending_review")
+	insertReview(fixture.actor, changesTwoVersionID, "changes_requested", now.Add(-time.Hour))
+	changesThreeID, changesThreeVersionID := insertDocument(fixture.actor, fixture.unitID, "Changes correction three", "pending_review", "pending_review")
+	insertReview(fixture.actor, changesThreeVersionID, "changes_requested", now.Add(-time.Hour))
+	approvedID, approvedVersionID := insertDocument(fixture.actor, fixture.unitID, "Approved policy", "approved", "approved")
+	insertReview(fixture.actor, approvedVersionID, "approved", now.Add(-time.Hour))
+	rejectedID, rejectedVersionID := insertDocument(fixture.actor, fixture.unitID, "Rejected policy", "rejected", "rejected")
+	insertReview(fixture.actor, rejectedVersionID, "rejected", now.Add(-time.Hour))
+	approvedAfterChangesID, approvedAfterChangesVersionID := insertDocument(fixture.actor, fixture.unitID, "Approved after changes", "approved", "approved")
+	insertReview(fixture.actor, approvedAfterChangesVersionID, "changes_requested", now.Add(-2*time.Hour))
+	insertReview(fixture.actor, approvedAfterChangesVersionID, "approved", now.Add(-time.Hour))
+	changesNonPendingID, changesNonPendingVersionID := insertDocument(fixture.actor, fixture.unitID, "Changes while approved", "approved", "approved")
+	insertReview(fixture.actor, changesNonPendingVersionID, "changes_requested", now.Add(-time.Hour))
+
+	oldReviewID, oldReviewVersionID := insertDocument(fixture.actor, fixture.unitID, "Old version reviewed", "pending_review", "superseded")
+	insertReview(fixture.actor, oldReviewVersionID, "changes_requested", now.Add(-time.Hour))
+	newVersionID := uuid.New()
+	if err := fixture.client.DB.Exec(`
+		INSERT INTO knowledge_document_versions
+			(id,document_id,version_number,status,source_object_key,original_filename,mime_type,created_by,extraction)
+		VALUES (?, ?, 2, 'pending_review', ?, 'source.txt', 'text/plain', ?, 'seeded')`,
+		newVersionID, oldReviewID, fmt.Sprintf("knowledge/%s/%s/v2/%s.txt", fixture.unitID, oldReviewID, newVersionID), fixture.actor.UserID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	otherUnitID := fixture.otherActor.Assignments[0].Scope.EducationUnitIDs[0]
+	otherID, otherVersionID := insertDocument(fixture.otherActor, otherUnitID, "Other unit changes", "pending_review", "pending_review")
+	insertReview(fixture.otherActor, otherVersionID, "changes_requested", now.Add(-time.Hour))
+
+	list := func(actor access.Principal, input ListDocumentsInput) DocumentPage {
+		t.Helper()
+		input.Actor = actor
+		input.Request = RequestMeta{RequestID: "decision-filter-list"}
+		if input.Limit == 0 {
+			input.Limit = 20
+		}
+		page, err := fixture.service.ListDocuments(fixture.ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	idsOf := func(page DocumentPage) map[uuid.UUID]bool {
+		ids := make(map[uuid.UUID]bool, len(page.Data))
+		for _, item := range page.Data {
+			ids[item.ID] = true
+		}
+		return ids
+	}
+
+	all := list(fixture.actor, ListDocumentsInput{})
+	if all.Meta.Pagination.Total != 9 || len(all.Data) != 9 {
+		t.Fatalf("unfiltered total=%d len=%d", all.Meta.Pagination.Total, len(all.Data))
+	}
+	nullFound := false
+	for _, item := range all.Data {
+		if item.ID == nullID {
+			nullFound = true
+			if item.LatestReviewDecision != nil {
+				t.Fatalf("null decision document = %+v", item.LatestReviewDecision)
+			}
+		}
+	}
+	if !nullFound {
+		t.Fatal("null decision document was not listed without filter")
+	}
+
+	changes := list(fixture.actor, ListDocumentsInput{LatestReviewDecision: "changes_requested"})
+	if changes.Meta.Pagination.Total != 4 || len(changes.Data) != 4 {
+		t.Fatalf("changes_requested total=%d len=%d", changes.Meta.Pagination.Total, len(changes.Data))
+	}
+	changesIDs := idsOf(changes)
+	for _, want := range []uuid.UUID{changesID, changesTwoID, changesThreeID, changesNonPendingID} {
+		if !changesIDs[want] {
+			t.Fatalf("changes_requested missing %s: %v", want, changesIDs)
+		}
+	}
+	for _, unwanted := range []uuid.UUID{nullID, approvedID, rejectedID, approvedAfterChangesID, oldReviewID, otherID} {
+		if changesIDs[unwanted] {
+			t.Fatalf("changes_requested included %s", unwanted)
+		}
+	}
+	for _, item := range changes.Data {
+		if item.LatestReviewDecision == nil || *item.LatestReviewDecision != ReviewChangesRequested {
+			t.Fatalf("changes_requested item = %+v", item.LatestReviewDecision)
+		}
+	}
+
+	approved := list(fixture.actor, ListDocumentsInput{LatestReviewDecision: "approved"})
+	if approved.Meta.Pagination.Total != 2 || len(approved.Data) != 2 {
+		t.Fatalf("approved total=%d len=%d", approved.Meta.Pagination.Total, len(approved.Data))
+	}
+	approvedIDs := idsOf(approved)
+	if !approvedIDs[approvedID] || !approvedIDs[approvedAfterChangesID] {
+		t.Fatalf("approved ids = %v", approvedIDs)
+	}
+	rejected := list(fixture.actor, ListDocumentsInput{LatestReviewDecision: "rejected"})
+	if rejected.Meta.Pagination.Total != 1 || len(rejected.Data) != 1 || rejected.Data[0].ID != rejectedID {
+		t.Fatalf("rejected page = %+v", rejected)
+	}
+
+	combined := list(fixture.actor, ListDocumentsInput{LatestStatuses: []string{"pending_review"}, LatestReviewDecision: "changes_requested"})
+	if combined.Meta.Pagination.Total != 3 || len(combined.Data) != 3 {
+		t.Fatalf("combined total=%d len=%d", combined.Meta.Pagination.Total, len(combined.Data))
+	}
+	combinedIDs := idsOf(combined)
+	if combinedIDs[changesNonPendingID] || !combinedIDs[changesID] || !combinedIDs[changesTwoID] || !combinedIDs[changesThreeID] {
+		t.Fatalf("combined ids = %v", combinedIDs)
+	}
+	for _, item := range combined.Data {
+		if item.LatestVersionStatus != "pending_review" || item.LatestReviewDecision == nil || *item.LatestReviewDecision != ReviewChangesRequested {
+			t.Fatalf("combined item = %+v", item)
+		}
+	}
+
+	pageOne := list(fixture.actor, ListDocumentsInput{LatestReviewDecision: "changes_requested", Limit: 2, Offset: 0})
+	pageTwo := list(fixture.actor, ListDocumentsInput{LatestReviewDecision: "changes_requested", Limit: 2, Offset: 2})
+	if pageOne.Meta.Pagination.Total != 4 || len(pageOne.Data) != 2 || pageTwo.Meta.Pagination.Total != 4 || len(pageTwo.Data) != 2 {
+		t.Fatalf("pagination page1=%+v page2=%+v", pageOne.Meta.Pagination, pageTwo.Meta.Pagination)
+	}
+	seen := idsOf(pageOne)
+	for id := range idsOf(pageTwo) {
+		if seen[id] {
+			t.Fatalf("duplicate id %s across pages", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != 4 {
+		t.Fatalf("paged ids = %v", seen)
+	}
+	combinedPage := list(fixture.actor, ListDocumentsInput{LatestStatuses: []string{"pending_review"}, LatestReviewDecision: "changes_requested", Limit: 2, Offset: 2})
+	if combinedPage.Meta.Pagination.Total != 3 || len(combinedPage.Data) != 1 {
+		t.Fatalf("combined pagination = %+v len=%d", combinedPage.Meta.Pagination, len(combinedPage.Data))
+	}
+
+	otherPage := list(fixture.otherActor, ListDocumentsInput{LatestReviewDecision: "changes_requested"})
+	if otherPage.Meta.Pagination.Total != 1 || len(otherPage.Data) != 1 || otherPage.Data[0].ID != otherID {
+		t.Fatalf("other actor page = %+v", otherPage)
+	}
+	if _, err := fixture.service.ListDocuments(fixture.ctx, ListDocumentsInput{Actor: fixture.actor, LatestReviewDecision: "changes_requested", EducationUnitID: &otherUnitID, Limit: 20}); err == nil {
+		t.Fatal("out-of-scope unit filter with decision was accepted")
+	} else {
+		assertDomainCode(t, err, "SCOPE_FORBIDDEN")
+	}
+}
+
 func (f *k3Fixture) unitInsertOtherDocument(t *testing.T, documentID uuid.UUID) error {
 	t.Helper()
 	otherUnitID := f.otherActor.Assignments[0].Scope.EducationUnitIDs[0]

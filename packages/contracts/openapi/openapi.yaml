@@ -1018,10 +1018,12 @@ paths:
       description: |
         Requires `knowledge.read` and returns only documents in the caller's
         authorized unit scope. Document status and latest version status are
-        independent filters. Ordering is updated_at DESC, id DESC; offset
-        pagination reports limit, offset, and total. Version-less and unit-less
-        legacy rows are omitted. An explicit education unit outside scope
-        returns SCOPE_FORBIDDEN.
+        independent filters. `latest_review_decision` matches the newest review
+        decision of the latest version exactly; documents whose latest version
+        has no review are excluded when that filter is present. Ordering is
+        updated_at DESC, id DESC; offset pagination reports limit, offset, and
+        total. Version-less and unit-less legacy rows are omitted. An explicit
+        education unit outside scope returns SCOPE_FORBIDDEN.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -1033,6 +1035,11 @@ paths:
           in: query
           required: false
           schema: { $ref: "#/components/schemas/KnowledgeVersionStatus" }
+        - name: latest_review_decision
+          in: query
+          required: false
+          description: Exact match on the newest review decision of the latest version. Documents with no review on the latest version are excluded.
+          schema: { $ref: "#/components/schemas/KnowledgeReviewDecision" }
         - name: has_published_version
           in: query
           required: false
@@ -2412,7 +2419,9 @@ components:
         INVALID_MULTIPART, MISSING_FILE, INVALID_PAGINATION, INVALID_ID,
         INVALID_EDUCATION_UNIT, INVALID_IDEMPOTENCY_KEY,
         INVALID_UPLOAD_ATTEMPT, INVALID_STATUS, INVALID_DECISION,
-        INVALID_REASON, and INVALID_EXTRACTION_WINDOW.
+        INVALID_REASON, and INVALID_EXTRACTION_WINDOW. An invalid
+        latest_review_decision filter returns INVALID_DECISION with details
+        parameter=latest_review_decision and the allowed decision values.
       headers:
         X-Request-ID: { $ref: "#/components/headers/RequestID" }
         X-Trace-ID: { $ref: "#/components/headers/TraceID" }

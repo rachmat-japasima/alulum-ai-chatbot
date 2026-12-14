@@ -206,6 +206,13 @@ func (s *IntakeService) ListDocuments(ctx context.Context, input ListDocumentsIn
 			return DocumentPage{}, domainError("INVALID_STATUS", "Choose a valid status filter.", map[string]any{"status": status}, nil)
 		}
 	}
+	input.LatestReviewDecision = strings.TrimSpace(input.LatestReviewDecision)
+	if input.LatestReviewDecision != "" && !validReviewDecision[input.LatestReviewDecision] {
+		return DocumentPage{}, domainError("INVALID_DECISION", "Choose approve, request changes, or reject.", map[string]any{
+			"parameter": "latest_review_decision",
+			"allowed":   []string{string(ReviewApproved), string(ReviewChangesRequested), string(ReviewRejected)},
+		}, nil)
+	}
 	if len([]rune(input.Category)) > 100 {
 		return DocumentPage{}, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "category", "maximum": 100}, nil)
 	}
@@ -638,3 +645,4 @@ func validFailureCode(value string) bool {
 
 var validDocumentStatus = map[string]bool{"draft": true, "processing": true, "pending_review": true, "approved": true, "published": true, "rejected": true, "failed": true, "archived": true}
 var validVersionStatus = map[string]bool{"processing": true, "pending_review": true, "approved": true, "published": true, "rejected": true, "superseded": true, "archived": true, "failed": true}
+var validReviewDecision = map[string]bool{string(ReviewApproved): true, string(ReviewChangesRequested): true, string(ReviewRejected): true}

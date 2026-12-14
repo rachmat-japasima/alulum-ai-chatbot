@@ -274,6 +274,10 @@ func documentListWhere(input ListDocumentsInput, all bool, unitIDs []uuid.UUID) 
 		conditions = append(conditions, "latest.status IN ?")
 		args = append(args, input.LatestStatuses)
 	}
+	if input.LatestReviewDecision != "" {
+		conditions = append(conditions, "latest_review.decision = ?")
+		args = append(args, input.LatestReviewDecision)
+	}
 	if query := strings.TrimSpace(input.Query); query != "" {
 		conditions = append(conditions, "documents.title ILIKE ?")
 		args = append(args, "%"+query+"%")

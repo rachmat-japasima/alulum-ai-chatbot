@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,37 @@ func TestListDocumentFiltersValidateBeforeStore(t *testing.T) {
 	if !store.sawExplicitUnit || len(store.unitIDs) != 1 || store.unitIDs[0] != unitA || store.all {
 		t.Fatalf("explicit unit filter did not intersect scope: all=%t units=%v", store.all, store.unitIDs)
 	}
+	for _, decision := range []string{"approved", "changes_requested", "rejected"} {
+		if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, LatestReviewDecision: decision, Limit: 1}); err != nil {
+			t.Fatalf("decision %q was rejected: %v", decision, err)
+		}
+		if store.lastInput.LatestReviewDecision != decision {
+			t.Fatalf("decision %q not passed to store: %#v", decision, store.lastInput.LatestReviewDecision)
+		}
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, LatestReviewDecision: "Approved", Limit: 1}); err == nil {
+		t.Fatal("invalid decision filter was accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_DECISION")
+		var domain *DomainError
+		if !errors.As(err, &domain) || domain.Details["parameter"] != "latest_review_decision" {
+			t.Fatalf("decision error details = %#v", domain)
+		}
+		allowed, ok := domain.Details["allowed"].([]string)
+		if !ok || len(allowed) != 3 || allowed[0] != "approved" || allowed[1] != "changes_requested" || allowed[2] != "rejected" {
+			t.Fatalf("decision error allowed = %#v", domain.Details["allowed"])
+		}
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{Actor: actor, LatestReviewDecision: "changes_requested", EducationUnitID: &unitB, Limit: 1}); err == nil {
+		t.Fatal("out-of-scope unit filter with decision was accepted")
+	} else {
+		assertDomainCode(t, err, "SCOPE_FORBIDDEN")
+	}
+	if _, err := service.ListDocuments(context.Background(), ListDocumentsInput{LatestReviewDecision: "changes_requested", Limit: 1}); err == nil {
+		t.Fatal("unauthenticated decision filter was accepted")
+	} else {
+		assertDomainCode(t, err, "UNAUTHENTICATED")
+	}
 }
 
 type listDocumentsStub struct {
@@ -141,11 +173,13 @@ type listDocumentsStub struct {
 	all             bool
 	unitIDs         []uuid.UUID
 	sawExplicitUnit bool
+	lastInput       ListDocumentsInput
 }
 
 func (s *listDocumentsStub) ListDocuments(_ context.Context, input ListDocumentsInput, all bool, unitIDs []uuid.UUID) ([]DocumentSummary, int64, error) {
 	s.all, s.unitIDs = all, unitIDs
 	s.sawExplicitUnit = input.EducationUnitID != nil
+	s.lastInput = input
 	return []DocumentSummary{}, 0, nil
 }
 

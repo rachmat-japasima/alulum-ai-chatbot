@@ -230,7 +230,8 @@ func (h *knowledgeHandlers) listDocuments(c *gin.Context) {
 	page, err := h.intake.ListDocuments(c.Request.Context(), knowledge.ListDocumentsInput{
 		Actor: currentPrincipal(c), Request: h.requestMeta(c),
 		Statuses: singleFilter(c.Query("status")), LatestStatuses: singleFilter(c.Query("latest_version_status")),
-		Query: query, Category: category, HasPublishedVersion: hasPublishedVersion, EducationUnitID: unitFilter,
+		LatestReviewDecision: strings.TrimSpace(c.Query("latest_review_decision")),
+		Query:                query, Category: category, HasPublishedVersion: hasPublishedVersion, EducationUnitID: unitFilter,
 		JobAttention: attention, Limit: limit, Offset: offset,
 	})
 	if err != nil {
