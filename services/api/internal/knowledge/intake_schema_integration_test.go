@@ -65,6 +65,7 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 	publishedVersion := insertLegacyKnowledgeVersion(t, client.SQL, publishedDocument, 1, "published", &publishedAt)
 
 	applyKnowledgeMigration(t, client.SQL, 12, "up")
+	applyKnowledgeMigration(t, client.SQL, 13, "up")
 
 	t.Run("backfills provenance and normalizes lifecycle values", func(t *testing.T) {
 		assertQueryValue(t, client.SQL, `
@@ -439,6 +440,8 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		applyKnowledgeMigration(t, client.SQL, 13, "down")
+		assertColumnMissing(t, client.SQL, "knowledge_document_versions", "version_notes")
 		applyKnowledgeMigration(t, client.SQL, 12, "down")
 		assertQueryValue(t, client.SQL, `
 			SELECT count(*)::text
@@ -448,6 +451,8 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 		assertColumnMissing(t, client.SQL, "knowledge_document_versions", "created_by")
 
 		applyKnowledgeMigration(t, client.SQL, 12, "up")
+		applyKnowledgeMigration(t, client.SQL, 13, "up")
+		assertColumn(t, client.SQL, "knowledge_document_versions", "version_notes", "YES", "")
 		assertQueryValue(t, client.SQL, `
 			SELECT status || '|' || created_by::text
 			FROM knowledge_document_versions

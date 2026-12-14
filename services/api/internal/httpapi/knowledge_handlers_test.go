@@ -284,7 +284,7 @@ func documentFields(unitID uuid.UUID) map[string]string {
 		"title": "Policy Handbook", "category": "policy",
 		"education_unit_id": unitID.String(), "language": "id",
 		"academic_year": "2026/2027", "valid_from": "2026-01-01T00:00:00Z",
-		"valid_until": "2026-12-31T00:00:00Z",
+		"valid_until": "2026-12-31T00:00:00Z", "version_notes": "  intake audit note  ",
 	}
 }
 
@@ -365,6 +365,9 @@ func TestKnowledgeCreateDocumentStreamsMultipart(t *testing.T) {
 	if input.IdempotencyKey != "key-1" || input.UploadAttempt != 2 {
 		t.Fatalf("idempotency not passed: %#v", input)
 	}
+	if input.VersionNotes == nil || *input.VersionNotes != "intake audit note" {
+		t.Fatalf("version notes not trimmed: %#v", input.VersionNotes)
+	}
 	if input.Request.RequestID != "req-test-1" || input.Request.TraceID != strings.Repeat("a", 32) {
 		t.Fatalf("request meta not passed: %#v", input.Request)
 	}
@@ -393,7 +396,7 @@ func TestKnowledgeCreateVersion(t *testing.T) {
 	fake := &fakeKnowledgeIntake{policy: testPolicyView()}
 	handlers, _ := newTestHandlers(t, fake, nil)
 	documentID := uuid.New()
-	upload := newUpload(t, map[string]string{"language": "en"}, "update.md", "text/markdown", []byte("# update"))
+	upload := newUpload(t, map[string]string{"language": "en", "version_notes": "  second revision  "}, "update.md", "text/markdown", []byte("# update"))
 	c, recorder := newTestContext(t, http.MethodPost, "/api/v1/knowledge/documents/"+documentID.String()+"/versions", upload.body)
 	setParams(c, "id", documentID.String())
 	c.Request.Header.Set("Content-Type", upload.contentType)
@@ -405,6 +408,9 @@ func TestKnowledgeCreateVersion(t *testing.T) {
 	}
 	if fake.createVersionInput.DocumentID != documentID || fake.createVersionInput.Language != "en" {
 		t.Fatalf("unexpected input: %#v", fake.createVersionInput)
+	}
+	if fake.createVersionInput.VersionNotes == nil || *fake.createVersionInput.VersionNotes != "second revision" {
+		t.Fatalf("version notes not trimmed: %#v", fake.createVersionInput.VersionNotes)
 	}
 }
 
@@ -565,6 +571,19 @@ func TestKnowledgeCreateValidation(t *testing.T) {
 			build: func(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
 				fields := documentFields(unitID)
 				fields["valid_from"] = "yesterday"
+				upload := newUpload(t, fields, "a.txt", "text/plain", []byte("x"))
+				c, recorder := newTestContext(t, http.MethodPost, "/", upload.body)
+				validHeaders(c, upload)
+				return c, recorder
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "INVALID_REQUEST",
+		},
+		{
+			name: "overlong version notes",
+			build: func(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
+				fields := documentFields(unitID)
+				fields["version_notes"] = strings.Repeat("😀", knowledgeMaxVersionNotesRunes+1)
 				upload := newUpload(t, fields, "a.txt", "text/plain", []byte("x"))
 				c, recorder := newTestContext(t, http.MethodPost, "/", upload.body)
 				validHeaders(c, upload)

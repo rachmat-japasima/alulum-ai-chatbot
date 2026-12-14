@@ -306,6 +306,7 @@ function validate(document, value, schema, path, errors) {
     if (resolved.maximum !== undefined && value > resolved.maximum) errors.push(`${path}: above maximum ${resolved.maximum}`);
   }
   if (Array.isArray(value) && resolved.items) {
+    if (resolved.maxItems !== undefined && value.length > resolved.maxItems) errors.push(`${path}: more than ${resolved.maxItems} items`);
     value.forEach((item, index) => validate(document, item, resolved.items, `${path}[${index}]`, errors));
   }
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {

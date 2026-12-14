@@ -68,24 +68,27 @@ type versionSummaryRow struct {
 	JobLastErrorCode       *string
 	JobUpdatedAt           *time.Time
 	JobCreatedAt           *time.Time
+	ContentSHA256          *string
+	VersionNotes           *string
 }
 
 type documentSummaryRow struct {
-	ID                 uuid.UUID
-	Title              string
-	Category           string
-	EducationUnitID    uuid.UUID
-	Status             string
-	Revision           int
-	CreatedBy          uuid.UUID
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	ArchivedAt         *time.Time
-	ArchivedBy         *uuid.UUID
-	ArchiveReason      *string
-	LatestVersionID    uuid.UUID
-	PublishedVersionID *uuid.UUID
-	VersionCount       int
+	ID                   uuid.UUID
+	Title                string
+	Category             string
+	EducationUnitID      uuid.UUID
+	Status               string
+	Revision             int
+	CreatedBy            uuid.UUID
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	ArchivedAt           *time.Time
+	ArchivedBy           *uuid.UUID
+	ArchiveReason        *string
+	LatestVersionID      uuid.UUID
+	PublishedVersionID   *uuid.UUID
+	VersionCount         int
+	LatestReviewDecision *string
 }
 
 func (r *PostgresIntakeRepository) LoadDocumentScope(ctx context.Context, documentID uuid.UUID) (DocumentScope, error) {
@@ -236,12 +239,17 @@ const documentSummaryBase = `
 		documents.updated_at, documents.archived_at, documents.archived_by,
 		documents.archive_reason, latest.id AS latest_version_id,
 		published.id AS published_version_id,
+		latest_review.decision AS latest_review_decision,
 		(SELECT count(*) FROM knowledge_document_versions AS all_versions WHERE all_versions.document_id = documents.id) AS version_count
 	FROM knowledge_documents AS documents
 	JOIN LATERAL (
 		SELECT id, status FROM knowledge_document_versions WHERE document_id = documents.id
 		ORDER BY version_number DESC, id DESC LIMIT 1
 	) AS latest ON true
+	LEFT JOIN LATERAL (
+		SELECT decision FROM knowledge_reviews WHERE version_id = latest.id
+		ORDER BY created_at DESC, id DESC LIMIT 1
+	) AS latest_review ON true
 	LEFT JOIN LATERAL (
 		SELECT id FROM knowledge_document_versions WHERE document_id = documents.id AND status = 'published'
 		ORDER BY version_number DESC, id DESC LIMIT 1
@@ -323,6 +331,10 @@ func (r *PostgresIntakeRepository) buildDocumentSummaries(db *gorm.DB, rows []do
 			UpdatedAt: row.UpdatedAt, ArchivedAt: row.ArchivedAt, LatestVersion: latest,
 			LatestVersionStatus: latest.Status, VersionCount: row.VersionCount, ArchiveReason: row.ArchiveReason,
 		}
+		if row.LatestReviewDecision != nil {
+			decision := ReviewDecision(*row.LatestReviewDecision)
+			item.LatestReviewDecision = &decision
+		}
 		if row.PublishedVersionID != nil {
 			published := versions[*row.PublishedVersionID]
 			item.PublishedVersion = &published
@@ -356,6 +368,7 @@ func (r *PostgresIntakeRepository) loadVersionSummaries(db *gorm.DB, ids []uuid.
 			PublishedAt: row.PublishedAt, SupersededAt: row.SupersededAt, ArchivedAt: row.ArchivedAt,
 			ReviewedBy: row.ReviewedBy, ReviewedByDisplayName: row.ReviewedByDisplayName,
 			PublishedBy: row.PublishedBy, PublishedByDisplayName: row.PublishedByDisplayName,
+			ContentSHA256: row.ContentSHA256, VersionNotes: row.VersionNotes,
 		}
 		if row.JobID != nil && row.JobState != nil {
 			job := &IngestionJobSummary{ID: *row.JobID, Kind: valueOr(row.JobKind, "extract"), State: JobState(*row.JobState)}
@@ -401,6 +414,9 @@ const versionSummaryQuery = `
 		versions.extracted_at, versions.approved_at, versions.published_at, versions.superseded_at,
 		versions.archived_at, versions.reviewed_by, reviewer.display_name AS reviewed_by_display_name,
 		versions.published_by, publisher.display_name AS published_by_display_name,
+		versions.version_notes,
+		CASE WHEN versions.extraction IS NULL THEN NULL
+			ELSE encode(digest(versions.extraction, 'sha256'), 'hex') END AS content_sha256,
 		job.id AS job_id, job.job_kind AS job_kind, job.state AS job_state, job.attempts AS job_attempts,
 		job.max_attempts AS job_max_attempts, job.available_at AS job_available_at,
 		job.lease_expires_at AS job_lease_expires_at, job.last_error_code AS job_last_error_code,
@@ -430,11 +446,15 @@ func (r *PostgresIntakeRepository) GetDocumentDetail(ctx context.Context, docume
 		return DocumentDetail{}, documentNotFound(documentID)
 	}
 	row := rows[0]
-	metadata, previousHash, lastReview, err := r.loadVersionDetailExtras(r.db.WithContext(ctx), row.LatestVersionID)
+	metadata, previousHash, reviews, _, err := r.loadVersionDetailExtras(r.db.WithContext(ctx), row.LatestVersionID)
 	if err != nil {
 		return DocumentDetail{}, err
 	}
 	_ = previousHash
+	var lastReview *ReviewSummary
+	if len(reviews) > 0 {
+		lastReview = &reviews[0]
+	}
 	detail := DocumentDetail{DocumentSummary: summaries[0], LatestReview: lastReview, LatestExtractionMetadata: metadata}
 	if row.ArchivedAt != nil {
 		detail.Archive = &ArchiveDetail{ArchivedBy: row.ArchivedBy}
@@ -487,42 +507,52 @@ func (r *PostgresIntakeRepository) GetVersionDetail(ctx context.Context, documen
 	if !ok || summary.DocumentID != documentID {
 		return VersionDetail{}, versionNotFound(documentID, versionID)
 	}
-	metadata, previousHash, review, err := r.loadVersionDetailExtras(r.db.WithContext(ctx), versionID)
+	metadata, previousHash, reviews, reviewCount, err := r.loadVersionDetailExtras(r.db.WithContext(ctx), versionID)
 	if err != nil {
 		return VersionDetail{}, err
 	}
-	return VersionDetail{VersionSummary: summary, ExtractionMetadata: metadata, LastReview: review, PreviousExtractionSHA256: previousHash}, nil
+	var lastReview *ReviewSummary
+	if len(reviews) > 0 {
+		lastReview = &reviews[0]
+	}
+	return VersionDetail{VersionSummary: summary, ExtractionMetadata: metadata, LastReview: lastReview, Reviews: reviews, ReviewCount: reviewCount, PreviousExtractionSHA256: previousHash}, nil
 }
 
-func (r *PostgresIntakeRepository) loadVersionDetailExtras(db *gorm.DB, versionID uuid.UUID) (ExtractionMetadata, *string, *ReviewSummary, error) {
+func (r *PostgresIntakeRepository) loadVersionDetailExtras(db *gorm.DB, versionID uuid.UUID) (ExtractionMetadata, *string, []ReviewSummary, int, error) {
 	var row struct {
 		Extraction         *string
 		ExtractionMetadata []byte
 		PreviousHash       *string
 	}
 	if err := db.Raw(`SELECT extraction, extraction_metadata, previous_extraction_sha256 FROM knowledge_document_versions WHERE id = ?`, versionID).Scan(&row).Error; err != nil {
-		return ExtractionMetadata{}, nil, nil, fmt.Errorf("load extraction metadata: %w", err)
+		return ExtractionMetadata{}, nil, nil, 0, fmt.Errorf("load extraction metadata: %w", err)
 	}
 	metadata := decodeExtractionMetadata(row.ExtractionMetadata, row.Extraction)
-	var reviewRow struct {
+	var reviewRows []struct {
 		Decision            string
 		Notes               string
 		ReviewerID          uuid.UUID
 		ReviewerDisplayName string
 		CreatedAt           time.Time
+		Total               int
 	}
 	if err := db.Raw(`
 		SELECT reviews.decision, reviews.notes, reviews.reviewer_id,
-			users.display_name AS reviewer_display_name, reviews.created_at
+			users.display_name AS reviewer_display_name, reviews.created_at,
+			count(*) OVER () AS total
 		FROM knowledge_reviews AS reviews JOIN users ON users.id = reviews.reviewer_id
-		WHERE reviews.version_id = ? ORDER BY reviews.created_at DESC, reviews.id DESC LIMIT 1`, versionID).Scan(&reviewRow).Error; err != nil {
-		return ExtractionMetadata{}, nil, nil, fmt.Errorf("load latest knowledge review: %w", err)
+		WHERE reviews.version_id = ?
+		ORDER BY reviews.created_at DESC, reviews.id DESC
+		LIMIT ?`, versionID, ReviewHistoryLimit).Scan(&reviewRows).Error; err != nil {
+		return ExtractionMetadata{}, nil, nil, 0, fmt.Errorf("load knowledge review history: %w", err)
 	}
-	var review *ReviewSummary
-	if reviewRow.ReviewerID != uuid.Nil {
-		review = &ReviewSummary{Decision: ReviewDecision(reviewRow.Decision), Notes: reviewRow.Notes, ReviewerID: reviewRow.ReviewerID, ReviewerDisplayName: reviewRow.ReviewerDisplayName, CreatedAt: reviewRow.CreatedAt}
+	reviews := make([]ReviewSummary, 0, len(reviewRows))
+	total := 0
+	for _, review := range reviewRows {
+		total = review.Total
+		reviews = append(reviews, ReviewSummary{Decision: ReviewDecision(review.Decision), Notes: review.Notes, ReviewerID: review.ReviewerID, ReviewerDisplayName: review.ReviewerDisplayName, CreatedAt: review.CreatedAt})
 	}
-	return metadata, row.PreviousHash, review, nil
+	return metadata, row.PreviousHash, reviews, total, nil
 }
 
 func decodeExtractionMetadata(raw []byte, extraction *string) ExtractionMetadata {
@@ -780,11 +810,11 @@ func (r *PostgresIntakeRepository) FinalizeIntake(ctx context.Context, params Fi
 		if err := tx.Exec(`
 			INSERT INTO knowledge_document_versions
 				(id, document_id, version_number, status, source_object_key, original_filename,
-				 mime_type, created_by, size_bytes, language, academic_year, valid_from, valid_until)
-			VALUES (?, ?, ?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 mime_type, created_by, size_bytes, language, academic_year, valid_from, valid_until, version_notes)
+			VALUES (?, ?, ?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			params.Reservation.PlannedVersionID, params.Reservation.PlannedDocumentID, versionNumber,
 			request.PlannedObjectKey, params.Filename, params.MIMEType, params.Actor.UserID, params.SizeBytes,
-			defaultLanguage(params.Language), params.AcademicYear, params.ValidFrom, params.ValidUntil).Error; err != nil {
+			defaultLanguage(params.Language), params.AcademicYear, params.ValidFrom, params.ValidUntil, params.VersionNotes).Error; err != nil {
 			return fmt.Errorf("create knowledge version: %w", err)
 		}
 		if err := tx.Exec(`INSERT INTO knowledge_ingestion_jobs (version_id, job_kind, state) VALUES (?, 'extract', 'queued')`, params.Reservation.PlannedVersionID).Error; err != nil {
@@ -818,7 +848,7 @@ func (r *PostgresIntakeRepository) FinalizeIntake(ctx context.Context, params Fi
 			action = "knowledge.document.create"
 			resourceID = params.Reservation.PlannedDocumentID
 		}
-		return recordKnowledgeAudit(tx, knowledgeAuditParams{Action: action, ResourceType: request.Operation, ResourceID: resourceID, UnitID: params.EducationUnitID, ActorUserID: actorPointer(params.Actor.UserID), Request: params.Request, Metadata: map[string]any{"document_id": params.Reservation.PlannedDocumentID, "version_id": params.Reservation.PlannedVersionID, "file_sha256": request.FileSHA256, "size_bytes": params.SizeBytes}})
+		return recordKnowledgeAudit(tx, knowledgeAuditParams{Action: action, ResourceType: request.Operation, ResourceID: resourceID, UnitID: params.EducationUnitID, ActorUserID: actorPointer(params.Actor.UserID), Request: params.Request, Metadata: map[string]any{"document_id": params.Reservation.PlannedDocumentID, "version_id": params.Reservation.PlannedVersionID, "file_sha256": request.FileSHA256, "size_bytes": params.SizeBytes, "version_notes": params.VersionNotes}})
 	})
 	return result, err
 }

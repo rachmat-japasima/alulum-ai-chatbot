@@ -37,12 +37,31 @@ func TestKnowledgeIntakePostgresLifecycle(t *testing.T) {
 	}
 	fixture := newK3Fixture(t, databaseURL)
 	input := fixture.documentInput("Admissions rules", "admissions", "v1 knowledge")
+	notes := "  Initial policy draft  "
+	input.VersionNotes = &notes
 	created, err := fixture.service.CreateDocument(fixture.ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.Version.CreatedBy != fixture.actor.UserID || created.Version.Status != "processing" || created.Document.Status != "processing" {
 		t.Fatalf("unexpected create result: %+v", created)
+	}
+	if created.Version.VersionNotes == nil || *created.Version.VersionNotes != "Initial policy draft" {
+		t.Fatalf("version notes were not trimmed and persisted: %+v", created.Version.VersionNotes)
+	}
+	if created.Version.ContentSHA256 != nil {
+		t.Fatalf("content hash must be null before extraction: %+v", *created.Version.ContentSHA256)
+	}
+	if created.Document.LatestReviewDecision != nil {
+		t.Fatalf("document must start with no review decision: %+v", created.Document.LatestReviewDecision)
+	}
+	var storedNotes string
+	if err := fixture.client.DB.Raw(`SELECT version_notes FROM knowledge_document_versions WHERE id = ?`, created.Version.ID).Scan(&storedNotes).Error; err != nil || storedNotes != "Initial policy draft" {
+		t.Fatalf("stored version notes = %q err=%v", storedNotes, err)
+	}
+	var auditNotes string
+	if err := fixture.client.DB.Raw(`SELECT metadata->>'version_notes' FROM audit_logs WHERE action = 'knowledge.document.create' ORDER BY created_at LIMIT 1`).Scan(&auditNotes).Error; err != nil || auditNotes != "Initial policy draft" {
+		t.Fatalf("audit version notes = %q err=%v", auditNotes, err)
 	}
 	if created.Version.CreatedByDisplayName != fixture.actor.DisplayName {
 		t.Fatalf("uploader display = %q", created.Version.CreatedByDisplayName)
@@ -141,6 +160,13 @@ func TestKnowledgeIntakePostgresLifecycle(t *testing.T) {
 	if changes.Version.Revision != 4 || changes.Version.Status != "pending_review" || changes.Version.ReviewedBy == nil || *changes.Version.ReviewedBy != fixture.actor.UserID {
 		t.Fatalf("changes review = %+v", changes)
 	}
+	changesDoc, err := fixture.service.GetDocument(fixture.ctx, fixture.actor, created.Document.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changesDoc.LatestReviewDecision == nil || *changesDoc.LatestReviewDecision != ReviewChangesRequested {
+		t.Fatalf("document latest review decision after changes request = %+v", changesDoc.LatestReviewDecision)
+	}
 	approved, err := fixture.service.Review(fixture.ctx, ReviewInput{Actor: fixture.actor, Request: RequestMeta{RequestID: "req-approve"}, DocumentID: created.Document.ID, VersionID: created.Version.ID, ExpectedRevision: 4, Decision: ReviewApproved, Notes: "self reviewed"})
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +186,28 @@ func TestKnowledgeIntakePostgresLifecycle(t *testing.T) {
 	}
 	if detailed.ExtractionMetadata.ContentSHA256 != sha256Hex([]byte("manual corrected knowledge")) || detailed.LastReview == nil || detailed.LastReview.Decision != ReviewApproved {
 		t.Fatalf("version detail = %+v", detailed)
+	}
+	if detailed.ContentSHA256 == nil || *detailed.ContentSHA256 != sha256Hex([]byte("manual corrected knowledge")) {
+		t.Fatalf("version summary content hash = %+v", detailed.ContentSHA256)
+	}
+	if detailed.VersionNotes == nil || *detailed.VersionNotes != "Initial policy draft" {
+		t.Fatalf("version detail notes = %+v", detailed.VersionNotes)
+	}
+	if detailed.ReviewCount != 2 || len(detailed.Reviews) != 2 {
+		t.Fatalf("review history count = %d rows=%d", detailed.ReviewCount, len(detailed.Reviews))
+	}
+	if detailed.Reviews[0].Decision != ReviewApproved || detailed.Reviews[1].Decision != ReviewChangesRequested {
+		t.Fatalf("review history not newest first: %+v", detailed.Reviews)
+	}
+	if detailed.Reviews[0].ReviewerDisplayName != fixture.actor.DisplayName {
+		t.Fatalf("review history reviewer = %q", detailed.Reviews[0].ReviewerDisplayName)
+	}
+	approvedDoc, err := fixture.service.GetDocument(fixture.ctx, fixture.actor, created.Document.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approvedDoc.LatestReviewDecision == nil || *approvedDoc.LatestReviewDecision != ReviewApproved {
+		t.Fatalf("document detail latest review decision = %+v", approvedDoc.LatestReviewDecision)
 	}
 	published, err := fixture.service.Publish(fixture.ctx, PublishInput{Actor: fixture.actor, Request: RequestMeta{RequestID: "req-publish"}, DocumentID: created.Document.ID, VersionID: created.Version.ID, ExpectedRevision: 5, ValidFrom: datePtr(2026, 1, 1), ValidUntil: datePtr(2026, 12, 31)})
 	if err != nil {
@@ -728,7 +776,7 @@ func newK3Fixture(t *testing.T, databaseURL string) *k3Fixture {
 	if _, err := client.SQL.ExecContext(ctx, "SET search_path TO "+schema+", public"); err != nil {
 		t.Fatal(err)
 	}
-	for version := int64(1); version <= 12; version++ {
+	for version := int64(1); version <= 13; version++ {
 		applyKnowledgeMigration(t, client.SQL, version, "up")
 	}
 	t.Cleanup(func() {

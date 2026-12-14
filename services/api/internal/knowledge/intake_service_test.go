@@ -170,6 +170,31 @@ func TestJobAttentionRulesAndPolicyExposure(t *testing.T) {
 	}
 }
 
+func TestNormalizeVersionNotesTrimsAndBounds(t *testing.T) {
+	blank := "   \n\t "
+	if value, err := normalizeVersionNotes(&blank); err != nil || value != nil {
+		t.Fatalf("blank notes = %+v err=%v", value, err)
+	}
+	if value, err := normalizeVersionNotes(nil); err != nil || value != nil {
+		t.Fatalf("nil notes = %+v err=%v", value, err)
+	}
+	spaced := "  audit note  "
+	value, err := normalizeVersionNotes(&spaced)
+	if err != nil || value == nil || *value != "audit note" {
+		t.Fatalf("trimmed notes = %+v err=%v", value, err)
+	}
+	atLimit := strings.Repeat("😀", MaxReviewNotesRunes)
+	if value, err := normalizeVersionNotes(&atLimit); err != nil || value == nil || *value != atLimit {
+		t.Fatalf("%d-rune notes rejected: %+v err=%v", MaxReviewNotesRunes, value, err)
+	}
+	overLimit := strings.Repeat("😀", MaxReviewNotesRunes+1)
+	if _, err := normalizeVersionNotes(&overLimit); err == nil {
+		t.Fatal("over-limit notes were accepted")
+	} else {
+		assertDomainCode(t, err, "INVALID_REQUEST")
+	}
+}
+
 func assertDomainCode(t *testing.T, err error, want string) {
 	t.Helper()
 	code, ok := DomainErrorCode(err)

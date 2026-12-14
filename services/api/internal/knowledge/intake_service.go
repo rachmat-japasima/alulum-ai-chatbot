@@ -31,6 +31,20 @@ func NewIntakeService(store IntakeRepository, objects ObjectStore, policy Intake
 	return &IntakeService{store: store, objects: objects, policy: policy}
 }
 
+func normalizeVersionNotes(value *string) (*string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(trimmed) > MaxReviewNotesRunes {
+		return nil, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "version_notes", "maximum": MaxReviewNotesRunes}, nil)
+	}
+	return &trimmed, nil
+}
+
 func (s *IntakeService) Policy() IntakePolicyView {
 	return IntakePolicyView{
 		SupportedFormats: []string{"txt", "md", "csv", "docx"},
@@ -57,6 +71,11 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 	if input.Title == "" || utf8.RuneCountInString(input.Title) > 300 || input.Category == "" || utf8.RuneCountInString(input.Category) > 100 {
 		return CreateIntakeResult{}, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "title/category"}, nil)
 	}
+	versionNotes, err := normalizeVersionNotes(input.VersionNotes)
+	if err != nil {
+		return CreateIntakeResult{}, err
+	}
+	input.VersionNotes = versionNotes
 	if err := s.validateSourceAndIdempotency(input.IdempotencyKey, input.UploadAttempt, input.ValidFrom, input.ValidUntil); err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -72,9 +91,10 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 		AcademicYear     *string    `json:"academic_year"`
 		ValidFrom        *time.Time `json:"valid_from"`
 		ValidUntil       *time.Time `json:"valid_until"`
+		VersionNotes     *string    `json:"version_notes"`
 		OriginalFilename string     `json:"original_filename"`
 		MIME             string     `json:"mime_type"`
-	}{input.Title, input.EducationUnitID, input.Category, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.Filename, info.MIME})
+	}{input.Title, input.EducationUnitID, input.Category, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
 	if err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -100,7 +120,7 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 		Actor: input.Actor, Request: input.Request, Reservation: reservation,
 		Title: input.Title, EducationUnitID: input.EducationUnitID, Category: input.Category,
 		Language: defaultLanguage(input.Language), AcademicYear: input.AcademicYear,
-		ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil,
+		ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil, VersionNotes: input.VersionNotes,
 		Filename: input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
 	})
 }
@@ -116,6 +136,11 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 	if err := authorizeUnit(input.Actor, PermissionCreate, scope.UnitID); err != nil {
 		return CreateIntakeResult{}, err
 	}
+	versionNotes, err := normalizeVersionNotes(input.VersionNotes)
+	if err != nil {
+		return CreateIntakeResult{}, err
+	}
+	input.VersionNotes = versionNotes
 	if err := s.validateSourceAndIdempotency(input.IdempotencyKey, input.UploadAttempt, input.ValidFrom, input.ValidUntil); err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -129,9 +154,10 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 		AcademicYear     *string    `json:"academic_year"`
 		ValidFrom        *time.Time `json:"valid_from"`
 		ValidUntil       *time.Time `json:"valid_until"`
+		VersionNotes     *string    `json:"version_notes"`
 		OriginalFilename string     `json:"original_filename"`
 		MIME             string     `json:"mime_type"`
-	}{input.DocumentID, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.Filename, info.MIME})
+	}{input.DocumentID, defaultLanguage(input.Language), input.AcademicYear, input.ValidFrom, input.ValidUntil, input.VersionNotes, input.Filename, info.MIME})
 	if err != nil {
 		return CreateIntakeResult{}, err
 	}
@@ -158,7 +184,8 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 		Actor: input.Actor, Request: input.Request, Reservation: reservation,
 		EducationUnitID: scope.UnitID, Language: defaultLanguage(input.Language),
 		AcademicYear: input.AcademicYear, ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil,
-		Filename: input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
+		VersionNotes: input.VersionNotes,
+		Filename:     input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
 	})
 }
 

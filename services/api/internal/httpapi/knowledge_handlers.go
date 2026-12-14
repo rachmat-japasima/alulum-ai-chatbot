@@ -27,6 +27,7 @@ const (
 	knowledgeMaxTitleRunes         = 300
 	knowledgeMaxCategoryRunes      = 100
 	knowledgeMaxQueryRunes         = 200
+	knowledgeMaxVersionNotesRunes  = knowledge.MaxReviewNotesRunes
 	knowledgeExtractionWindowError = "INVALID_EXTRACTION_WINDOW"
 )
 
@@ -157,6 +158,11 @@ func (h *knowledgeHandlers) createDocument(c *gin.Context) {
 		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": "category"})
 		return
 	}
+	versionNotes, notesOK := optionalVersionNotes(upload.Fields["version_notes"])
+	if !notesOK {
+		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": "version_notes", "maximum": knowledgeMaxVersionNotesRunes})
+		return
+	}
 	unitRaw := strings.TrimSpace(upload.Fields["education_unit_id"])
 	unitID, err := uuid.Parse(unitRaw)
 	if err != nil {
@@ -172,7 +178,7 @@ func (h *knowledgeHandlers) createDocument(c *gin.Context) {
 		Actor: currentPrincipal(c), Request: h.requestMeta(c), IdempotencyKey: key, UploadAttempt: attempt,
 		Title: title, EducationUnitID: unitID, Category: category,
 		Language: upload.Fields["language"], AcademicYear: optionalString(upload.Fields["academic_year"]),
-		ValidFrom: validFrom, ValidUntil: validUntil,
+		ValidFrom: validFrom, ValidUntil: validUntil, VersionNotes: versionNotes,
 		Filename: upload.Filename, DeclaredContentType: upload.DeclaredContentType, Size: upload.Size, Source: upload.File,
 	})
 	if err != nil {
@@ -316,11 +322,16 @@ func (h *knowledgeHandlers) createVersion(c *gin.Context) {
 		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": validErr.Error()})
 		return
 	}
+	versionNotes, notesOK := optionalVersionNotes(upload.Fields["version_notes"])
+	if !notesOK {
+		h.writeKnowledgeFailure(c, "INVALID_REQUEST", "The request is invalid.", gin.H{"field": "version_notes", "maximum": knowledgeMaxVersionNotesRunes})
+		return
+	}
 	result, err := h.intake.CreateVersion(c.Request.Context(), knowledge.CreateVersionInput{
 		Actor: currentPrincipal(c), Request: h.requestMeta(c), DocumentID: documentID,
 		IdempotencyKey: key, UploadAttempt: attempt,
 		Language: upload.Fields["language"], AcademicYear: optionalString(upload.Fields["academic_year"]),
-		ValidFrom: validFrom, ValidUntil: validUntil,
+		ValidFrom: validFrom, ValidUntil: validUntil, VersionNotes: versionNotes,
 		Filename: upload.Filename, DeclaredContentType: upload.DeclaredContentType, Size: upload.Size, Source: upload.File,
 	})
 	if err != nil {
@@ -816,13 +827,26 @@ func documentUploadFields() map[string]struct{} {
 	return map[string]struct{}{
 		"title": {}, "education_unit_id": {}, "category": {}, "language": {},
 		"academic_year": {}, "valid_from": {}, "valid_until": {},
+		"version_notes": {},
 	}
 }
 
 func versionUploadFields() map[string]struct{} {
 	return map[string]struct{}{
 		"language": {}, "academic_year": {}, "valid_from": {}, "valid_until": {},
+		"version_notes": {},
 	}
+}
+
+func optionalVersionNotes(value string) (*string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil, true
+	}
+	if utf8.RuneCountInString(trimmed) > knowledgeMaxVersionNotesRunes {
+		return nil, false
+	}
+	return &trimmed, true
 }
 
 func optionalString(value string) *string {

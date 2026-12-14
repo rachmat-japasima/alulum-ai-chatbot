@@ -867,7 +867,9 @@ paths:
         applies; a timed-out body commits no document, version, job, or object.
         Same key and fingerprint replay the recorded 201 with
         `X-Idempotency-Replay: true`; an in-progress duplicate returns
-        409 IDEMPOTENCY_IN_PROGRESS.
+        409 IDEMPOTENCY_IN_PROGRESS. Optional `version_notes` is trimmed,
+        validated to at most 2000 characters, persisted for audit and history,
+        and never enters extraction, chunks, or retrieval.
       parameters:
         - $ref: "#/components/parameters/KnowledgeIdempotencyKey"
         - $ref: "#/components/parameters/KnowledgeUploadAttempt"
@@ -913,6 +915,8 @@ paths:
                       size_bytes: 1024
                       extraction_char_count: null
                       extraction_byte_count: null
+                      content_sha256: null
+                      version_notes: null
                       language: id
                       revision: 1
                       created_by: 0190f5b0-0000-7000-8000-000000000002
@@ -949,6 +953,7 @@ paths:
                     has_published_version: false
                     version_count: 1
                     archive_reason: null
+                    latest_review_decision: null
                   version:
                     id: 0190f5b0-0000-7000-8000-000000000101
                     document_id: 0190f5b0-0000-7000-8000-000000000100
@@ -959,6 +964,8 @@ paths:
                     size_bytes: 1024
                     extraction_char_count: null
                     extraction_byte_count: null
+                    content_sha256: null
+                    version_notes: null
                     language: id
                     revision: 1
                     created_by: 0190f5b0-0000-7000-8000-000000000002
@@ -1082,7 +1089,9 @@ paths:
         document summary, latest and published version summaries, latest review,
         current extraction metadata, and archive provenance. `archived_at` and
         `archive_reason` exist only at the summary level; the nested `archive`
-        object carries only `archived_by` or is null.
+        object carries only `archived_by` or is null. `latest_review_decision`
+        is the newest review decision on the latest version, or null when that
+        version has never been reviewed.
       parameters:
         - $ref: "#/components/parameters/KnowledgeDocumentID"
       responses:
@@ -1159,7 +1168,8 @@ paths:
         The new version gets max(version_number)+1, a new source object, and a
         new extraction job; no extraction is copied. Multipart limits, the
         120-second body deadline, and upload idempotency headers match document
-        creation.
+        creation. Optional `version_notes` follows the same validation and
+        audit-only behavior as document creation.
       parameters:
         - $ref: "#/components/parameters/KnowledgeDocumentID"
         - $ref: "#/components/parameters/KnowledgeIdempotencyKey"
@@ -1205,7 +1215,10 @@ paths:
         version is looked up by the (id, version_id) tuple; a version that
         belongs to another document returns 404 KNOWLEDGE_VERSION_NOT_FOUND.
         Extraction metadata is typed, and the latest correction or reprocess
-        reason appears only inside `extraction_metadata`.
+        reason appears only inside `extraction_metadata`. `reviews` carries the
+        complete review history newest first, bounded to the 100 most recent
+        rows; `review_count` is the unbounded total. `last_review` remains the
+        newest review or null.
       parameters:
         - $ref: "#/components/parameters/KnowledgeDocumentID"
         - $ref: "#/components/parameters/KnowledgeVersionID"
@@ -1905,7 +1918,7 @@ components:
     KnowledgeVersionSummary:
       type: object
       additionalProperties: false
-      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job]
+      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job, content_sha256, version_notes]
       properties:
         id: { type: string, format: uuid }
         document_id: { type: string, format: uuid }
@@ -1937,6 +1950,8 @@ components:
         published_by_display_name: { type: [string, "null"] }
         latest_job:
           oneOf: [{ $ref: "#/components/schemas/KnowledgeIngestionJobSummary" }, { type: "null" }]
+        content_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+        version_notes: { type: [string, "null"], maxLength: 2000 }
     KnowledgeExtractionWarning:
       type: object
       additionalProperties: false
@@ -1980,7 +1995,7 @@ components:
     KnowledgeDocumentSummary:
       type: object
       additionalProperties: false
-      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason]
+      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason, latest_review_decision]
       properties:
         id: { type: string, format: uuid }
         title: { type: string, maxLength: 300 }
@@ -1999,10 +2014,12 @@ components:
         has_published_version: { type: boolean }
         version_count: { type: integer, minimum: 0 }
         archive_reason: { type: [string, "null"], maxLength: 500 }
+        latest_review_decision:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewDecision" }, { type: "null" }]
     KnowledgeVersionDetail:
       type: object
       additionalProperties: false
-      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job, extraction_metadata, last_review, previous_extraction_sha256]
+      required: [id, document_id, version_number, status, original_filename, mime_type, size_bytes, extraction_char_count, extraction_byte_count, language, revision, created_by, created_at, updated_at, created_by_display_name, academic_year, valid_from, valid_until, failure_code, extracted_at, approved_at, published_at, superseded_at, archived_at, reviewed_by, reviewed_by_display_name, published_by, published_by_display_name, latest_job, content_sha256, version_notes, extraction_metadata, last_review, reviews, review_count, previous_extraction_sha256]
       properties:
         id: { type: string, format: uuid }
         document_id: { type: string, format: uuid }
@@ -2034,14 +2051,22 @@ components:
         published_by_display_name: { type: [string, "null"] }
         latest_job:
           oneOf: [{ $ref: "#/components/schemas/KnowledgeIngestionJobSummary" }, { type: "null" }]
+        content_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
+        version_notes: { type: [string, "null"], maxLength: 2000 }
         extraction_metadata: { $ref: "#/components/schemas/KnowledgeExtractionMetadata" }
         last_review:
           oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewSummary" }, { type: "null" }]
+        reviews:
+          type: array
+          maxItems: 100
+          description: Review history newest first, bounded to the 100 most recent rows.
+          items: { $ref: "#/components/schemas/KnowledgeReviewSummary" }
+        review_count: { type: integer, minimum: 0 }
         previous_extraction_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$" }
     KnowledgeDocumentDetail:
       type: object
       additionalProperties: false
-      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason, latest_review, latest_extraction_metadata, archive]
+      required: [id, title, category, education_unit_id, status, revision, created_by, created_at, updated_at, archived_at, latest_version, published_version, latest_version_status, has_published_version, version_count, archive_reason, latest_review_decision, latest_review, latest_extraction_metadata, archive]
       properties:
         id: { type: string, format: uuid }
         title: { type: string, maxLength: 300 }
@@ -2060,6 +2085,8 @@ components:
         has_published_version: { type: boolean }
         version_count: { type: integer, minimum: 0 }
         archive_reason: { type: [string, "null"], maxLength: 500 }
+        latest_review_decision:
+          oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewDecision" }, { type: "null" }]
         latest_review:
           oneOf: [{ $ref: "#/components/schemas/KnowledgeReviewSummary" }, { type: "null" }]
         latest_extraction_metadata: { $ref: "#/components/schemas/KnowledgeExtractionMetadata" }
@@ -2174,6 +2201,7 @@ components:
         academic_year: { type: string, maxLength: 16 }
         valid_from: { type: string, format: date-time }
         valid_until: { type: string, format: date-time }
+        version_notes: { type: string, maxLength: 2000 }
     CreateKnowledgeVersionRequest:
       type: object
       additionalProperties: false
@@ -2187,6 +2215,7 @@ components:
         academic_year: { type: string, maxLength: 16 }
         valid_from: { type: string, format: date-time }
         valid_until: { type: string, format: date-time }
+        version_notes: { type: string, maxLength: 2000 }
     UpdateKnowledgeExtractionRequest:
       type: object
       additionalProperties: false

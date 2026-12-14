@@ -20,6 +20,7 @@ const (
 	MaxReviewNotesRunes    = 2_000
 	MaxReasonRunes         = 500
 	MinReasonRunes         = 3
+	ReviewHistoryLimit     = 100
 )
 
 type IntakeOperation string
@@ -175,32 +176,37 @@ type VersionSummary struct {
 	PublishedBy            *uuid.UUID           `json:"published_by"`
 	PublishedByDisplayName *string              `json:"published_by_display_name"`
 	LatestJob              *IngestionJobSummary `json:"latest_job"`
+	ContentSHA256          *string              `json:"content_sha256"`
+	VersionNotes           *string              `json:"version_notes"`
 }
 
 type VersionDetail struct {
 	VersionSummary
 	ExtractionMetadata       ExtractionMetadata `json:"extraction_metadata"`
 	LastReview               *ReviewSummary     `json:"last_review"`
+	Reviews                  []ReviewSummary    `json:"reviews"`
+	ReviewCount              int                `json:"review_count"`
 	PreviousExtractionSHA256 *string            `json:"previous_extraction_sha256"`
 }
 
 type DocumentSummary struct {
-	ID                  uuid.UUID       `json:"id"`
-	Title               string          `json:"title"`
-	Category            string          `json:"category"`
-	EducationUnitID     uuid.UUID       `json:"education_unit_id"`
-	Status              string          `json:"status"`
-	Revision            int             `json:"revision"`
-	CreatedBy           uuid.UUID       `json:"created_by"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	ArchivedAt          *time.Time      `json:"archived_at"`
-	LatestVersion       VersionSummary  `json:"latest_version"`
-	PublishedVersion    *VersionSummary `json:"published_version"`
-	LatestVersionStatus string          `json:"latest_version_status"`
-	HasPublishedVersion bool            `json:"has_published_version"`
-	VersionCount        int             `json:"version_count"`
-	ArchiveReason       *string         `json:"archive_reason"`
+	ID                   uuid.UUID       `json:"id"`
+	Title                string          `json:"title"`
+	Category             string          `json:"category"`
+	EducationUnitID      uuid.UUID       `json:"education_unit_id"`
+	Status               string          `json:"status"`
+	Revision             int             `json:"revision"`
+	CreatedBy            uuid.UUID       `json:"created_by"`
+	CreatedAt            time.Time       `json:"created_at"`
+	UpdatedAt            time.Time       `json:"updated_at"`
+	ArchivedAt           *time.Time      `json:"archived_at"`
+	LatestVersion        VersionSummary  `json:"latest_version"`
+	PublishedVersion     *VersionSummary `json:"published_version"`
+	LatestVersionStatus  string          `json:"latest_version_status"`
+	HasPublishedVersion  bool            `json:"has_published_version"`
+	VersionCount         int             `json:"version_count"`
+	ArchiveReason        *string         `json:"archive_reason"`
+	LatestReviewDecision *ReviewDecision `json:"latest_review_decision"`
 }
 
 type ArchiveDetail struct {
@@ -380,6 +386,7 @@ type CreateDocumentInput struct {
 	AcademicYear        *string
 	ValidFrom           *time.Time
 	ValidUntil          *time.Time
+	VersionNotes        *string
 	Filename            string
 	DeclaredContentType string
 	Size                int64
@@ -396,6 +403,7 @@ type CreateVersionInput struct {
 	AcademicYear        *string
 	ValidFrom           *time.Time
 	ValidUntil          *time.Time
+	VersionNotes        *string
 	Filename            string
 	DeclaredContentType string
 	Size                int64
@@ -587,6 +595,7 @@ type FinalizeIntakeParams struct {
 	AcademicYear    *string
 	ValidFrom       *time.Time
 	ValidUntil      *time.Time
+	VersionNotes    *string
 	Filename        string
 	MIMEType        string
 	SizeBytes       int64
