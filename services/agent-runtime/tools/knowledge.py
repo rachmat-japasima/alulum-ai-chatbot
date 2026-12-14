@@ -34,25 +34,30 @@ RESPONSE_SCHEMA = "knowledge-search.response.v1.schema.json"
 REQUIRED_RESULT_FIELDS = ("chunk_id", "document_id", "title", "content", "education_unit_id")
 
 
+def _has_schema(directory: Path) -> bool:
+    return (directory / "events" / REQUEST_SCHEMA).is_file()
+
+
 def _contracts_dir() -> Path | None:
     """Return the contracts root, or None when no schema directory is reachable.
 
-    Only an unset AGENT_CONTRACTS_DIR with a missing repository default skips
-    schema validation. A configured directory without the schemas is a
-    configuration error, not a silent skip.
+    Only an unset AGENT_CONTRACTS_DIR with no reachable checkout skips schema
+    validation. A configured directory without the schemas is a configuration
+    error, not a silent skip. Ancestors are walked from the module directory so
+    a container layout (/app/tools/knowledge.py) returns None instead of
+    indexing past the top of the filesystem.
     """
 
     configured = os.environ.get("AGENT_CONTRACTS_DIR")
-    candidates = (
-        [Path(configured)]
-        if configured
-        else [Path(__file__).resolve().parents[3] / "packages" / "contracts"]
-    )
-    for candidate in candidates:
-        if (candidate / "events" / REQUEST_SCHEMA).is_file():
-            return candidate
     if configured:
+        candidate = Path(configured)
+        if _has_schema(candidate):
+            return candidate
         raise RuntimeError(f"AGENT_CONTRACTS_DIR has no knowledge search schemas: {configured}")
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "packages" / "contracts"
+        if _has_schema(candidate):
+            return candidate
     return None
 
 

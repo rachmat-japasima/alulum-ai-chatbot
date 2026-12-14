@@ -102,13 +102,71 @@ def json_body(request):
     return json.loads(request.content)
 
 
-def test_repository_default_schemas_are_reachable():
+def test_repository_default_schemas_are_reachable(monkeypatch):
     request_schema = canonical_schema("knowledge-search.request.v1.schema.json")
     response_schema = canonical_schema("knowledge-search.response.v1.schema.json")
 
     assert request_schema["required"] == ["request_id", "query", "limit"]
     assert request_schema["additionalProperties"] is False
     assert response_schema["properties"]["results"]["maxItems"] == 5
+
+    monkeypatch.delenv("AGENT_CONTRACTS_DIR", raising=False)
+    resolved = knowledge._contracts_dir()
+    assert resolved is not None
+    assert resolved.parts[-2:] == ("packages", "contracts")
+
+
+async def test_container_layout_without_contracts_dir_returns_none_and_still_searches(monkeypatch):
+    monkeypatch.delenv("AGENT_CONTRACTS_DIR", raising=False)
+    monkeypatch.setattr(knowledge, "__file__", "/app/tools/knowledge.py")
+
+    assert knowledge._contracts_dir() is None
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json_body(request)
+        return httpx.Response(200, json={"results": [VALID_RESULT]})
+
+    client, http = make_client(handler)
+    try:
+        result = await client.search(query="syarat ppdb", request_id="request-1")
+    finally:
+        await http.aclose()
+
+    assert seen["body"] == {"request_id": "request-1", "query": "syarat ppdb", "limit": 5}
+    assert result["status"] == "ok"
+    assert result["results"] == [VALID_RESULT]
+
+
+async def test_container_layout_with_contracts_dir_validates_request_and_response(monkeypatch):
+    canonical_schema("knowledge-search.request.v1.schema.json")
+    directory = contracts_dir()
+    monkeypatch.setenv("AGENT_CONTRACTS_DIR", str(directory))
+    monkeypatch.setattr(knowledge, "__file__", "/app/tools/knowledge.py")
+
+    assert knowledge._contracts_dir() == directory
+
+    validated = []
+    real_matches = knowledge._matches_schema
+
+    def spy(instance, name):
+        validated.append(name)
+        return real_matches(instance, name)
+
+    monkeypatch.setattr(knowledge, "_matches_schema", spy)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [VALID_RESULT]})
+
+    client, http = make_client(handler)
+    try:
+        result = await client.search(query="ppdb", request_id="request-1")
+    finally:
+        await http.aclose()
+
+    assert result["status"] == "ok"
+    assert validated == [knowledge.REQUEST_SCHEMA, knowledge.RESPONSE_SCHEMA]
 
 
 async def test_outgoing_request_is_schema_bound_and_carries_no_caller_scope():
