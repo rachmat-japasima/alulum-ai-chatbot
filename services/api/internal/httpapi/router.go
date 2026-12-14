@@ -17,6 +17,15 @@ import (
 	"log/slog"
 )
 
+// Contract body caps from the approved knowledge intake design. The global
+// 1 MiB limiter is replaced per route, not nested, so these routes can stream
+// their approved payloads.
+const (
+	knowledgeMultipartBodyLimit  = 27_000_000
+	knowledgeExtractionBodyLimit = 12_582_912
+	knowledgeBodyReadTimeout     = 120 * time.Second
+)
+
 type PingChecker interface {
 	Ping(ctx context.Context) error
 }
@@ -37,6 +46,8 @@ type Dependencies struct {
 	AuthRecovery          *authrecovery.Service
 	Audit                 *audit.Service
 	StaffAdmin            *staffadmin.Service
+	KnowledgeIntake       knowledgeIntake
+	ObjectStore           knowledge.ObjectStore
 	KnowledgeServiceToken string
 	Database              PingChecker
 	Schema                SchemaChecker
@@ -62,6 +73,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.Redis))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin}
+	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
 	router.POST("/api/v1/auth/onboarding/complete", requirePendingOnboarding(deps.Authenticator, deps.Logger), handlers.completeOnboarding)
 	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
 	v1 := router.Group("/api/v1")
@@ -82,6 +94,27 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		v1.POST("/auth/recovery/mfa", handlers.prepareMFARecovery)
 		v1.POST("/auth/recovery/mfa/:id/transition", handlers.transitionMFARecovery)
 		v1.POST("/staff/:id/status", handlers.setStaffStatus)
+		v1.GET("/knowledge/intake-policy", intakeHandlers.intakePolicy)
+		v1.GET("/knowledge/intake-requests/:idempotency_key", intakeHandlers.intakeLookup)
+		v1.POST("/knowledge/documents",
+			knowledgeBodyLimit(knowledgeMultipartBodyLimit), knowledgeBodyDeadline(knowledgeBodyReadTimeout),
+			intakeHandlers.createDocument)
+		v1.GET("/knowledge/documents", intakeHandlers.listDocuments)
+		v1.GET("/knowledge/documents/:id", intakeHandlers.documentDetail)
+		v1.GET("/knowledge/documents/:id/versions", intakeHandlers.listVersions)
+		v1.POST("/knowledge/documents/:id/versions",
+			knowledgeBodyLimit(knowledgeMultipartBodyLimit), knowledgeBodyDeadline(knowledgeBodyReadTimeout),
+			intakeHandlers.createVersion)
+		v1.GET("/knowledge/documents/:id/versions/:version_id", intakeHandlers.versionDetail)
+		v1.GET("/knowledge/documents/:id/versions/:version_id/extraction", intakeHandlers.extractionPreview)
+		v1.PUT("/knowledge/documents/:id/versions/:version_id/extraction",
+			knowledgeBodyLimit(knowledgeExtractionBodyLimit), knowledgeBodyDeadline(knowledgeBodyReadTimeout),
+			intakeHandlers.updateExtraction)
+		v1.POST("/knowledge/documents/:id/versions/:version_id/review", intakeHandlers.reviewVersion)
+		v1.POST("/knowledge/documents/:id/versions/:version_id/publish", intakeHandlers.publishVersion)
+		v1.POST("/knowledge/documents/:id/versions/:version_id/reprocess", intakeHandlers.reprocessVersion)
+		v1.GET("/knowledge/documents/:id/versions/:version_id/source", intakeHandlers.sourceDownload)
+		v1.POST("/knowledge/documents/:id/archive", intakeHandlers.archiveDocument)
 	}
 	return router
 }

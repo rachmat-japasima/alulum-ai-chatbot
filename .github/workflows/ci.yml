@@ -230,6 +230,8 @@ jobs:
           npx --yes @redocly/cli@2.87.0 lint
           packages/contracts/openapi/openapi.yaml
           --skip-rule no-empty-servers
+      - name: Validate knowledge OpenAPI examples
+        run: node scripts/ci/validate-knowledge-openapi-examples.mjs packages/contracts/openapi/openapi.yaml
 
   p84-b0-auth-proof:
     runs-on: ubuntu-latest

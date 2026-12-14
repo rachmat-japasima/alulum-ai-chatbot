@@ -54,6 +54,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		_ = db.Close()
 		return nil, err
 	}
+	objectStore, err := knowledge.NewFSObjectStore(cfg.KnowledgeStorageLocalRoot)
+	if err != nil {
+		_ = redisClient.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("configure knowledge object storage: %w", err)
+	}
 
 	accessService := access.NewService(access.NewPostgresRepository(db.DB))
 	auditService := audit.NewService(db.DB)
@@ -116,6 +122,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	draining := &atomic.Bool{}
+	intakeService := knowledge.NewIntakeService(knowledge.NewPostgresIntakeRepository(db.DB), objectStore, intakePolicy(cfg))
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:                logger,
 		Environment:           cfg.Environment,
@@ -128,6 +135,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		AuthRecovery:          authrecovery.NewService(db.DB, auditService),
 		Audit:                 auditService,
 		StaffAdmin:            staffadmin.NewService(db.DB, auditService),
+		KnowledgeIntake:       intakeService,
+		ObjectStore:           objectStore,
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
 		Database:              db,
 		Schema:                database.NewSchemaChecker(db.SQL, expectedMigration),
@@ -161,7 +170,7 @@ func (a *App) Run(ctx context.Context) error {
 		Addr:              a.config.HTTPAddr,
 		Handler:           a.handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
+		ReadTimeout:       0,
 		IdleTimeout:       60 * time.Second,
 	}
 	errorChannel := make(chan error, 1)
@@ -223,5 +232,24 @@ func (a *App) close() {
 	}
 	if err := a.database.Close(); err != nil {
 		a.logger.Warn("database_close_failed", "error", err)
+	}
+}
+
+func intakePolicy(cfg config.Config) knowledge.IntakePolicy {
+	return knowledge.IntakePolicy{
+		MaxFileBytes:             cfg.KnowledgeMaxFileBytes,
+		MaxMultipartRequestBytes: cfg.KnowledgeMaxMultipartRequestBytes,
+		MaxExtractionBytes:       cfg.KnowledgeMaxExtractionBytes,
+		MaxExtractionRunes:       cfg.KnowledgeMaxExtractionRunes,
+		MaxExtractionJSONBytes:   cfg.KnowledgeMaxExtractionJSONBytes,
+		MaxUploadAttempts:        cfg.KnowledgeMaxUploadAttempts,
+		MaxChunkRunes:            cfg.KnowledgeMaxChunkRunes,
+		MaxChunks:                cfg.KnowledgeMaxChunks,
+		MaxDOCXEntries:           cfg.KnowledgeMaxDOCXEntries,
+		MaxDOCXEntryBytes:        cfg.KnowledgeMaxDOCXEntryBytes,
+		MaxDOCXTotalBytes:        cfg.KnowledgeMaxDOCXTotalBytes,
+		BodyReadTimeout:          cfg.KnowledgeBodyReadTimeout,
+		JobAttentionAfter:        cfg.KnowledgeJobAttentionAfter,
+		IdempotencyInProgressTTL: cfg.KnowledgeIdempotencyInProgressTTL,
 	}
 }
