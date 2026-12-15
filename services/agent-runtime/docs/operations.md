@@ -109,20 +109,38 @@ the private Docker network.
   `pip freeze > requirements.lock` from a runtime-only venv, and
   `pip freeze > requirements-dev.lock` from the dev venv.
 
-## Provider spike (blocked)
+## Bounded provider spike and Indonesian eval
 
-`scripts/provider_spike.py` performs one real text/tool/streaming call against
-the configured provider and a localhost knowledge stub. It is opt-in and
-requires an explicitly approved credential:
+`scripts/provider_spike.py` is opt-in and requires an explicitly approved
+credential. It runs at most 4 live model calls (`--max-calls`, hard cap 12,
+`num_retries=0`):
 
 ```bash
-AGENT_LIVE_PROVIDER_TEST=1 AGENT_LLM_API_KEY=... \
-  .venv/bin/python scripts/provider_spike.py
+AGENT_LIVE_PROVIDER_TEST=1 \
+  .venv/bin/python scripts/provider_spike.py --max-calls 4 --evidence-dir /tmp/opencode/dlv05-evidence
 ```
 
-It was **not executed** in this session because no credential was explicitly
-approved. Do not treat DeepSeek tool-calling/streaming/usage as verified until
-this script passes.
+Checks: tool calling + streaming text + canonical evidence (2 calls),
+structured output via ADK `output_schema` (1 call), 150 ms request-budget
+timeout (1 call), and a localhost failing-provider error path (0 external
+calls). It never prints the key, prompts, answers, or raw payloads.
+
+`scripts/grounded_eval.py` runs the Indonesian FAQ set in `eval/faq_id.json`
+over the synthetic published-only corpus in `eval/corpus.json` through a
+localhost lexical stub (no embeddings/vector retrieval):
+
+```bash
+AGENT_LIVE_PROVIDER_TEST=1 \
+  .venv/bin/python scripts/grounded_eval.py --max-calls 8 --evidence-dir /tmp/opencode/dlv05-evidence
+```
+
+Execution on 2026-12-15 used exactly 12 live DeepSeek model calls (4 spike + 8
+eval), ~0.00277 USD estimated from LiteLLM's bundled rates. Spike checks all
+passed. Grounded eval passed 3/4 cases: both refusals and one grounded citation
+passed; `grounded_ppdb_sd_requirements` called the tool and cited the right
+source but matched 2/3 strict expected-fact substrings. Live DeepSeek
+abort/cancel propagation, rate-limit/retry behavior, live Go API retrieval, and
+embeddings remain unverified. Evidence contains sanitized metadata only.
 
 ## Known operational gaps
 
