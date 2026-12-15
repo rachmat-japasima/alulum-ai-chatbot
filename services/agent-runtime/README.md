@@ -16,7 +16,8 @@ tools/             safe tool definitions (search_knowledge)
 sessions/          ADK session backend selection
 runtime/           config, events, engine, HTTP server, logging
 tests/             unit, contract, and end-to-end integration tests
-scripts/           opt-in live provider spike
+scripts/           opt-in live provider spike and Indonesian grounded evaluation
+eval/              synthetic published-knowledge corpus and Indonesian FAQ cases
 docs/internal-contract.md   implementation notes for the Go run/event contract
 docs/control-contract.md    P8.3 status/cancel/admission contract
 docs/operations.md          sessions, tokens, cancellation, idempotency
@@ -175,8 +176,20 @@ Do not use NFS, SMB, or another network filesystem for this SQLite volume.
 
 ## Known limitations
 
-- Provider spike not executed: no credential was explicitly approved. DeepSeek
-  tool-calling/streaming/usage remains unverified live.
+- Live DeepSeek spike executed on 2026-12-15 through the ADK path:
+  `scripts/provider_spike.py --max-calls 4` and `scripts/grounded_eval.py
+  --max-calls 8` made exactly 12 provider model calls (single provider, no
+  retries). Verified live: text, streaming, tool calling with canonical
+  evidence, structured output, 150 ms request timeout
+  (`run.failed`/`timed_out`/`TIMEOUT`), token usage, and sanitized failure on a
+  localhost failing provider (`PROVIDER_ERROR`). The Indonesian eval over 4
+  synthetic published chunks passed 3/4 cases: both refusals and one grounded
+  citation passed; `grounded_ppdb_sd_requirements` called the tool and cited
+  the right source but matched 2/3 strict expected-fact substrings. Live
+  DeepSeek cancel/abort, rate-limit/retry behavior, live Go API retrieval, and
+  embeddings remain unverified. Sanitized evidence was kept outside the repo.
+- Canonical `run.completed.usage` reflects the final model response in a
+  multi-call tool run; the spike wrapper also records summed token counts.
 - `POST /internal/v1/knowledge/search` follows the canonical contract in
   `packages/contracts`:
   `events/knowledge-search.request.v1.schema.json`,

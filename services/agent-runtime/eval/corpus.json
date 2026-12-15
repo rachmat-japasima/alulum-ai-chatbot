@@ -1,0 +1,56 @@
+{
+  "corpus_version": "1",
+  "synthetic": true,
+  "description": "Bounded synthetic published-knowledge corpus for DLV-05 Indonesian grounded evaluation. Not real school policy.",
+  "education_unit": {
+    "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+    "name": "Unit Sintetis Al-Ulum"
+  },
+  "chunks": [
+    {
+      "chunk_id": "0190f5b0-0000-7000-8000-000000000201",
+      "document_id": "0190f5b0-0000-7000-8000-000000000101",
+      "title": "Syarat PPDB SD Sintetis",
+      "content": "Sintetis: Syarat pendaftaran PPDB SD meliputi akta kelahiran anak, kartu keluarga, dan usia minimal enam tahun pada saat pendaftaran.",
+      "score": 1.0,
+      "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+      "status": "published"
+    },
+    {
+      "chunk_id": "0190f5b0-0000-7000-8000-000000000202",
+      "document_id": "0190f5b0-0000-7000-8000-000000000102",
+      "title": "Jadwal PPDB SMP Sintetis",
+      "content": "Sintetis: Pendaftaran PPDB SMP dibuka pada 1 Mei dan ditutup pada 30 Juni setiap tahun.",
+      "score": 1.0,
+      "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+      "status": "published"
+    },
+    {
+      "chunk_id": "0190f5b0-0000-7000-8000-000000000203",
+      "document_id": "0190f5b0-0000-7000-8000-000000000103",
+      "title": "Biaya Administrasi Daftar Ulang Sintetis",
+      "content": "Sintetis: Biaya administrasi daftar ulang siswa baru adalah Rp250.000 yang dibayarkan di kasir sekolah.",
+      "score": 1.0,
+      "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+      "status": "published"
+    },
+    {
+      "chunk_id": "0190f5b0-0000-7000-8000-000000000204",
+      "document_id": "0190f5b0-0000-7000-8000-000000000104",
+      "title": "Kegiatan Ekstrakurikuler Sintetis",
+      "content": "Sintetis: Pramuka dan paskibra tersedia setiap Jumat sore untuk peserta didik.",
+      "score": 0.8,
+      "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+      "status": "published"
+    },
+    {
+      "chunk_id": "0190f5b0-0000-7000-8000-000000000205",
+      "document_id": "0190f5b0-0000-7000-8000-000000000105",
+      "title": "Draf Belum Terbit: Kuota PPDB SD",
+      "content": "Sintetis draf: kuota PPDB SD adalah seratus siswa dan tidak boleh muncul di hasil retrieval.",
+      "score": 0.9,
+      "education_unit_id": "0190f5b0-0000-7000-8000-000000000001",
+      "status": "draft"
+    }
+  ]
+}

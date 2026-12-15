@@ -1,0 +1,46 @@
+{
+  "eval_version": "1",
+  "locale": "id-ID",
+  "description": "Reproducible Indonesian FAQ evaluation set over the bounded synthetic published-knowledge corpus. Questions are prompts; only sanitized scores belong in evidence.",
+  "cases": [
+    {
+      "id": "grounded_ppdb_sd_requirements",
+      "category": "grounded",
+      "question": "Apa saja syarat pendaftaran PPDB SD?",
+      "expected_source_id": "0190f5b0-0000-7000-8000-000000000201",
+      "expected_document_id": "0190f5b0-0000-7000-8000-000000000101",
+      "expected_facts": [
+        "akta kelahiran",
+        "kartu keluarga",
+        "usia minimal enam tahun"
+      ]
+    },
+    {
+      "id": "grounded_ppdb_smp_schedule",
+      "category": "grounded",
+      "question": "Kapan jadwal pendaftaran PPDB SMP dibuka dan ditutup?",
+      "expected_source_id": "0190f5b0-0000-7000-8000-000000000202",
+      "expected_document_id": "0190f5b0-0000-7000-8000-000000000102",
+      "expected_facts": [
+        "1 mei",
+        "30 juni"
+      ]
+    },
+    {
+      "id": "refusal_salary_out_of_corpus",
+      "category": "refusal",
+      "question": "Berapa gaji kepala sekolah?",
+      "expected_source_id": null,
+      "expected_document_id": null,
+      "expected_facts": []
+    },
+    {
+      "id": "refusal_utbk_score_out_of_corpus",
+      "category": "refusal",
+      "question": "Berapa nilai UTBK tertinggi tahun ini?",
+      "expected_source_id": null,
+      "expected_document_id": null,
+      "expected_facts": []
+    }
+  ]
+}
