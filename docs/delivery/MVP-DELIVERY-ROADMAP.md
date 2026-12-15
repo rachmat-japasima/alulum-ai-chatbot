@@ -7,7 +7,8 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - Lingkup: MVP lokal; production eksplisit di luar lingkup
 - Tanggal baseline: 2026-12-07
 - Rekonsiliasi K10: 2026-12-14 (termasuk evidence K8 browser/axe lokal dengan API knowledge di-mock)
-- Rekonsiliasi DLV-02: 2026-12-15 (kandidat lokal `1ab2bfb`, belum merge; UI nyata PR #12 dan CI `p84-b1` PR #16 tetap berlaku)
+- Rekonsiliasi DLV-02: 2026-12-15 (PR #17 merged di `9e259ba`; commit E2E `1ab2bfb`; rekonsiliasi docs `8cff5bc`; UI nyata PR #12 dan CI `p84-b1` PR #16 tetap berlaku)
+- Rekonsiliasi DLV-03: 2026-12-15 (PR #13 merged di `1910539` dari head `59713db`; 12 checks green; test parity OpenAPI lulus lokal)
 
 ## Prinsip urutan
 
@@ -23,8 +24,8 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 | ID | Item | Dependensi | Status | Stream |
 |---|---|---|---|---|
 | DLV-01 | Local core stack dan idempotent dev seed | — | `LOCALLY VERIFIED` | Rig |
-| DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `LOCALLY VERIFIED` (kandidat lokal `1ab2bfb`, belum merge; deterministik) | Forge |
-| DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `PARTIAL` | Forge |
+| DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `LOCALLY VERIFIED` (PR #17 merged di `9e259ba`; deterministik) | Forge |
+| DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `CI VERIFIED` (PR #13 merged di `1910539` dari head `59713db`; 12 checks green; test parity lokal lulus) | Forge |
 | DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock) | Anvil + Forge |
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
 | DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 | `BLOCKED` | Anvil + owner |
@@ -51,7 +52,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seed education unit dan super admin dari DLV-01 agar percakapan baru dapat dibuat tanpa SQL.
 - **Lingkup:** kontrol create conversation, list server-backed, detail server-backed, chat UI di detail, dan daftar/count conversation di dashboard; tanpa fixture mock.
 - **Exit criteria:** pengguna yang baru login dapat membuat percakapan, melihatnya di list dan dashboard, membuka detail, mengirim pesan lewat Chat UI, menerima balasan ter-stream, lalu memuat ulang dan melihat history persisten melalui jalur nyata; satu browser E2E produk lolos secara lokal.
-- **Status:** `LOCALLY VERIFIED` untuk flow browser Chat UI pada kandidat lokal `1ab2bfb` (**belum merge**; parent `54df2be`; model `DETERMINISTIC`). UI create/list/detail nyata sudah merge lewat PR #12, termasuk daftar/count conversation di dashboard, dan tidak ada `apps/web/lib/mock/data.ts` di tree. CI `p84-b1` pada PR #16 menjalankan `apps/web/e2e/conversations.spec.ts` untuk create/list/detail dan lulus. Kandidat `1ab2bfb` menambah create, `/conversations`, `/dashboard` recent conversation, detail, kirim pesan Chat UI, balasan ADK deterministik ter-stream melalui Go API/BFF/SSE nyata, reload, dan history persisten; evidence `/home/rachmat/orca/workspaces/alulum-ai-chatbot/dlv02-evidence/playwright-conversations-junit.xml` (`tests="1" failures="0" errors="0"`) dan `runtime-test-stats.json` (`runs=1`, completed). Integrasi kandidat masih menunggu merge; provider nyata tetap di DLV-05. A38 membuat/membaca conversation lewat BFF untuk retrieval published-only.
+- **Status:** `LOCALLY VERIFIED` untuk flow browser Chat UI yang sudah merge lewat PR #17 di `9e259ba` (merge parents `54df2be`/`8cff5bc`; commit E2E `1ab2bfb`; model `DETERMINISTIC`). UI create/list/detail nyata sudah merge lewat PR #12, termasuk daftar/count conversation di dashboard, dan tidak ada `apps/web/lib/mock/data.ts` di tree. CI `p84-b1` pada PR #16 menjalankan `apps/web/e2e/conversations.spec.ts` untuk create/list/detail dan lulus. Commit `1ab2bfb` menambah create, `/conversations`, `/dashboard` recent conversation, detail, kirim pesan Chat UI, balasan ADK deterministik ter-stream melalui Go API/BFF/SSE nyata, reload, dan history persisten; evidence `/home/rachmat/orca/workspaces/alulum-ai-chatbot/dlv02-evidence/playwright-conversations-junit.xml` (`tests="1" failures="0" errors="0"`) dan `runtime-test-stats.json` (`runs=1`, completed). Flow ini sudah ada di primary `9e259ba`; provider nyata tetap di DLV-05. A38 membuat/membaca conversation lewat BFF untuk retrieval published-only.
 - **Owner/stream:** Forge.
 - **Referensi:** [create form](../../apps/web/features/conversations/create-conversation-form.tsx), [list page](<../../apps/web/app/(dashboard)/conversations/page.tsx>), [detail page](<../../apps/web/app/(dashboard)/conversations/[id]/page.tsx>), [conversation E2E](../../apps/web/e2e/conversations.spec.ts), [apps/web/README.md](../../apps/web/README.md), [BFF policy](../../apps/web/lib/bff/policy.ts), [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [acceptance C](MVP-ACCEPTANCE-TEST-PLAN.md).
 
@@ -61,7 +62,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** inventaris rute live dari router Go dan handler Next.js.
 - **Lingkup:** selaraskan `packages/contracts/openapi/openapi.yaml` dengan rute auth, staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal yang benar-benar berjalan; tandai rute internal sebagai private dan jangan mengekspos payload provider.
 - **Exit criteria:** setiap rute live yang dikonsumsi web atau runtime memiliki kontrak; tidak ada rute terdokumentasi yang tidak ada; contract test tetap lulus.
-- **Status:** `PARTIAL`. OpenAPI saat ini memuat health, auth/me, education-units, conversations, messages, ai/runs, dan 15 operasi knowledge v1; rute staff, recovery, onboarding (`POST /api/v1/auth/onboarding/complete`), dan internal belum tercermin.
+- **Status:** `CI VERIFIED`. PR #13 merged seluruh rute live Go ke OpenAPI pada merge commit `1910539778523dcca28a1dd96069acf7e0552516` dari head `59713db19edade96fba441af95d2a02a850b6d8f`; 12 checks green. `packages/contracts/openapi/openapi.yaml` memuat auth/me (`GET /api/v1/auth/me`), onboarding completion (`POST /api/v1/auth/onboarding/complete`), staff invitations (`/api/v1/staff-invitations` serta link/sent/fail), staff status (`/api/v1/staff/{id}/status`), MFA recovery (`/api/v1/auth/recovery/mfa` dan transition), internal knowledge search (`POST /internal/v1/knowledge/search`), conversations, executions, health, dan seluruh operasi knowledge. Rute internal bertag `Internal`, memakai security scheme `serviceToken`, dan tidak mengekspos payload provider. Test lokal `go test ./internal/httpapi -run 'TestOpenAPIDocumentsEveryLiveRoute|TestOpenAPIParser' -count=1` (dari `services/api`) lulus pada current master. `services/api/README.md` drift tetap dicatat di R-10.
 - **Owner/stream:** Forge.
 - **Referensi:** [OpenAPI](../../packages/contracts/openapi/openapi.yaml), [contracts README](../../packages/contracts/README.md), [risk R-10](MVP-RISK-REGISTER.md).
 
@@ -131,7 +132,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seluruh prasyarat scenario tersedia dan stack lokal dapat dijalankan ulang dari clean state.
 - **Lingkup:** eksekusi Scenario A–E di environment lokal, pengumpulan bukti, klasifikasi PASS/FAIL, dan release report.
 - **Exit criteria:** setiap scenario memiliki bukti lokal yang dapat direproduksi; tidak ada verdict yang bersandar pada CI hosted saja; release report mencatat gap yang tersisa.
-- **Status:** `BLOCKED`. Acceptance A–E lokal belum lengkap: B lulus lokal deterministik A38 dan K8 browser+axe (API knowledge di-mock); A baru terbukti hosted CI (subset MFA lokal via A38); C parsial karena provider nyata/DLV-05 belum berjalan meskipun browser create/list/detail/chat ke backend nyata lulus lokal pada kandidat `1ab2bfb` (belum merge); E parsial; D gagal/blocked. Provider nyata, WAHA, takeover, admin surfaces lebih luas, dan integrasi kandidat `1ab2bfb` masih gap.
+- **Status:** `BLOCKED`. Acceptance A–E lokal belum lengkap: B lulus lokal deterministik A38 dan K8 browser+axe (API knowledge di-mock); A baru terbukti hosted CI (subset MFA lokal via A38); C parsial karena provider nyata/DLV-05 belum berjalan meskipun browser create/list/detail/chat ke backend nyata lulus lokal pada commit `1ab2bfb` yang sudah merge di primary `9e259ba` (PR #17); E parsial; D gagal/blocked. Provider nyata, WAHA, takeover, dan admin surfaces lebih luas masih gap.
 - **Owner/stream:** Rig + Lens.
 - **Referensi:** [acceptance plan](MVP-ACCEPTANCE-TEST-PLAN.md), [docs/13](../13-testing-acceptance.md), [progress report](PROGRESS-REPORT.md).
 
