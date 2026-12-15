@@ -7,6 +7,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - Lingkup: MVP lokal; production eksplisit di luar lingkup
 - Tanggal baseline: 2026-12-07
 - Rekonsiliasi K10: 2026-12-14 (termasuk evidence K8 browser/axe lokal dengan API knowledge di-mock)
+- Rekonsiliasi DLV-02: 2026-12-15 (kandidat lokal `1ab2bfb`, belum merge; UI nyata PR #12 dan CI `p84-b1` PR #16 tetap berlaku)
 
 ## Prinsip urutan
 
@@ -22,7 +23,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 | ID | Item | Dependensi | Status | Stream |
 |---|---|---|---|---|
 | DLV-01 | Local core stack dan idempotent dev seed | — | `LOCALLY VERIFIED` | Rig |
-| DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `PARTIAL` | Forge |
+| DLV-02 | Conversation create/list/detail wiring | DLV-01 untuk acceptance browser; API sudah ada | `LOCALLY VERIFIED` (kandidat lokal `1ab2bfb`, belum merge; deterministik) | Forge |
 | DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `PARTIAL` | Forge |
 | DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock) | Anvil + Forge |
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` | Anvil |
@@ -48,11 +49,11 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 - **Dependensi:** DLV-01 untuk acceptance browser lokal. Backend sudah menyediakan `POST /api/v1/conversations`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{id}`, dan BFF allowlist.
 - **Unblock condition:** seed education unit dan super admin dari DLV-01 agar percakapan baru dapat dibuat tanpa SQL.
-- **Lingkup:** kontrol create conversation, list server-backed, detail server-backed, dan dashboard count; fixture demo hanya di belakang flag eksplisit.
-- **Exit criteria:** pengguna yang baru login dapat membuat percakapan, melihatnya di list, membuka detail, dan mengirim pesan melalui jalur nyata; satu browser E2E produk lolos secara lokal.
-- **Status:** `PARTIAL`. API, SSE, idempotency, history, recovery, dan BFF sudah ada; list, detail, dan dashboard UI masih memakai fixture mock dan belum ada create flow UI. A38 membuat/membaca conversation lewat BFF untuk retrieval published-only.
+- **Lingkup:** kontrol create conversation, list server-backed, detail server-backed, chat UI di detail, dan daftar/count conversation di dashboard; tanpa fixture mock.
+- **Exit criteria:** pengguna yang baru login dapat membuat percakapan, melihatnya di list dan dashboard, membuka detail, mengirim pesan lewat Chat UI, menerima balasan ter-stream, lalu memuat ulang dan melihat history persisten melalui jalur nyata; satu browser E2E produk lolos secara lokal.
+- **Status:** `LOCALLY VERIFIED` untuk flow browser Chat UI pada kandidat lokal `1ab2bfb` (**belum merge**; parent `54df2be`; model `DETERMINISTIC`). UI create/list/detail nyata sudah merge lewat PR #12, termasuk daftar/count conversation di dashboard, dan tidak ada `apps/web/lib/mock/data.ts` di tree. CI `p84-b1` pada PR #16 menjalankan `apps/web/e2e/conversations.spec.ts` untuk create/list/detail dan lulus. Kandidat `1ab2bfb` menambah create, `/conversations`, `/dashboard` recent conversation, detail, kirim pesan Chat UI, balasan ADK deterministik ter-stream melalui Go API/BFF/SSE nyata, reload, dan history persisten; evidence `/home/rachmat/orca/workspaces/alulum-ai-chatbot/dlv02-evidence/playwright-conversations-junit.xml` (`tests="1" failures="0" errors="0"`) dan `runtime-test-stats.json` (`runs=1`, completed). Integrasi kandidat masih menunggu merge; provider nyata tetap di DLV-05. A38 membuat/membaca conversation lewat BFF untuk retrieval published-only.
 - **Owner/stream:** Forge.
-- **Referensi:** [apps/web/README.md](../../apps/web/README.md), [BFF policy](../../apps/web/lib/bff/policy.ts), [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [acceptance C](MVP-ACCEPTANCE-TEST-PLAN.md).
+- **Referensi:** [create form](../../apps/web/features/conversations/create-conversation-form.tsx), [list page](<../../apps/web/app/(dashboard)/conversations/page.tsx>), [detail page](<../../apps/web/app/(dashboard)/conversations/[id]/page.tsx>), [conversation E2E](../../apps/web/e2e/conversations.spec.ts), [apps/web/README.md](../../apps/web/README.md), [BFF policy](../../apps/web/lib/bff/policy.ts), [matriks](MVP-FEATURE-COMPLETION-MATRIX.md), [acceptance C](MVP-ACCEPTANCE-TEST-PLAN.md).
 
 ### DLV-03 — OpenAPI reconciliation untuk auth/staff/recovery/internal
 
@@ -130,7 +131,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seluruh prasyarat scenario tersedia dan stack lokal dapat dijalankan ulang dari clean state.
 - **Lingkup:** eksekusi Scenario A–E di environment lokal, pengumpulan bukti, klasifikasi PASS/FAIL, dan release report.
 - **Exit criteria:** setiap scenario memiliki bukti lokal yang dapat direproduksi; tidak ada verdict yang bersandar pada CI hosted saja; release report mencatat gap yang tersisa.
-- **Status:** `BLOCKED`. Acceptance A–E lokal belum lengkap: B lulus lokal deterministik A38 dan K8 browser+axe (API knowledge di-mock); A baru terbukti hosted CI (subset MFA lokal via A38); C dan E parsial; D gagal/blocked. Run browser terintegrasi ke backend nyata, provider nyata, WAHA, takeover, dan admin surfaces lebih luas masih gap.
+- **Status:** `BLOCKED`. Acceptance A–E lokal belum lengkap: B lulus lokal deterministik A38 dan K8 browser+axe (API knowledge di-mock); A baru terbukti hosted CI (subset MFA lokal via A38); C parsial karena provider nyata/DLV-05 belum berjalan meskipun browser create/list/detail/chat ke backend nyata lulus lokal pada kandidat `1ab2bfb` (belum merge); E parsial; D gagal/blocked. Provider nyata, WAHA, takeover, admin surfaces lebih luas, dan integrasi kandidat `1ab2bfb` masih gap.
 - **Owner/stream:** Rig + Lens.
 - **Referensi:** [acceptance plan](MVP-ACCEPTANCE-TEST-PLAN.md), [docs/13](../13-testing-acceptance.md), [progress report](PROGRESS-REPORT.md).
 
