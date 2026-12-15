@@ -16,7 +16,7 @@ async function login(page: Page, email: string, secret: string) {
   await page.waitForURL("**/dashboard");
 }
 
-test("real conversation create, list, and detail persist @restart-phase-1", async ({
+test("real conversation create, list, detail, and chat persist @restart-phase-1", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -60,6 +60,35 @@ test("real conversation create, list, and detail persist @restart-phase-1", asyn
   await expect(
     page.getByRole("heading", { name: title, level: 1 }),
   ).toBeVisible();
+
+  await page.goto("/dashboard");
+  const recent = page.getByRole("link", { name: new RegExp(title, "u") });
+  await expect(recent).toBeVisible();
+  await recent.click();
+  await expect(page).toHaveURL(detailURL);
+
+  const message = `E2E chat message ${Date.now()}`;
+  const reply = `Jawaban deterministic untuk: ${message}`;
+  const composer = page.getByLabel("Tulis pesan");
+  await composer.fill(message);
+  await page.getByRole("button", { name: "Kirim" }).click();
+
+  const userMessages = page.getByRole("article", { name: "Pesan Anda" });
+  const assistantMessages = page.getByRole("article", {
+    name: "Pesan asisten",
+  });
+  await expect(userMessages).toHaveCount(1);
+  await expect(userMessages).toContainText(message);
+  await expect(assistantMessages).toHaveCount(1);
+  await expect(assistantMessages).toContainText(reply, { timeout: 30_000 });
+
+  await page.reload();
+  await expect(userMessages).toHaveCount(1);
+  await expect(userMessages).toContainText(message);
+  await expect(assistantMessages).toHaveCount(1);
+  await expect(assistantMessages).toContainText(reply);
+  await expect(page.getByText(message, { exact: true })).toHaveCount(1);
+  await expect(page.getByText(reply, { exact: true })).toHaveCount(1);
 
   await context.close();
 });

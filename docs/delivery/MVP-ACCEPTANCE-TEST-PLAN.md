@@ -10,7 +10,7 @@ Teks persis Scenario A–E tidak ada di handoff. Pemetaan di bawah mengikuti `al
 |---|---|---|---|---|
 | A | Staff authentication + RBAC: login, MFA, invite, recovery, session, Go enforcement | **PASS** di hosted CI; lokal belum lengkap | `CI VERIFIED`; lokal `UNVERIFIED` (A38 membuktikan sign-in BFF + real TOTP MFA) | Tidak ada eksekusi browser lokal penuh pada head ini; bootstrap/seed masih manual. |
 | B | Knowledge upload → extract → review → publish → grounded retrieval (v1: TXT/MD/CSV/DOCX, FTS-only) | **PASS** lokal deterministik A38; belum `ACCEPTED` | `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock; A38 membuktikan backend nyata lokal) | K8 Playwright 7/7 Chromium dan axe 0 violation (20 run, 10 layar) lulus pada `e825e3fd`/`1f2d788` dengan mock respons API knowledge; A38 terpisah membuktikan backend/worker/storage/FTS/ADK nyata. Real provider/R2, run browser ke backend nyata, dan Gate 3A tetap belum/blocked. |
-| C | Web conversation dengan grounded RAG answer, history, SSE, retry | **PARTIAL** | `PARTIAL`; model `DETERMINISTIC` | Tidak ada create/list UI server-backed; list/detail/dashboard mock; model nyata belum dijalankan. A38 membuktikan create/read conversation via BFF + published FTS lewat ADK deterministik. |
+| C | Web conversation dengan grounded RAG answer, history, SSE, retry | **PARTIAL** | `PARTIAL`; model `DETERMINISTIC` | Create/list/detail/dashboard browser nyata sudah merge (PR #12) dan lulus CI `p84-b1` pada PR #16; kandidat lokal `1ab2bfb` (belum merge) membuktikan Chat UI send, stream ADK deterministik lewat Go API/BFF/SSE nyata, reload, dan history persisten. Provider nyata belum dijalankan; DLV-05 terbuka. A38 create/read via BFF tetap bukti terpisah. |
 | D | WhatsApp inbound / grounded reply / outbound | **FAIL** | `BLOCKED` | Interface saja; tidak ada WAHA, webhook, queue, outbox, atau delivery status. |
 | E | Admin operations + human takeover + local acceptance | **PARTIAL**; takeover **FAIL**, acceptance A–E lokal belum lengkap | `PARTIAL`; takeover `NOT STARTED`; local stack `LOCALLY VERIFIED` | Admin selain staff invite/status dan UI knowledge masih shell; takeover absen; A–E lokal penuh belum dijalankan; WAHA/provider nyata belum ada. |
 
@@ -48,8 +48,8 @@ Teks persis Scenario A–E tidak ada di handoff. Pemetaan di bawah mengikuti `al
 - **Steps:** buat conversation dari UI; kirim pertanyaan; amati status streaming dan jawaban; cek citation/evidence; putuskan koneksi dan pulihkan; ulangi dengan idempotency key yang sama; coba retry setelah kegagalan.
 - **Expected evidence:** conversation muncul di list dan detail server-backed; SSE stream berisi status aman dan terminal event; history persisten; replay idempoten tidak memanggil ulang model; jawaban grounded dengan citation.
 - **Verdict saat ini:** **PARTIAL**; model `DETERMINISTIC`.
-- **Evidence gap:** list/detail/dashboard memakai fixture mock; create flow UI belum ada; model nyata tidak pernah dipanggil; retrieval FTS published-only sudah dibuktikan lewat A38 dengan create/read conversation via BFF dan deterministic ADK. API/SSE/idempotency/recovery sudah nyata dan diuji.
-- **Exit criteria menuju `ACCEPTED`:** percakapan dibuat dan dibuka dari UI tanpa fixture; jawaban berasal dari provider nyata atas knowledge published; citation dan history benar; retry/replay terbukti tidak menggandakan jawaban.
+- **Evidence gap:** create/list/detail/dashboard memakai backend nyata tanpa fixture mock. Flow browser create/list/detail lulus CI `p84-b1` pada PR #16; kandidat lokal `1ab2bfb` (belum merge, parent `54df2be`) mencakup dashboard recent, detail, kirim pesan Chat UI, balasan ADK deterministik melalui Go API/BFF/SSE nyata, reload, dan history persisten, dengan evidence `/home/rachmat/orca/workspaces/alulum-ai-chatbot/dlv02-evidence/playwright-conversations-junit.xml` (`tests="1" failures="0" skipped="0" errors="0"`) dan `runtime-test-stats.json` (`runs=1`, completed). Yang belum: provider nyata/DLV-05, citation grounded dari provider, dan pembuktian retry/replay end-to-end lewat UI. A38 create/read conversation via BFF dan deterministic ADK tetap bukti backend terpisah.
+- **Exit criteria menuju `ACCEPTED`:** jawaban berasal dari provider nyata atas knowledge published; citation dan history benar; retry/replay terbukti tidak menggandakan jawaban; kandidat `1ab2bfb` diintegrasikan setelah review.
 
 ## D — WhatsApp inbound, grounded reply, outbound
 
@@ -66,17 +66,17 @@ Teks persis Scenario A–E tidak ada di handoff. Pemetaan di bawah mengikuti `al
 - **Steps:** uji staff invite/status dan MFA recovery yang sudah ada; uji read surface user/role/scope, audit, knowledge admin, conversation operations, dan monitoring; ambil alih percakapan; balas sebagai staff; kembalikan ke AI; jalankan ulang acceptance dari clean install.
 - **Expected evidence:** read surface menampilkan data nyata; audit mencatat perubahan permission dan lifecycle; takeover state terlihat dan AI berhenti membalas; return-to-AI mengembalikan kontrol; clean install acceptance dapat direproduksi.
 - **Verdict saat ini:** **PARTIAL**; takeover **FAIL**; local stack `LOCALLY VERIFIED` dan A38 lulus deterministik, tetapi acceptance A–E lokal belum lengkap.
-- **Evidence gap:** staff invitation/status, MFA recovery, UI knowledge, dan stack lokal satu perintah berjalan; user/role/scope, audit read, conversation operations, monitoring, dan provider status lain masih shell; takeover dan return-to-AI tidak ada; WAHA/provider nyata belum ada; browser E2E knowledge K8 lulus dengan API knowledge di-mock, dan run browser terintegrasi ke backend nyata belum ada.
+- **Evidence gap:** staff invitation/status, MFA recovery, UI knowledge, dan stack lokal satu perintah berjalan; user/role/scope, audit read, conversation operations, monitoring, dan provider status lain masih shell; takeover dan return-to-AI tidak ada; WAHA/provider nyata belum ada; browser E2E conversation ke backend nyata lulus lokal pada kandidat `1ab2bfb` (belum merge), sedangkan browser E2E knowledge K8 memakai mock API knowledge.
 - **Exit criteria menuju `ACCEPTED`:** admin dapat mengoperasikan sistem tanpa akses database langsung; takeover/return-to-AI teraudit dan ditegakkan backend; acceptance lokal A–E berjalan dari clean state.
 
 ## Urutan eksekusi yang disarankan
 
 1. A di environment lokal setelah DLV-01; bandingkan dengan bukti hosted.
-2. B sudah lulus lokal deterministik A38 dan browser K8 (API knowledge di-mock); putuskan provider nyata untuk C setelah DLV-05.
+2. B sudah lulus lokal deterministik A38 dan browser K8 (API knowledge di-mock). C create/list/detail/chat browser lulus lokal pada kandidat `1ab2bfb` (belum merge); provider nyata untuk C menunggu DLV-05.
 3. D setelah DLV-07 dan kredensial WAHA.
 4. E setelah DLV-08 dan DLV-09.
 5. DLV-10 merangkum seluruh bukti menjadi release report.
 
 ## Batas klaim
 
-Tidak ada verdict `ACCEPTED` pada dokumen ini. PASS hosted untuk A bukan acceptance lokal penuh; PASS lokal deterministik A38 untuk B bukan bukti provider nyata, R2, atau Gate 3A. K8 browser+axe lulus dengan API knowledge di-mock dan tidak menggantikan A38. Gate 3A/DLV-06 tetap `BLOCKED` dan tidak menjadi prasyarat v1 FTS. Setiap perpindahan ke `ACCEPTED` memerlukan bukti eksekusi lokal yang dapat direproduksi dan, bila relevan, keputusan owner yang tercatat di [decision log](MVP-DECISION-LOG.md).
+Tidak ada verdict `ACCEPTED` pada dokumen ini. PASS hosted untuk A bukan acceptance lokal penuh; PASS lokal deterministik A38 untuk B bukan bukti provider nyata, R2, atau Gate 3A. K8 browser+axe lulus dengan API knowledge di-mock dan tidak menggantikan A38; browser conversation ke backend nyata lulus lokal pada kandidat `1ab2bfb` yang belum merge dan memakai ADK deterministik, jadi itu bukan provider nyata atau `ACCEPTED`. Gate 3A/DLV-06 tetap `BLOCKED` dan tidak menjadi prasyarat v1 FTS. Setiap perpindahan ke `ACCEPTED` memerlukan bukti eksekusi lokal yang dapat direproduksi dan, bila relevan, keputusan owner yang tercatat di [decision log](MVP-DECISION-LOG.md).
