@@ -1814,7 +1814,7 @@ try {
   const eventsBefore = (await queryOne(
     "SELECT count(*)::int AS count FROM security_audit_events",
   )).count;
-  await runMigration(databaseURL, "down", 4);
+  await runMigration(databaseURL, "down", 5);
   assert.deepEqual(
     await queryOne("SELECT version, dirty FROM schema_migrations"),
     { version: "9", dirty: false },
@@ -1852,7 +1852,7 @@ try {
   await runMigration(databaseURL, "up");
   assert.deepEqual(
     await queryOne("SELECT version, dirty FROM schema_migrations"),
-    { version: "13", dirty: false },
+    { version: "14", dirty: false },
   );
   pass();
 
@@ -1868,7 +1868,7 @@ try {
   const emptyURL = new URL(databaseURL);
   emptyURL.pathname = `/${emptyDatabase}`;
   await runMigration(emptyURL.toString(), "up");
-  await runMigration(emptyURL.toString(), "down", 4);
+  await runMigration(emptyURL.toString(), "down", 5);
   const emptyPool = new Pool({ connectionString: emptyURL.toString() });
   try {
     assert.equal(
