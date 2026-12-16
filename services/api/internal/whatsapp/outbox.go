@@ -338,27 +338,29 @@ func (d *OutboxDispatcher) dispatch(ctx context.Context, attempt OutboxAttempt) 
 	requestCtx, cancel := context.WithTimeout(ctx, d.config.RequestTimeout)
 	defer cancel()
 	result, err := d.client.SendText(requestCtx, attempt.Recipient, attempt.Text)
+	resultCtx, resultCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer resultCancel()
 	if err == nil {
-		return d.finishSent(ctx, attempt, result)
-	}
-	if ctx.Err() != nil {
-		return d.finishRetry(context.Background(), attempt, CodeDeliveryRetryable, map[string]any{"reason": "shutdown"})
+		return d.finishSent(resultCtx, attempt, result)
 	}
 	var sendErr *SendError
 	if !errors.As(err, &sendErr) {
-		return d.finishRetry(ctx, attempt, CodeDeliveryRetryable, nil)
+		return d.finishAmbiguous(resultCtx, attempt, CodeDeliveryAmbiguous, map[string]any{"reason": "unclassified_send_error"})
 	}
 	if sendErr.StatusCode == http.StatusTooManyRequests || sendErr.StatusCode == http.StatusServiceUnavailable {
-		return d.finishRetry(ctx, attempt, CodeDeliveryRetryable, map[string]any{"http_status": sendErr.StatusCode})
+		return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, map[string]any{"http_status": sendErr.StatusCode})
 	}
 	switch sendErr.StatusCode {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
-		return d.finishRejected(ctx, attempt, CodeDeliveryRejected)
+		return d.finishRejected(resultCtx, attempt, CodeDeliveryRejected)
 	}
 	if sendErr.Wrote || sendErr.StatusCode != 0 {
-		return d.finishAmbiguous(ctx, attempt, CodeDeliveryAmbiguous, map[string]any{"http_status": sendErr.StatusCode})
+		return d.finishAmbiguous(resultCtx, attempt, CodeDeliveryAmbiguous, map[string]any{"http_status": sendErr.StatusCode})
 	}
-	return d.finishRetry(ctx, attempt, CodeDeliveryRetryable, nil)
+	if ctx.Err() != nil {
+		return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, map[string]any{"reason": "shutdown"})
+	}
+	return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, nil)
 }
 
 func (d *OutboxDispatcher) finishSent(ctx context.Context, attempt OutboxAttempt, result SendTextResult) error {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
@@ -317,6 +318,60 @@ func TestIntegrationIngestMessagePersistenceDedupeAndRollback(t *testing.T) {
 		env.count(`SELECT count(*) FROM contacts WHERE provider_address = ?`, rollbackAddress) != 0 ||
 		env.count(`SELECT count(*) FROM messages WHERE provider_message_id = ?`, rollbackMessage) != 0 {
 		t.Fatal("failed ingest was not fully rolled back")
+	}
+}
+
+func TestIntegrationDuplicateMessageHasNoContactOrConversationMutation(t *testing.T) {
+	env := newWhatsappIntegrationEnv(t)
+	eventID, messageID := env.id(), env.id()
+	address := env.id() + "@c.us"
+	if result := env.mustIngest(env.messageRaw(eventID, messageID, address, "Pertama", nil)); result.Status != WebhookStatusAccepted {
+		t.Fatalf("initial ingest result: %+v", result)
+	}
+	var before struct {
+		ContactID      uuid.UUID
+		ContactUpdated time.Time
+	}
+	if err := env.client.DB.Raw(`
+		SELECT id AS contact_id, updated_at AS contact_updated
+		FROM contacts WHERE provider_address = ?`, address).Scan(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if before.ContactID == uuid.Nil {
+		t.Fatal("initial contact missing")
+	}
+	if result := env.mustIngest(env.messageRaw(env.id(), messageID, address, "Duplikat", nil)); result.Status != WebhookStatusIgnored || result.Reason != reasonDuplicateMessage {
+		t.Fatalf("same-sender duplicate result: %+v", result)
+	}
+	var after struct {
+		ContactCount int64
+		ConvCount    int64
+		MessageCount int64
+	}
+	var contactUpdated time.Time
+	if err := env.client.DB.Raw(`SELECT updated_at FROM contacts WHERE id = ?`, before.ContactID).Scan(&contactUpdated).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !contactUpdated.Equal(before.ContactUpdated) {
+		t.Fatalf("duplicate message mutated contact updated_at %v -> %v", before.ContactUpdated, contactUpdated)
+	}
+	otherAddress := env.id() + "@c.us"
+	if result := env.mustIngest(env.messageRaw(env.id(), messageID, otherAddress, "Duplikat pengirim lain", nil)); result.Status != WebhookStatusIgnored || result.Reason != reasonDuplicateMessage {
+		t.Fatalf("different-sender duplicate result: %+v", result)
+	}
+	if err := env.client.DB.Raw(`
+		SELECT
+			(SELECT count(*) FROM contacts WHERE provider_address IN (?, ?)) AS contact_count,
+			(SELECT count(*) FROM conversations WHERE contact_id IN (SELECT id FROM contacts WHERE provider_address IN (?, ?))) AS conv_count,
+			(SELECT count(*) FROM messages WHERE provider_message_id = ?) AS message_count`,
+		address, otherAddress, address, otherAddress, messageID).Scan(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.ContactCount != 1 || after.ConvCount != 1 || after.MessageCount != 1 {
+		t.Fatalf("duplicate message mutated contacts/conversations/messages: %+v", after)
+	}
+	if env.count(`SELECT count(*) FROM contacts WHERE provider_address = ?`, otherAddress) != 0 {
+		t.Fatal("different-sender duplicate created a contact")
 	}
 }
 

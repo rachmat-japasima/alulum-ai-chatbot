@@ -739,4 +739,125 @@ func TestIntegrationInboundLeaseFencingAndShutdownRelease(t *testing.T) {
 			t.Fatal("shutdown persisted outbound message")
 		}
 	})
+
+	t.Run("shutdown on final attempt is attempt-neutral and respects ceiling", func(t *testing.T) {
+		env := newWhatsappIntegrationEnv(t)
+		_, messageID, conversationID, jobID, _ := env.inboundMessage(t, "", "Shutdown final attempt")
+		started := make(chan struct{}, 1)
+		calls := 0
+		runtime := &scriptedWhatsAppRuntime{handler: func(ctx context.Context, request agent_gateway.ExecutionRequest, receive func(agent_gateway.Event) error) error {
+			calls++
+			if calls == 1 {
+				started <- struct{}{}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return completingWhatsAppRuntime("Berhasil setelah shutdown").handler(ctx, request, receive)
+		}}
+		config := testInboundConfig("worker-shutdown-final")
+		config.MaxAttempts = 1
+		worker, err := NewInboundWorker(env.store, runtime, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := worker.ProcessOnce(ctx)
+			done <- err
+		}()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatal("runtime did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("final-attempt shutdown error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("final-attempt shutdown did not finish")
+		}
+		var job struct {
+			Status        string
+			Attempts      int
+			MaxAttempts   int
+			LastErrorCode *string
+			AgentRunID    *uuid.UUID
+			LeaseOwner    *string
+		}
+		readJob := func() {
+			t.Helper()
+			if err := env.client.DB.Raw(`
+				SELECT status, attempts, max_attempts, last_error_code, agent_run_id, lease_owner
+				FROM whatsapp_inbound_jobs WHERE id = ?`, jobID).Scan(&job).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		readJob()
+		if job.Status != "queued" || job.Attempts != 0 || job.MaxAttempts != 1 ||
+			job.LastErrorCode == nil || *job.LastErrorCode != "GO_API_SHUTDOWN" ||
+			job.AgentRunID != nil || job.LeaseOwner != nil {
+			t.Fatalf("final-attempt shutdown job: %+v", job)
+		}
+		if processed, err := worker.ProcessOnce(context.Background()); err != nil || processed != 1 {
+			t.Fatalf("post-shutdown retry processed=%d err=%v", processed, err)
+		}
+		readJob()
+		if job.Status != "succeeded" || job.Attempts != 1 || job.MaxAttempts != 1 ||
+			job.LastErrorCode != nil || job.LeaseOwner != nil {
+			t.Fatalf("final-attempt retried job: %+v", job)
+		}
+		if len(runtime.snapshot()) != 2 {
+			t.Fatalf("runtime calls=%d want 2", len(runtime.snapshot()))
+		}
+		if env.count(`SELECT count(*) FROM whatsapp_inbound_jobs WHERE id = ? AND attempts > max_attempts`, jobID) != 0 {
+			t.Fatal("inbound attempts exceeded max_attempts")
+		}
+		var messageStatus string
+		if err := env.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "completed" {
+			t.Fatalf("final-attempt message status=%q err=%v", messageStatus, err)
+		}
+		var outboundCount int64
+		if err := env.client.DB.Raw(`SELECT count(*) FROM messages WHERE conversation_id = ? AND direction = 'outbound'`, conversationID).Scan(&outboundCount).Error; err != nil || outboundCount != 1 {
+			t.Fatalf("final-attempt outbound count=%d err=%v", outboundCount, err)
+		}
+	})
+
+	t.Run("claim filters exhausted queued jobs", func(t *testing.T) {
+		env := newWhatsappIntegrationEnv(t)
+		_, _, _, jobID, _ := env.inboundMessage(t, "", "Exhausted queued")
+		if err := env.client.DB.Exec(`
+			UPDATE whatsapp_inbound_jobs
+			SET status = 'queued', available_at = now(), attempts = 2, max_attempts = 2
+			WHERE id = ?`, jobID).Error; err != nil {
+			t.Fatal(err)
+		}
+		runtime := completingWhatsAppRuntime("Tidak boleh jalan")
+		config := testInboundConfig("worker-exhausted")
+		config.MaxAttempts = 2
+		worker, err := NewInboundWorker(env.store, runtime, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if processed, err := worker.ProcessOnce(context.Background()); err != nil || processed != 0 {
+			t.Fatalf("exhausted queued scan processed=%d err=%v", processed, err)
+		}
+		if len(runtime.snapshot()) != 0 {
+			t.Fatal("exhausted queued job invoked runtime")
+		}
+		var row struct {
+			Status   string
+			Attempts int
+		}
+		if err := env.client.DB.Raw(`SELECT status, attempts FROM whatsapp_inbound_jobs WHERE id = ?`, jobID).Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Status != "queued" || row.Attempts != 2 {
+			t.Fatalf("exhausted queued job changed: %+v", row)
+		}
+	})
 }

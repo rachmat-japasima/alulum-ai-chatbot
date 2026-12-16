@@ -124,6 +124,18 @@ func (s *Service) Ingest(ctx context.Context, raw []byte, event Webhook) (Webhoo
 			if reason != "" {
 				return ignore(reason)
 			}
+			var existing struct {
+				ID uuid.UUID
+			}
+			if err := tx.Raw(`
+				SELECT id FROM messages
+				WHERE channel_id = ? AND provider_message_id = ?`,
+				channel.ID, message.ID).Scan(&existing).Error; err != nil {
+				return fmt.Errorf("check duplicate whatsapp message: %w", err)
+			}
+			if existing.ID != uuid.Nil {
+				return ignore(reasonDuplicateMessage)
+			}
 			body := strings.TrimSpace(message.Body)
 			contactID, err := upsertContact(tx, channel.ID, message.From)
 			if err != nil {

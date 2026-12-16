@@ -418,6 +418,102 @@ func TestIntegrationOutboxPostWriteAmbiguousNeverResent(t *testing.T) {
 	}
 }
 
+func TestIntegrationOutboxShutdownAfterWriteNeverResends(t *testing.T) {
+	env := newWhatsappIntegrationEnv(t)
+	messageID, outboxID, _ := env.insertOutbound(t, "shutdown body")
+	received := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var requestCount atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		once.Do(func() { close(received) })
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer func() {
+		close(release)
+		server.Close()
+	}()
+	client, err := NewWAHAClient(server.URL, "waha-secret-key", "default", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := testOutboxConfig("worker-shutdown")
+	config.RequestTimeout = 5 * time.Second
+	dispatcher, err := NewOutboxDispatcher(env.store, client, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		processed, err := dispatcher.ProcessOnce(ctx)
+		if err == nil && processed != 1 {
+			err = fmt.Errorf("shutdown processed=%d want 1", processed)
+		}
+		done <- err
+	}()
+	select {
+	case <-received:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("waha request did not arrive")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shutdown dispatch error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown dispatch did not finish")
+	}
+	if requestCount.Load() != 1 {
+		t.Fatalf("shutdown requests=%d want 1", requestCount.Load())
+	}
+	var outbox struct {
+		Status     string
+		Attempts   int
+		LastError  *string
+		LeaseOwner *string
+	}
+	if err := env.client.DB.Raw(`
+		SELECT status, attempts, last_error, lease_owner
+		FROM message_outbox WHERE id = ?`, outboxID).Scan(&outbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	if outbox.Status != "dead_lettered" || outbox.Attempts != 1 || outbox.LastError == nil ||
+		*outbox.LastError != CodeDeliveryAmbiguous || outbox.LeaseOwner != nil {
+		t.Fatalf("shutdown outbox: %+v", outbox)
+	}
+	var messageStatus string
+	if err := env.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+		t.Fatalf("shutdown message status=%q err=%v", messageStatus, err)
+	}
+	var delivery struct {
+		Status    string
+		ErrorCode *string
+	}
+	if err := env.client.DB.Raw(`
+		SELECT status, error_code FROM message_deliveries WHERE outbox_id = ?`, outboxID).Scan(&delivery).Error; err != nil {
+		t.Fatal(err)
+	}
+	if delivery.Status != "failed" || delivery.ErrorCode == nil || *delivery.ErrorCode != CodeDeliveryAmbiguous {
+		t.Fatalf("shutdown delivery: %+v", delivery)
+	}
+	if processed, err := dispatcher.ProcessOnce(context.Background()); err != nil || processed != 0 {
+		t.Fatalf("post-shutdown scan processed=%d err=%v", processed, err)
+	}
+	if requestCount.Load() != 1 {
+		t.Fatalf("post-write shutdown request was resent: %d", requestCount.Load())
+	}
+}
+
 func TestIntegrationOutboxExpiredProcessingLeaseSweepNeverReclaims(t *testing.T) {
 	env := newWhatsappIntegrationEnv(t)
 	var requestCount atomic.Int32

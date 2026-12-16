@@ -119,6 +119,17 @@ func TestIntegrationWhatsAppKnowledgeAuthAndAllUnitsPublicationFilters(t *testin
 	if err := db.Exec("UPDATE knowledge_documents SET archived_at = now() WHERE id = ?", archivedDocument).Error; err != nil {
 		t.Fatal(err)
 	}
+	unitlessDocument := uuid.New()
+	if err := db.Exec(`
+		INSERT INTO knowledge_documents (id,title,education_unit_id,category,status,created_by)
+		VALUES (?, 'Unitless legacy document', NULL, 'general', 'published', ?)`,
+		unitlessDocument, userID).Error; err != nil {
+		t.Fatal(err)
+	}
+	unitlessVersion := insertKnowledgeVersion(t, db, unitlessDocument, 1, "published", "NULL", "NULL")
+	if err := db.Exec("INSERT INTO knowledge_chunks (version_id,sequence,content) VALUES (?, 0, ?)", unitlessVersion, term+" unitless").Error; err != nil {
+		t.Fatal(err)
+	}
 	unpublishedVersionDocument := insertKnowledgeDocument(t, db, userID, unitA, "Unpublished version", "published")
 	insertChunkForVersion(t, db, insertKnowledgeVersion(t, db, unpublishedVersionDocument, 1, "pending_review", "NULL", "NULL"))
 
@@ -149,6 +160,7 @@ func TestIntegrationWhatsAppKnowledgeAuthAndAllUnitsPublicationFilters(t *testin
 	invalidDocumentIDs := map[uuid.UUID]bool{
 		draftDocument: true, expiredDocument: true, futureDocument: true, supersededDocument: true,
 		blankTitleDocument: true, archivedDocument: true, unpublishedVersionDocument: true,
+		unitlessDocument: true,
 	}
 	sawUnitB := false
 	for _, result := range response.Results {
@@ -182,6 +194,13 @@ func TestIntegrationWhatsAppKnowledgeAuthAndAllUnitsPublicationFilters(t *testin
 	}
 	if len(results) != 1 || results[0].DocumentID != validB || results[0].EducationUnitID != unitB || results[0].ChunkID != validBChunkID {
 		t.Fatalf("unexpected direct all-units result: %+v", results)
+	}
+	unitlessResults, err := store.SearchPublishedChunksAllUnits(ctx, term+" unitless", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unitlessResults) != 0 {
+		t.Fatalf("unit-less legacy published document leaked through all-units search: %+v", unitlessResults)
 	}
 
 	// Persisted authorization failures must fail closed before querying.

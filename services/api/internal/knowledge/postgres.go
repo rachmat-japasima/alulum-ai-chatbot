@@ -120,6 +120,7 @@ func (s *PostgresStore) SearchPublishedChunksAllUnits(ctx context.Context, query
 		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
 		CROSS JOIN search_query
 		WHERE documents.status = 'published'
+		  AND documents.education_unit_id IS NOT NULL
 		  AND documents.archived_at IS NULL
 		  AND length(trim(documents.title)) > 0
 		  AND versions.status = 'published'

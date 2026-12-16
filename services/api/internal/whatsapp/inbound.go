@@ -218,7 +218,8 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 			SELECT job.id
 			FROM whatsapp_inbound_jobs AS job
 			WHERE job.status = 'queued' AND job.available_at <= now()
-			  AND NOT EXISTS (
+		  AND job.attempts < LEAST(job.max_attempts, ?)
+		  AND NOT EXISTS (
 				SELECT 1 FROM whatsapp_inbound_jobs AS earlier
 				WHERE earlier.conversation_id = job.conversation_id
 				  AND earlier.status IN ('queued', 'leased')
@@ -232,7 +233,7 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 			  )
 			ORDER BY job.created_at, job.id
 			LIMIT ?
-			FOR UPDATE OF job SKIP LOCKED`, w.config.Batch).Scan(&idValues).Error; err != nil {
+			FOR UPDATE OF job SKIP LOCKED`, w.config.MaxAttempts, w.config.Batch).Scan(&idValues).Error; err != nil {
 			return fmt.Errorf("select queued inbound jobs: %w", err)
 		}
 		for _, idValue := range idValues {
@@ -586,7 +587,8 @@ func (s *PostgresStore) ReleaseInboundJob(ctx context.Context, job InboundJob) e
 		if err := tx.Raw(`
 			UPDATE whatsapp_inbound_jobs
 			SET status = 'queued', available_at = now(), last_error_code = 'GO_API_SHUTDOWN',
-				lease_owner = NULL, lease_expires_at = NULL, agent_run_id = NULL
+				lease_owner = NULL, lease_expires_at = NULL, agent_run_id = NULL,
+				attempts = GREATEST(attempts - 1, 0)
 			WHERE id = ? AND status = 'leased' AND lease_owner = ? AND fencing_generation = ?
 			RETURNING message_id`,
 			job.ID, job.LeaseOwner, job.FencingGeneration).Scan(&updated).Error; err != nil {
