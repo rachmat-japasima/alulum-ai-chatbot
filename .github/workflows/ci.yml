@@ -343,8 +343,56 @@ jobs:
           docker compose version
       - name: Generate isolated local configuration
         run: make local-config
-      - name: Check shell syntax
-        run: bash -n scripts/local/*.sh
+      - name: Check shell and harness syntax
+        run: |
+          bash -n scripts/local/*.sh
+          node --check scripts/local/fake-waha.mjs
+      - name: Verify local env generation and WAHA defaults
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/scripts/local"
+          cp scripts/local/generate-env.sh "$tmp/scripts/local/"
+          cp .env.local.example "$tmp/"
+          bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-fresh.log"
+          test -f "$tmp/.env.local"
+          [ "$(stat -c '%a' "$tmp/.env.local")" = "600" ]
+          ! grep -qE '__GENERATED_[A-Z][A-Z_]*__' "$tmp/.env.local"
+          grep -q '^WAHA_SESSION=default$' "$tmp/.env.local"
+          grep -q '^WAHA_BASE_URL=http://waha-harness:3000$' "$tmp/.env.local"
+          grep -q '^WAHA_WEBHOOK_URL=http://api:8080/webhooks/whatsapp$' "$tmp/.env.local"
+          grep -q '^WAHA_HTTP_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_BATCH=5$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_INTERVAL=2s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_LEASE=30s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_RETRY_INTERVAL=5s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_MAX_ATTEMPTS=5$' "$tmp/.env.local"
+          api_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
+          webhook_secret="$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")"
+          [ "${#api_key}" -eq 64 ] && [ "${#webhook_secret}" -eq 64 ] && [ "$api_key" != "$webhook_secret" ]
+          sha_before="$(sha256sum "$tmp/.env.local" | awk '{print $1}')"
+          bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-idempotent.log"
+          [ "$(sha256sum "$tmp/.env.local" | awk '{print $1}')" = "$sha_before" ]
+          grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' > "$tmp/.env.upgrade"
+          printf 'CUSTOM_PRESERVE=keep\n' >> "$tmp/.env.upgrade"
+          chmod 644 "$tmp/.env.upgrade"
+          mv "$tmp/.env.upgrade" "$tmp/.env.local"
+          bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-upgrade.log"
+          [ "$(stat -c '%a' "$tmp/.env.local")" = "600" ]
+          grep -q '^WAHA_HTTP_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^CUSTOM_PRESERVE=keep$' "$tmp/.env.local"
+          [ "$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")" = "$webhook_secret" ]
+          upgraded_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
+          [ "${#upgraded_key}" -eq 64 ] && [ "$upgraded_key" != "$api_key" ]
+          ! grep -qE '__GENERATED_[A-Z][A-Z_]*__' "$tmp/.env.local"
+          printf 'WAHA_API_KEY=__GENERATED_WAHA_API_KEY__\n' > "$tmp/.env.local"
+          if bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-placeholder.log" 2>&1; then
+            echo "generate-env accepted a literal generated placeholder" >&2
+            exit 1
+          fi
       - name: Validate rendered Compose shape
         run: |
           mkdir -p "$EVIDENCE_DIR"
@@ -355,18 +403,130 @@ jobs:
             -f deployments/compose/docker-compose.yml \
             --env-file .env.local config --format json > /tmp/local-core-compose.json
           jq -e '
+            . as $root |
             .name == "alulum-local-core" and
             .networks.internal.name == "alulum-local-core-internal" and
             .volumes.pgdata.name == "alulum-local-core-pgdata" and
             .volumes.redisdata.name == "alulum-local-core-redisdata" and
             .volumes.agentdata.name == "alulum-local-core-agentdata" and
+            .volumes.knowledgedata.name == "alulum-local-core-knowledgedata" and
+            (.volumes | length == 4) and
+            ((.volumes | has("wahasessiondata")) | not) and
+            ((.services | has("waha-real")) | not) and
             ([.services[] | .ports[]?] | all(.host_ip == "127.0.0.1")) and
             (.services.web.ports | length == 1) and (.services.web.ports[0].published == "13000") and
             (.services.api.ports | length == 1) and (.services.api.ports[0].published == "18080") and
             (.services.postgres.ports | length == 1) and (.services.postgres.ports[0].published == "55432") and
             (.services.redis.ports | length == 1) and (.services.redis.ports[0].published == "56379") and
-            ((.services["agent-runtime"].ports // []) | length == 0)
+            (.services["waha-harness"].ports | length == 1) and
+            (.services["waha-harness"].ports[0].host_ip == "127.0.0.1") and
+            (.services["waha-harness"].ports[0].published == "18081") and
+            (.services["waha-harness"].ports[0].target == 18081) and
+            (.services["waha-harness"].image == "alulum-local-core-web-tools:local") and
+            ((.services["waha-harness"].volumes // []) | all(.type == "bind" and .read_only == true)) and
+            ((.services["waha-harness"].volumes // []) | any(.target == "/scripts/fake-waha.mjs")) and
+            (.services["waha-harness"].environment.WAHA_API_KEY != "") and
+            (.services["waha-harness"].environment.WAHA_WEBHOOK_SECRET != "") and
+            (.services["waha-harness"].environment.WAHA_WEBHOOK_URL == "http://api:8080/webhooks/whatsapp") and
+            (.services["waha-harness"].environment.WAHA_SESSION == "default") and
+            ((.services["waha-harness"].environment | has("DATABASE_URL")) | not) and
+            ((.services["waha-harness"].environment | has("REDIS_URL")) | not) and
+            ((.services["waha-harness"].healthcheck.test | tostring) | contains("/ping")) and
+            (.services["whatsapp-worker"].image == .services.api.image) and
+            ((.services["whatsapp-worker"].entrypoint // []) == ["/app/whatsapp-worker"]) and
+            (.services["whatsapp-worker"].depends_on.postgres.condition == "service_healthy") and
+            (.services["whatsapp-worker"].depends_on.migrate.condition == "service_completed_successfully") and
+            ((.services["whatsapp-worker"].depends_on | has("redis")) | not) and
+            ((.services["whatsapp-worker"].ports // []) | length == 0) and
+            (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
+            ((.services["whatsapp-worker"].environment | has("REDIS_URL")) | not) and
+            ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-harness:3000") and
+            (.services["whatsapp-worker"].environment.WAHA_API_KEY != "") and
+            (.services["whatsapp-worker"].environment.WAHA_SESSION == "default") and
+            (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_OWNER == "local-core-whatsapp-worker") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_BATCH == "5") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_INTERVAL == "2s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_LEASE == "30s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_RETRY_INTERVAL == "5s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
+            (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
+            (.services.api.environment.WAHA_SESSION == "default") and
+            ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
+            ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
+            ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+            ((.services["agent-runtime"].ports // []) | length == 0) and
+            ((.services["agent-runtime"].volumes // []) | all(.target != "/contracts" and .target != "/test-e2e/deterministic_adk.py")) and
+            ((.services["agent-runtime"].environment.AGENT_CONTRACTS_DIR // "") == "")
           ' /tmp/local-core-compose.json
+          docker compose --project-name alulum-local-core \
+            -f deployments/compose/docker-compose.yml \
+            -f deployments/compose/docker-compose.waha-test.yml \
+            --env-file .env.local config --format json > /tmp/waha-test-compose.json
+          jq -e --arg script "$PWD/services/api/test/e2e/deterministic_adk.py" --arg contracts "$PWD/packages/contracts" '
+            . as $root |
+            .name == "alulum-local-core" and
+            (.volumes | length == 4) and
+            ((.volumes | has("wahasessiondata")) | not) and
+            ((.services | has("waha-real")) | not) and
+            (.services["agent-runtime"].command | index("/test-e2e/deterministic_adk.py") != null) and
+            (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "e2e") and
+            (.services["agent-runtime"].environment.PYTHONPATH == "/app") and
+            (.services["agent-runtime"].environment.AGENT_CONTRACTS_DIR == "/contracts") and
+            (.services["agent-runtime"].environment.E2E_ADK_HOST == "0.0.0.0") and
+            (.services["agent-runtime"].environment.E2E_ADK_PORT == "8081") and
+            (.services["agent-runtime"].environment.AGENT_LLM_API_KEY == "deterministic-unused") and
+            (.services["agent-runtime"].environment.AGENT_LLM_MODEL == "deterministic/test") and
+            ((.services["agent-runtime"].ports // []) | length == 0) and
+            ((.services["agent-runtime"].volumes // []) | any(.type == "bind" and .source == $script and .target == "/test-e2e/deterministic_adk.py" and .read_only == true)) and
+            ((.services["agent-runtime"].volumes // []) | any(.type == "bind" and .source == $contracts and .target == "/contracts" and .read_only == true)) and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_OWNER == "local-core-whatsapp-worker") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_BATCH == "5") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_INTERVAL == "1s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_LEASE == "10s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_RETRY_INTERVAL == "1s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "5s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
+            (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "2s") and
+            (.services["whatsapp-worker"].environment.AGENT_RUNTIME_URL == "http://agent-runtime:8081") and
+            (.services["whatsapp-worker"].environment.DATABASE_URL != "") and
+            (.services["whatsapp-worker"].environment.AGENT_RUNTIME_SERVICE_TOKEN != "") and
+            (.services["whatsapp-worker"].environment.AGENT_GO_INTERNAL_TOKEN != "") and
+            ((.services["whatsapp-worker"].ports // []) | length == 0) and
+            ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            (.services["waha-harness"].ports[0].published == "18081")
+          ' /tmp/waha-test-compose.json
+          docker compose --project-name alulum-local-core \
+            -f deployments/compose/docker-compose.yml \
+            -f deployments/compose/docker-compose.waha.yml \
+            --env-file .env.local config --format json > /tmp/waha-real-compose.json
+          jq -e '
+            . as $root |
+            .name == "alulum-local-core" and
+            .volumes.wahasessiondata.name == "alulum-local-core-wahasessiondata" and
+            (.volumes | length == 5) and
+            (.services["waha-real"] != null) and
+            ((.services["waha-real"].ports // []) | length == 1) and
+            (.services["waha-real"].ports[0].host_ip == "127.0.0.1") and
+            (.services["waha-real"].ports[0].published == "18082") and
+            (.services["waha-real"].ports[0].target == 3000) and
+            (.services["waha-real"].environment.WAHA_API_KEY != "") and
+            (.services["waha-real"].environment.WHATSAPP_HOOK_HMAC_KEY != "") and
+            (.services["waha-real"].environment.WHATSAPP_HOOK_URL == "http://api:8080/webhooks/whatsapp") and
+            (.services["waha-real"].healthcheck != null) and
+            (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-real:3000") and
+            ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+            (.services["waha-harness"] != null) and
+            (.services["waha-harness"].ports[0].published == "18081") and
+            ((.services["whatsapp-worker"].ports // []) | length == 0) and
+            (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"])
+          ' /tmp/waha-real-compose.json
       - name: Prove hostile COMPOSE_PROJECT_NAME cannot redirect
         run: COMPOSE_PROJECT_NAME=hostile make local-project-check
       - name: Reject unsafe reset without confirmation
@@ -384,6 +544,14 @@ jobs:
           [ "$(docker volume ls -q | sort)" = "$volumes_before" ]
       - name: Run isolated acceptance stack
         run: ACCEPT_RESET=1 make local-test
+      - name: Run deterministic WAHA acceptance when worker exists
+        run: |
+          set -euo pipefail
+          if [[ -f services/api/cmd/whatsapp-worker/main.go ]]; then
+            ACCEPT_RESET=1 make local-waha-test
+          else
+            echo "SKIP: deterministic WAHA acceptance awaits integrated services/api/cmd/whatsapp-worker (Anvil DLV-07)"
+          fi
       - name: Prove positive guarded reset is project-scoped
         run: bash scripts/local/reset-acceptance.sh
       - name: Upload local-stack evidence

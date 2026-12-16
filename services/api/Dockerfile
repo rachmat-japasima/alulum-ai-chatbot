@@ -7,7 +7,12 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/knowledge-worker ./cmd/knowledge-worker
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/knowledge-worker ./cmd/knowledge-worker \
+    && if [ -f ./cmd/whatsapp-worker/main.go ]; then \
+         CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/whatsapp-worker ./cmd/whatsapp-worker; \
+       else \
+         echo "services/api/cmd/whatsapp-worker not present; skipping DLV-07 worker binary"; \
+       fi
 
 FROM alpine:3.22
 
@@ -18,9 +23,9 @@ RUN apk add --no-cache ca-certificates \
     && chown 65532:65532 /var/lib/alulum/knowledge \
     && chmod 0750 /var/lib/alulum/knowledge
 WORKDIR /app
-COPY --from=build /out/api /app/api
-COPY --from=build /out/migrate /app/migrate
-COPY --from=build /out/knowledge-worker /app/knowledge-worker
+# Copies /app/whatsapp-worker when services/api/cmd/whatsapp-worker exists in
+# the build stage (integrated DLV-07 tree); same image, non-root final user.
+COPY --from=build /out/ /app/
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

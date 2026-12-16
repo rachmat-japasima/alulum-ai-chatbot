@@ -2,15 +2,18 @@
 
 Test-only, loopback-only Compose definition for the core MVP stack:
 PostgreSQL + pgvector, Redis, Go migrations, Better Auth migrations, Go API,
-Go knowledge worker, Python ADK runtime, Next.js/BFF web, and a deterministic
-seed identity.
+Go knowledge worker, Go WhatsApp worker, deterministic WAHA harness, Python ADK
+runtime, Next.js/BFF web, and a deterministic seed identity. The default stack
+is deterministic and live-provider-free; the optional real-WAHA override is
+manual only and never used by default or CI.
 
 ```bash
-make local-config   # once; appends missing K9 and local seed defaults to an existing .env.local
+make local-config   # fresh or upgrade: adds K9/seed/WAHA defaults + test-only WAHA secrets
 make local-up
 make local-status
 make local-logs
 make local-test     # fresh volumes required; KEEP=1 to leave running
+make local-waha-test  # explicit test-only deterministic WAHA acceptance
 make local-down     # preserves named volumes
 make local-reset CONFIRM=1
 ```
@@ -20,11 +23,14 @@ One-command path: `make local-config` then `make local-test` (or `make local-up`
 `make local-reset CONFIRM=1` are the status, log, stop, and guarded reset
 commands. `local-down` keeps named volumes. `local-reset` requires `CONFIRM=1`,
 pins `--project-name alulum-local-core`, checks the Compose project label and
-name prefix, and removes only the four project volumes.
+name prefix, and removes only the four core project volumes plus the optional
+real-WAHA session volume when it exists and carries the project label.
 
 Project: `alulum-local-core`. Network: `alulum-local-core-internal`.
-Volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
+Core volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
 `alulum-local-core-agentdata`, `alulum-local-core-knowledgedata`.
+Optional real-WAHA volume (defined only in `docker-compose.waha.yml`):
+`alulum-local-core-wahasessiondata`.
 
 ## Knowledge worker and shared storage
 
@@ -122,6 +128,79 @@ Evidence files under `EVIDENCE_DIR` include `knowledge.txt`,
 `knowledge-worker-fixture.txt`, and `knowledge-a38.txt` in addition to the
 existing compose/migration/health/secret/legacy evidence.
 
+## DLV-07 WAHA local stack
+
+`waha-harness` runs `scripts/local/fake-waha.mjs` (Node stdlib only) on the
+existing `alulum-local-core-web-tools:local` image. Its WAHA API listens on
+internal port `3000` (not host-published); its deterministic control endpoint
+is loopback-only `127.0.0.1:18081:18081`. It has no persistent volume, no Redis,
+no database access, and no live network/provider calls; only the read-only
+script bind mount is mounted. `/health` and `/ping` return `200
+{"status":"ok"}`. Logs contain safe event/counter/ID/outcome fields only and
+never log API keys, HMAC secrets, headers, webhook bodies, or message text.
+
+`whatsapp-worker` uses the same API image with entrypoint `/app/whatsapp-worker`
+and healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`. The binary is
+packaged from `services/api/cmd/whatsapp-worker`; on a base tree without that
+integrated Anvil binary the Dockerfile skips it and the worker is not runnable
+until integration (CI gates the deterministic WAHA step on its presence). It depends on
+`postgres` healthy and `migrate` completed, publishes no host port, uses the
+internal network only, has no Redis, and never receives `WAHA_WEBHOOK_SECRET`.
+Default worker environment (matching section 5 of the Gate 3 contract):
+`WAHA_SESSION=default`, `WAHA_BASE_URL=http://waha-harness:3000`,
+`WAHA_HTTP_TIMEOUT=10s`, `WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker`,
+`WHATSAPP_WORKER_BATCH=5`, `WHATSAPP_WORKER_INTERVAL=2s`,
+`WHATSAPP_WORKER_LEASE=30s`, `WHATSAPP_WORKER_RETRY_INTERVAL=5s`,
+`WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`,
+plus `DATABASE_URL`, `APP_ENV`, `LOG_LEVEL`, `AGENT_RUNTIME_URL`,
+`AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN`,
+`AGENT_RUNTIME_TIMEOUT`, `WAHA_API_KEY`, and `WAHA_SESSION`.
+
+Environment isolation: `api` receives only `WAHA_WEBHOOK_SECRET` and
+`WAHA_SESSION` (never `WAHA_API_KEY`); `whatsapp-worker` receives no
+`WAHA_WEBHOOK_SECRET`; `web` receives no `WAHA_*` variables; `waha-harness`
+receives `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_WEBHOOK_URL`, and
+`WAHA_SESSION`. `WAHA_WEBHOOK_URL` defaults to
+`http://api:8080/webhooks/whatsapp`. `scripts/local/generate-env.sh` generates
+distinct random test-only values for `WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET`
+on fresh creation and appends missing names with real random values on upgrade
+(preserving existing values and mode 600; rejects unreplaced placeholders).
+`WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET` are never literal placeholders in a
+generated `.env.local`.
+
+Test-only deterministic override:
+`deployments/compose/docker-compose.waha-test.yml` applied only by
+`scripts/local/acceptance-waha.sh` / `make local-waha-test`. It mounts
+`services/api/test/e2e/deterministic_adk.py` and `packages/contracts`
+read-only, sets `AGENT_CONTRACTS_DIR=/contracts` and deterministic ADK env, and
+overrides worker values to `WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker`,
+`WHATSAPP_WORKER_BATCH=5`, `WHATSAPP_WORKER_INTERVAL=1s`,
+`WHATSAPP_WORKER_LEASE=10s`, `WHATSAPP_WORKER_RETRY_INTERVAL=1s`,
+`WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=5s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`, and
+`WAHA_HTTP_TIMEOUT=2s`. No host ports change. Default `make local-up` and
+`KNOWLEDGE_A38=0` never include these deterministic mounts or a live provider;
+`acceptance-waha.sh` requires the integrated
+`services/api/cmd/whatsapp-worker/main.go` and is gated in CI until that tree
+is present.
+
+Optional manual real-WAHA override: `deployments/compose/docker-compose.waha.yml`
+adds `waha-real` using pinned image `devlikeapro/waha:chrome-2026.11.1` (exact
+version tag; observed digest documented in the local guide), loopback port
+`127.0.0.1:18082:3000`, session volume
+`alulum-local-core-wahasessiondata` at `/app/.sessions`, env mapping
+`WAHA_API_KEY` to WAHA `WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET` to
+`WHATSAPP_HOOK_HMAC_KEY`, and points `whatsapp-worker` `WAHA_BASE_URL` to
+`http://waha-real:3000`. It is never default and never CI. Manual smoke only
+after owner-supplied credentials/QR pairing; first smoke validates the WAHA
+envelope fields before any adapter mapping change. Never use it with live
+customer data in automated tests. Stop with `make local-down`; remove the
+optional volume only through guarded `make local-reset CONFIRM=1`.
+
+Ownership: Rig owns Compose/overrides, harness/fixtures, env generation,
+acceptance/reset scripts, Makefile, CI, local guide, and API Dockerfile worker
+packaging. Anvil owns Go webhook/worker/knowledge authorization, migration
+`000014`, OpenAPI, and Go tests.
+
 Every Make target and documented Compose command passes
 `--project-name alulum-local-core`; a hostile `COMPOSE_PROJECT_NAME` cannot
 redirect the stack.
@@ -129,6 +208,11 @@ redirect the stack.
 Full prerequisites, environment variables, startup order, health endpoints,
 reset safety, legacy-resource isolation, and troubleshooting:
 [`docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md`](../../docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md).
+DLV-07 exact commands include
+`ACCEPT_RESET=1 EVIDENCE_DIR=/tmp/waha-evidence make local-waha-test`
+(explicit deterministic override, no live provider) and manual real-WAHA smoke
+with `-f deployments/compose/docker-compose.yml -f
+deployments/compose/docker-compose.waha.yml`.
 
 Never use Compose `down -v`, any `prune`, or touch legacy Alulum
 containers/volumes listed in the guide.

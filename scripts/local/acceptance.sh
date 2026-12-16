@@ -19,6 +19,11 @@ if [ "$KNOWLEDGE_A38" = "1" ]; then
 fi
 COMPOSE=(docker compose --project-name "$PROJECT" "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE")
 PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
+WAHA_SESSION_VOLUME=alulum-local-core-wahasessiondata
+HAS_WAHA_WORKER=0
+if [ -f "$ROOT/services/api/cmd/whatsapp-worker/main.go" ]; then
+  HAS_WAHA_WORKER=1
+fi
 LEGACY_CONTAINERS=(
   alulum-local-postgres
   alulum-local-redis
@@ -500,9 +505,12 @@ jq -e '
   .volumes.pgdata.name == "alulum-local-core-pgdata" and
   .volumes.redisdata.name == "alulum-local-core-redisdata" and
   .volumes.agentdata.name == "alulum-local-core-agentdata" and
-  .volumes.knowledgedata.name == "alulum-local-core-knowledgedata"
+  .volumes.knowledgedata.name == "alulum-local-core-knowledgedata" and
+  (.volumes | length == 4) and
+  ((.volumes | has("wahasessiondata")) | not) and
+  ((.services | has("waha-real")) | not)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "compose project, network, or volume names are not explicit"
+  || fail "compose project, network, or volume names are not explicit or default config contains real-WAHA resources"
 jq -e --arg backend "$KNOWLEDGE_ROOT" '
   . as $root |
   (.services["knowledge-worker"] != null) and
@@ -536,6 +544,62 @@ jq -e --arg backend "$KNOWLEDGE_ROOT" '
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "knowledge-worker wiring or shared knowledge environment drifted from the contract"
 pass "knowledge-worker shares the API image, database dependency, volume, and knowledge environment; no Redis"
+jq -e '
+  . as $root |
+  (.services["whatsapp-worker"] != null) and
+  (.services["whatsapp-worker"].image == .services.api.image) and
+  ((.services["whatsapp-worker"].entrypoint // []) == ["/app/whatsapp-worker"]) and
+  (.services["whatsapp-worker"].depends_on.postgres.condition == "service_healthy") and
+  (.services["whatsapp-worker"].depends_on.migrate.condition == "service_completed_successfully") and
+  ((.services["whatsapp-worker"].depends_on | has("redis")) | not) and
+  ((.services["whatsapp-worker"].environment | has("REDIS_URL")) | not) and
+  ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+  (((.services["whatsapp-worker"].ports // []) | length) == 0) and
+  (.services["whatsapp-worker"].stop_grace_period == "15s") and
+  (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
+  (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
+  (.services.api.environment.WAHA_SESSION == "default") and
+  ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+  ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
+  ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
+  (["DATABASE_URL", "APP_ENV", "LOG_LEVEL", "AGENT_RUNTIME_URL",
+    "AGENT_RUNTIME_SERVICE_TOKEN", "AGENT_GO_INTERNAL_TOKEN", "AGENT_RUNTIME_TIMEOUT",
+    "WAHA_BASE_URL", "WAHA_API_KEY", "WAHA_SESSION", "WAHA_HTTP_TIMEOUT",
+    "WHATSAPP_WORKER_OWNER", "WHATSAPP_WORKER_BATCH", "WHATSAPP_WORKER_INTERVAL",
+    "WHATSAPP_WORKER_LEASE", "WHATSAPP_WORKER_RETRY_INTERVAL",
+    "WHATSAPP_WORKER_SHUTDOWN_TIMEOUT", "WHATSAPP_WORKER_MAX_ATTEMPTS"] as $keys |
+   $keys | all(. as $key | (($root.services["whatsapp-worker"].environment[$key] // "") != ""))) and
+  (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-harness:3000") and
+  (.services["whatsapp-worker"].environment.AGENT_RUNTIME_URL == "http://agent-runtime:8081") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_OWNER == "local-core-whatsapp-worker") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_BATCH == "5") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_INTERVAL == "2s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_LEASE == "30s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_RETRY_INTERVAL == "5s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
+  (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
+  ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+  (.services["waha-harness"] != null) and
+  (.services["waha-harness"].image == "alulum-local-core-web-tools:local") and
+  ((.services["waha-harness"].ports // []) | length == 1) and
+  (.services["waha-harness"].ports[0].host_ip == "127.0.0.1") and
+  (.services["waha-harness"].ports[0].published == "18081") and
+  (.services["waha-harness"].ports[0].target == 18081) and
+  ((.services["waha-harness"].expose // []) | map(tostring) | index("3000") != null) and
+  (.services["waha-harness"].environment.WAHA_API_KEY != "") and
+  (.services["waha-harness"].environment.WAHA_WEBHOOK_SECRET != "") and
+  (.services["waha-harness"].environment.WAHA_WEBHOOK_URL == "http://api:8080/webhooks/whatsapp") and
+  (.services["waha-harness"].environment.WAHA_SESSION == "default") and
+  ((.services["waha-harness"].environment | has("DATABASE_URL")) | not) and
+  ((.services["waha-harness"].environment | has("REDIS_URL")) | not) and
+  ((.services["waha-harness"].healthcheck.test | tostring) | contains("/ping")) and
+  (((.services["waha-harness"].volumes // []) | all(.type == "bind" and .read_only == true))) and
+  ((.services["waha-harness"].volumes // []) | any(.target == "/scripts/fake-waha.mjs")) and
+  (((.services["waha-harness"].depends_on // {}) | length) == 0)
+' < <("${COMPOSE[@]}" config --format json) >/dev/null \
+  || fail "whatsapp-worker or waha-harness wiring drifted from the DLV-07 contract"
+pass "whatsapp-worker and waha-harness match the DLV-07 contract; API/worker/web WAHA env is isolated"
 hostile_name="$(COMPOSE_PROJECT_NAME=hostile "${COMPOSE[@]}" config --format json | jq -r '.name')"
 [ "$hostile_name" = "$PROJECT" ] \
   || fail "COMPOSE_PROJECT_NAME=hostile redirected project to '$hostile_name'"
@@ -554,11 +618,13 @@ jq -e '
   (.services.api.ports | length == 1) and (.services.api.ports[0].published == "18080") and
   (.services.postgres.ports | length == 1) and (.services.postgres.ports[0].published == "55432") and
   (.services.redis.ports | length == 1) and (.services.redis.ports[0].published == "56379") and
+  (.services["waha-harness"].ports | length == 1) and (.services["waha-harness"].ports[0].published == "18081") and
   ((.services["agent-runtime"].ports // []) | length == 0) and
-  ((.services["knowledge-worker"].ports // []) | length == 0)
+  ((.services["knowledge-worker"].ports // []) | length == 0) and
+  ((.services["whatsapp-worker"].ports // []) | length == 0)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "published ports are not loopback-only or a backend service has a host port"
-pass "published ports are loopback-only; ADK has no host port"
+pass "published ports are loopback-only; ADK and whatsapp-worker have no host port"
 
 if [ "$KNOWLEDGE_A38" = "1" ]; then
   jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg contracts "$ROOT/packages/contracts" '
@@ -584,6 +650,11 @@ else
   pass "default compose config has no A38 mounts"
 fi
 
+if docker volume inspect "$WAHA_SESSION_VOLUME" >/dev/null 2>&1; then
+  fail "optional real-WAHA volume $WAHA_SESSION_VOLUME exists; default acceptance requires it absent (run guarded make local-reset CONFIRM=1 after manual smoke)"
+fi
+pass "optional real-WAHA session volume absent"
+
 existing=0
 for volume in "${PROJECT_VOLUMES[@]}"; do
   docker volume inspect "$volume" >/dev/null 2>&1 && existing=1
@@ -602,15 +673,30 @@ if [ "$KNOWLEDGE_A38" = "1" ]; then
   pass "built images for A38 acceptance"
 fi
 
-"${COMPOSE[@]}" up -d --wait --wait-timeout 600
+UP_SERVICES=(postgres redis migrate auth-migrate api agent-runtime web seed knowledge-worker waha-harness)
+if [ "$HAS_WAHA_WORKER" = "1" ]; then
+  UP_SERVICES+=(whatsapp-worker)
+fi
+"${COMPOSE[@]}" up -d --wait --wait-timeout 600 "${UP_SERVICES[@]}"
 pass "compose up -d --wait completed"
+for volume in "${PROJECT_VOLUMES[@]}"; do
+  docker volume inspect "$volume" >/dev/null 2>&1 || fail "project volume $volume is missing after start"
+  label="$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$volume")"
+  [ "$label" = "$PROJECT" ] || fail "project volume $volume has label '$label', expected $PROJECT"
+done
+pass "all four core project volumes exist with the project label"
 if [ -n "$EVIDENCE_DIR" ]; then
   "${COMPOSE[@]}" ps -a > "$EVIDENCE_DIR/compose-status.txt"
 fi
 
-for service in postgres redis api agent-runtime web knowledge-worker; do
+for service in postgres redis api agent-runtime web knowledge-worker waha-harness; do
   assert_service_healthy "$service"
 done
+if [ "$HAS_WAHA_WORKER" = "1" ]; then
+  assert_service_healthy whatsapp-worker
+else
+  echo "SKIP: runtime whatsapp-worker check awaits integrated services/api/cmd/whatsapp-worker"
+fi
 for service in migrate auth-migrate seed; do
   assert_job_success "$service"
 done
@@ -819,7 +905,7 @@ fi
 
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs were empty"
-for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED; do
+for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED WAHA_API_KEY WAHA_WEBHOOK_SECRET; do
   value="${!name:-}"
   if [ -z "$value" ]; then
     echo "skipping empty secret variable $name"
@@ -852,5 +938,10 @@ if [ "$KNOWLEDGE_A38" != "1" ]; then
 else
   run_knowledge_a38
 fi
+
+if docker volume inspect "$WAHA_SESSION_VOLUME" >/dev/null 2>&1; then
+  fail "default acceptance unexpectedly created optional real-WAHA volume $WAHA_SESSION_VOLUME"
+fi
+pass "optional real-WAHA session volume remains absent after default acceptance"
 
 echo "PASS: local core MVP stack acceptance"

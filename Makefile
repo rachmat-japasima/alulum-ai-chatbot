@@ -3,9 +3,9 @@ PROJECT := alulum-local-core
 A38_OVERRIDE := $(if $(filter 1,$(KNOWLEDGE_A38)),-f deployments/compose/docker-compose.a38.yml)
 COMPOSE := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE) --env-file .env.local
 COMPOSE_NO_ENV := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE)
-VOLUMES := alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata
+VOLUMES := alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata alulum-local-core-wahasessiondata
 
-.PHONY: local-config local-project-check local-up local-down local-status local-logs local-test local-seed local-reset
+.PHONY: local-config local-project-check local-up local-down local-status local-logs local-test local-waha-test local-seed local-reset
 
 local-config:
 	@bash scripts/local/generate-env.sh
@@ -34,6 +34,11 @@ local-test:
 	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
 	bash scripts/local/acceptance.sh
 
+local-waha-test:
+	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
+	@echo "explicit test-only deterministic WAHA acceptance (base compose + docker-compose.waha-test.yml)"
+	WAHA_ACCEPTANCE=1 bash scripts/local/acceptance-waha.sh
+
 local-seed:
 	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
 	$(COMPOSE) run --rm seed
@@ -41,8 +46,9 @@ local-seed:
 local-reset:
 	@test "$$CONFIRM" = "1" || { echo "refusing reset: re-run as 'make local-reset CONFIRM=1'" >&2; exit 1; }
 	@echo "Removing project $(PROJECT) resources, then only these volumes:"
-	@echo "  containers: postgres redis migrate auth-migrate api knowledge-worker agent-runtime web seed"
+	@echo "  containers: postgres redis migrate auth-migrate api knowledge-worker whatsapp-worker agent-runtime web seed waha-harness waha-real"
 	@echo "  network: $(PROJECT)-internal"
+	@echo "  optional real-WAHA volume removed only when present and project-labeled: alulum-local-core-wahasessiondata"
 	@for v in $(VOLUMES); do echo "  $$v"; done
 	$(COMPOSE_NO_ENV) down --remove-orphans
 	@for v in $(VOLUMES); do \

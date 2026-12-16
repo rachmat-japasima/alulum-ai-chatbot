@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Positive guarded-reset acceptance. Requires the isolated acceptance to have
-# left this project's three volumes behind; removes nothing except via
-# `make local-reset` and fails on any non-project change.
+# left this project's four core volumes behind; removes nothing except via
+# `make local-reset` and fails on any non-project change. Creates a synthetic
+# project-labeled optional real-WAHA volume to prove guarded optional cleanup.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 PROJECT=alulum-local-core
-PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata)
+PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
+WAHA_SESSION_VOLUME=alulum-local-core-wahasessiondata
 PROJECT_NETWORK="$PROJECT-internal"
 LEGACY_CONTAINERS=(
   alulum-local-postgres
@@ -79,12 +81,21 @@ for volume in "${PROJECT_VOLUMES[@]}"; do
   [ "$label" = "$PROJECT" ] || fail "project volume $volume has label '$label', expected $PROJECT"
   [[ "$volume" == "$PROJECT"-* ]] || fail "unexpected project volume name $volume"
 done
+if docker volume inspect "$WAHA_SESSION_VOLUME" >/dev/null 2>&1; then
+  fail "optional real-WAHA volume $WAHA_SESSION_VOLUME exists before positive reset; expected absent"
+fi
+printf 'waha_session_volume_before=absent\n' >"$EVIDENCE_DIR/reset-positive-waha-volume.txt"
 printf '%s\n' "${PROJECT_VOLUMES[@]}" | sort >"$EVIDENCE_DIR/reset-positive-before.txt"
 for volume in "${PROJECT_VOLUMES[@]}"; do
   printf '%s\t%s\n' "$volume" \
     "$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$volume")"
 done >"$EVIDENCE_DIR/reset-positive-volumes-before.txt"
-pass "three project volumes exist with project label"
+pass "four project volumes exist with project label; optional real-WAHA volume absent"
+docker volume create --label "com.docker.compose.project=$PROJECT" "$WAHA_SESSION_VOLUME" >/dev/null
+label="$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$WAHA_SESSION_VOLUME")"
+[ "$label" = "$PROJECT" ] || fail "synthetic volume $WAHA_SESSION_VOLUME has label '$label', expected $PROJECT"
+printf 'waha_session_volume_synthetic=present\n' >>"$EVIDENCE_DIR/reset-positive-waha-volume.txt"
+pass "created synthetic project-labeled optional real-WAHA volume"
 
 nonproject_volumes >"$EVIDENCE_DIR/reset-positive-nonproject-volumes-before.txt"
 nonproject_containers >"$EVIDENCE_DIR/reset-positive-nonproject-containers-before.txt"
@@ -108,14 +119,22 @@ grep -Fq -- "docker compose --project-name $PROJECT" "$EVIDENCE_DIR/reset-positi
 if grep -Fq -- "--project-name hostile" "$EVIDENCE_DIR/reset-positive-output.log"; then
   fail "hostile COMPOSE_PROJECT_NAME redirected the reset"
 fi
-pass "hostile COMPOSE_PROJECT_NAME did not redirect the pinned reset"
+for name in whatsapp-worker waha-harness waha-real; do
+  grep -Fq -- "$name" "$EVIDENCE_DIR/reset-positive-output.log" ||
+    fail "guarded reset output does not list $name"
+done
+pass "hostile COMPOSE_PROJECT_NAME did not redirect the pinned reset; guard lists WAHA services"
 
 for volume in "${PROJECT_VOLUMES[@]}"; do
   if docker volume inspect "$volume" >/dev/null 2>&1; then
     fail "project volume $volume survived reset"
   fi
 done
-pass "three project volumes removed"
+if docker volume inspect "$WAHA_SESSION_VOLUME" >/dev/null 2>&1; then
+  fail "synthetic optional real-WAHA volume $WAHA_SESSION_VOLUME survived reset"
+fi
+printf 'waha_session_volume_after=absent\n' >>"$EVIDENCE_DIR/reset-positive-waha-volume.txt"
+pass "four project volumes and synthetic optional real-WAHA volume removed"
 [ -z "$(project_containers)" ] || fail "project containers remain after reset"
 pass "no project container remains"
 if docker network inspect "$PROJECT_NETWORK" >/dev/null 2>&1; then

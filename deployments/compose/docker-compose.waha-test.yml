@@ -1,0 +1,29 @@
+# Test-only deterministic WAHA acceptance override. Test-only; no live provider.
+# Apply only with scripts/local/acceptance-waha.sh / make local-waha-test.
+# Never included by default local-up, KNOWLEDGE_A38=0, or CI static stack.
+services:
+  agent-runtime:
+    command: ["python", "/test-e2e/deterministic_adk.py"]
+    environment:
+      AGENT_ENVIRONMENT: e2e
+      PYTHONPATH: /app
+      AGENT_CONTRACTS_DIR: /contracts
+      E2E_ADK_HOST: 0.0.0.0
+      E2E_ADK_PORT: "8081"
+      AGENT_LLM_API_KEY: deterministic-unused
+      AGENT_LLM_MODEL: deterministic/test
+    volumes:
+      - ../../services/api/test/e2e/deterministic_adk.py:/test-e2e/deterministic_adk.py:ro
+      - ../../packages/contracts:/contracts:ro
+
+  whatsapp-worker:
+    environment:
+      WHATSAPP_WORKER_OWNER: "local-core-whatsapp-worker"
+      WHATSAPP_WORKER_BATCH: "5"
+      WHATSAPP_WORKER_INTERVAL: "1s"
+      WHATSAPP_WORKER_LEASE: "10s"
+      WHATSAPP_WORKER_RETRY_INTERVAL: "1s"
+      WHATSAPP_WORKER_SHUTDOWN_TIMEOUT: "5s"
+      WHATSAPP_WORKER_MAX_ATTEMPTS: "5"
+      WAHA_HTTP_TIMEOUT: "2s"
+      AGENT_RUNTIME_URL: "http://agent-runtime:8081"
