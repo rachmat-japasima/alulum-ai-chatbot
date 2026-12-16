@@ -68,7 +68,7 @@ func TestWhatsAppWebhookPublicIngressContract(t *testing.T) {
 	}
 
 	t.Run("not configured", func(t *testing.T) {
-		ingestor := &fakeWhatsAppIngestor{result: whatsapp.WebhookResult{Status: "processed"}}
+		ingestor := &fakeWhatsAppIngestor{result: whatsapp.WebhookResult{Status: "accepted"}}
 		recorder := httptest.NewRecorder()
 		routerWith(ingestor, "").ServeHTTP(recorder, signedRequest(validBody))
 		if recorder.Code != http.StatusServiceUnavailable || errorCode(t, recorder) != "WAHA_NOT_CONFIGURED" || ingestor.calls != 0 {
@@ -183,8 +183,8 @@ func TestWhatsAppWebhookPublicIngressContract(t *testing.T) {
 		}
 	})
 
-	t.Run("valid processed uses shared envelope", func(t *testing.T) {
-		ingestor := &fakeWhatsAppIngestor{result: whatsapp.WebhookResult{Status: "processed"}}
+	t.Run("valid accepted uses shared envelope", func(t *testing.T) {
+		ingestor := &fakeWhatsAppIngestor{result: whatsapp.WebhookResult{Status: "accepted"}}
 		recorder := httptest.NewRecorder()
 		routerWith(ingestor, secret).ServeHTTP(recorder, signedRequest(validBody))
 		if recorder.Code != http.StatusOK {
@@ -200,7 +200,7 @@ func TestWhatsAppWebhookPublicIngressContract(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if response.Data.Status != "processed" || response.Meta.RequestID == "" || response.Meta.TraceID == "" {
+		if response.Data.Status != "accepted" || response.Meta.RequestID == "" || response.Meta.TraceID == "" {
 			t.Fatalf("unexpected response: %s", recorder.Body.String())
 		}
 		if ingestor.calls != 1 || string(ingestor.raw) != validBody || ingestor.event.ID != "event-1" || ingestor.event.Message == nil || ingestor.event.Message.Body != "Halo" {

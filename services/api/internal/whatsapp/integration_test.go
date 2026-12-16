@@ -130,7 +130,7 @@ func TestIntegrationIngestMessagePersistenceDedupeAndRollback(t *testing.T) {
 	env := newWhatsappIntegrationEnv(t)
 	eventID, messageID, address := env.id(), env.id(), env.id()+"@c.us"
 	raw := env.messageRaw(eventID, messageID, address, " Halo ", nil)
-	if result := env.mustIngest(raw); result.Status != WebhookStatusProcessed || result.Reason != "" {
+	if result := env.mustIngest(raw); result.Status != WebhookStatusAccepted || result.Reason != "" {
 		t.Fatalf("unexpected ingest result: %+v", result)
 	}
 
@@ -145,6 +145,7 @@ func TestIntegrationIngestMessagePersistenceDedupeAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !event.SignatureValid || event.Status != "processed" || event.ErrorCode != nil {
+		// webhook_events.status stays "processed" (DB row state); HTTP result is "accepted".
 		t.Fatalf("unexpected webhook event row: %+v", event)
 	}
 	contactIDValue := func(query string, args ...any) uuid.UUID {
@@ -271,7 +272,7 @@ func TestIntegrationIngestMessagePersistenceDedupeAndRollback(t *testing.T) {
 	processed, duplicate := 0, 0
 	for result := range results {
 		switch result.Status {
-		case WebhookStatusProcessed:
+		case WebhookStatusAccepted:
 			processed++
 		case WebhookStatusDuplicate:
 			duplicate++
@@ -280,7 +281,7 @@ func TestIntegrationIngestMessagePersistenceDedupeAndRollback(t *testing.T) {
 		}
 	}
 	if processed != 1 || duplicate != workers-1 {
-		t.Fatalf("concurrent processed=%d duplicate=%d", processed, duplicate)
+		t.Fatalf("concurrent accepted=%d duplicate=%d", processed, duplicate)
 	}
 	if env.count(`SELECT count(*) FROM messages WHERE provider_message_id = ?`, concurrentMessage) != 1 ||
 		env.count(`SELECT count(*) FROM whatsapp_inbound_jobs WHERE message_id = (SELECT id FROM messages WHERE provider_message_id = ?)`, concurrentMessage) != 1 {
@@ -369,7 +370,7 @@ func TestIntegrationIngestIgnoredPayloadsAndSessionStatus(t *testing.T) {
 			"id": env.id(), "event": "session.status", "session": "default",
 			"payload": map[string]any{"status": status.payload},
 		})
-		if result := env.mustIngest(raw); result.Status != WebhookStatusProcessed {
+		if result := env.mustIngest(raw); result.Status != WebhookStatusAccepted {
 			t.Fatalf("session status %s result=%+v", status.payload, result)
 		}
 		var current string
@@ -455,11 +456,11 @@ func TestIntegrationAckMonotonicErrorAndUnknownHandling(t *testing.T) {
 		wantReason string
 		message    string
 	}{
-		{"server", env.ackRaw(env.id(), providerID1, "SERVER", 1), WebhookStatusProcessed, "", "sent"},
-		{"device", env.ackRaw(env.id(), providerID1, "DEVICE", 2), WebhookStatusProcessed, "", "delivered"},
+		{"server", env.ackRaw(env.id(), providerID1, "SERVER", 1), WebhookStatusAccepted, "", "sent"},
+		{"device", env.ackRaw(env.id(), providerID1, "DEVICE", 2), WebhookStatusAccepted, "", "delivered"},
 		{"played no downgrade", env.ackRaw(env.id(), providerID1, "PLAYED", 2), WebhookStatusIgnored, reasonAckNoDowngrade, "delivered"},
 		{"server downgrade", env.ackRaw(env.id(), providerID1, "SERVER", 1), WebhookStatusIgnored, reasonAckNoDowngrade, "delivered"},
-		{"read", readRaw, WebhookStatusProcessed, "", "read"},
+		{"read", readRaw, WebhookStatusAccepted, "", "read"},
 		{"device after read", env.ackRaw(env.id(), providerID1, "DEVICE", 2), WebhookStatusIgnored, reasonAckNoDowngrade, "read"},
 		{"pending ignored", env.ackRaw(env.id(), providerID1, "PENDING", 0), WebhookStatusIgnored, reasonUnknownAck, "read"},
 		{"unknown ack ignored", env.ackRaw(env.id(), providerID1, "OTHER", 9), WebhookStatusIgnored, reasonUnknownAck, "read"},
@@ -482,7 +483,7 @@ func TestIntegrationAckMonotonicErrorAndUnknownHandling(t *testing.T) {
 	// ERROR after provider sent is ignored and does not fail the message.
 	providerID2 := env.id()
 	message2, outbox2 := outbound(providerID2, "sent")
-	if result := env.mustIngest(env.ackRaw(env.id(), providerID2, "SERVER", 1)); result.Status != WebhookStatusProcessed {
+	if result := env.mustIngest(env.ackRaw(env.id(), providerID2, "SERVER", 1)); result.Status != WebhookStatusAccepted {
 		t.Fatalf("server ack: %+v", result)
 	}
 	if result := env.mustIngest(env.ackRaw(env.id(), providerID2, "ERROR", 0)); result.Status != WebhookStatusIgnored || result.Reason != reasonAckAfterError {
@@ -499,7 +500,7 @@ func TestIntegrationAckMonotonicErrorAndUnknownHandling(t *testing.T) {
 	providerID3 := env.id()
 	message3, outbox3 := outbound(providerID3, "sent")
 	errorRaw := env.ackRaw(env.id(), providerID3, "ERROR", 0)
-	if result := env.mustIngest(errorRaw); result.Status != WebhookStatusProcessed {
+	if result := env.mustIngest(errorRaw); result.Status != WebhookStatusAccepted {
 		t.Fatalf("pre-sent ERROR: %+v", result)
 	}
 	if got := messageStatus(message3); got != "failed" {

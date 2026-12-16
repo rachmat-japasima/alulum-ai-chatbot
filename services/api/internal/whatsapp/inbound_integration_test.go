@@ -65,7 +65,7 @@ func (e *whatsappIntegrationEnv) inboundMessage(t *testing.T, address, body stri
 	if address == "" {
 		address = e.id() + "@c.us"
 	}
-	if result := e.mustIngest(e.messageRaw(rawEventID, e.id(), address, body, nil)); result.Status != WebhookStatusProcessed {
+	if result := e.mustIngest(e.messageRaw(rawEventID, e.id(), address, body, nil)); result.Status != WebhookStatusAccepted {
 		t.Fatalf("inbound ingest result: %+v", result)
 	}
 	one := func(query string, args ...any) uuid.UUID {

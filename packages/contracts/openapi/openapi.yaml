@@ -166,7 +166,7 @@ paths:
                 body: Persyaratan PPDB?
       responses:
         "200":
-          description: Webhook accepted, processed, ignored, or recognized as a duplicate
+          description: Webhook accepted, ignored, or recognized as a duplicate
           headers:
             X-Request-ID: { $ref: "#/components/headers/RequestID" }
             X-Trace-ID: { $ref: "#/components/headers/TraceID" }
@@ -180,9 +180,9 @@ paths:
                   data: { $ref: "#/components/schemas/WhatsAppWebhookResult" }
                   meta: { $ref: "#/components/schemas/ResourceMeta" }
               examples:
-                processed:
+                accepted:
                   value:
-                    data: { status: processed }
+                    data: { status: accepted }
                     meta:
                       request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
                       trace_id: 0af7651916cd43dd8448eb211c80319c
@@ -2388,7 +2388,7 @@ components:
       additionalProperties: false
       required: [status]
       properties:
-        status: { enum: [processed, ignored, duplicate] }
+        status: { enum: [accepted, ignored, duplicate] }
         reason:
           type: string
           description: Safe ignored-reason code when status is ignored.

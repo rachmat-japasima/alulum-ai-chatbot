@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	WebhookStatusProcessed = "processed"
+	WebhookStatusAccepted  = "accepted"
 	WebhookStatusIgnored   = "ignored"
 	WebhookStatusDuplicate = "duplicate"
 
@@ -96,7 +96,7 @@ func (s *Service) Ingest(ctx context.Context, raw []byte, event Webhook) (Webhoo
 			if err := markWebhookEvent(tx, eventID, "processed", ""); err != nil {
 				return err
 			}
-			result = WebhookResult{Status: WebhookStatusProcessed}
+			result = WebhookResult{Status: WebhookStatusAccepted}
 			return nil
 		}
 
