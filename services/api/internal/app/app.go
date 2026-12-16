@@ -25,6 +25,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/recovery"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations"
 )
 
@@ -138,6 +139,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		KnowledgeIntake:       intakeService,
 		ObjectStore:           objectStore,
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,
+		WhatsAppWebhook:       whatsapp.NewService(whatsapp.NewPostgresStore(db.DB), cfg.WAHASession),
+		WAHAWebhookSecret:     cfg.WAHAWebhookSecret,
+		WAHASession:           cfg.WAHASession,
 		Database:              db,
 		Schema:                database.NewSchemaChecker(db.SQL, expectedMigration),
 		Redis:                 redisClient,

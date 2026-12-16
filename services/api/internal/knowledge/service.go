@@ -2,12 +2,11 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
 )
 
 type Service struct {
@@ -38,24 +37,43 @@ func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResp
 	if execution.ExecutionStatus != "running" {
 		return SearchResponse{}, ErrRunNotActive
 	}
-	if execution.ConversationStatus != "active" || execution.EducationUnitID == uuid.Nil {
+	if execution.ConversationStatus != "active" {
 		return SearchResponse{}, ErrScopeForbidden
 	}
 	if !containsTool(execution.AllowedTools, SearchTool) {
 		return SearchResponse{}, ErrToolNotAllowed
 	}
 
-	principal, err := s.access.Principal(ctx, execution.OwnerUserID)
-	if err != nil || principal.UserID != execution.OwnerUserID {
+	var results []Result
+	switch {
+	case execution.ChannelKey == "web" && execution.ChannelType == "web":
+		if execution.OwnerUserID == nil || execution.EducationUnitID == nil {
+			return SearchResponse{}, ErrScopeForbidden
+		}
+		principal, err := s.access.Principal(ctx, *execution.OwnerUserID)
+		if err != nil || principal.UserID != *execution.OwnerUserID {
+			return SearchResponse{}, ErrScopeForbidden
+		}
+		if !principal.AllowsUnit(PermissionRead, *execution.EducationUnitID) {
+			return SearchResponse{}, ErrScopeForbidden
+		}
+		results, err = s.store.SearchPublishedChunks(ctx, *execution.EducationUnitID, request.Query, request.Limit)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	case execution.ChannelKey == "whatsapp" && execution.ChannelType == "whatsapp" && execution.ChannelProvider == "waha":
+		if execution.OwnerUserID != nil || execution.EducationUnitID != nil || execution.ContactID == nil {
+			return SearchResponse{}, ErrScopeForbidden
+		}
+		if !validatedAllUnits(execution.RunMetadata) {
+			return SearchResponse{}, ErrScopeForbidden
+		}
+		results, err = s.store.SearchPublishedChunksAllUnits(ctx, request.Query, request.Limit)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	default:
 		return SearchResponse{}, ErrScopeForbidden
-	}
-	if !principal.AllowsUnit(PermissionRead, execution.EducationUnitID) {
-		return SearchResponse{}, ErrScopeForbidden
-	}
-
-	results, err := s.store.SearchPublishedChunks(ctx, execution.EducationUnitID, request.Query, request.Limit)
-	if err != nil {
-		return SearchResponse{}, err
 	}
 	if len(results) > request.Limit {
 		results = results[:request.Limit]
@@ -65,6 +83,21 @@ func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResp
 		results[index].Title = truncateRunes(results[index].Title, 300)
 	}
 	return SearchResponse{Results: results}, nil
+}
+
+func validatedAllUnits(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var metadata struct {
+		ValidatedScope struct {
+			Type string `json:"type"`
+		} `json:"validated_scope"`
+	}
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		return false
+	}
+	return metadata.ValidatedScope.Type == "all_units"
 }
 
 func validRequestID(value string) bool {

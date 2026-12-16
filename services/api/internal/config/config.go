@@ -61,6 +61,8 @@ type Config struct {
 	KnowledgeBodyReadTimeout          time.Duration
 	KnowledgeJobAttentionAfter        time.Duration
 	KnowledgeIdempotencyInProgressTTL time.Duration
+	WAHAWebhookSecret                 string
+	WAHASession                       string
 }
 
 func Load() (Config, error) {
@@ -83,6 +85,8 @@ func Load() (Config, error) {
 		JWKSURL:                   strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
 		KnowledgeStorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
 		KnowledgeStorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		WAHAWebhookSecret:         strings.TrimSpace(os.Getenv("WAHA_WEBHOOK_SECRET")),
+		WAHASession:               strings.TrimSpace(env("WAHA_SESSION", "default")),
 	}
 
 	var err error
