@@ -137,6 +137,8 @@ services:
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE}
       AUTH_JWT_ALGORITHM: ${AUTH_JWT_ALGORITHM}
       AUTH_JWT_JWKS_URL: ${AUTH_JWT_JWKS_URL}
+      WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
       <<: *knowledge-env
     ports:
       - "127.0.0.1:18080:8080"
@@ -192,6 +194,72 @@ services:
       start_period: 10s
     stop_grace_period: 15s
     mem_limit: 256m
+    logging: *default-logging
+    networks: [internal]
+
+  whatsapp-worker:
+    image: *api-image
+    restart: unless-stopped
+    entrypoint: ["/app/whatsapp-worker"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${DATABASE_URL}
+      AGENT_RUNTIME_URL: http://agent-runtime:8081
+      AGENT_RUNTIME_SERVICE_TOKEN: ${AGENT_RUNTIME_SERVICE_TOKEN}
+      AGENT_GO_INTERNAL_TOKEN: ${AGENT_GO_INTERNAL_TOKEN}
+      AGENT_RUNTIME_TIMEOUT: ${AGENT_RUNTIME_TIMEOUT:-60s}
+      WAHA_BASE_URL: ${WAHA_BASE_URL:-http://waha-harness:3000}
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_HTTP_TIMEOUT: ${WAHA_HTTP_TIMEOUT:-10s}
+      WHATSAPP_WORKER_OWNER: ${WHATSAPP_WORKER_OWNER:-local-core-whatsapp-worker}
+      WHATSAPP_WORKER_BATCH: ${WHATSAPP_WORKER_BATCH:-5}
+      WHATSAPP_WORKER_INTERVAL: ${WHATSAPP_WORKER_INTERVAL:-2s}
+      WHATSAPP_WORKER_LEASE: ${WHATSAPP_WORKER_LEASE:-30s}
+      WHATSAPP_WORKER_RETRY_INTERVAL: ${WHATSAPP_WORKER_RETRY_INTERVAL:-5s}
+      WHATSAPP_WORKER_SHUTDOWN_TIMEOUT: ${WHATSAPP_WORKER_SHUTDOWN_TIMEOUT:-10s}
+      WHATSAPP_WORKER_MAX_ATTEMPTS: ${WHATSAPP_WORKER_MAX_ATTEMPTS:-5}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/whatsapp-worker", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 15s
+    mem_limit: 256m
+    logging: *default-logging
+    networks: [internal]
+
+  waha-harness:
+    image: *web-tools-image
+    restart: unless-stopped
+    command: ["node", "/scripts/fake-waha.mjs"]
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET}
+      WAHA_WEBHOOK_URL: ${WAHA_WEBHOOK_URL:-http://api:8080/webhooks/whatsapp}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_API_PORT: "3000"
+      WAHA_CONTROL_PORT: "18081"
+    expose:
+      - "3000"
+    ports:
+      - "127.0.0.1:18081:18081"
+    volumes:
+      - ../../scripts/local/fake-waha.mjs:/scripts/fake-waha.mjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 128m
     logging: *default-logging
     networks: [internal]
 

@@ -1,0 +1,38 @@
+# Optional manual real-WAHA smoke override. NEVER default, NEVER CI, NEVER live
+# providers in CI. Requires owner-supplied credentials and explicit invocation:
+#   docker compose --project-name alulum-local-core \
+#     -f deployments/compose/docker-compose.yml \
+#     -f deployments/compose/docker-compose.waha.yml \
+#     --env-file .env.local up -d
+# WAHA image is pinned by exact version tag (observed digest documented in
+# docs/delivery/LOCAL-DEVELOPMENT-GUIDE.md; no digest pin by stack policy).
+services:
+  waha-real:
+    image: devlikeapro/waha:chrome-2026.11.1
+    restart: unless-stopped
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WHATSAPP_HOOK_URL: ${WAHA_WEBHOOK_URL:-http://api:8080/webhooks/whatsapp}
+      WHATSAPP_HOOK_EVENTS: "message,message.ack,session.status"
+      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_WEBHOOK_SECRET}
+    ports:
+      - "127.0.0.1:18082:3000"
+    volumes:
+      - wahasessiondata:/app/.sessions
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/ping',{headers:{'X-Api-Key':process.env.WAHA_API_KEY}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    mem_limit: 512m
+    networks: [internal]
+
+  whatsapp-worker:
+    environment:
+      WAHA_BASE_URL: "http://waha-real:3000"
+
+volumes:
+  wahasessiondata:
+    name: alulum-local-core-wahasessiondata

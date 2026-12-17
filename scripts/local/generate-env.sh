@@ -31,80 +31,125 @@ K9_DEFAULTS=(
   "KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT=10s"
 )
 
+# DLV-07 non-secret local WAHA/harness/worker defaults. WAHA secrets are
+# generated below and never written as literal placeholder values.
+WHATSAPP_DEFAULTS=(
+  "WAHA_SESSION=default"
+  "WAHA_BASE_URL=http://waha-harness:3000"
+  "WAHA_WEBHOOK_URL=http://api:8080/webhooks/whatsapp"
+  "WAHA_HTTP_TIMEOUT=10s"
+  "WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker"
+  "WHATSAPP_WORKER_BATCH=5"
+  "WHATSAPP_WORKER_INTERVAL=2s"
+  "WHATSAPP_WORKER_LEASE=30s"
+  "WHATSAPP_WORKER_RETRY_INTERVAL=5s"
+  "WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s"
+  "WHATSAPP_WORKER_MAX_ATTEMPTS=5"
+)
+WHATSAPP_SECRET_KEYS=(WAHA_API_KEY WAHA_WEBHOOK_SECRET)
+
 LOCAL_SEED_DEFAULTS=(
   "LOCAL_SEED_ADMIN_EMAIL=local-admin@example.test"
   "LOCAL_SEED_ADMIN_PASSWORD=local-test-only-admin-password-12345"
 )
 
-append_k9_block() {
+append_block() {
   local target=$1
-  shift
+  local heading=$2
+  shift 2
   {
-    printf '\n# --- K9 knowledge intake and worker defaults (non-secret) ---\n'
+    printf '\n# --- %s ---\n' "$heading"
     printf '%s\n' "$@"
   } >> "$target"
 }
 
-append_local_seed_block() {
-  local target=$1
-  shift
-  {
-    printf '\n# --- Local seed test-only identity defaults ---\n'
-    printf '%s\n' "$@"
-  } >> "$target"
+generate_secret() {
+  openssl rand -hex 32
 }
 
 if [ -f .env.local ]; then
-  mapfile -t existing_keys < <(
-    sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' .env.local |
-      sort -u
+  if grep -q '__GENERATED_[A-Z][A-Z_]*__' .env.local; then
+    echo "error: .env.local still contains an unreplaced generated placeholder; fix or remove it before upgrading" >&2
+    exit 1
+  fi
+  declare -A existing_set=()
+  while IFS= read -r key; do
+    [ -n "$key" ] && existing_set["$key"]=1
+  done < <(
+    sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' .env.local
   )
+
   missing_k9=()
   missing_seed=()
+  missing_waha=()
+  missing_waha_secrets=()
+
   for entry in "${K9_DEFAULTS[@]}"; do
     key="${entry%%=*}"
-    found=0
-    for existing in "${existing_keys[@]}"; do
-      if [ "$existing" = "$key" ]; then
-        found=1
-        break
-      fi
-    done
-    if [ "$found" != "1" ]; then
-      missing_k9+=("$entry")
-    fi
+    [ -n "${existing_set[$key]:-}" ] || missing_k9+=("$entry")
   done
   for entry in "${LOCAL_SEED_DEFAULTS[@]}"; do
     key="${entry%%=*}"
-    found=0
-    for existing in "${existing_keys[@]}"; do
-      if [ "$existing" = "$key" ]; then
-        found=1
-        break
-      fi
-    done
-    if [ "$found" != "1" ]; then
-      missing_seed+=("$entry")
+    [ -n "${existing_set[$key]:-}" ] || missing_seed+=("$entry")
+  done
+  for entry in "${WHATSAPP_DEFAULTS[@]}"; do
+    key="${entry%%=*}"
+    [ -n "${existing_set[$key]:-}" ] || missing_waha+=("$entry")
+  done
+  for key in "${WHATSAPP_SECRET_KEYS[@]}"; do
+    if [ -z "${existing_set[$key]:-}" ]; then
+      missing_waha_secrets+=("$key")
     fi
   done
-  if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ]; then
-    echo ".env.local already defines all K9 knowledge defaults and local seed defaults; leaving it unchanged"
+
+  if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ] &&
+     [ "${#missing_waha[@]}" -eq 0 ] && [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
+    chmod 600 .env.local
+    echo ".env.local already defines all K9 knowledge defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
     exit 0
   fi
+
   tmp="$(mktemp "$ROOT/.env.local.XXXXXX")"
   cleanup() { rm -f "$tmp"; }
   trap cleanup EXIT
   cat .env.local > "$tmp"
   if [ "${#missing_k9[@]}" -gt 0 ]; then
-    append_k9_block "$tmp" "${missing_k9[@]}"
+    append_block "$tmp" "K9 knowledge intake and worker defaults (non-secret)" "${missing_k9[@]}"
   fi
   if [ "${#missing_seed[@]}" -gt 0 ]; then
-    append_local_seed_block "$tmp" "${missing_seed[@]}"
+    append_block "$tmp" "Local seed test-only identity defaults" "${missing_seed[@]}"
+  fi
+  waha_entries=("${missing_waha[@]}")
+  generated_api_key=""
+  generated_webhook_secret=""
+  if [ "${#missing_waha_secrets[@]}" -gt 0 ]; then
+    for key in "${missing_waha_secrets[@]}"; do
+      case "$key" in
+        WAHA_API_KEY)
+          generated_api_key="$(generate_secret)"
+          waha_entries+=("WAHA_API_KEY=$generated_api_key")
+          ;;
+        WAHA_WEBHOOK_SECRET)
+          generated_webhook_secret="$(generate_secret)"
+          while [ -n "$generated_api_key" ] && [ "$generated_webhook_secret" = "$generated_api_key" ]; do
+            generated_webhook_secret="$(generate_secret)"
+          done
+          waha_entries+=("WAHA_WEBHOOK_SECRET=$generated_webhook_secret")
+          ;;
+      esac
+    done
+  fi
+  if [ "${#waha_entries[@]}" -gt 0 ]; then
+    append_block "$tmp" "DLV-07 WAHA local defaults (non-secret) and generated test-only secrets" "${waha_entries[@]}"
+  fi
+  if grep -q '__GENERATED_[A-Z][A-Z_]*__' "$tmp"; then
+    echo "error: .env.local still contains an unreplaced generated placeholder" >&2
+    exit 1
   fi
   chmod 600 "$tmp"
   mv "$tmp" .env.local
   trap - EXIT
-  echo "appended ${#missing_k9[@]} missing K9 knowledge defaults and ${#missing_seed[@]} local seed defaults to .env.local (existing values preserved, mode 600)"
+  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
   exit 0
 fi
 
@@ -112,12 +157,20 @@ tmp="$(mktemp "$ROOT/.env.local.XXXXXX")"
 cleanup() { rm -f "$tmp"; }
 trap cleanup EXIT
 
-pg="$(openssl rand -hex 16)"
-better="$(openssl rand -hex 32)"
-ingress="$(openssl rand -hex 32)"
-runtime="$(openssl rand -hex 32)"
-go="$(openssl rand -hex 32)"
-bootstrap="$(openssl rand -hex 32)"
+pg="$(generate_secret)"
+better="$(generate_secret)"
+ingress="$(generate_secret)"
+runtime="$(generate_secret)"
+go="$(generate_secret)"
+bootstrap="$(generate_secret)"
+waha_api_key="$(generate_secret)"
+while [ "$waha_api_key" = "$pg" ]; do
+  waha_api_key="$(generate_secret)"
+done
+waha_webhook_secret="$(generate_secret)"
+while [ "$waha_webhook_secret" = "$pg" ] || [ "$waha_webhook_secret" = "$waha_api_key" ]; do
+  waha_webhook_secret="$(generate_secret)"
+done
 
 sed \
   -e "s/__GENERATED_PG_PASSWORD__/$pg/g" \
@@ -126,11 +179,23 @@ sed \
   -e "s/__GENERATED_RUNTIME_TOKEN__/$runtime/g" \
   -e "s/__GENERATED_GO_INTERNAL_TOKEN__/$go/g" \
   -e "s/__GENERATED_BOOTSTRAP_TOKEN__/$bootstrap/g" \
+  -e "s/__GENERATED_WAHA_API_KEY__/$waha_api_key/g" \
+  -e "s/__GENERATED_WAHA_WEBHOOK_SECRET__/$waha_webhook_secret/g" \
   .env.local.example > "$tmp"
 
-append_k9_block "$tmp" "${K9_DEFAULTS[@]}"
+append_block "$tmp" "K9 knowledge intake and worker defaults (non-secret)" "${K9_DEFAULTS[@]}"
+missing_waha=()
+for entry in "${WHATSAPP_DEFAULTS[@]}"; do
+  key="${entry%%=*}"
+  if ! grep -q "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$key=" "$tmp"; then
+    missing_waha+=("$entry")
+  fi
+done
+if [ "${#missing_waha[@]}" -gt 0 ]; then
+  append_block "$tmp" "DLV-07 WAHA local defaults (non-secret)" "${missing_waha[@]}"
+fi
 if ! grep -q '^LOCAL_SEED_ADMIN_EMAIL=' "$tmp" || ! grep -q '^LOCAL_SEED_ADMIN_PASSWORD=' "$tmp"; then
-  append_local_seed_block "$tmp" "${LOCAL_SEED_DEFAULTS[@]}"
+  append_block "$tmp" "Local seed test-only identity defaults" "${LOCAL_SEED_DEFAULTS[@]}"
 fi
 
 if grep -q '__GENERATED_[A-Z][A-Z_]*__' "$tmp"; then
