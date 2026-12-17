@@ -554,12 +554,14 @@ jq -e '
   ((.services["whatsapp-worker"].depends_on | has("redis")) | not) and
   ((.services["whatsapp-worker"].environment | has("REDIS_URL")) | not) and
   ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+  ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
   (((.services["whatsapp-worker"].ports // []) | length) == 0) and
   (.services["whatsapp-worker"].stop_grace_period == "15s") and
   (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
   (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
   (.services.api.environment.WAHA_SESSION == "default") and
   ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+  ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
   ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
   ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
   (["DATABASE_URL", "APP_ENV", "LOG_LEVEL", "AGENT_RUNTIME_URL",
@@ -589,6 +591,7 @@ jq -e '
   ((.services["waha-harness"].expose // []) | map(tostring) | index("3000") != null) and
   (.services["waha-harness"].environment.WAHA_API_KEY != "") and
   (.services["waha-harness"].environment.WAHA_WEBHOOK_SECRET != "") and
+  (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
   (.services["waha-harness"].environment.WAHA_WEBHOOK_URL == "http://api:8080/webhooks/whatsapp") and
   (.services["waha-harness"].environment.WAHA_SESSION == "default") and
   ((.services["waha-harness"].environment | has("DATABASE_URL")) | not) and
@@ -905,7 +908,7 @@ fi
 
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs were empty"
-for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED WAHA_API_KEY WAHA_WEBHOOK_SECRET; do
+for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN; do
   value="${!name:-}"
   if [ -z "$value" ]; then
     echo "skipping empty secret variable $name"

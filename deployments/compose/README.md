@@ -132,12 +132,16 @@ existing compose/migration/health/secret/legacy evidence.
 
 `waha-harness` runs `scripts/local/fake-waha.mjs` (Node stdlib only) on the
 existing `alulum-local-core-web-tools:local` image. Its WAHA API listens on
-internal port `3000` (not host-published); its deterministic control endpoint
-is loopback-only `127.0.0.1:18081:18081`. It has no persistent volume, no Redis,
-no database access, and no live network/provider calls; only the read-only
-script bind mount is mounted. `/health` and `/ping` return `200
-{"status":"ok"}`. Logs contain safe event/counter/ID/outcome fields only and
-never log API keys, HMAC secrets, headers, webhook bodies, or message text.
+internal port `3000` (not host-published). Its deterministic control endpoints
+listen on container port `18081` on the shared internal network and are
+host-published loopback-only as `127.0.0.1:18081:18081`; every `/__control/*`
+request requires the generated test-only `X-WAHA-Control-Token` header matching
+`WAHA_CONTROL_TOKEN`, so sibling containers cannot call control unauthenticated.
+It has no persistent volume, no Redis, no database access, and no live
+network/provider calls; only the read-only script bind mount is mounted.
+`/health` and `/ping` return `200 {"status":"ok"}`. Logs contain safe
+event/counter/ID/outcome fields only and never log API keys, control tokens,
+HMAC secrets, headers, webhook bodies, or message text.
 
 `whatsapp-worker` uses the same API image with entrypoint `/app/whatsapp-worker`
 and healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`. The binary is
@@ -157,16 +161,16 @@ plus `DATABASE_URL`, `APP_ENV`, `LOG_LEVEL`, `AGENT_RUNTIME_URL`,
 `AGENT_RUNTIME_TIMEOUT`, `WAHA_API_KEY`, and `WAHA_SESSION`.
 
 Environment isolation: `api` receives only `WAHA_WEBHOOK_SECRET` and
-`WAHA_SESSION` (never `WAHA_API_KEY`); `whatsapp-worker` receives no
-`WAHA_WEBHOOK_SECRET`; `web` receives no `WAHA_*` variables; `waha-harness`
-receives `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_WEBHOOK_URL`, and
-`WAHA_SESSION`. `WAHA_WEBHOOK_URL` defaults to
-`http://api:8080/webhooks/whatsapp`. `scripts/local/generate-env.sh` generates
-distinct random test-only values for `WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET`
-on fresh creation and appends missing names with real random values on upgrade
+`WAHA_SESSION` (never `WAHA_API_KEY`/`WAHA_CONTROL_TOKEN`); `whatsapp-worker`
+receives no `WAHA_WEBHOOK_SECRET`/`WAHA_CONTROL_TOKEN`; `web` receives no
+`WAHA_*` variables; `waha-harness` receives `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`,
+`WAHA_CONTROL_TOKEN`, `WAHA_WEBHOOK_URL`, and `WAHA_SESSION`.
+`WAHA_WEBHOOK_URL` defaults to `http://api:8080/webhooks/whatsapp`.
+`scripts/local/generate-env.sh` generates distinct random test-only values for
+`WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, and `WAHA_CONTROL_TOKEN` on fresh
+creation and appends missing names with real random values on upgrade
 (preserving existing values and mode 600; rejects unreplaced placeholders).
-`WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET` are never literal placeholders in a
-generated `.env.local`.
+These secrets are never literal placeholders in a generated `.env.local`.
 
 Test-only deterministic override:
 `deployments/compose/docker-compose.waha-test.yml` applied only by

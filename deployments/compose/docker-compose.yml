@@ -243,6 +243,7 @@ services:
     environment:
       WAHA_API_KEY: ${WAHA_API_KEY}
       WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET}
+      WAHA_CONTROL_TOKEN: ${WAHA_CONTROL_TOKEN}
       WAHA_WEBHOOK_URL: ${WAHA_WEBHOOK_URL:-http://api:8080/webhooks/whatsapp}
       WAHA_SESSION: ${WAHA_SESSION:-default}
       WAHA_API_PORT: "3000"

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Deterministic WAHA test double for DLV-07 local acceptance.
-// Test-only. Loopback control only; no session storage, no Redis, no live network.
+// Test-only. Host control publish is loopback-only; control listeners on the
+// shared internal network require the test-only X-WAHA-Control-Token header.
+// No session storage, no Redis, no live network.
 import http from "node:http";
 import crypto from "node:crypto";
 
 const API_PORT = parsePort(process.env.WAHA_API_PORT ?? "3000", "WAHA_API_PORT");
 const CONTROL_PORT = parsePort(process.env.WAHA_CONTROL_PORT ?? "18081", "WAHA_CONTROL_PORT");
 const API_KEY = process.env.WAHA_API_KEY ?? "";
+const CONTROL_TOKEN = process.env.WAHA_CONTROL_TOKEN ?? "";
 const WEBHOOK_SECRET = process.env.WAHA_WEBHOOK_SECRET ?? "";
 const WEBHOOK_URL = process.env.WAHA_WEBHOOK_URL ?? "";
 const SESSION = process.env.WAHA_SESSION ?? "default";
@@ -25,7 +28,7 @@ const MESSAGE_KEYS = ["fixture", "eventId", "session", "providerMessageId", "fro
 const ACK_KEYS = ["fixture", "eventId", "session", "providerMessageId", "ackName"];
 const SESSION_STATUS_KEYS = ["fixture", "eventId", "session", "status"];
 
-if (!API_KEY || !WEBHOOK_SECRET || !WEBHOOK_URL) {
+if (!API_KEY || !CONTROL_TOKEN || !WEBHOOK_SECRET || !WEBHOOK_URL) {
   console.error("fake-waha: missing required environment configuration");
   process.exit(1);
 }
@@ -385,6 +388,15 @@ async function handleApi(req, res) {
 
 async function handleControl(req, res) {
   const url = new URL(req.url ?? "/", "http://localhost");
+  const supplied =
+    typeof req.headers["x-waha-control-token"] === "string"
+      ? req.headers["x-waha-control-token"]
+      : "";
+  if (!supplied || !safeEqual(supplied, CONTROL_TOKEN)) {
+    safeLog("control_auth_rejected", { outcome: "unauthorized" });
+    sendJson(res, 401, { error: "unauthorized" });
+    return;
+  }
   if (url.pathname === "/__control/state") {
     if (req.method !== "GET") {
       sendJson(res, 405, { error: "method-not-allowed" });
@@ -546,7 +558,8 @@ for (const [server, label] of [
 }
 
 apiServer.listen(API_PORT, "0.0.0.0", () => {
-  // Compose publishes control only on host loopback 127.0.0.1:18081:18081.
+  // Compose publishes control on host loopback 127.0.0.1:18081:18081; internal
+  // containers on the shared network must still present X-WAHA-Control-Token.
   controlServer.listen(CONTROL_PORT, "0.0.0.0", () => {
     safeLog("waha_harness_started", {
       api_port: API_PORT,

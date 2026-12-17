@@ -46,7 +46,7 @@ WHATSAPP_DEFAULTS=(
   "WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s"
   "WHATSAPP_WORKER_MAX_ATTEMPTS=5"
 )
-WHATSAPP_SECRET_KEYS=(WAHA_API_KEY WAHA_WEBHOOK_SECRET)
+WHATSAPP_SECRET_KEYS=(WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN)
 
 LOCAL_SEED_DEFAULTS=(
   "LOCAL_SEED_ADMIN_EMAIL=local-admin@example.test"
@@ -122,6 +122,7 @@ if [ -f .env.local ]; then
   waha_entries=("${missing_waha[@]}")
   generated_api_key=""
   generated_webhook_secret=""
+  generated_control_token=""
   if [ "${#missing_waha_secrets[@]}" -gt 0 ]; then
     for key in "${missing_waha_secrets[@]}"; do
       case "$key" in
@@ -129,12 +130,20 @@ if [ -f .env.local ]; then
           generated_api_key="$(generate_secret)"
           waha_entries+=("WAHA_API_KEY=$generated_api_key")
           ;;
-        WAHA_WEBHOOK_SECRET)
+         WAHA_WEBHOOK_SECRET)
           generated_webhook_secret="$(generate_secret)"
           while [ -n "$generated_api_key" ] && [ "$generated_webhook_secret" = "$generated_api_key" ]; do
             generated_webhook_secret="$(generate_secret)"
           done
           waha_entries+=("WAHA_WEBHOOK_SECRET=$generated_webhook_secret")
+          ;;
+        WAHA_CONTROL_TOKEN)
+          generated_control_token="$(generate_secret)"
+          while { [ -n "$generated_api_key" ] && [ "$generated_control_token" = "$generated_api_key" ]; } ||
+                { [ -n "$generated_webhook_secret" ] && [ "$generated_control_token" = "$generated_webhook_secret" ]; }; do
+            generated_control_token="$(generate_secret)"
+          done
+          waha_entries+=("WAHA_CONTROL_TOKEN=$generated_control_token")
           ;;
       esac
     done
@@ -171,6 +180,10 @@ waha_webhook_secret="$(generate_secret)"
 while [ "$waha_webhook_secret" = "$pg" ] || [ "$waha_webhook_secret" = "$waha_api_key" ]; do
   waha_webhook_secret="$(generate_secret)"
 done
+waha_control_token="$(generate_secret)"
+while [ "$waha_control_token" = "$pg" ] || [ "$waha_control_token" = "$waha_api_key" ] || [ "$waha_control_token" = "$waha_webhook_secret" ]; do
+  waha_control_token="$(generate_secret)"
+done
 
 sed \
   -e "s/__GENERATED_PG_PASSWORD__/$pg/g" \
@@ -181,6 +194,7 @@ sed \
   -e "s/__GENERATED_BOOTSTRAP_TOKEN__/$bootstrap/g" \
   -e "s/__GENERATED_WAHA_API_KEY__/$waha_api_key/g" \
   -e "s/__GENERATED_WAHA_WEBHOOK_SECRET__/$waha_webhook_secret/g" \
+  -e "s/__GENERATED_WAHA_CONTROL_TOKEN__/$waha_control_token/g" \
   .env.local.example > "$tmp"
 
 append_block "$tmp" "K9 knowledge intake and worker defaults (non-secret)" "${K9_DEFAULTS[@]}"
