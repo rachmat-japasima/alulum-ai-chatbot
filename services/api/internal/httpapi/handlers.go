@@ -21,16 +21,20 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
 )
 
 type handlers struct {
-	education        *education.Service
-	conversations    *conversationapp.Service
-	knowledge        knowledge.Searcher
-	staffInvitations *staffinvitation.Service
-	authRecovery     *authrecovery.Service
-	audit            *audit.Service
-	staffAdmin       *staffadmin.Service
+	education         *education.Service
+	conversations     *conversationapp.Service
+	knowledge         knowledge.Searcher
+	staffInvitations  *staffinvitation.Service
+	authRecovery      *authrecovery.Service
+	audit             *audit.Service
+	staffAdmin        *staffadmin.Service
+	whatsappIngestor  whatsapp.Ingestor
+	wahaWebhookSecret string
+	wahaSession       string
 }
 
 func (h handlers) me(c *gin.Context) {

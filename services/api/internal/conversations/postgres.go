@@ -406,14 +406,62 @@ func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteEx
 			return ErrLeaseLost
 		}
 
+		var channel struct {
+			Type           string
+			ContactAddress *string
+		}
 		if err := tx.Raw(`
-			INSERT INTO messages (conversation_id, channel_id, direction, sender_type, content, status, agent_run_id, metadata)
-			SELECT ?, channel_id, 'outbound', 'agent', ?, 'completed', ?, ?::jsonb
-			FROM conversations WHERE id = ?
-			RETURNING id, conversation_id, direction, sender_type, content_type, content, status, created_at`,
-			params.ConversationID, params.Content, params.RunID, string(params.Metadata), params.ConversationID,
-		).Scan(&output).Error; err != nil {
-			return fmt.Errorf("persist assistant message: %w", err)
+			SELECT channels.type, contacts.provider_address AS contact_address
+			FROM conversations
+			JOIN channels ON channels.id = conversations.channel_id
+			LEFT JOIN contacts ON contacts.id = conversations.contact_id
+			WHERE conversations.id = ?`, params.ConversationID).Scan(&channel).Error; err != nil {
+			return fmt.Errorf("load conversation channel: %w", err)
+		}
+		if channel.Type == "" {
+			return fmt.Errorf("load conversation channel: conversation not found")
+		}
+		if channel.Type == "whatsapp" {
+			if channel.ContactAddress == nil || *channel.ContactAddress == "" {
+				return fmt.Errorf("persist assistant message: whatsapp contact address is missing")
+			}
+			if err := tx.Raw(`
+				INSERT INTO messages (conversation_id, channel_id, direction, sender_type, content, status, agent_run_id, metadata)
+				SELECT ?, channel_id, 'outbound', 'agent', ?, 'queued', ?, ?::jsonb
+				FROM conversations WHERE id = ?
+				RETURNING id, conversation_id, direction, sender_type, content_type, content, status, created_at`,
+				params.ConversationID, params.Content, params.RunID, string(params.Metadata), params.ConversationID,
+			).Scan(&output).Error; err != nil {
+				return fmt.Errorf("persist assistant message: %w", err)
+			}
+			idempotencyKey := "whatsapp-outbound:" + params.RunID.String()
+			if len(idempotencyKey) > 255 {
+				return fmt.Errorf("persist whatsapp outbox: idempotency key exceeds limit")
+			}
+			if err := tx.Exec(`
+				INSERT INTO message_outbox (message_id, idempotency_key, payload, status)
+				VALUES (?, ?, jsonb_build_object('recipient', CAST(? AS text), 'text', CAST(? AS text)), 'pending')
+				ON CONFLICT (message_id) DO NOTHING`,
+				output.ID, idempotencyKey, *channel.ContactAddress, params.Content,
+			).Error; err != nil {
+				return fmt.Errorf("persist whatsapp outbox: %w", err)
+			}
+			if err := tx.Exec(`
+				UPDATE whatsapp_inbound_jobs
+				SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL
+				WHERE agent_run_id = ? AND status IN ('queued', 'leased')`, params.RunID).Error; err != nil {
+				return fmt.Errorf("complete whatsapp inbound job: %w", err)
+			}
+		} else {
+			if err := tx.Raw(`
+				INSERT INTO messages (conversation_id, channel_id, direction, sender_type, content, status, agent_run_id, metadata)
+				SELECT ?, channel_id, 'outbound', 'agent', ?, 'completed', ?, ?::jsonb
+				FROM conversations WHERE id = ?
+				RETURNING id, conversation_id, direction, sender_type, content_type, content, status, created_at`,
+				params.ConversationID, params.Content, params.RunID, string(params.Metadata), params.ConversationID,
+			).Scan(&output).Error; err != nil {
+				return fmt.Errorf("persist assistant message: %w", err)
+			}
 		}
 		if err := tx.Exec("UPDATE messages SET status = 'completed' WHERE id = ?", params.InputMessageID).Error; err != nil {
 			return fmt.Errorf("complete inbound message: %w", err)

@@ -1,18 +1,21 @@
 openapi: 3.1.0
 info:
   title: Al-Ulum Education Service API
-  version: 0.4.0
+  version: 0.5.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
   description: |
     Canonical public application API. The Go API owns business rules,
-    authorization, and persistence. Contract version 0.4.0 documents every
+    authorization, and persistence. Contract version 0.5.0 documents every
     route registered in `services/api/internal/httpapi/router.go`, including
-    staff invitations, staff status, MFA recovery, onboarding completion, and
-    the service-authenticated internal knowledge search. Public routes
+    staff invitations, staff status, MFA recovery, onboarding completion, the
+    service-authenticated internal knowledge search, and the public
+    HMAC-SHA512-verified WAHA WhatsApp webhook. Public application routes
     authenticate with the Better Auth session JWT verified against the Better
-    Auth JWKS; `/internal/v1` routes use a shared service token.
+    Auth JWKS; `/internal/v1` routes use a shared service token; the WhatsApp
+    webhook route is unauthenticated at the HTTP identity layer and is
+    authenticated solely by the raw-body HMAC-SHA512 signature.
     Every path also answers CORS preflight `OPTIONS` with `204` (no body) when
     the `Origin` is allowlisted, or `403 ORIGIN_FORBIDDEN` when it is present
     but not allowlisted. Unknown paths return `404 NOT_FOUND` and unsupported
@@ -40,6 +43,8 @@ tags:
     description: Private service-to-service routes guarded by a service token.
   - name: Knowledge
     description: Version-addressed knowledge intake, review, publish, and source download.
+  - name: WhatsApp
+    description: Public provider webhook ingress verified by raw-body HMAC-SHA512.
 security:
   - bearerAuth: []
 paths:
@@ -96,6 +101,120 @@ paths:
                   value: { status: draining }
         "500": { $ref: "#/components/responses/InternalError" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  /webhooks/whatsapp:
+    post:
+      tags: [WhatsApp]
+      operationId: receiveWhatsAppWebhook
+      summary: Receive a WAHA WhatsApp webhook
+      description: |
+        Public provider ingress. This route does not accept a JWT or service
+        token; it is excluded from bearer authentication and verified solely by
+        `X-Webhook-Hmac`, a lowercase hex HMAC-SHA512 of the exact raw request
+        body using `WAHA_WEBHOOK_SECRET`, plus the required
+        `X-Webhook-Hmac-Algorithm: sha512` header (trimmed, case-insensitive).
+        Signature verification happens before JSON parsing or any database
+        write. The body is capped at 1 MiB. `event` must be a supported WAHA
+        event (`message`, `message.ack`, or `session.status`); the envelope
+        requires non-empty `id`, matching configured `session`, and an object
+        `payload`. Valid events are persisted transactionally with provider
+        event deduplication, and duplicate provider event IDs return `200` with
+        `status: duplicate`. Ignored events return `200` with `status: ignored`
+        and a safe reason code. Success and errors use the shared `data`/`meta`
+        and `error` envelopes. This handler never calls WAHA or the agent
+        runtime.
+      security: []
+      parameters:
+        - name: X-Webhook-Hmac
+          in: header
+          required: true
+          description: Lowercase hex HMAC-SHA512 of the exact raw request body.
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{128}$"
+        - name: X-Webhook-Hmac-Algorithm
+          in: header
+          required: true
+          description: Must be `sha512` after trimming whitespace, case-insensitive.
+          schema:
+            type: string
+            example: sha512
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              required: [id, event, session, payload]
+              properties:
+                id: { type: string, minLength: 1, maxLength: 255 }
+                event: { type: string, minLength: 1, maxLength: 120 }
+                session: { type: string, minLength: 1, maxLength: 128 }
+                payload:
+                  type: object
+                  additionalProperties: true
+            example:
+              id: waha-event-0190f5b0-0000-7000-8000-000000000070
+              event: message
+              session: default
+              payload:
+                id: false_628123456789@c.us_ABC123
+                from: 628123456789@c.us
+                to: 628987654321@c.us
+                timestamp: 1790000000
+                fromMe: false
+                body: Persyaratan PPDB?
+      responses:
+        "200":
+          description: Webhook accepted, ignored, or recognized as a duplicate
+          headers:
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+            X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, meta]
+                properties:
+                  data: { $ref: "#/components/schemas/WhatsAppWebhookResult" }
+                  meta: { $ref: "#/components/schemas/ResourceMeta" }
+              examples:
+                accepted:
+                  value:
+                    data: { status: accepted }
+                    meta:
+                      request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                      trace_id: 0af7651916cd43dd8448eb211c80319c
+                ignored:
+                  value:
+                    data: { status: ignored, reason: OWN_ECHO }
+                    meta:
+                      request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                      trace_id: 0af7651916cd43dd8448eb211c80319c
+                duplicate:
+                  value:
+                    data: { status: duplicate }
+                    meta:
+                      request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+                      trace_id: 0af7651916cd43dd8448eb211c80319c
+        "400":
+          description: |
+            Malformed JSON, non-object, empty, trailing data, or envelope/
+            payload field violations. Emitted as INVALID_REQUEST or
+            INVALID_PAYLOAD with the shared error envelope.
+          headers:
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+            X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+          content:
+            application/json:
+              schema: { $ref: ../schemas/error-response.v1.schema.json }
+        "401": { $ref: "#/components/responses/WebhookSignatureInvalid" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/WhatsAppNotConfigured" }
   /api/v1/auth/me:
     get:
       tags: [Authentication]
@@ -722,10 +841,14 @@ paths:
         shared service token. The bearer token is compared in constant time to
         `KNOWLEDGE_SERVICE_TOKEN`; it is never a user token. Go resolves
         `request_id` to the persisted execution, requires a `running` execution
-        in an `active` conversation, re-checks the owner's `knowledge.read` unit
-        scope, and requires `search_knowledge` in the run tool policy. Results
-        are limited to published, dated, same-unit chunks. `score` is a ranking
-        signal, not a confidence value. Success and errors are not wrapped in
+        in an `active` conversation, and requires `search_knowledge` in the run
+        tool policy. Web executions additionally require the conversation owner
+        and unit, re-check the owner's `knowledge.read` unit scope, and search
+        only published, dated, same-unit chunks. WhatsApp executions require
+        the `whatsapp`/`waha` channel with a contact and no owner/unit, plus
+        persisted run metadata `validated_scope.type=all_units`, and search only
+        published, dated chunks across all units. Request bodies cannot supply
+        scope. `score` is a ranking signal, not a confidence value. Success and errors are not wrapped in
         the `data`/`meta` envelope. When `request_id` matches the accepted
         header pattern it replaces the correlation ID and is returned as
         `X-Request-ID`.
@@ -2260,6 +2383,16 @@ components:
       properties:
         expected_revision: { type: integer, minimum: 1 }
         reason: { type: string, minLength: 3, maxLength: 500 }
+    WhatsAppWebhookResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { enum: [accepted, ignored, duplicate] }
+        reason:
+          type: string
+          description: Safe ignored-reason code when status is ignored.
+          enum: [OWN_ECHO, UNSUPPORTED_MESSAGE, EMPTY_MESSAGE, MESSAGE_TOO_LONG, DUPLICATE_MESSAGE, UNKNOWN_PROVIDER_MESSAGE, UNSUPPORTED_EVENT, UNKNOWN_ACK, ACK_AFTER_ERROR, ACK_NO_DOWNGRADE]
   responses:
     MethodNotAllowed:
       description: HTTP method is not supported for this route
@@ -2440,6 +2573,44 @@ components:
       content:
         application/json:
           schema: { $ref: ../schemas/error-response.v1.schema.json }
+    WebhookSignatureInvalid:
+      description: |
+        Raw-body HMAC-SHA512 verification failed, including missing or invalid
+        signature, missing or non-sha512 algorithm header, or reuse of a
+        signature over a different body. Emitted as WEBHOOK_SIGNATURE_INVALID
+        with the shared error envelope and never reaches JSON parsing or
+        persistence.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+          examples:
+            invalidSignature:
+              value:
+                error:
+                  code: WEBHOOK_SIGNATURE_INVALID
+                  message: The webhook signature is invalid.
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
+    WhatsAppNotConfigured:
+      description: |
+        The API has no WhatsApp webhook configuration (`WAHA_WEBHOOK_SECRET` is
+        empty or ingress is unavailable). Emitted as WAHA_NOT_CONFIGURED with
+        the shared error envelope.
+      headers:
+        X-Request-ID: { $ref: "#/components/headers/RequestID" }
+        X-Trace-ID: { $ref: "#/components/headers/TraceID" }
+      content:
+        application/json:
+          schema: { $ref: ../schemas/error-response.v1.schema.json }
+          examples:
+            notConfigured:
+              value:
+                error:
+                  code: WAHA_NOT_CONFIGURED
+                  message: WhatsApp webhooks are not configured.
+                  request_id: 6f1c0f7e2a8b4c6d9e0f1a2b3c4d5e6f
     InternalError:
       description: Internal failure without leaked implementation detail
       headers:

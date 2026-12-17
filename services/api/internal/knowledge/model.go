@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -46,16 +47,22 @@ type SearchResponse struct {
 type ExecutionContext struct {
 	RunID              uuid.UUID
 	ConversationID     uuid.UUID
-	OwnerUserID        uuid.UUID
-	EducationUnitID    uuid.UUID
+	OwnerUserID        *uuid.UUID
+	EducationUnitID    *uuid.UUID
+	ContactID          *uuid.UUID
+	ChannelKey         string
+	ChannelType        string
+	ChannelProvider    string
 	ConversationStatus string
 	ExecutionStatus    string
 	AllowedTools       []string
+	RunMetadata        json.RawMessage
 }
 
 type Store interface {
 	LoadExecutionContext(ctx context.Context, requestID string) (ExecutionContext, error)
 	SearchPublishedChunks(ctx context.Context, educationUnitID uuid.UUID, query string, limit int) ([]Result, error)
+	SearchPublishedChunksAllUnits(ctx context.Context, query string, limit int) ([]Result, error)
 }
 
 type PrincipalLoader interface {

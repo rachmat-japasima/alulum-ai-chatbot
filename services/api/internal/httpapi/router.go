@@ -14,6 +14,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
 	"log/slog"
 )
 
@@ -49,6 +50,9 @@ type Dependencies struct {
 	KnowledgeIntake       knowledgeIntake
 	ObjectStore           knowledge.ObjectStore
 	KnowledgeServiceToken string
+	WhatsAppWebhook       whatsapp.Ingestor
+	WAHAWebhookSecret     string
+	WAHASession           string
 	Database              PingChecker
 	Schema                SchemaChecker
 	Redis                 PingChecker
@@ -72,8 +76,9 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.Redis))
 
-	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
 	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
+	router.POST("/webhooks/whatsapp", handlers.whatsappWebhook)
 	router.POST("/api/v1/auth/onboarding/complete", requirePendingOnboarding(deps.Authenticator, deps.Logger), handlers.completeOnboarding)
 	router.POST("/internal/v1/knowledge/search", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.searchKnowledge)
 	v1 := router.Group("/api/v1")
