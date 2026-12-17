@@ -372,11 +372,13 @@ jobs:
           grep -q '^WHATSAPP_WORKER_MAX_ATTEMPTS=5$' "$tmp/.env.local"
           api_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           webhook_secret="$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")"
-          [ "${#api_key}" -eq 64 ] && [ "${#webhook_secret}" -eq 64 ] && [ "$api_key" != "$webhook_secret" ]
+          control_token="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
+          [ "${#api_key}" -eq 64 ] && [ "${#webhook_secret}" -eq 64 ] && [ "${#control_token}" -eq 64 ]
+          [ "$api_key" != "$webhook_secret" ] && [ "$control_token" != "$api_key" ] && [ "$control_token" != "$webhook_secret" ]
           sha_before="$(sha256sum "$tmp/.env.local" | awk '{print $1}')"
           bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-idempotent.log"
           [ "$(sha256sum "$tmp/.env.local" | awk '{print $1}')" = "$sha_before" ]
-          grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' > "$tmp/.env.upgrade"
+          grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' | grep -v '^WAHA_CONTROL_TOKEN=' > "$tmp/.env.upgrade"
           printf 'CUSTOM_PRESERVE=keep\n' >> "$tmp/.env.upgrade"
           chmod 644 "$tmp/.env.upgrade"
           mv "$tmp/.env.upgrade" "$tmp/.env.local"
@@ -386,7 +388,10 @@ jobs:
           grep -q '^CUSTOM_PRESERVE=keep$' "$tmp/.env.local"
           [ "$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")" = "$webhook_secret" ]
           upgraded_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
+          upgraded_control="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
           [ "${#upgraded_key}" -eq 64 ] && [ "$upgraded_key" != "$api_key" ]
+          [ "${#upgraded_control}" -eq 64 ] && [ "$upgraded_control" != "$control_token" ]
+          [ "$upgraded_control" != "$upgraded_key" ] && [ "$upgraded_control" != "$webhook_secret" ]
           ! grep -qE '__GENERATED_[A-Z][A-Z_]*__' "$tmp/.env.local"
           printf 'WAHA_API_KEY=__GENERATED_WAHA_API_KEY__\n' > "$tmp/.env.local"
           if bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-placeholder.log" 2>&1; then
@@ -427,6 +432,7 @@ jobs:
             ((.services["waha-harness"].volumes // []) | any(.target == "/scripts/fake-waha.mjs")) and
             (.services["waha-harness"].environment.WAHA_API_KEY != "") and
             (.services["waha-harness"].environment.WAHA_WEBHOOK_SECRET != "") and
+            (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
             (.services["waha-harness"].environment.WAHA_WEBHOOK_URL == "http://api:8080/webhooks/whatsapp") and
             (.services["waha-harness"].environment.WAHA_SESSION == "default") and
             ((.services["waha-harness"].environment | has("DATABASE_URL")) | not) and
@@ -441,6 +447,7 @@ jobs:
             (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
             ((.services["whatsapp-worker"].environment | has("REDIS_URL")) | not) and
             ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
             (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-harness:3000") and
             (.services["whatsapp-worker"].environment.WAHA_API_KEY != "") and
             (.services["whatsapp-worker"].environment.WAHA_SESSION == "default") and
@@ -455,6 +462,7 @@ jobs:
             (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
             (.services.api.environment.WAHA_SESSION == "default") and
             ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
             ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
             ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
             ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
@@ -497,7 +505,10 @@ jobs:
             (.services["whatsapp-worker"].environment.AGENT_GO_INTERNAL_TOKEN != "") and
             ((.services["whatsapp-worker"].ports // []) | length == 0) and
             ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
             ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
+            (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
             (.services["waha-harness"].ports[0].published == "18081")
           ' /tmp/waha-test-compose.json
           docker compose --project-name alulum-local-core \
@@ -518,9 +529,13 @@ jobs:
             (.services["waha-real"].environment.WHATSAPP_HOOK_HMAC_KEY != "") and
             (.services["waha-real"].environment.WHATSAPP_HOOK_URL == "http://api:8080/webhooks/whatsapp") and
             (.services["waha-real"].healthcheck != null) and
+            ((.services["waha-real"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
             (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-real:3000") and
             ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
+            ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
             ((.services.api.environment | has("WAHA_API_KEY")) | not) and
+            ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
+            (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
             ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
             (.services["waha-harness"] != null) and
             (.services["waha-harness"].ports[0].published == "18081") and

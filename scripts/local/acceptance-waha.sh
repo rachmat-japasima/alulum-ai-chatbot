@@ -16,6 +16,7 @@ KEEP="${KEEP:-0}"
 ACCEPT_RESET="${ACCEPT_RESET:-0}"
 EVIDENCE_DIR="${EVIDENCE_DIR:-}"
 CONTROL_URL="http://127.0.0.1:18081"
+CONTROL_TOKEN=""
 PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
 WAHA_SESSION_VOLUME=alulum-local-core-wahasessiondata
 COMPOSE=(docker compose --project-name "$PROJECT" \
@@ -178,7 +179,7 @@ wait_sql_for() {
 }
 
 harness_state() {
-  curl -fsS "$CONTROL_URL/__control/state"
+  curl -fsS -H "X-WAHA-Control-Token: $CONTROL_TOKEN" "$CONTROL_URL/__control/state"
 }
 
 state_num() {
@@ -188,7 +189,8 @@ state_num() {
 control_reset() {
   local status
   status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' \
-    -X POST "$CONTROL_URL/__control/reset" -H 'content-type: application/json' --data '{}')"
+    -X POST "$CONTROL_URL/__control/reset" -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
+    -H 'content-type: application/json' --data '{}')"
   [ "$status" = "200" ] || fail "harness reset returned HTTP $status"
   jq -e '.ok == true' "$TMP/control.json" >/dev/null || fail "harness reset did not return ok"
 }
@@ -196,8 +198,8 @@ control_reset() {
 harness_emit() {
   local payload_file=$1 status
   status="$(curl -sS -o "$TMP/emit.json" -w '%{http_code}' \
-    -X POST "$CONTROL_URL/__control/emit" -H 'content-type: application/json' \
-    --data-binary @"$payload_file")"
+    -X POST "$CONTROL_URL/__control/emit" -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
+    -H 'content-type: application/json' --data-binary @"$payload_file")"
   [ "$status" = "200" ] || fail "harness emit returned control HTTP $status"
   jq -e '.ok == true' "$TMP/emit.json" >/dev/null || fail "harness emit reported WEBHOOK_DELIVERY_FAILED"
   [ "$(jq -r '.httpStatus // 0' "$TMP/emit.json")" = "200" ] \
@@ -286,7 +288,7 @@ assert_delivery_state() {
 
 scan_file_for_secrets_and_markers() {
   local file=$1 label=$2 name value marker
-  for name in WAHA_API_KEY WAHA_WEBHOOK_SECRET; do
+  for name in WAHA_API_KEY WAHA_CONTROL_TOKEN WAHA_WEBHOOK_SECRET; do
     value="${!name:-}"
     [ -n "$value" ] || continue
     if grep -Fq -- "$value" "$file"; then
@@ -314,6 +316,8 @@ POSTGRES_DB="${POSTGRES_DB:-alulum}"
 WAHA_SESSION="${WAHA_SESSION:-default}"
 [ -n "${WAHA_API_KEY:-}" ] || fail "WAHA_API_KEY is missing from .env.local; run make local-config"
 [ -n "${WAHA_WEBHOOK_SECRET:-}" ] || fail "WAHA_WEBHOOK_SECRET is missing from .env.local; run make local-config"
+[ -n "${WAHA_CONTROL_TOKEN:-}" ] || fail "WAHA_CONTROL_TOKEN is missing from .env.local; run make local-config"
+CONTROL_TOKEN="$WAHA_CONTROL_TOKEN"
 
 if [ -n "$EVIDENCE_DIR" ]; then
   mkdir -p "$EVIDENCE_DIR"
@@ -365,7 +369,11 @@ jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg cont
   ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
   (.services["waha-harness"].ports[0].host_ip == "127.0.0.1") and
   (.services["waha-harness"].ports[0].published == "18081") and
-  ((.services["waha-harness"].ports | length == 1))
+  ((.services["waha-harness"].ports | length == 1)) and
+  (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
+  ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
+  ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
+  ((.services.web.environment | has("WAHA_CONTROL_TOKEN")) | not)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "WAHA test override shape drifted from the deterministic contract"
 pass "WAHA test override mounts deterministic ADK/contracts read-only and applies exact worker overrides"
@@ -405,12 +413,57 @@ for service in migrate auth-migrate seed; do
 done
 wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 curl -fsS http://127.0.0.1:18080/health/ready >/dev/null
-wait_http "$CONTROL_URL/__control/state" "waha harness control"
+for _ in $(seq 1 90); do
+  if curl -fsS -o /dev/null --max-time 3 -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
+    "$CONTROL_URL/__control/state" 2>/dev/null; then
+    pass "waha harness control (authenticated)"
+    break
+  fi
+  sleep 2
+done
+curl -fsS -o /dev/null --max-time 3 -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
+  "$CONTROL_URL/__control/state" || fail "waha harness control did not become ready"
 
 if [ "$(psql_scalar "SELECT count(*) FROM channels WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'")" != "1" ]; then
   fail "seeded whatsapp/waha channel row is missing"
 fi
 pass "seeded whatsapp/waha channel row exists"
+
+# Negative isolation/auth: control endpoints reject missing/wrong token without
+# mutating state or emitting webhooks.
+control_unauthorized() {
+  local name=$1 method=$2 path=$3 token=$4 payload=${5:-}
+  local status
+  local -a args=(-sS -o "$TMP/control-auth.json" -w '%{http_code}' -X "$method")
+  if [ -n "$token" ]; then
+    args+=(-H "X-WAHA-Control-Token: $token")
+  fi
+  if [ "$method" = "POST" ]; then
+    args+=(-H 'content-type: application/json' --data-binary "$payload")
+  fi
+  status="$(curl "${args[@]}" "$CONTROL_URL$path")"
+  [ "$status" = "401" ] || fail "$name returned HTTP $status, expected 401"
+  jq -e '.error == "unauthorized"' "$TMP/control-auth.json" >/dev/null \
+    || fail "$name did not return unauthorized error"
+}
+
+harness_state > "$TMP/state-before-control-auth.json"
+for token in "" "wrong-control-token"; do
+  label="${token:+wrong token}${token:-missing token}"
+  control_unauthorized "state $label" GET /__control/state "$token"
+  control_unauthorized "reset $label" POST /__control/reset "$token" '{}'
+  control_unauthorized "outbound-sequence $label" POST /__control/outbound-sequence "$token" '{"steps":[]}'
+  control_unauthorized "emit $label" POST /__control/emit "$token" \
+    '{"fixture":"session.status","eventId":"evt-control-unauth","session":"default","status":"WORKING"}'
+  control_unauthorized "probe-auth $label" POST /__control/probe-auth "$token" '{}'
+done
+harness_state > "$TMP/state-after-control-auth.json"
+jq -e --slurpfile before "$TMP/state-before-control-auth.json" '. == $before[0]' \
+  "$TMP/state-after-control-auth.json" >/dev/null \
+  || fail "unauthorized control requests mutated harness state"
+evidence "waha_control_auth_required=true"
+evidence "waha_control_auth_rejections=10"
+pass "control endpoints reject missing/wrong token without mutating state or emitting webhooks"
 
 # 1. Reset harness and assert exact safe state.
 control_reset
@@ -559,7 +612,7 @@ pass "ERROR before sent is terminal; later ACKs and ERRORs cannot upgrade; dupli
 # 5. Explicit 503 retry then success.
 jq -nc '{steps:[{kind:"status",status:503},{kind:"success",providerMessageId:"wamid-out-retry-1"}]}' > "$TMP/sequence.json"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/outbound-sequence" \
-  -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
 [ "$status" = "200" ] || fail "outbound-sequence returned HTTP $status"
 jq -e '.ok == true and .remaining == 2' "$TMP/control.json" >/dev/null || fail "outbound-sequence response drifted"
 harness_state > "$TMP/state-before-retry.json"
@@ -600,7 +653,7 @@ pass "explicit 503 retried after 1s then succeeded once with one outbox row"
 # 6. Ambiguous timeout after write: dead_lettered, no resend.
 jq -nc '{steps:[{kind:"timeout",holdMs:5000}]}' > "$TMP/sequence.json"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/outbound-sequence" \
-  -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
 [ "$status" = "200" ] || fail "timeout outbound-sequence returned HTTP $status"
 jq -e '.ok == true and .remaining == 1' "$TMP/control.json" >/dev/null || fail "timeout outbound-sequence response drifted"
 harness_state > "$TMP/state-before-timeout.json"
@@ -647,18 +700,18 @@ pass "ambiguous timeout dead-lettered as DELIVERY_AMBIGUOUS with no resend after
 # 7. API-key rejection precedence and invalid sendText isolation.
 jq -nc '{steps:[{kind:"success",providerMessageId:"wamid-probe-sentinel"}]}' > "$TMP/sequence.json"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/outbound-sequence" \
-  -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data-binary @"$TMP/sequence.json")"
 [ "$status" = "200" ] || fail "probe sequence returned HTTP $status"
 jq -e '.ok == true and .remaining == 1' "$TMP/control.json" >/dev/null || fail "probe sequence response drifted"
 harness_state > "$TMP/state-before-probe.json"
 jq -nc '{path:"/api/sendText",apiKey:"wrong"}' > "$TMP/probe.json"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/probe-auth" \
-  -H 'content-type: application/json' --data-binary @"$TMP/probe.json")"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data-binary @"$TMP/probe.json")"
 [ "$status" = "200" ] || fail "probe-auth wrong key returned control HTTP $status"
 jq -e '.status == 401' "$TMP/control.json" >/dev/null || fail "probe-auth wrong key did not return 401"
 jq -nc '{path:"/api/sendText"}' > "$TMP/probe.json"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/probe-auth" \
-  -H 'content-type: application/json' --data-binary @"$TMP/probe.json")"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data-binary @"$TMP/probe.json")"
 [ "$status" = "200" ] || fail "probe-auth missing key returned control HTTP $status"
 jq -e '.status == 401' "$TMP/control.json" >/dev/null || fail "probe-auth missing key did not return 401"
 harness_state > "$TMP/state-after-probes.json"
@@ -714,7 +767,7 @@ jq -e --slurpfile before "$TMP/state-before-probe.json" '
 evidence "waha_invalid_sendtext_no_sequence_consume=true"
 pass "API-key rejections and invalid sendText consume no sequence or outbound counters"
 status="$(curl -sS -o "$TMP/control.json" -w '%{http_code}' -X POST "$CONTROL_URL/__control/outbound-sequence" \
-  -H 'content-type: application/json' --data '{"steps":[]}')"
+  -H "X-WAHA-Control-Token: $CONTROL_TOKEN" -H 'content-type: application/json' --data '{"steps":[]}')"
 [ "$status" = "200" ] || fail "failed to clear harness outbound sequence"
 jq -e '.ok == true and .remaining == 0' "$TMP/control.json" >/dev/null || fail "clear sequence response drifted"
 

@@ -38,7 +38,7 @@ An `openssl`, `sed`, or substitution failure leaves no usable-looking
 `.env.local`. It never overwrites an existing file, so the seeded password
 stays stable. On an existing `.env.local` upgrade it atomically appends only
 missing K9/local-seed/WAHA non-secret defaults and generates real random
-test-only values for missing `WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET`
+test-only values for missing `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, and `WAHA_CONTROL_TOKEN`
 (preserving all existing values, mode 600, rejecting literal placeholder
 values). It never prints secret values. `local-up` fails clearly if `.env.local`
 is missing.
@@ -123,6 +123,7 @@ names before removing anything.
 | `WAHA_HTTP_TIMEOUT` | whatsapp-worker | Default `10s`; deterministic override `2s`. |
 | `WAHA_API_KEY` | whatsapp-worker, waha-harness, optional real-WAHA | Generated random test-only secret; never API/web, never literal placeholder. |
 | `WAHA_WEBHOOK_SECRET` | api, waha-harness, optional real-WAHA `WHATSAPP_HOOK_HMAC_KEY` | Generated random test-only secret; never whatsapp-worker/web, never literal placeholder. |
+| `WAHA_CONTROL_TOKEN` | waha-harness only | Generated random test-only secret sent as `X-WAHA-Control-Token` for all `/__control/*`; never API/worker/web, never literal placeholder. |
 | `WHATSAPP_WORKER_OWNER`, `_BATCH`, `_INTERVAL`, `_LEASE`, `_RETRY_INTERVAL`, `_SHUTDOWN_TIMEOUT`, `_MAX_ATTEMPTS` | whatsapp-worker | Defaults `local-core-whatsapp-worker`, `5`, `2s`, `30s`, `5s`, `10s`, `5`; deterministic override `5`, `1s`, `10s`, `1s`, `5s`, `5`. |
 | `AUTH_BOOTSTRAP_*` | seed | Deterministic local Super Admin identity (MFA-gated by design). |
 | `LOCAL_SEED_STAFF_EMAIL`, `LOCAL_SEED_STAFF_PASSWORD` | seed | Deterministic scoped staff identity used for local BFF round-trips. |
@@ -146,10 +147,11 @@ WAHA isolation rules: API receives only `WAHA_WEBHOOK_SECRET` and
 ADK/internal tokens, `AGENT_RUNTIME_TIMEOUT`, `WAHA_BASE_URL`, `WAHA_API_KEY`,
 `WAHA_SESSION`, `WAHA_HTTP_TIMEOUT`, and all `WHATSAPP_WORKER_*` values, never
 `WAHA_WEBHOOK_SECRET`; web receives no `WAHA_*` variables; waha-harness
-receives `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_WEBHOOK_URL`, and
-`WAHA_SESSION`. `scripts/local/fake-waha.mjs` logs only safe event/counter/ID/
-outcome fields and never logs API keys, HMAC secrets, headers, webhook bodies,
-or message text.
+receives `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_CONTROL_TOKEN`,
+`WAHA_WEBHOOK_URL`, and `WAHA_SESSION`; only waha-harness receives
+`WAHA_CONTROL_TOKEN`. `scripts/local/fake-waha.mjs` logs only safe
+event/counter/ID/outcome fields and never logs API keys, control tokens, HMAC
+secrets, headers, webhook bodies, or message text.
 
 ## Ports and exposure
 
@@ -161,7 +163,7 @@ or message text.
 | redis | `127.0.0.1:56379` | 6379 | Loopback only. |
 | agent-runtime | none | 8081 | Internal Compose network only. |
 | whatsapp-worker | none | — | Internal Compose network only; no host port. |
-| waha-harness | `127.0.0.1:18081` | 18081 control | WAHA API port 3000 is internal only; control loopback test-only. No persistent volume. |
+| waha-harness | `127.0.0.1:18081` | 18081 control | Host publish is loopback-only; control on internal network requires `X-WAHA-Control-Token`. WAHA API port 3000 is internal only. No persistent volume. |
 | waha-real (optional override only) | `127.0.0.1:18082` | 3000 | Manual real-WAHA smoke only; never default or CI. |
 
 No service publishes on `0.0.0.0`. The Compose network is
@@ -210,8 +212,9 @@ dependency names, diagnostics, or secrets.
    `alulum-local-core-agentdata`, and becomes healthy.
 7. `whatsapp-worker` starts after PostgreSQL is healthy and `migrate`
    completes; it does not depend on Redis or auth-migrate. `waha-harness` runs
-   the deterministic Node harness on the internal network with loopback control
-   port `18081`. The worker uses `/app/whatsapp-worker healthcheck`.
+   the deterministic Node harness on the internal network with control port
+   `18081` (host-published loopback-only, token-gated with
+   `X-WAHA-Control-Token`). The worker uses `/app/whatsapp-worker healthcheck`.
 8. `web` starts after API readiness, ADK health, Better Auth migration, and
    `seed` completion. `/api/health` proxies Go `/health/ready`, so web
    readiness also means API readiness.
@@ -392,10 +395,10 @@ docker compose --project-name alulum-local-core -f deployments/compose/docker-co
 Acceptance greps the logs for each non-empty configured secret it asserts,
 including the PostgreSQL password, database URL, Better Auth/ingress/agent
 tokens, bootstrap password, staff password, both bootstrap tokens, and
-test-only `WAHA_API_KEY`/`WAHA_WEBHOOK_SECRET`, and fails if one appears. It
-skips only variables that are empty. `acceptance-waha.sh` additionally scans
-service logs and harness state for WAHA secrets and fixture message text
-markers; none may appear.
+test-only `WAHA_API_KEY`/`WAHA_WEBHOOK_SECRET`/`WAHA_CONTROL_TOKEN`, and fails
+if one appears. It skips only variables that are empty. `acceptance-waha.sh`
+additionally scans service logs and harness state for WAHA secrets and fixture
+message text markers; none may appear.
 
 ### Identify only this project's resources
 
@@ -439,15 +442,20 @@ Default `make local-up` and `make local-test` include `whatsapp-worker` and
 `waha-harness`, but never a live provider. `waha-harness` runs
 `scripts/local/fake-waha.mjs` on the existing
 `alulum-local-core-web-tools:local` image with internal API port `3000` (not
-host-published), loopback control `127.0.0.1:18081`, and no persistent volume
+host-published), control port `18081` on the shared internal network that is
+host-published only on loopback `127.0.0.1:18081:18081`, and no persistent volume
 (only a read-only bind mount of the script). It exposes `GET /health` and
 `GET /ping` returning `200 {"status":"ok"}`, deterministic `POST /api/sendText`
 with exact validation precedence and scripted `success|status|timeout` steps,
-and loopback control endpoints `POST /__control/reset`, `GET /__control/state`,
+and control endpoints `POST /__control/reset`, `GET /__control/state`,
 `POST /__control/outbound-sequence`, `POST /__control/emit` (`message`,
 `message.ack`, `session.status` with WAHA envelope and raw-body HMAC-SHA512),
-and `POST /__control/probe-auth`. Control rejects unknown fields with `400`.
-The harness never logs API keys, HMAC secrets, headers, webhook bodies, raw
+and `POST /__control/probe-auth`. Every `/__control/*` request must present
+`X-WAHA-Control-Token` matching the generated test-only `WAHA_CONTROL_TOKEN`;
+missing/wrong-token requests return `401 {"error":"unauthorized"}` without
+mutating state or emitting webhooks, including from sibling containers on the
+internal network. Control rejects unknown fields with `400`. The harness never
+logs API keys, control tokens, HMAC secrets, headers, webhook bodies, raw
 message text, or fixture message markers.
 
 Deterministic WAHA acceptance uses only the explicit test override
