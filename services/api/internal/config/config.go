@@ -16,53 +16,67 @@ const defaultAgentTimeout = 60 * time.Second
 // Config is loaded once at process startup. Environment-specific secrets are
 // intentionally absent from this value's string representation.
 type Config struct {
-	Environment                       string
-	HTTPAddr                          string
-	DatabaseURL                       string
-	RedisURL                          string
-	LogLevel                          string
-	CORSAllowedOrigins                []string
-	AgentTimeout                      time.Duration
-	AgentHeartbeat                    time.Duration
-	AgentLease                        time.Duration
-	RecoveryInterval                  time.Duration
-	RecoveryGrace                     time.Duration
-	RecoveryBatchSize                 int
-	ShutdownDrain                     time.Duration
-	ShutdownTimeout                   time.Duration
-	AgentRuntimeURL                   string
-	AgentRuntimeToken                 string
-	KnowledgeServiceToken             string
-	DevAuthBearerToken                string
-	DevAuthUserID                     string
-	AuthMode                          string
-	JWTIssuer                         string
-	JWTAudience                       string
-	JWTAlgorithm                      string
-	JWKSURL                           string
-	JWKSHTTPTimeout                   time.Duration
-	JWKSCacheTTL                      time.Duration
-	JWKSNegativeTTL                   time.Duration
-	JWTMaximumLifetime                time.Duration
-	JWTClockSkew                      time.Duration
-	KnowledgeStorageDriver            string
-	KnowledgeStorageLocalRoot         string
-	KnowledgeMaxFileBytes             int64
-	KnowledgeMaxMultipartRequestBytes int64
-	KnowledgeMaxExtractionBytes       int64
-	KnowledgeMaxExtractionRunes       int
-	KnowledgeMaxExtractionJSONBytes   int64
-	KnowledgeMaxUploadAttempts        int
-	KnowledgeMaxChunkRunes            int
-	KnowledgeMaxChunks                int
-	KnowledgeMaxDOCXEntries           int
-	KnowledgeMaxDOCXEntryBytes        int64
-	KnowledgeMaxDOCXTotalBytes        int64
-	KnowledgeBodyReadTimeout          time.Duration
-	KnowledgeJobAttentionAfter        time.Duration
-	KnowledgeIdempotencyInProgressTTL time.Duration
-	WAHAWebhookSecret                 string
-	WAHASession                       string
+	Environment                        string
+	HTTPAddr                           string
+	DatabaseURL                        string
+	RedisURL                           string
+	LogLevel                           string
+	CORSAllowedOrigins                 []string
+	AgentTimeout                       time.Duration
+	AgentHeartbeat                     time.Duration
+	AgentLease                         time.Duration
+	RecoveryInterval                   time.Duration
+	RecoveryGrace                      time.Duration
+	RecoveryBatchSize                  int
+	ShutdownDrain                      time.Duration
+	ShutdownTimeout                    time.Duration
+	AgentRuntimeURL                    string
+	AgentRuntimeToken                  string
+	KnowledgeServiceToken              string
+	DevAuthBearerToken                 string
+	DevAuthUserID                      string
+	AuthMode                           string
+	JWTIssuer                          string
+	JWTAudience                        string
+	JWTAlgorithm                       string
+	JWKSURL                            string
+	JWKSHTTPTimeout                    time.Duration
+	JWKSCacheTTL                       time.Duration
+	JWKSNegativeTTL                    time.Duration
+	JWTMaximumLifetime                 time.Duration
+	JWTClockSkew                       time.Duration
+	KnowledgeStorageDriver             string
+	KnowledgeStorageLocalRoot          string
+	KnowledgeMaxFileBytes              int64
+	KnowledgeMaxMultipartRequestBytes  int64
+	KnowledgeMaxExtractionBytes        int64
+	KnowledgeMaxExtractionRunes        int
+	KnowledgeMaxExtractionJSONBytes    int64
+	KnowledgeMaxUploadAttempts         int
+	KnowledgeMaxChunkRunes             int
+	KnowledgeMaxChunks                 int
+	KnowledgeMaxDOCXEntries            int
+	KnowledgeMaxDOCXEntryBytes         int64
+	KnowledgeMaxDOCXTotalBytes         int64
+	KnowledgeBodyReadTimeout           time.Duration
+	KnowledgeJobAttentionAfter         time.Duration
+	KnowledgeIdempotencyInProgressTTL  time.Duration
+	KnowledgeEmbeddingEnabled          bool
+	KnowledgeEmbeddingVectorBudget     time.Duration
+	KnowledgeEmbeddingProviderTimeout  time.Duration
+	KnowledgeEmbeddingProviderAttempts int
+	KnowledgeEmbeddingRetryBaseDelay   time.Duration
+	KnowledgeEmbeddingBatch            int
+	KnowledgeEmbeddingMaxAttempts      int
+	KnowledgeEmbeddingLease            time.Duration
+	KnowledgeEmbeddingInterval         time.Duration
+	KnowledgeEmbeddingShutdownTimeout  time.Duration
+	VoyageAPIKey                       string
+	VoyageAPIBaseURL                   string
+	NeuralWattAPIKey                   string
+	NeuralWattAPIBaseURL               string
+	WAHAWebhookSecret                  string
+	WAHASession                        string
 }
 
 func Load() (Config, error) {
@@ -85,6 +99,10 @@ func Load() (Config, error) {
 		JWKSURL:                   strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
 		KnowledgeStorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
 		KnowledgeStorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		VoyageAPIKey:              strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
+		VoyageAPIBaseURL:          strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
+		NeuralWattAPIKey:          strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
+		NeuralWattAPIBaseURL:      strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
 		WAHAWebhookSecret:         strings.TrimSpace(os.Getenv("WAHA_WEBHOOK_SECRET")),
 		WAHASession:               strings.TrimSpace(env("WAHA_SESSION", "default")),
 	}
@@ -166,6 +184,36 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.KnowledgeIdempotencyInProgressTTL, err = durationEnv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", 130*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingVectorBudget, err = durationEnv("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", 2*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingProviderTimeout, err = durationEnv("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", 10*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingProviderAttempts, err = intEnv("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", 3); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingRetryBaseDelay, err = durationEnv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", 200*time.Millisecond); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingBatch, err = intEnv("KNOWLEDGE_EMBEDDING_BATCH", 16); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingMaxAttempts, err = intEnv("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", 5); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingLease, err = durationEnv("KNOWLEDGE_EMBEDDING_LEASE", 60*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingInterval, err = durationEnv("KNOWLEDGE_EMBEDDING_INTERVAL", 2*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingShutdownTimeout, err = durationEnv("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", 10*time.Second); err != nil {
 		return Config{}, err
 	}
 	cfg.RecoveryBatchSize = 20
@@ -267,7 +315,63 @@ func Load() (Config, error) {
 	if cfg.KnowledgeIdempotencyInProgressTTL < cfg.KnowledgeBodyReadTimeout+10*time.Second {
 		return Config{}, errors.New("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL must provide at least 10s after KNOWLEDGE_BODY_READ_TIMEOUT")
 	}
+	if cfg.KnowledgeEmbeddingVectorBudget <= 0 || cfg.KnowledgeEmbeddingVectorBudget > 5*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET must be positive and not exceed 5s")
+	}
+	if cfg.KnowledgeEmbeddingProviderTimeout <= 0 || cfg.KnowledgeEmbeddingProviderTimeout > 60*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT must be positive and not exceed 60s")
+	}
+	if cfg.KnowledgeEmbeddingProviderAttempts < 1 || cfg.KnowledgeEmbeddingProviderAttempts > 5 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS must be between 1 and 5")
+	}
+	if cfg.KnowledgeEmbeddingRetryBaseDelay <= 0 || cfg.KnowledgeEmbeddingRetryBaseDelay > 10*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE must be positive and not exceed 10s")
+	}
+	if cfg.KnowledgeEmbeddingBatch < 1 || cfg.KnowledgeEmbeddingBatch > 100 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_BATCH must be between 1 and 100")
+	}
+	if cfg.KnowledgeEmbeddingMaxAttempts < 1 || cfg.KnowledgeEmbeddingMaxAttempts > 5 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS must be between 1 and 5")
+	}
+	if cfg.KnowledgeEmbeddingLease <= 0 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_LEASE must be positive")
+	}
+	if cfg.KnowledgeEmbeddingInterval <= 0 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_INTERVAL must be positive")
+	}
+	if cfg.KnowledgeEmbeddingShutdownTimeout <= 0 {
+		return Config{}, errors.New("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT must be positive")
+	}
+	if err := validateOptionalHTTPURL("VOYAGE_API_BASE_URL", cfg.VoyageAPIBaseURL); err != nil {
+		return Config{}, err
+	}
+	if err := validateOptionalHTTPURL("NEURALWATT_API_BASE_URL", cfg.NeuralWattAPIBaseURL); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+func validateOptionalHTTPURL(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	parsed, err := url.ParseRequestURI(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("%s must be an absolute http or https URL", name)
+	}
+	return nil
+}
+
+func boolEnv(key string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return parsed, nil
 }
 
 func env(key, fallback string) string {

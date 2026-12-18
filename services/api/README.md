@@ -7,6 +7,8 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 - `cmd/api` starts the HTTP server and shuts it down gracefully.
 - `cmd/migrate` applies embedded, versioned SQL migrations.
 - `cmd/knowledge-worker` runs the knowledge extraction worker against the PostgreSQL ingestion queue.
+- `cmd/knowledge-embedding-worker` runs the separate embedding worker against the PostgreSQL embedding queue.
+- `cmd/knowledge-embed` provides backfill, status, requeue, and offline fixture-evaluation commands.
 - `internal/httpapi` owns transport concerns and standard response envelopes.
 - `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
 - `internal/education` is the first scoped application service.
@@ -60,6 +62,21 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `KNOWLEDGE_WORKER_INTERVAL` | no | `2s` | Idle poll interval. |
 | `KNOWLEDGE_WORKER_LEASE` | no | `60s` | Claimed job lease duration. |
 | `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` | no | `10s` | Budget for releasing a claimed job during shutdown. |
+| `KNOWLEDGE_EMBEDDING_ENABLED` | no | `false` | Gate 3A retrieval flag. `false` keeps FTS-only retrieval and makes no provider calls. |
+| `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET` | no | `2s` | Hard budget for query embedding + vector search path (max 5s). |
+| `KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT` | no | `10s` | Per-provider HTTP call timeout (max 60s). |
+| `KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS` | no | `3` | Provider transient retry attempts (1-5). |
+| `KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE` | no | `200ms` | Provider retry base delay (max 10s). |
+| `KNOWLEDGE_EMBEDDING_BATCH` | no | `16` | Maximum embedding jobs claimed per batch (1-100). |
+| `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS` | no | `5` | Maximum queued job attempts (1-5). |
+| `KNOWLEDGE_EMBEDDING_LEASE` | no | `60s` | Embedding job claim lease duration. |
+| `KNOWLEDGE_EMBEDDING_INTERVAL` | no | `2s` | Embedding worker idle poll interval. |
+| `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` | no | `10s` | Budget for releasing a claimed embedding job during shutdown. |
+| `KNOWLEDGE_EMBEDDING_WORKER_OWNER` | no | hostname and PID | Stable lease owner identity for the embedding worker. |
+| `VOYAGE_API_KEY` | with Voyage provider | none | Voyage bearer token; secret, never commit a value. |
+| `VOYAGE_API_BASE_URL` | no | `https://api.voyageai.com/v1` | Voyage API base URL. |
+| `NEURALWATT_API_KEY` | with NeuralWatt provider | none | NeuralWatt bearer token; secret, never commit a value. |
+| `NEURALWATT_API_BASE_URL` | for NeuralWatt provider | empty | NeuralWatt API base URL; required before the fallback profile can call a provider. |
 
 Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
 
@@ -82,7 +99,7 @@ The API does not run migrations automatically, so replicas cannot race each othe
 
 During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart.
 
-Current migration version is 5. Migration 2 adds conversation ownership, the owner/unit access index, agent-run output linkage, and a partial unique constraint that permits only one queued or running execution per conversation. Migration 3 persists the validated tool policy on each execution. Migration 4 adds durable conversation-scoped idempotency keys, canonical request fingerprints, and explicit retry causation. Migration 5 adds PostgreSQL execution leases, heartbeats, fencing generations, durable event prefixes, and recovery audit records. Existing active rows at migration time are marked for manual review instead of being assumed dead.
+Current migration version is 15. Early migrations add conversation ownership, agent-run linkage, execution tool policy, durable idempotency, execution leases/heartbeats/fencing, authentication, and WhatsApp WAHA support. Migrations 12-13 add knowledge intake, validation metadata, and version notes. Migration 14 adds WAHA. Migration 15 adds Gate 3A dark embedding storage (`embedding_configs` profile registry, `knowledge_chunk_embeddings`, and `knowledge_embedding_jobs`) without activating any profile; legacy `knowledge_chunks.embedding` stays untouched and always NULL.
 
 ## Knowledge worker
 
@@ -114,6 +131,30 @@ TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/knowledge -run 'TestK
 ```
 
 The PostgreSQL-enabled run creates its own temporary schema and drops it afterwards.
+
+## Embedding worker and CLI (Gate 3A, dark by default)
+
+`KNOWLEDGE_EMBEDDING_ENABLED=false` is the default: retrieval remains FTS-only, publish only enqueues PostgreSQL embedding jobs atomically, and no provider is called. With the flag enabled, retrieval fuses FTS top-20 and vector top-20 with equal-weight RRF (`k=60`), returns at most `limit` (max 5), and falls back to the original FTS result when embedding/query/vector search fails, times out within `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET`, or yields no vector candidates. The response contract is unchanged; `score` remains ranking-only. `settings.min_cosine_similarity` per profile optionally filters vector candidates.
+
+`cmd/knowledge-embedding-worker` is a separate process from the same API image and does not mount knowledge storage. It claims queued/expired jobs per profile with `FOR UPDATE SKIP LOCKED`, leases, and fencing; validates published/non-archived status, content hash, title, unit, and non-empty content before any provider call (validity dates are ignored while indexing and always enforced at retrieval); batches transient retries up to `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS`; and never changes document/version status on failure. Provider adapters are Voyage (`voyage-4-lite` primary, `voyage-4` evaluation comparison) and NeuralWatt OpenAI-compatible (`qwen3-embedding-8b` fallback), both 1024 dimensions; only stable codes are logged, never secrets, headers, content, or vectors.
+
+```sh
+go run ./cmd/knowledge-embedding-worker
+go run ./cmd/knowledge-embed backfill --profile 11111111-1111-4111-8111-111111111111 --dry-run
+go run ./cmd/knowledge-embed backfill --profile 11111111-1111-4111-8111-111111111111
+go run ./cmd/knowledge-embed status [--profile <id>]
+go run ./cmd/knowledge-embed requeue --profile <id>
+go run ./cmd/knowledge-embed evaluate --manifest <fixture.json> [--output <report.json>]
+```
+
+Backfill is idempotent and resumable, dry-run reports counts/token estimate without enqueueing or provider calls, and `evaluate` is fully offline (no DB or provider config required). Profiles are seeded as `candidate`; production activation/cutover is a separate owner checkpoint, and rollback is setting `KNOWLEDGE_EMBEDDING_ENABLED=false`. Compose/service/env wiring is owned by Rig; this repository publishes only the env names and worker contract above. Never commit real `VOYAGE_API_KEY` or `NEURALWATT_API_KEY` values.
+
+Focused embedding tests:
+
+```sh
+go test ./internal/embedding ./internal/config ./internal/knowledge -run 'Test(Embedding|Hybrid|FuseRRF|Eval|Voyage|NeuralWatt|Provider|Fake)' -count=1
+TEST_DATABASE_URL="$DATABASE_URL" go test ./internal/knowledge -run 'TestKnowledgeEmbedding' -count=1
+```
 
 ## Development identity and RBAC seed
 
@@ -165,7 +206,7 @@ PostgreSQL is the durable idempotency and recovery source. Keys are conversation
 
 The API renews execution leases every `AGENT_HEARTBEAT_INTERVAL` (default `5s`) while a run is active. The desired lease duration is `AGENT_LEASE_DURATION` (default `20s`). Recovery scans every `RECOVERY_INTERVAL`, waits until `RECOVERY_RUNTIME_GRACE` after the runtime deadline before cancelling, and processes at most `RECOVERY_BATCH_SIZE` rows per scan. PostgreSQL is authoritative even when Redis is unavailable.
 
-The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. It uses PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. It does not perform vector retrieval. Results require both document and version to be published, a non-null publication time, non-archived status, and a currently valid date range.
+The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. With `KNOWLEDGE_EMBEDDING_ENABLED=false` it uses only PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. With the flag enabled it adds profile-pinned pgvector candidates and equal-weight RRF fusion, falling back to the original FTS result on error, timeout, or empty vector candidates. Results require both document and version to be published, a non-null publication time, non-archived status, a non-empty title, and a currently valid date range.
 
 ## Verification
 
