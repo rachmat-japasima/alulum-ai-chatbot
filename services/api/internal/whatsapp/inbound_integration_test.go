@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -253,6 +255,90 @@ func TestIntegrationInboundWorkerCompletesMessageAndQueuesOutbox(t *testing.T) {
 	}
 	if env.count(`SELECT count(*) FROM message_outbox WHERE message_id = ?`, outbound.ID) != 1 {
 		t.Fatal("repeat scan created duplicate outbox rows")
+	}
+}
+
+func TestIntegrationInboundNullRecipientRoutesReplyToSender(t *testing.T) {
+	env := newWhatsappIntegrationEnv(t)
+	eventID, messageID, address := env.id(), env.id(), env.id()+"@c.us"
+	raw := env.messageRaw(eventID, messageID, address, "Pertanyaan wali", map[string]any{"to": json.RawMessage("null")})
+	if result := env.mustIngest(raw); result.Status != WebhookStatusAccepted {
+		t.Fatalf("inbound ingest result: %+v", result)
+	}
+
+	runtime := completingWhatsAppRuntime("Halo dari agen")
+	worker, err := NewInboundWorker(env.store, runtime, testInboundConfig("worker-null-to"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := worker.ProcessOnce(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("processed=%d err=%v", processed, err)
+	}
+
+	var outbound struct {
+		ID             uuid.UUID
+		ConversationID uuid.UUID
+		Payload        []byte
+	}
+	if err := env.client.DB.Raw(`
+		SELECT m.id, m.conversation_id, o.payload
+		FROM messages AS m
+		JOIN message_outbox AS o ON o.message_id = m.id
+		WHERE m.direction = 'outbound' AND m.conversation_id IN (
+			SELECT c.id FROM conversations AS c
+			JOIN contacts AS contact ON contact.id = c.contact_id
+			WHERE contact.provider_address = ?
+		)`, address).Scan(&outbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if outbound.ID == uuid.Nil || outbound.ConversationID == uuid.Nil {
+		t.Fatal("outbound reply was not queued for the sender conversation")
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(outbound.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["recipient"] != address || payload["text"] != "Halo dari agen" {
+		t.Fatalf("unexpected outbound payload: %v", payload)
+	}
+
+	var sent struct {
+		Session string
+		ChatID  string
+		Text    string
+	}
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Session string `json:"session"`
+			ChatID  string `json:"chatId"`
+			Text    string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode waha request: %v", err)
+		}
+		mu.Lock()
+		sent.Session, sent.ChatID, sent.Text = body.Session, body.ChatID, body.Text
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"waha-null-to-reply"}`)
+	}))
+	defer server.Close()
+	client, err := NewWAHAClient(server.URL, "waha-secret-key", "default", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := NewOutboxDispatcher(env.store, client, testOutboxConfig("worker-outbox-null-to"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := dispatcher.ProcessOnce(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("outbox processed=%d err=%v", processed, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sent.Session != "default" || sent.ChatID != address || sent.Text != "Halo dari agen" {
+		t.Fatalf("unexpected waha reply request: %+v", sent)
 	}
 }
 

@@ -54,6 +54,41 @@ func TestVerifyWebhookSignatureRawBodyAndAlgorithm(t *testing.T) {
 	}
 }
 
+func TestParseWebhookAcceptsWAHAInboundNullRecipient(t *testing.T) {
+	raw := `{"id":"evt-null-to","event":"message","session":"default","payload":{"id":"msg-null-to","from":"synthetic-sender@c.us","to":null,"timestamp":1790000000,"fromMe":false,"body":"Halo","type":"chat","hasMedia":false,"ack":3,"ackName":"READ"}}`
+	webhook, err := ParseWebhook([]byte(raw), "default")
+	if err != nil {
+		t.Fatalf("parse WAHA inbound with to:null: %v", err)
+	}
+	if webhook.Message == nil {
+		t.Fatal("message payload was not parsed")
+	}
+	message := webhook.Message
+	if message.ID != "msg-null-to" || message.From != "synthetic-sender@c.us" || message.To != "" ||
+		message.Timestamp.Unix() != 1790000000 || message.FromMe || message.Body != "Halo" ||
+		message.Type != "chat" || message.HasMedia {
+		t.Fatalf("unexpected parsed message: %+v", message)
+	}
+
+	malformed := map[string]string{
+		"missing to":  `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"empty to":    `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":"","timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"blank to":    `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":"   ","timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"numeric to":  `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":1,"timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"boolean to":  `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":false,"timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"array to":    `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":[],"timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"object to":   `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":{},"timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+		"too long to": `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"synthetic-sender@c.us","to":"` + strings.Repeat("a", maxAddressLen+1) + `","timestamp":1790000000,"fromMe":false,"body":"x"}}`,
+	}
+	for name, input := range malformed {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseWebhook([]byte(input), "default"); !errors.Is(err, ErrInvalidPayload) {
+				t.Fatalf("got %v, want ErrInvalidPayload", err)
+			}
+		})
+	}
+}
+
 func TestParseWebhookStrictEnvelope(t *testing.T) {
 	validMessage := `{"id":"e1","event":"message","session":"default","payload":{"id":"m1","from":"628@c.us","to":"629@c.us","timestamp":1790000000000,"fromMe":false,"body":"Halo","type":"chat","hasMedia":false}}`
 	webhook, err := ParseWebhook([]byte(validMessage), "default")

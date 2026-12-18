@@ -149,6 +149,21 @@ func TestWhatsAppWebhookPublicIngressContract(t *testing.T) {
 		}
 	})
 
+	t.Run("valid WAHA inbound with null recipient", func(t *testing.T) {
+		nullToBody := `{"id":"event-null-to","event":"message","session":"default","payload":{"id":"msg-null-to","from":"synthetic-sender@c.us","to":null,"timestamp":1790000000,"fromMe":false,"body":"Halo","type":"chat","hasMedia":false,"ack":3,"ackName":"READ"}}`
+		ingestor := &fakeWhatsAppIngestor{result: whatsapp.WebhookResult{Status: "accepted"}}
+		recorder := httptest.NewRecorder()
+		routerWith(ingestor, secret).ServeHTTP(recorder, signedRequest(nullToBody))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+		}
+		if ingestor.calls != 1 || ingestor.event.Message == nil ||
+			ingestor.event.Message.From != "synthetic-sender@c.us" || ingestor.event.Message.To != "" ||
+			string(ingestor.raw) != nullToBody {
+			t.Fatalf("ingestor got calls=%d raw=%q event=%+v", ingestor.calls, ingestor.raw, ingestor.event)
+		}
+	})
+
 	t.Run("invalid envelope payload", func(t *testing.T) {
 		cases := map[string]string{
 			"missing id":        `{"event":"message","session":"default","payload":{}}`,
@@ -157,6 +172,9 @@ func TestWhatsAppWebhookPublicIngressContract(t *testing.T) {
 			"payload not obj":   `{"id":"e","event":"message","session":"default","payload":[]}`,
 			"message missing":   `{"id":"e","event":"message","session":"default","payload":{}}`,
 			"message bad time":  `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"a","to":"b","timestamp":0,"fromMe":false,"body":"x"}}`,
+			"message no to":     `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"a","timestamp":1,"fromMe":false,"body":"x"}}`,
+			"message empty to":  `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"a","to":"","timestamp":1,"fromMe":false,"body":"x"}}`,
+			"message bad to":    `{"id":"e","event":"message","session":"default","payload":{"id":"m","from":"a","to":1,"timestamp":1,"fromMe":false,"body":"x"}}`,
 			"ack missing name":  `{"id":"e","event":"message.ack","session":"default","payload":{"id":"m","ack":1}}`,
 			"session no status": `{"id":"e","event":"session.status","session":"default","payload":{}}`,
 		}

@@ -141,7 +141,9 @@ func parseMessage(payload map[string]json.RawMessage) (MessagePayload, error) {
 	if err != nil {
 		return MessagePayload{}, err
 	}
-	to, err := requiredString(payload, "to", maxAddressLen)
+	// WAHA GOWS inbound messages can carry an explicit null recipient even
+	// though "to" is otherwise required and must be a non-empty string.
+	to, err := requiredNullableString(payload, "to", maxAddressLen)
 	if err != nil {
 		return MessagePayload{}, err
 	}
@@ -219,6 +221,29 @@ func requiredString(object map[string]json.RawMessage, key string, maxLen int) (
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return "", fmt.Errorf("%w: %s must be a string", ErrInvalidPayload, key)
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", fmt.Errorf("%w: %s must not be empty", ErrInvalidPayload, key)
+	}
+	if len(value) > maxLen {
+		return "", fmt.Errorf("%w: %s exceeds the maximum length", ErrInvalidPayload, key)
+	}
+	return value, nil
+}
+
+// requiredNullableString accepts an explicit JSON null as an empty value while
+// keeping key presence, non-empty strings, types, and length limits strict.
+func requiredNullableString(object map[string]json.RawMessage, key string, maxLen int) (string, error) {
+	raw, ok := object[key]
+	if !ok {
+		return "", fmt.Errorf("%w: %s is required", ErrInvalidPayload, key)
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("%w: %s must be a string or null", ErrInvalidPayload, key)
 	}
 	if strings.TrimSpace(value) == "" {
 		return "", fmt.Errorf("%w: %s must not be empty", ErrInvalidPayload, key)
