@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
@@ -15,6 +17,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		if os.Args[1] == "healthcheck" {
+			if err := healthcheck(); err != nil {
+				fmt.Fprintln(os.Stderr, "knowledge-embedding-worker healthcheck failed:", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Fprintln(os.Stderr, "usage: knowledge-embedding-worker [healthcheck]")
+		os.Exit(2)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("configuration_error", "error", err)
@@ -61,6 +74,29 @@ func main() {
 		logger.Error("knowledge_embedding_worker_stopped_with_error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// healthcheck proves the worker configuration and database are reachable
+// without contacting embedding providers or logging secrets.
+func healthcheck() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("configuration")
+	}
+	openCtx, openCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	client, err := database.Open(openCtx, cfg.DatabaseURL)
+	openCancel()
+	if err != nil {
+		return fmt.Errorf("database_unavailable")
+	}
+	defer func() { _ = client.Close() }()
+	queryCtx, queryCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer queryCancel()
+	var one int
+	if err := client.DB.WithContext(queryCtx).Raw("SELECT 1").Scan(&one).Error; err != nil || one != 1 {
+		return fmt.Errorf("database_unavailable")
+	}
+	return nil
 }
 
 func logLevel(value string) slog.Level {

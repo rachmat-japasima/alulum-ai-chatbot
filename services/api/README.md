@@ -138,8 +138,11 @@ The PostgreSQL-enabled run creates its own temporary schema and drops it afterwa
 
 `cmd/knowledge-embedding-worker` is a separate process from the same API image and does not mount knowledge storage. It claims queued/expired jobs per profile with `FOR UPDATE SKIP LOCKED`, leases, and fencing; validates published/non-archived status, content hash, title, unit, and non-empty content before any provider call (validity dates are ignored while indexing and always enforced at retrieval); batches transient retries up to `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS`; and never changes document/version status on failure. Provider adapters are Voyage (`voyage-4-lite` primary, `voyage-4` evaluation comparison) and NeuralWatt OpenAI-compatible (`qwen3-embedding-8b` fallback), both 1024 dimensions; only stable codes are logged, never secrets, headers, content, or vectors.
 
+`cmd/knowledge-embedding-worker healthcheck` loads config and runs PostgreSQL `SELECT 1` with a 3s budget; it never contacts providers, prints only `configuration`/`database_unavailable`, and exits 0/non-zero for Compose healthchecks.
+
 ```sh
 go run ./cmd/knowledge-embedding-worker
+go run ./cmd/knowledge-embedding-worker healthcheck
 go run ./cmd/knowledge-embed backfill --profile 11111111-1111-4111-8111-111111111111 --dry-run
 go run ./cmd/knowledge-embed backfill --profile 11111111-1111-4111-8111-111111111111
 go run ./cmd/knowledge-embed status [--profile <id>]
