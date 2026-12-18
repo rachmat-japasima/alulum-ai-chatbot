@@ -235,11 +235,11 @@ emit_ack() {
 emit_message() {
   local event_id=$1 provider_id=$2 body=$3
   local from="${4:-628111111111@c.us}"
-  local to="${5:-628222222222@c.us}"
+  # Deterministic fixture mirrors real WAHA GOWS inbound shape: payload.to is null.
   jq -nc --arg eventId "$event_id" --arg session "$WAHA_SESSION" \
-    --arg providerMessageId "$provider_id" --arg from "$from" --arg to "$to" \
+    --arg providerMessageId "$provider_id" --arg from "$from" \
     --arg body "$body" \
-    '{fixture:"message",eventId:$eventId,session:$session,providerMessageId:$providerMessageId,from:$from,to:$to,timestamp:1700000000,fromMe:false,body:$body}' \
+    '{fixture:"message",eventId:$eventId,session:$session,providerMessageId:$providerMessageId,from:$from,timestamp:1700000000,fromMe:false,body:$body}' \
     > "$TMP/emit-payload.json"
   chmod 600 "$TMP/emit-payload.json"
   harness_emit "$TMP/emit-payload.json"
@@ -474,7 +474,8 @@ jq -e --arg session "$WAHA_SESSION" '
   .outbound == {requests: 0, succeeded: 0, failed: 0, timeouts: 0} and
   .outboundCalls == [] and
   .sequenceRemaining == 0 and
-  .fixturesDelivered == 0
+  .fixturesDelivered == 0 and
+  .inboundMessages == {total: 0, nullTo: 0}
 ' "$TMP/state-reset.json" >/dev/null || fail "harness state after reset drifted from contract"
 pass "harness reset state matches contract"
 
@@ -500,6 +501,9 @@ pass "session.status updates channel and harness state deterministically"
 outbound_before="$(outbound_count)"
 emit_message evt-msg-1 wamid-in-1 "Halo"
 emit_assert accepted
+jq -e '.inboundMessages.total == 1 and .inboundMessages.nullTo == 1' \
+  <(harness_state) >/dev/null || fail "inbound message fixture did not emit payload.to=null"
+evidence "waha_inbound_fixture_to_null=true"
 [ "$(psql_scalar "SELECT status FROM webhook_events WHERE provider = 'waha' AND provider_event_id = 'evt-msg-1'")" = "processed" ] \
   || fail "evt-msg-1 webhook event was not processed"
 [ "$(psql_scalar "SELECT count(*) FROM contacts ct JOIN channels ch ON ch.id = ct.channel_id WHERE ch.key = 'whatsapp' AND ct.provider_address = '628111111111@c.us' AND ct.deleted_at IS NULL")" = "1" ] \
@@ -550,6 +554,9 @@ PROVIDER_ID_1="$(harness_state | jq -r '.outboundCalls[-1].providerMessageId // 
   || fail "outbox status is not sent"
 [ "$(harness_state | jq -r '.outbound.requests')" = "1" ] || fail "harness outbound.requests is not 1"
 [ "$(harness_state | jq -r '.outbound.succeeded')" = "1" ] || fail "harness outbound.succeeded is not 1"
+[ "$(psql_scalar "SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN contacts ct ON ct.id = c.contact_id JOIN channels ch ON ch.id = c.channel_id WHERE ch.key = 'whatsapp' AND m.direction = 'outbound' AND m.content = 'Jawaban deterministic untuk: Halo' AND ct.provider_address = '628111111111@c.us'")" = "1" ] \
+  || fail "deterministic reply was not routed to the inbound sender conversation"
+evidence "waha_reply_routed_to_sender=true"
 pass "worker produced deterministic reply with one sent outbox and one accepted delivery"
 
 # 4. ACK monotonicity and ERROR terminal rule.
@@ -873,8 +880,11 @@ emit_assert accepted
 evidence "waha_session_status=pass"
 
 harness_state > "$TMP/harness-state-final.json"
-jq -e 'keys == ["apiKeyRejections", "fixturesDelivered", "outbound", "outboundCalls", "sequenceRemaining", "session"]' \
+jq -e 'keys == ["apiKeyRejections", "fixturesDelivered", "inboundMessages", "outbound", "outboundCalls", "sequenceRemaining", "session"]' \
   "$TMP/harness-state-final.json" >/dev/null || fail "harness state exposes unexpected fields"
+jq -e '.inboundMessages.total == 7 and .inboundMessages.nullTo == .inboundMessages.total' \
+  "$TMP/harness-state-final.json" >/dev/null || fail "not every inbound message fixture used payload.to=null"
+evidence "waha_inbound_fixtures_to_null=$(( $(jq -r '.inboundMessages.nullTo' "$TMP/harness-state-final.json") ))/$(( $(jq -r '.inboundMessages.total' "$TMP/harness-state-final.json") ))"
 scan_file_for_secrets_and_markers "$TMP/harness-state-final.json" "harness state"
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs are empty"
