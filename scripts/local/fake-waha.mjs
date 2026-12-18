@@ -24,7 +24,7 @@ const ACK_NUMERIC = Object.freeze({
   PENDING: 0,
 });
 const SESSION_STATUSES = new Set(["WORKING", "STARTING", "SCAN_QR_CODE", "STOPPED", "FAILED"]);
-const MESSAGE_KEYS = ["fixture", "eventId", "session", "providerMessageId", "from", "to", "timestamp", "body", "fromMe"];
+const MESSAGE_KEYS = ["fixture", "eventId", "session", "providerMessageId", "from", "timestamp", "body", "fromMe"];
 const ACK_KEYS = ["fixture", "eventId", "session", "providerMessageId", "ackName"];
 const SESSION_STATUS_KEYS = ["fixture", "eventId", "session", "status"];
 
@@ -53,6 +53,7 @@ function freshState() {
     outboundCalls: [],
     sequence: [],
     fixturesDelivered: 0,
+    inboundMessages: { total: 0, nullTo: 0 },
   };
 }
 
@@ -69,6 +70,7 @@ function stateView() {
     outboundCalls: state.outboundCalls.map((call) => ({ ...call })),
     sequenceRemaining: state.sequence.length,
     fixturesDelivered: state.fixturesDelivered,
+    inboundMessages: { ...state.inboundMessages },
   };
 }
 
@@ -210,8 +212,6 @@ function buildEmit(raw) {
       !validProviderMessageId(raw.providerMessageId) ||
       typeof raw.from !== "string" ||
       raw.from.length === 0 ||
-      typeof raw.to !== "string" ||
-      raw.to.length === 0 ||
       !(typeof raw.timestamp === "number" || typeof raw.timestamp === "string") ||
       typeof raw.body !== "string" ||
       typeof raw.fromMe !== "boolean"
@@ -228,7 +228,8 @@ function buildEmit(raw) {
         payload: {
           id: raw.providerMessageId,
           from: raw.from,
-          to: raw.to,
+          // Real WAHA GOWS inbound message webhooks carry an explicit null to.
+          to: null,
           timestamp: raw.timestamp,
           fromMe: raw.fromMe,
           body: raw.body,
@@ -438,6 +439,10 @@ async function handleControl(req, res) {
       if (built.error) {
         sendJson(res, 400, { error: "invalid-request" });
         return;
+      }
+      if (built.fixture === "message") {
+        state.inboundMessages.total += 1;
+        if (built.envelope.payload.to === null) state.inboundMessages.nullTo += 1;
       }
       const raw = Buffer.from(JSON.stringify(built.envelope), "utf8");
       const signature = crypto.createHmac("sha512", WEBHOOK_SECRET).update(raw).digest("hex");
