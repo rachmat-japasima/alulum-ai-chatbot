@@ -24,6 +24,10 @@ HAS_WAHA_WORKER=0
 if [ -f "$ROOT/services/api/cmd/whatsapp-worker/main.go" ]; then
   HAS_WAHA_WORKER=1
 fi
+HAS_EMBEDDING_WORKER=0
+if [ -f "$ROOT/services/api/cmd/knowledge-embedding-worker/main.go" ]; then
+  HAS_EMBEDDING_WORKER=1
+fi
 LEGACY_CONTAINERS=(
   alulum-local-postgres
   alulum-local-redis
@@ -546,6 +550,59 @@ jq -e --arg backend "$KNOWLEDGE_ROOT" '
 pass "knowledge-worker shares the API image, database dependency, volume, and knowledge environment; no Redis"
 jq -e '
   . as $root |
+  (.services["knowledge-embedding-worker"] != null) and
+  (.services["knowledge-embedding-worker"].image == .services.api.image) and
+  ((.services["knowledge-embedding-worker"].entrypoint // []) == ["/app/knowledge-embedding-worker"]) and
+  (.services["knowledge-embedding-worker"].restart == "unless-stopped") and
+  (.services["knowledge-embedding-worker"].depends_on.postgres.condition == "service_healthy") and
+  (.services["knowledge-embedding-worker"].depends_on.migrate.condition == "service_completed_successfully") and
+  ((.services["knowledge-embedding-worker"].depends_on | has("redis")) | not) and
+  ((.services["knowledge-embedding-worker"].environment | has("REDIS_URL")) | not) and
+  ((.services["knowledge-embedding-worker"].volumes // []) | length == 0) and
+  ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
+  (.services["knowledge-embedding-worker"].stop_grace_period == "15s") and
+  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embed", "status"]) and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_VECTOR_BUDGET == "2s") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT == "10s") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE == "200ms") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_WORKER_OWNER == "local-core-embedding-worker") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_BATCH == "16") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS == "5") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_LEASE == "60s") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_INTERVAL == "2s") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT == "10s") and
+  (.services.api.environment.VOYAGE_API_BASE_URL == "http://embedding-harness:8090/voyage") and
+  (.services.api.environment.NEURALWATT_API_BASE_URL == "http://embedding-harness:8090/neuralwatt") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_BASE_URL == "http://embedding-harness:8090/voyage") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_BASE_URL == "http://embedding-harness:8090/neuralwatt") and
+  (.services.api.environment.VOYAGE_API_KEY == "") and
+  (.services.api.environment.NEURALWATT_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
+  ([ "VOYAGE_API_KEY", "VOYAGE_API_BASE_URL", "NEURALWATT_API_KEY", "NEURALWATT_API_BASE_URL", "KNOWLEDGE_EMBEDDING_ENABLED" ] as $sensitive |
+    [ "web", "knowledge-worker", "whatsapp-worker" ] | all(. as $svc |
+      $sensitive | all(. as $key | (($root.services[$svc].environment | has($key)) | not)))) and
+  (.services["embedding-harness"] != null) and
+  (.services["embedding-harness"].image == "alulum-local-core-web-tools:local") and
+  ((.services["embedding-harness"].ports // []) | length == 0) and
+  ((.services["embedding-harness"].expose // []) | map(tostring) | index("8090") != null) and
+  (.services["embedding-harness"].environment.EMBEDDING_HARNESS_PORT == "8090") and
+  ((.services["embedding-harness"].healthcheck.test | tostring) | contains("/ping")) and
+  (((.services["embedding-harness"].volumes // []) | all(.type == "bind" and .read_only == true))) and
+  ((.services["embedding-harness"].volumes // []) | any(.target == "/scripts/fake-embedding.mjs")) and
+  ((.services["embedding-harness"].environment | has("DATABASE_URL")) | not) and
+  ((.services["embedding-harness"].environment | has("REDIS_URL")) | not) and
+  ((.services["embedding-harness"].environment | has("VOYAGE_API_KEY")) | not) and
+  ((.services["embedding-harness"].environment | has("NEURALWATT_API_KEY")) | not) and
+  (((.services["embedding-harness"].depends_on // {}) | length) == 0)
+' < <("${COMPOSE[@]}" config --format json) >/dev/null \
+  || fail "knowledge-embedding-worker or embedding-harness wiring drifted from the Gate 3A dark contract"
+pass "knowledge-embedding-worker and embedding-harness match the dark local Gate 3A contract; provider keys stay empty"
+jq -e '
+  . as $root |
   (.services["whatsapp-worker"] != null) and
   (.services["whatsapp-worker"].image == .services.api.image) and
   ((.services["whatsapp-worker"].entrypoint // []) == ["/app/whatsapp-worker"]) and
@@ -624,10 +681,12 @@ jq -e '
   (.services["waha-harness"].ports | length == 1) and (.services["waha-harness"].ports[0].published == "18081") and
   ((.services["agent-runtime"].ports // []) | length == 0) and
   ((.services["knowledge-worker"].ports // []) | length == 0) and
-  ((.services["whatsapp-worker"].ports // []) | length == 0)
+  ((.services["whatsapp-worker"].ports // []) | length == 0) and
+  ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
+  ((.services["embedding-harness"].ports // []) | length == 0)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "published ports are not loopback-only or a backend service has a host port"
-pass "published ports are loopback-only; ADK and whatsapp-worker have no host port"
+pass "published ports are loopback-only; ADK, WAHA worker, and embedding services have no host port"
 
 if [ "$KNOWLEDGE_A38" = "1" ]; then
   jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg contracts "$ROOT/packages/contracts" '
@@ -676,9 +735,12 @@ if [ "$KNOWLEDGE_A38" = "1" ]; then
   pass "built images for A38 acceptance"
 fi
 
-UP_SERVICES=(postgres redis migrate auth-migrate api agent-runtime web seed knowledge-worker waha-harness)
+UP_SERVICES=(postgres redis migrate auth-migrate api agent-runtime web seed knowledge-worker waha-harness embedding-harness)
 if [ "$HAS_WAHA_WORKER" = "1" ]; then
   UP_SERVICES+=(whatsapp-worker)
+fi
+if [ "$HAS_EMBEDDING_WORKER" = "1" ]; then
+  UP_SERVICES+=(knowledge-embedding-worker)
 fi
 "${COMPOSE[@]}" up -d --wait --wait-timeout 600 "${UP_SERVICES[@]}"
 pass "compose up -d --wait completed"
@@ -692,13 +754,30 @@ if [ -n "$EVIDENCE_DIR" ]; then
   "${COMPOSE[@]}" ps -a > "$EVIDENCE_DIR/compose-status.txt"
 fi
 
-for service in postgres redis api agent-runtime web knowledge-worker waha-harness; do
+for service in postgres redis api agent-runtime web knowledge-worker waha-harness embedding-harness; do
   assert_service_healthy "$service"
 done
 if [ "$HAS_WAHA_WORKER" = "1" ]; then
   assert_service_healthy whatsapp-worker
 else
   echo "SKIP: runtime whatsapp-worker check awaits integrated services/api/cmd/whatsapp-worker"
+fi
+if [ "$HAS_EMBEDDING_WORKER" = "1" ]; then
+  assert_service_healthy knowledge-embedding-worker
+else
+  echo "SKIP: runtime knowledge-embedding-worker check awaits integrated services/api/cmd/knowledge-embedding-worker"
+fi
+if [ -n "$EVIDENCE_DIR" ]; then
+  {
+    printf 'embedding_enabled=false\n'
+    printf 'embedding_provider_base_urls=local-harness\n'
+    printf 'embedding_provider_keys_empty=true\n'
+    printf 'embedding_harness_no_host_port=true\n'
+    printf 'embedding_harness_healthy=ok\n'
+    printf 'embedding_worker_present=%s\n' "$HAS_EMBEDDING_WORKER"
+    printf 'embedding_worker_no_redis=true\n'
+    printf 'embedding_worker_no_storage_mount=true\n'
+  } > "$EVIDENCE_DIR/embedding.txt"
 fi
 for service in migrate auth-migrate seed; do
   assert_job_success "$service"
@@ -908,7 +987,7 @@ fi
 
 "${COMPOSE[@]}" logs --no-color > "$TMP/logs"
 [ -s "$TMP/logs" ] || fail "compose logs were empty"
-for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN; do
+for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN VOYAGE_API_KEY NEURALWATT_API_KEY; do
   value="${!name:-}"
   if [ -z "$value" ]; then
     echo "skipping empty secret variable $name"

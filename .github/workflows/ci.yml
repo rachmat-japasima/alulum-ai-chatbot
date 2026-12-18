@@ -347,7 +347,15 @@ jobs:
         run: |
           bash -n scripts/local/*.sh
           node --check scripts/local/fake-waha.mjs
-      - name: Verify local env generation and WAHA defaults
+          node --check scripts/local/fake-embedding.mjs
+          node --check scripts/local/fake-embedding-selftest.mjs
+          grep -Fq 'if [ -f ./cmd/knowledge-embedding-worker/main.go ]' services/api/Dockerfile
+          grep -Fq '/out/knowledge-embedding-worker' services/api/Dockerfile
+          grep -Fq 'if [ -f ./cmd/knowledge-embed/main.go ]' services/api/Dockerfile
+          grep -Fq '/out/knowledge-embed' services/api/Dockerfile
+      - name: Verify deterministic embedding harness contract
+        run: node scripts/local/fake-embedding-selftest.mjs
+      - name: Verify local env generation, Gate 3A defaults, and WAHA defaults
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -370,6 +378,21 @@ jobs:
           grep -q '^WHATSAPP_WORKER_RETRY_INTERVAL=5s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_MAX_ATTEMPTS=5$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_ENABLED=false$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS=3$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE=200ms$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_WORKER_OWNER=local-core-embedding-worker$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_BATCH=16$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS=5$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_LEASE=60s$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_INTERVAL=2s$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage$' "$tmp/.env.local"
+          grep -q '^NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt$' "$tmp/.env.local"
+          grep -q '^VOYAGE_API_KEY=$' "$tmp/.env.local"
+          grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
           api_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           webhook_secret="$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")"
           control_token="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
@@ -378,14 +401,20 @@ jobs:
           sha_before="$(sha256sum "$tmp/.env.local" | awk '{print $1}')"
           bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-idempotent.log"
           [ "$(sha256sum "$tmp/.env.local" | awk '{print $1}')" = "$sha_before" ]
-          grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' | grep -v '^WAHA_CONTROL_TOKEN=' > "$tmp/.env.upgrade"
-          printf 'CUSTOM_PRESERVE=keep\n' >> "$tmp/.env.upgrade"
+          grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' | grep -v '^WAHA_CONTROL_TOKEN=' \
+            | grep -v '^KNOWLEDGE_EMBEDDING_INTERVAL=' | grep -v '^VOYAGE_API_BASE_URL=' | grep -v '^NEURALWATT_API_BASE_URL=' > "$tmp/.env.upgrade"
+          printf 'CUSTOM_PRESERVE=keep\nNEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt\n' >> "$tmp/.env.upgrade"
           chmod 644 "$tmp/.env.upgrade"
           mv "$tmp/.env.upgrade" "$tmp/.env.local"
           bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-upgrade.log"
           [ "$(stat -c '%a' "$tmp/.env.local")" = "600" ]
           grep -q '^WAHA_HTTP_TIMEOUT=10s$' "$tmp/.env.local"
           grep -q '^CUSTOM_PRESERVE=keep$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_EMBEDDING_INTERVAL=2s$' "$tmp/.env.local"
+          grep -q '^VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage$' "$tmp/.env.local"
+          grep -q '^NEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt$' "$tmp/.env.local"
+          grep -q '^VOYAGE_API_KEY=$' "$tmp/.env.local"
+          grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
           [ "$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")" = "$webhook_secret" ]
           upgraded_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           upgraded_control="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
@@ -466,6 +495,52 @@ jobs:
             ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
             ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
             ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+            (.services["knowledge-embedding-worker"].image == .services.api.image) and
+            ((.services["knowledge-embedding-worker"].entrypoint // []) == ["/app/knowledge-embedding-worker"]) and
+            (.services["knowledge-embedding-worker"].depends_on.postgres.condition == "service_healthy") and
+            (.services["knowledge-embedding-worker"].depends_on.migrate.condition == "service_completed_successfully") and
+            ((.services["knowledge-embedding-worker"].depends_on | has("redis")) | not) and
+            ((.services["knowledge-embedding-worker"].environment | has("REDIS_URL")) | not) and
+            ((.services["knowledge-embedding-worker"].volumes // []) | length == 0) and
+            ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
+            (.services["knowledge-embedding-worker"].restart == "unless-stopped") and
+            (.services["knowledge-embedding-worker"].stop_grace_period == "15s") and
+            (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embed", "status"]) and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+            (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+            (.services.api.environment.KNOWLEDGE_EMBEDDING_VECTOR_BUDGET == "2s") and
+            (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT == "10s") and
+            (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
+            (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE == "200ms") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_WORKER_OWNER == "local-core-embedding-worker") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_BATCH == "16") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS == "5") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_LEASE == "60s") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_INTERVAL == "2s") and
+            (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT == "10s") and
+            (.services.api.environment.VOYAGE_API_BASE_URL == "http://embedding-harness:8090/voyage") and
+            (.services.api.environment.NEURALWATT_API_BASE_URL == "http://embedding-harness:8090/neuralwatt") and
+            (.services["knowledge-embedding-worker"].environment.VOYAGE_API_BASE_URL == "http://embedding-harness:8090/voyage") and
+            (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_BASE_URL == "http://embedding-harness:8090/neuralwatt") and
+            (.services.api.environment.VOYAGE_API_KEY == "") and
+            (.services.api.environment.NEURALWATT_API_KEY == "") and
+            (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
+            (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
+            ([ "VOYAGE_API_KEY", "VOYAGE_API_BASE_URL", "NEURALWATT_API_KEY", "NEURALWATT_API_BASE_URL", "KNOWLEDGE_EMBEDDING_ENABLED" ] as $sensitive |
+              [ "web", "knowledge-worker", "whatsapp-worker" ] | all(. as $svc |
+                $sensitive | all(. as $key | (($root.services[$svc].environment | has($key)) | not)))) and
+            (.services["embedding-harness"].image == "alulum-local-core-web-tools:local") and
+            ((.services["embedding-harness"].ports // []) | length == 0) and
+            ((.services["embedding-harness"].expose // []) | map(tostring) | index("8090") != null) and
+            (.services["embedding-harness"].environment.EMBEDDING_HARNESS_PORT == "8090") and
+            ((.services["embedding-harness"].healthcheck.test | tostring) | contains("/ping")) and
+            ((.services["embedding-harness"].volumes // []) | all(.type == "bind" and .read_only == true)) and
+            ((.services["embedding-harness"].volumes // []) | any(.target == "/scripts/fake-embedding.mjs")) and
+            ((.services["embedding-harness"].environment | has("DATABASE_URL")) | not) and
+            ((.services["embedding-harness"].environment | has("REDIS_URL")) | not) and
+            ((.services["embedding-harness"].environment | has("VOYAGE_API_KEY")) | not) and
+            ((.services["embedding-harness"].environment | has("NEURALWATT_API_KEY")) | not) and
+            (((.services["embedding-harness"].depends_on // {}) | length) == 0) and
             ((.services["agent-runtime"].ports // []) | length == 0) and
             ((.services["agent-runtime"].volumes // []) | all(.target != "/contracts" and .target != "/test-e2e/deterministic_adk.py")) and
             ((.services["agent-runtime"].environment.AGENT_CONTRACTS_DIR // "") == "")
@@ -566,6 +641,14 @@ jobs:
             ACCEPT_RESET=1 make local-waha-test
           else
             echo "SKIP: deterministic WAHA acceptance awaits integrated services/api/cmd/whatsapp-worker (Anvil DLV-07)"
+          fi
+      - name: Run deterministic embedding acceptance when binaries exist
+        run: |
+          set -euo pipefail
+          if [[ -f services/api/cmd/knowledge-embedding-worker/main.go && -f services/api/cmd/knowledge-embed/main.go ]]; then
+            ACCEPT_RESET=1 make local-embedding-test
+          else
+            echo "SKIP: deterministic embedding acceptance awaits integrated Gate 3A binaries"
           fi
       - name: Prove positive guarded reset is project-scoped
         run: bash scripts/local/reset-acceptance.sh

@@ -19,6 +19,10 @@ CONTROL_URL="http://127.0.0.1:18081"
 CONTROL_TOKEN=""
 PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
 WAHA_SESSION_VOLUME=alulum-local-core-wahasessiondata
+HAS_EMBEDDING_WORKER=0
+if [ -f "$ROOT/services/api/cmd/knowledge-embedding-worker/main.go" ]; then
+  HAS_EMBEDDING_WORKER=1
+fi
 COMPOSE=(docker compose --project-name "$PROJECT" \
   -f deployments/compose/docker-compose.yml \
   -f deployments/compose/docker-compose.waha-test.yml \
@@ -399,15 +403,24 @@ pass "starting from fresh project volumes"
 
 "${COMPOSE[@]}" build api >/dev/null
 pass "built API image with integrated whatsapp-worker"
-"${COMPOSE[@]}" up -d --wait --wait-timeout 600
+UP_SERVICES=(postgres redis migrate auth-migrate api agent-runtime web seed knowledge-worker whatsapp-worker waha-harness embedding-harness)
+if [ "$HAS_EMBEDDING_WORKER" = "1" ]; then
+  UP_SERVICES+=(knowledge-embedding-worker)
+fi
+"${COMPOSE[@]}" up -d --wait --wait-timeout 600 "${UP_SERVICES[@]}"
 pass "compose up -d --wait completed (base + docker-compose.waha-test.yml)"
 if [ -n "$EVIDENCE_DIR" ]; then
   "${COMPOSE[@]}" ps -a > "$EVIDENCE_DIR/waha-compose-status.txt"
 fi
 
-for service in postgres redis api agent-runtime web knowledge-worker whatsapp-worker waha-harness; do
+for service in postgres redis api agent-runtime web knowledge-worker whatsapp-worker waha-harness embedding-harness; do
   assert_service_healthy "$service"
 done
+if [ "$HAS_EMBEDDING_WORKER" = "1" ]; then
+  assert_service_healthy knowledge-embedding-worker
+else
+  echo "SKIP: runtime knowledge-embedding-worker check awaits integrated services/api/cmd/knowledge-embedding-worker"
+fi
 for service in migrate auth-migrate seed; do
   assert_job_success "$service"
 done

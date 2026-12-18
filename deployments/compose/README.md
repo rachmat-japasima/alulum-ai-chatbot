@@ -2,10 +2,12 @@
 
 Test-only, loopback-only Compose definition for the core MVP stack:
 PostgreSQL + pgvector, Redis, Go migrations, Better Auth migrations, Go API,
-Go knowledge worker, Go WhatsApp worker, deterministic WAHA harness, Python ADK
+Go knowledge worker, Go embedding worker (Gate 3A dark), deterministic
+embedding harness, Go WhatsApp worker, deterministic WAHA harness, Python ADK
 runtime, Next.js/BFF web, and a deterministic seed identity. The default stack
-is deterministic and live-provider-free; the optional real-WAHA override is
-manual only and never used by default or CI.
+is deterministic and live-provider-free; Gate 3A embeddings default to feature
+flag `false` with local harness base URLs and blank provider keys. The optional
+real-WAHA override is manual only and never used by default or CI.
 
 ```bash
 make local-config   # fresh or upgrade: adds K9/seed/WAHA defaults + test-only WAHA secrets
@@ -14,6 +16,8 @@ make local-status
 make local-logs
 make local-test     # fresh volumes required; KEEP=1 to leave running
 make local-waha-test  # explicit test-only deterministic WAHA acceptance
+make local-embed ARGS='status'  # explicit Gate 3A admin CLI (requires integrated Anvil binaries)
+make local-embedding-test  # explicit test-only embedding hook; SKIP until Anvil binaries integrate
 make local-down     # preserves named volumes
 make local-reset CONFIRM=1
 ```
@@ -75,7 +79,84 @@ shutdown. It logs stable identifiers and codes only. Redis remains part of the
 API stack for cache/readiness but is not required for knowledge ingestion.
 
 The ADK `agent-runtime`, provider settings, Gate 3A, embeddings, and retrieval
-behavior are unchanged in the default mode.
+behavior are unchanged in the default mode: `KNOWLEDGE_EMBEDDING_ENABLED` is
+`false`, so retrieval remains FTS-only and no provider is called.
+
+## Gate 3A embedding worker and deterministic harness
+
+`knowledge-embedding-worker` uses the same API image
+(`alulum-local-core-api:local`) with entrypoint
+`/app/knowledge-embedding-worker`. It depends only on `postgres` healthy and
+`migrate` completed; it has no Redis dependency, no Redis environment, no host
+port, and no knowledge storage mount (no `knowledgedata` volume). It runs on the
+internal Compose network with `mem_limit: 256m`, `restart: unless-stopped`, and
+`stop_grace_period: 15s` paired with
+`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (default `10s`). Its healthcheck proves
+PostgreSQL reachability through the repository admin CLI/worker check without
+calling any provider. The worker image packaging is conditional while the
+Anvil tree is not yet integrated: `services/api/Dockerfile` builds and copies
+`/app/knowledge-embedding-worker` and `/app/knowledge-embed` only when
+`services/api/cmd/knowledge-embedding-worker/main.go` and
+`services/api/cmd/knowledge-embed/main.go` exist; existing api, migrate,
+knowledge-worker, and WhatsApp-worker packaging is unchanged.
+
+Shared Gate 3A provider settings are dark by default:
+`KNOWLEDGE_EMBEDDING_ENABLED=false`,
+`KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT=10s`,
+`KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS=3`,
+`KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE=200ms`,
+`VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage`,
+`NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt`, and blank
+`VOYAGE_API_KEY=` / `NEURALWATT_API_KEY=`. The API additionally receives
+`KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s` (query path); the embedding worker
+additionally receives `KNOWLEDGE_EMBEDDING_WORKER_OWNER=local-core-embedding-worker`,
+`KNOWLEDGE_EMBEDDING_BATCH=16`, `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS=5`,
+`KNOWLEDGE_EMBEDDING_LEASE=60s`, `KNOWLEDGE_EMBEDDING_INTERVAL=2s`, and
+`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT=10s`. Provider settings are not passed to
+`web`, `knowledge-worker`, `whatsapp-worker`, `waha-harness`, or
+`embedding-harness`; the harness needs no credentials.
+
+`embedding-harness` runs `scripts/local/fake-embedding.mjs` (Node stdlib only)
+on the existing `alulum-local-core-web-tools:local` image. It listens only on
+the internal Compose network port `8090` (no host port), has no persistent
+volume, mounts only the script read-only, and makes no network calls. It emulates
+the exact Voyage `POST {baseURL}/embeddings` request
+`{model,input,input_type,output_dimension}` and NeuralWatt
+`POST {baseURL}/embeddings` request `{model,input,dimensions}` with bearer
+auth, and returns the `{model,data:[{index,embedding}],usage}` response shape
+with deterministic 1024-dimensional finite L2-normalized vectors. It rejects
+missing auth, wrong paths/methods, mismatched provider/model, invalid
+dimensions, unknown fields, and empty/invalid inputs; logs contain only safe
+event/provider/model/count fields, never text, vectors, headers, or keys. Its
+contract self-test runs without Docker:
+`node scripts/local/fake-embedding-selftest.mjs`.
+
+`scripts/local/generate-env.sh` emits and preserves the embedding defaults and
+blank provider keys (mode 600), never generates or prints real provider
+secrets, and never overwrites an existing user value. Real Voyage/NeuralWatt
+credentials and external base URLs are owner-supplied only for an explicit
+evaluation checkpoint, never in the default stack or CI.
+
+Backfill/status/evaluation CLI flow after the Anvil branch is integrated (dry
+run first, no provider calls on `--dry-run`):
+```bash
+make local-config
+make local-up
+make local-embed ARGS='status'
+make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111 --dry-run'
+make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111'
+make local-embed ARGS='requeue --profile 11111111-1111-4111-8111-111111111111'
+```
+Profiles are seeded as candidates by migration `000015`; activation/cutover is
+a separate owner checkpoint, never changed by default acceptance. Until Anvil's
+`services/api/cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` integrate
+into master, `make local-test` checks the static dark wiring, runs the harness
+contract self-test, starts `embedding-harness`, and prints a clear SKIP for the
+runtime embedding worker; CI gates runtime embedding acceptance on those paths.
+Ownership boundary: Rig owns Compose/overrides, harness, env generation,
+acceptance/reset scripts, Makefile, CI, local guide, and API Dockerfile worker
+packaging; Anvil owns Go embedding providers, worker, backfill/evaluation CLI,
+migration `000015`, hybrid retrieval, and OpenAPI/docs.
 
 Deterministic local seed identities (test-only; passwords are never logged):
 `LOCAL_SEED_STAFF_EMAIL`/`LOCAL_SEED_STAFF_PASSWORD`
