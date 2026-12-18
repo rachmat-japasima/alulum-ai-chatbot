@@ -91,9 +91,11 @@ behavior are unchanged in the default mode: `KNOWLEDGE_EMBEDDING_ENABLED` is
 port, and no knowledge storage mount (no `knowledgedata` volume). It runs on the
 internal Compose network with `mem_limit: 256m`, `restart: unless-stopped`, and
 `stop_grace_period: 15s` paired with
-`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (default `10s`). Its healthcheck proves
-PostgreSQL reachability through the repository admin CLI/worker check without
-calling any provider. The worker image packaging is conditional while the
+`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (default `10s`). Its healthcheck runs
+`/app/knowledge-embedding-worker healthcheck` (timeout `10s`, covering both 3s
+config/PostgreSQL budgets), which exits 0 only when config loads and
+PostgreSQL `SELECT 1` succeeds; it never calls any provider. The worker image
+packaging is conditional while the
 Anvil tree is not yet integrated: `services/api/Dockerfile` builds and copies
 `/app/knowledge-embedding-worker` and `/app/knowledge-embed` only when
 `services/api/cmd/knowledge-embedding-worker/main.go` and

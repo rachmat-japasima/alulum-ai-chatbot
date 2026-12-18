@@ -561,7 +561,8 @@ jq -e '
   ((.services["knowledge-embedding-worker"].volumes // []) | length == 0) and
   ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
   (.services["knowledge-embedding-worker"].stop_grace_period == "15s") and
-  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embed", "status"]) and
+  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
+  (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_VECTOR_BUDGET == "2s") and

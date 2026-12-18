@@ -205,7 +205,7 @@ real-WAHA override volume: `alulum-local-core-wahasessiondata` (defined only in
 | ADK | `GET /health/live` | 200 `{"status":"ok","service":"agent-runtime"}` |
 | ADK | `GET /health/ready` | 200 `{"status":"ready"}` when config and engine initialize |
 | whatsapp-worker | `/app/whatsapp-worker healthcheck` | exit 0 when PostgreSQL `SELECT 1` succeeds (3s timeout); never calls WAHA/ADK; never logs secrets |
-| knowledge-embedding-worker | `/app/knowledge-embed status` | exit 0 when PostgreSQL/config and embedding schema are reachable; never calls providers; never logs secrets |
+| knowledge-embedding-worker | `/app/knowledge-embedding-worker healthcheck` | exit 0 when config loads and PostgreSQL `SELECT 1` succeeds (3s open + 3s query budgets, Compose timeout 10s); never calls providers; never logs secrets |
 | embedding-harness | `GET /health`, `GET /ping` | 200 `{"status":"ok"}`; deterministic local only |
 | waha-harness | `GET /health`, `GET /ping` | 200 `{"status":"ok"}` regardless session |
 | web | `GET /api/health` | 200 `{"status":"ok"}` only when web can reach Go `GET /health/ready` (PostgreSQL, Redis, and schema), not merely process liveness |
@@ -505,7 +505,8 @@ node scripts/local/fake-embedding-selftest.mjs
 
 `knowledge-embedding-worker` uses the API image, entrypoint
 `/app/knowledge-embedding-worker`, PostgreSQL-only dependencies (no Redis, no
-knowledge storage mount), and a healthcheck that never calls providers. Its
+knowledge storage mount), and a `/app/knowledge-embedding-worker healthcheck`
+command that proves config/PostgreSQL `SELECT 1` without calling providers. Its
 binary and `/app/knowledge-embed` are built conditionally by
 `services/api/Dockerfile` only when Anvil's `cmd/knowledge-embedding-worker` and
 `cmd/knowledge-embed` exist; existing image builds stay valid before
