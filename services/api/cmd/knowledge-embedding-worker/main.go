@@ -41,10 +41,7 @@ func main() {
 	if owner == "" {
 		owner = knowledge.DefaultEmbeddingWorkerOwner()
 	}
-	options := knowledge.EmbeddingWorkerOptions{
-		Owner: owner, Batch: cfg.KnowledgeEmbeddingBatch, Lease: cfg.KnowledgeEmbeddingLease,
-		Interval: cfg.KnowledgeEmbeddingInterval, ShutdownTimeout: cfg.KnowledgeEmbeddingShutdownTimeout,
-	}
+	options := workerOptions(cfg, owner)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -73,6 +70,14 @@ func main() {
 	if err := worker.Run(ctx); err != nil {
 		logger.Error("knowledge_embedding_worker_stopped_with_error", "error", err)
 		os.Exit(1)
+	}
+}
+
+func workerOptions(cfg config.Config, owner string) knowledge.EmbeddingWorkerOptions {
+	return knowledge.EmbeddingWorkerOptions{
+		Owner: owner, Batch: cfg.KnowledgeEmbeddingBatch, Lease: cfg.KnowledgeEmbeddingLease,
+		Interval: cfg.KnowledgeEmbeddingInterval, ShutdownTimeout: cfg.KnowledgeEmbeddingShutdownTimeout,
+		Enabled: cfg.KnowledgeEmbeddingEnabled,
 	}
 }
 

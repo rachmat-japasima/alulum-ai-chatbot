@@ -98,7 +98,7 @@ func newTestEmbeddingWorker(t *testing.T, queue EmbeddingJobQueue, providers emb
 	t.Helper()
 	worker, err := NewEmbeddingWorker(queue, providers, EmbeddingWorkerOptions{
 		Owner: "embedding-worker-test", Batch: 16, Lease: time.Minute,
-		Interval: time.Millisecond, ShutdownTimeout: time.Second,
+		Interval: time.Millisecond, ShutdownTimeout: time.Second, Enabled: true,
 		Now: func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) },
 	}, logger)
 	if err != nil {
@@ -396,6 +396,43 @@ func TestEmbeddingWorkerCompletionRejectionAndShutdown(t *testing.T) {
 	})
 }
 
+func TestEmbeddingWorkerDisabledDoesNotClaimOrCallProvider(t *testing.T) {
+	profile := testEmbeddingWorkerProfile()
+	lease := testEmbeddingLease(profile, 1)
+	claimCalls := 0
+	queue := &fakeEmbeddingQueue{claimFn: func(context.Context, ClaimEmbeddingJobsInput) ([]EmbeddingJobLease, error) {
+		claimCalls++
+		return []EmbeddingJobLease{lease}, nil
+	}}
+	providerCalls := 0
+	embedder := &embedding.FakeEmbedder{ProfileValue: profile, Documents: func(context.Context, []string) ([][]float32, error) {
+		providerCalls++
+		return [][]float32{workerTestVector(0)}, nil
+	}}
+	worker, err := NewEmbeddingWorker(queue, embedding.NewFakeProviders(map[string]embedding.Embedder{profile.ID: embedder}), EmbeddingWorkerOptions{
+		Owner: "embedding-worker-disabled", Batch: 4, Lease: time.Minute,
+		Interval: time.Millisecond, ShutdownTimeout: time.Second, Enabled: false,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := worker.ProcessBatch(context.Background()); err != nil || claimed != 0 {
+		t.Fatalf("disabled ProcessBatch = %d, %v", claimed, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := worker.Run(ctx); err != nil {
+		t.Fatalf("disabled Run = %v", err)
+	}
+	if claimCalls != 0 || providerCalls != 0 {
+		t.Fatalf("disabled worker claims=%d provider_calls=%d", claimCalls, providerCalls)
+	}
+	if len(queue.prepareInputs) != 0 || len(queue.completeInputs) != 0 || len(queue.failInputs) != 0 || len(queue.releaseInputs) != 0 {
+		t.Fatalf("disabled worker touched leases: prepare=%d complete=%d fail=%d release=%d",
+			len(queue.prepareInputs), len(queue.completeInputs), len(queue.failInputs), len(queue.releaseInputs))
+	}
+}
+
 func TestEmbeddingWorkerRunAndOptionsValidation(t *testing.T) {
 	profile := testEmbeddingWorkerProfile()
 	queue := &fakeEmbeddingQueue{
@@ -405,7 +442,7 @@ func TestEmbeddingWorkerRunAndOptionsValidation(t *testing.T) {
 	}
 	worker, err := NewEmbeddingWorker(queue, embedding.NewFakeProviders(nil), EmbeddingWorkerOptions{
 		Owner: "embedding-worker-test", Batch: 4, Lease: time.Minute,
-		Interval: time.Hour, ShutdownTimeout: time.Second,
+		Interval: time.Hour, ShutdownTimeout: time.Second, Enabled: true,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

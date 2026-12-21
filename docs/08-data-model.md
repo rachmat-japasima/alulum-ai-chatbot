@@ -159,7 +159,7 @@ Perubahan migration `000015_knowledge_embeddings`:
 - `knowledge_chunk_embeddings`: PK `(chunk_id, embedding_config_id)`, `embedding vector(1024) NOT NULL`, `content_sha256 char(64)` lowercase hex, `created_at`; FK chunk cascade dan config restrict. Partial HNSW cosine index per profile (`m=16, ef_construction=64`) pada `embedding_config_id` tetap.
 - `knowledge_embedding_jobs`: antrean embedding PostgreSQL dengan `chunk_id`, `embedding_config_id`, `content_sha256`, `state` (`queued`, `leased`, `succeeded`, `failed`, `cancelled`), `attempts` 0..5 dan `max_attempts` 1..5, `available_at`, lease owner/expiry, `fencing_generation`, `last_error_code`, timestamp. Partial unique index aktif menjaga satu job `queued`/`leased` per `(chunk_id, embedding_config_id)`.
 
-Publish menyisipkan chunk (dengan `knowledge_chunks.embedding` NULL) dan job untuk profile aktif primary/fallback dalam satu transaksi; tidak ada panggilan provider saat publish. Worker embedding terpisah (`cmd/knowledge-embedding-worker`) memvalidasi ulang status published/non-archived, hash konten, title, unit, dan isi chunk sebelum panggilan provider; validity-window selalu ditegakkan saat retrieval.
+Publish menyisipkan chunk (dengan `knowledge_chunks.embedding` NULL) dan job untuk profile aktif primary/fallback dalam satu transaksi; tidak ada panggilan provider saat publish. Worker embedding terpisah (`cmd/knowledge-embedding-worker`) hanya mengklaim job saat `KNOWLEDGE_EMBEDDING_ENABLED=true`; saat `false` worker idle tanpa klaim atau panggilan provider. Saat aktif, worker memvalidasi ulang status published/non-archived, hash konten, title, unit, dan isi chunk sebelum panggilan provider; validity-window selalu ditegakkan saat retrieval.
 
 ## 5. Configuration and audit
 

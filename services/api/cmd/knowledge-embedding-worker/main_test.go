@@ -6,6 +6,8 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 )
 
 func setHealthcheckEnv(t *testing.T, databaseURL, providerURL string) {
@@ -77,5 +79,26 @@ func TestHealthcheckDatabaseSelectOne(t *testing.T) {
 	}
 	if contacted.Load() != 0 {
 		t.Fatal("healthcheck contacted embedding provider")
+	}
+}
+
+func TestWorkerOptionsUseEmbeddingFlag(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable")
+	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "false")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options := workerOptions(cfg, "owner"); options.Enabled {
+		t.Fatal("disabled flag produced enabled worker options")
+	}
+	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "true")
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options := workerOptions(cfg, "owner"); !options.Enabled {
+		t.Fatal("enabled flag produced disabled worker options")
 	}
 }

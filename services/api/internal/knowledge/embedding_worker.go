@@ -26,6 +26,7 @@ type EmbeddingWorkerOptions struct {
 	Lease           time.Duration
 	Interval        time.Duration
 	ShutdownTimeout time.Duration
+	Enabled         bool
 	Now             func() time.Time
 }
 
@@ -76,7 +77,13 @@ func NewEmbeddingWorker(queue EmbeddingJobQueue, providers embedding.ProviderFac
 }
 
 func (w *EmbeddingWorker) Run(ctx context.Context) error {
-	w.logger.Info("knowledge_embedding_worker_started", "batch", w.options.Batch, "lease_seconds", int(w.options.Lease.Seconds()), "interval_seconds", int(w.options.Interval.Seconds()))
+	w.logger.Info("knowledge_embedding_worker_started", "batch", w.options.Batch, "lease_seconds", int(w.options.Lease.Seconds()), "interval_seconds", int(w.options.Interval.Seconds()), "enabled", w.options.Enabled)
+	if !w.options.Enabled {
+		w.logger.Info("knowledge_embedding_worker_disabled")
+		<-ctx.Done()
+		w.logger.Info("knowledge_embedding_worker_stopped")
+		return nil
+	}
 	for {
 		if ctx.Err() != nil {
 			w.logger.Info("knowledge_embedding_worker_stopped")
@@ -101,6 +108,9 @@ func (w *EmbeddingWorker) Run(ctx context.Context) error {
 }
 
 func (w *EmbeddingWorker) ProcessBatch(ctx context.Context) (int, error) {
+	if !w.options.Enabled {
+		return 0, nil
+	}
 	leases, err := w.queue.ClaimEmbeddingJobs(ctx, ClaimEmbeddingJobsInput{
 		LeaseOwner: w.options.Owner, Limit: w.options.Batch, LeaseFor: w.options.Lease, Now: w.options.Now(),
 	})

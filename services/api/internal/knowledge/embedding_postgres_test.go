@@ -1371,3 +1371,62 @@ func TestKnowledgeEmbeddingHybridServicePostgres(t *testing.T) {
 		t.Fatalf("disabled search = %+v err=%v", disabledResults, err)
 	}
 }
+
+func TestKnowledgeEmbeddingWorkerDisabledPostgres(t *testing.T) {
+	fixture := newEmbPgFixture(t)
+	fixture.activateProfiles(t, embPrimaryID)
+	_, _, chunkID := fixture.insertChunk(t, defaultEmbChunkSpec("Disabled worker", "disabled worker content"), 0)
+	jobID := fixture.enqueueJob(t, chunkID, uuid.MustParse(embPrimaryID), 3)
+
+	profile := embedding.Profile{
+		ID: embPrimaryID, Provider: "voyage", Model: embedding.VoyageLiteModel,
+		Dimension: embedding.Dimensions, Role: embedding.RolePrimary,
+		AdapterVersion: embedding.AdapterVersion,
+	}
+	providerCalls := 0
+	embedder := &embedding.FakeEmbedder{ProfileValue: profile, Documents: func(context.Context, []string) ([][]float32, error) {
+		providerCalls++
+		return [][]float32{workerTestVector(0)}, nil
+	}}
+	providers := embedding.NewFakeProviders(map[string]embedding.Embedder{embPrimaryID: embedder})
+	options := EmbeddingWorkerOptions{
+		Owner: "embedding-worker-disabled", Batch: 10, Lease: time.Minute,
+		Interval: time.Hour, ShutdownTimeout: time.Second, Enabled: false,
+		Now: func() time.Time { return time.Now().UTC() },
+	}
+	disabled, err := NewEmbeddingWorker(fixture.repo, providers, options, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := disabled.ProcessBatch(fixture.ctx); err != nil || claimed != 0 {
+		t.Fatalf("disabled ProcessBatch = %d, %v", claimed, err)
+	}
+	if providerCalls != 0 {
+		t.Fatalf("disabled worker provider calls = %d", providerCalls)
+	}
+	state, attempts, owner, _, _, _, _ := fixture.jobRow(t, jobID)
+	if state != "queued" || attempts != 0 || owner != nil {
+		t.Fatalf("disabled worker changed job: state=%s attempts=%d owner=%v", state, attempts, owner)
+	}
+
+	options.Owner = "embedding-worker-enabled"
+	options.Enabled = true
+	enabled, err := NewEmbeddingWorker(fixture.repo, providers, options, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := enabled.ProcessBatch(fixture.ctx); err != nil || claimed != 1 {
+		t.Fatalf("enabled ProcessBatch = %d, %v", claimed, err)
+	}
+	if providerCalls != 1 {
+		t.Fatalf("enabled worker provider calls = %d", providerCalls)
+	}
+	state, attempts, owner, _, _, _, _ = fixture.jobRow(t, jobID)
+	if state != "succeeded" || attempts != 1 || owner != nil {
+		t.Fatalf("enabled worker job state=%s attempts=%d owner=%v", state, attempts, owner)
+	}
+	var embeddingCount int
+	if err := fixture.client.DB.Raw(`SELECT count(*) FROM knowledge_chunk_embeddings WHERE chunk_id = ? AND embedding_config_id = ?`, chunkID, embPrimaryID).Scan(&embeddingCount).Error; err != nil || embeddingCount != 1 {
+		t.Fatalf("enabled worker embeddings = %d err=%v", embeddingCount, err)
+	}
+}
