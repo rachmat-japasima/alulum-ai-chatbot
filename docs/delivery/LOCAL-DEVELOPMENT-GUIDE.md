@@ -3,14 +3,20 @@
 Local-only, reproducible core stack for the Alulum AI Chatbot:
 
 PostgreSQL + pgvector, Redis, Go migrations, Better Auth migrations, Go API,
-Go knowledge worker, Go WhatsApp worker, deterministic WAHA harness, Python
+Go knowledge worker, Go embedding worker (Gate 3A dark), deterministic
+embedding harness, Go WhatsApp worker, deterministic WAHA harness, Python
 ADK runtime, Next.js/BFF web, and a deterministic test-only seed.
 
-The default stack is deterministic and live-provider-free. The optional
-`docker-compose.waha.yml` real-WAHA override is manual only (owner-supplied
-credentials/QR pairing) and is never started by default, `make local-test`,
-`make local-waha-test`, or CI. Out of scope: R2/object storage, OCR,
-notifications, Kubernetes, and production infrastructure.
+The default stack is deterministic and live-provider-free. Gate 3A embedding
+wiring is dark by default: `KNOWLEDGE_EMBEDDING_ENABLED=false`, provider API
+keys are blank, and provider base URLs point at the local deterministic harness
+(`embedding-harness`), so the default stack never calls Voyage or NeuralWatt.
+The optional `docker-compose.waha.yml` real-WAHA override is manual only
+(owner-supplied credentials/QR pairing) and is never started by default,
+`make local-test`, `make local-waha-test`, `make local-embedding-test`, or CI.
+Out of scope without a separate owner-approved evaluation check: live embedding
+provider calls, R2/object storage, OCR, notifications, Kubernetes, and
+production infrastructure.
 
 ## Prerequisites
 
@@ -41,7 +47,13 @@ missing K9/local-seed/WAHA non-secret defaults and generates real random
 test-only values for missing `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, and `WAHA_CONTROL_TOKEN`
 (preserving all existing values, mode 600, rejecting literal placeholder
 values). It never prints secret values. `local-up` fails clearly if `.env.local`
-is missing.
+is missing. The same command emits and preserves Gate 3A non-secret embedding
+defaults (`KNOWLEDGE_EMBEDDING_ENABLED=false`, provider base URLs pointing at
+`http://embedding-harness:8090/voyage` and
+`http://embedding-harness:8090/neuralwatt`, bounded worker settings) and leaves
+`VOYAGE_API_KEY=` / `NEURALWATT_API_KEY=` blank. It never generates, prints, or
+overwrites provider secrets; real provider keys or external base URLs are
+owner-supplied only for a separate explicit evaluation checkpoint.
 
 `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`,
 `LOCAL_SEED_STAFF_EMAIL`, and `LOCAL_SEED_STAFF_PASSWORD` are deliberately
@@ -59,6 +71,8 @@ key is readiness-only; no external model call is part of acceptance.
 | `make local-logs` | Show the last 200 log lines from every service. |
 | `make local-test` | Run `scripts/local/acceptance.sh` (fresh volumes required). |
 | `make local-waha-test` | Explicit test-only deterministic WAHA acceptance using `docker-compose.waha-test.yml`; requires integrated `services/api/cmd/whatsapp-worker`. No live provider. |
+| `make local-embed ARGS='status'` | Run the Gate 3A admin CLI (`knowledge-embed`) inside the API image; requires integrated `services/api/cmd/knowledge-embed`. Use `ARGS='backfill --profile <uuid> --dry-run'` first, then without `--dry-run`, or `ARGS='requeue --profile <uuid>'` / `ARGS='evaluate --manifest <path>'`. |
+| `make local-embedding-test` | Explicit test-only deterministic embedding acceptance hook; prints SKIP until Anvil's `cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` are integrated. Uses only `embedding-harness`, a guarded project reset (`ACCEPT_RESET=1`), and no live provider. |
 | `make local-seed` | Re-run the idempotent seed job. |
 | `make local-down` | Stop and remove project containers and network; **volumes are preserved**. |
 | `make local-reset CONFIRM=1` | Remove only this project's containers, network, four core volumes, and the optional real-WAHA volume when present and project-labeled. |
@@ -125,6 +139,11 @@ names before removing anything.
 | `WAHA_WEBHOOK_SECRET` | api, waha-harness, optional real-WAHA `WHATSAPP_HOOK_HMAC_KEY` | Generated random test-only secret; never whatsapp-worker/web, never literal placeholder. |
 | `WAHA_CONTROL_TOKEN` | waha-harness only | Generated random test-only secret sent as `X-WAHA-Control-Token` for all `/__control/*`; never API/worker/web, never literal placeholder. |
 | `WHATSAPP_WORKER_OWNER`, `_BATCH`, `_INTERVAL`, `_LEASE`, `_RETRY_INTERVAL`, `_SHUTDOWN_TIMEOUT`, `_MAX_ATTEMPTS` | whatsapp-worker | Defaults `local-core-whatsapp-worker`, `5`, `2s`, `30s`, `5s`, `10s`, `5`; deterministic override `5`, `1s`, `10s`, `1s`, `5s`, `5`. |
+| `KNOWLEDGE_EMBEDDING_ENABLED` | api, knowledge-embedding-worker | Dark feature flag; default `false` (FTS-only). Only the isolated embedding acceptance hook overrides it in-process for its test stack; default acceptance and normal CI keep it false. |
+| `VOYAGE_API_BASE_URL`, `NEURALWATT_API_BASE_URL` | api, knowledge-embedding-worker | Defaults `http://embedding-harness:8090/voyage` and `http://embedding-harness:8090/neuralwatt` (local harness only). Never web/knowledge-worker/whatsapp-worker. |
+| `VOYAGE_API_KEY`, `NEURALWATT_API_KEY` | api, knowledge-embedding-worker | Blank/unset by default in generated local env; real values are owner-supplied for explicit evaluation only, never committed or printed. Never web/knowledge-worker/whatsapp-worker/waha-harness/embedding-harness. |
+| `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET`, `KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT`, `KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS`, `KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE` | api, knowledge-embedding-worker | Bounded provider/query controls; defaults `2s`, `10s`, `3`, `200ms`. API uses vector budget for query embedding; both use provider timeout/retry settings. |
+| `KNOWLEDGE_EMBEDDING_WORKER_OWNER`, `KNOWLEDGE_EMBEDDING_BATCH`, `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS`, `KNOWLEDGE_EMBEDDING_LEASE`, `KNOWLEDGE_EMBEDDING_INTERVAL`, `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` | knowledge-embedding-worker | Defaults `local-core-embedding-worker`, `16`, `5`, `60s`, `2s`, `10s`. No Redis, no knowledge storage mount. |
 | `AUTH_BOOTSTRAP_*` | seed | Deterministic local Super Admin identity (MFA-gated by design). |
 | `LOCAL_SEED_STAFF_EMAIL`, `LOCAL_SEED_STAFF_PASSWORD` | seed | Deterministic scoped staff identity used for local BFF round-trips. |
 | `NODE_ENV`, `AUTH_E2E_ALLOW_INSECURE_HTTP`, `AUTH_E2E_TEST_MODE`, `AUTH_EMAIL_TEST_CAPTURE_PATH` | web, auth-migrate, seed | Local HTTP and email-capture test toggles. |
@@ -163,6 +182,8 @@ secrets, headers, webhook bodies, or message text.
 | redis | `127.0.0.1:56379` | 6379 | Loopback only. |
 | agent-runtime | none | 8081 | Internal Compose network only. |
 | whatsapp-worker | none | — | Internal Compose network only; no host port. |
+| knowledge-embedding-worker | none | — | Internal Compose network only; no host port, no knowledge storage mount. |
+| embedding-harness | none | 8090 | Internal Compose network only; no host port, no persistent volume, read-only script mount. |
 | waha-harness | `127.0.0.1:18081` | 18081 control | Host publish is loopback-only; control on internal network requires `X-WAHA-Control-Token`. WAHA API port 3000 is internal only. No persistent volume. |
 | waha-real (optional override only) | `127.0.0.1:18082` | 3000 | Manual real-WAHA smoke only; never default or CI. |
 
@@ -184,6 +205,8 @@ real-WAHA override volume: `alulum-local-core-wahasessiondata` (defined only in
 | ADK | `GET /health/live` | 200 `{"status":"ok","service":"agent-runtime"}` |
 | ADK | `GET /health/ready` | 200 `{"status":"ready"}` when config and engine initialize |
 | whatsapp-worker | `/app/whatsapp-worker healthcheck` | exit 0 when PostgreSQL `SELECT 1` succeeds (3s timeout); never calls WAHA/ADK; never logs secrets |
+| knowledge-embedding-worker | `/app/knowledge-embedding-worker healthcheck` | exit 0 when config loads and PostgreSQL `SELECT 1` succeeds (3s open + 3s query budgets, Compose timeout 10s); never calls providers; never logs secrets |
+| embedding-harness | `GET /health`, `GET /ping` | 200 `{"status":"ok"}`; deterministic local only |
 | waha-harness | `GET /health`, `GET /ping` | 200 `{"status":"ok"}` regardless session |
 | web | `GET /api/health` | 200 `{"status":"ok"}` only when web can reach Go `GET /health/ready` (PostgreSQL, Redis, and schema), not merely process liveness |
 
@@ -215,6 +238,13 @@ dependency names, diagnostics, or secrets.
    the deterministic Node harness on the internal network with control port
    `18081` (host-published loopback-only, token-gated with
    `X-WAHA-Control-Token`). The worker uses `/app/whatsapp-worker healthcheck`.
+   `embedding-harness` runs `scripts/local/fake-embedding.mjs` on the internal
+   network port `8090` (no host port, no persistent volume). When Anvil's
+   `services/api/cmd/knowledge-embedding-worker` binary is integrated,
+   `knowledge-embedding-worker` starts after PostgreSQL is healthy and `migrate`
+   completes, with no Redis and no knowledge storage mount; before integration
+   the acceptance scripts skip only that runtime worker and still check its
+   static wiring.
 8. `web` starts after API readiness, ADK health, Better Auth migration, and
    `seed` completion. `/api/health` proxies Go `/health/ready`, so web
    readiness also means API readiness.
@@ -260,7 +290,8 @@ for the local unit, and reads it back.
 - `make local-reset CONFIRM=1` prints the exact resources and volumes it will
   remove, verifies each volume's Compose project label and name prefix, and
   removes only:
-  - project `alulum-local-core` containers (including `whatsapp-worker`,
+  - project `alulum-local-core` containers (including
+    `knowledge-embedding-worker`, `embedding-harness`, `whatsapp-worker`,
     `waha-harness`, and `waha-real` when present) and network;
   - `alulum-local-core-pgdata`;
   - `alulum-local-core-redisdata`;
@@ -372,7 +403,8 @@ initialize. The key only needs to be non-empty for local readiness. Check
 ### Docker Desktop memory pressure
 
 The stack caps memory at roughly 512 MiB (postgres), 96 MiB (redis), 256 MiB
-(api), 256 MiB (whatsapp-worker), 128 MiB (waha-harness), 640 MiB (ADK), 512 MiB
+(api), 256 MiB (whatsapp-worker), 256 MiB (knowledge-embedding-worker),
+128 MiB (embedding-harness), 128 MiB (waha-harness), 640 MiB (ADK), 512 MiB
 (web), and small one-shot jobs. If Docker Desktop is starved, stop unrelated
 containers you own, reduce build concurrency, and retry. Do not run `prune`.
 The original host had ~1 GiB free before Docker started; a full start may be
@@ -396,9 +428,12 @@ Acceptance greps the logs for each non-empty configured secret it asserts,
 including the PostgreSQL password, database URL, Better Auth/ingress/agent
 tokens, bootstrap password, staff password, both bootstrap tokens, and
 test-only `WAHA_API_KEY`/`WAHA_WEBHOOK_SECRET`/`WAHA_CONTROL_TOKEN`, and fails
-if one appears. It skips only variables that are empty. `acceptance-waha.sh`
-additionally scans service logs and harness state for WAHA secrets and fixture
-message text markers; none may appear.
+if one appears. It skips only variables that are empty. `VOYAGE_API_KEY` and
+`NEURALWATT_API_KEY` are asserted empty in default local acceptance, so no
+provider secret is expected in default logs; never put real keys in generated
+local env for acceptance. `acceptance-waha.sh` additionally scans service logs
+and harness state for WAHA secrets and fixture message text markers; none may
+appear.
 
 ### Identify only this project's resources
 
@@ -435,6 +470,80 @@ The application images are built locally:
 `docker-compose.waha.yml` pins WAHA by exact version tag, not by digest, in
 line with the stack's mutable-tag policy; the observed digest above is
 documentation only and no CI run pulls or starts real WAHA.
+
+## Gate 3A embeddings (dark local mode)
+
+Gate 3A is wired dark by default and does not change default retrieval
+(FTS-only). The default environment has:
+
+- `KNOWLEDGE_EMBEDDING_ENABLED=false`
+- `VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage`
+- `NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt`
+- blank `VOYAGE_API_KEY=` and `NEURALWATT_API_KEY=`
+- bounded controls: `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s`,
+  `KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT=10s`,
+  `KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS=3`,
+  `KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE=200ms`,
+  `KNOWLEDGE_EMBEDDING_WORKER_OWNER=local-core-embedding-worker`,
+  `KNOWLEDGE_EMBEDDING_BATCH=16`, `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS=5`,
+  `KNOWLEDGE_EMBEDDING_LEASE=60s`, `KNOWLEDGE_EMBEDDING_INTERVAL=2s`, and
+  `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT=10s`.
+
+`embedding-harness` runs `scripts/local/fake-embedding.mjs` (Node stdlib only)
+on the existing local web-tools image, internal port `8090`, no host port, no
+persistent volume, read-only script mount, and no network calls. It validates
+bearer auth and implements the exact Voyage (`POST {baseURL}/embeddings` with
+`model`, `input`, `input_type`, `output_dimension=1024`) and NeuralWatt
+(`POST {baseURL}/embeddings` with `model`, `input`, `dimensions=1024`) request
+shapes used by Anvil's provider adapters. Responses include deterministic
+1024-dimensional finite L2-normalized vectors and token usage; logs contain only
+safe event/provider/model/count fields. Run the no-Docker contract check with:
+
+```bash
+node scripts/local/fake-embedding-selftest.mjs
+```
+
+`knowledge-embedding-worker` uses the API image, entrypoint
+`/app/knowledge-embedding-worker`, PostgreSQL-only dependencies (no Redis, no
+knowledge storage mount), and a `/app/knowledge-embedding-worker healthcheck`
+command that proves config/PostgreSQL `SELECT 1` without calling providers. Its
+binary and `/app/knowledge-embed` are built conditionally by
+`services/api/Dockerfile` only when Anvil's `cmd/knowledge-embedding-worker` and
+`cmd/knowledge-embed` exist; existing image builds stay valid before
+integration. Migration `000015` seeds candidate profiles
+(`11111111-1111-4111-8111-111111111111` voyage-4-lite primary,
+`22222222-2222-4222-8222-222222222222` qwen3-embedding-8b fallback, and
+`33333333-3333-4333-8333-333333333333` voyage-4 evaluation), all inactive until
+a separate owner activation checkpoint. Backfill/status/requeue/evaluate flow
+after integration (always dry-run first):
+
+```bash
+make local-config
+make local-up
+make local-embed ARGS='status'
+make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111 --dry-run'
+make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111'
+make local-embed ARGS='requeue --profile 11111111-1111-4111-8111-111111111111'
+make local-embed ARGS='evaluate --manifest <manifest.json> --output <report.json>'
+```
+
+`--dry-run` must make no provider calls and only report counts; default local
+acceptance asserts flag false, blank provider keys, local-harness URLs, no host
+port, no Redis, and no storage mount for the embedding worker, and writes
+`$EVIDENCE_DIR/embedding.txt`. Until Anvil's binaries integrate, acceptance
+prints `SKIP: runtime knowledge-embedding-worker check awaits integrated
+services/api/cmd/knowledge-embedding-worker` and `make local-embedding-test`
+prints a clear SKIP. After integration, `ACCEPT_RESET=1 make
+local-embedding-test` creates a test-only published fixture, activates the
+primary profile only in the disposable project database, proves backfill
+dry-run enqueues nothing, runs the backfill and worker through the local fake
+provider, verifies a 1024-dimensional stored vector with matching content hash,
+and proves the API hybrid search returns that chunk (the query has no FTS
+match, so the vector path is exercised). It scans service logs for ephemeral
+provider keys and fixture content. Full product acceptance still requires
+Anvil's merged branch; no live provider evaluation runs in CI or local
+acceptance. Real provider credentials or external base URLs require a separate
+owner-approved evaluation checkpoint and must never be committed or logged.
 
 ## DLV-07 WAHA local deterministic stack and optional real smoke
 
@@ -509,20 +618,31 @@ stack remains deterministic and live-provider-free.
 
 `.github/workflows/ci.yml` runs a bounded `local-stack` job on pull requests and
 pushes. It generates a disposable `.env.local` (and verifies fresh/upgrade env
-generation, secret preservation, mode 600, and literal placeholder rejection in
-a temp copy), checks shell syntax with `bash -n scripts/local/*.sh` and
-`node --check scripts/local/fake-waha.mjs`, validates rendered default Compose
-shape (four core volumes, no optional volume/`waha-real`, loopback-only ports,
-worker/harness shapes, API/worker/web WAHA env isolation, no deterministic
-mounts), validates rendered `docker-compose.waha-test.yml` and
-`docker-compose.waha.yml` shapes, proves `COMPOSE_PROJECT_NAME=hostile make
-local-project-check` cannot redirect the project, and proves `make local-reset`
-without `CONFIRM=1` exits non-zero before touching Docker. It then runs the
-isolated core acceptance stack with `ACCEPT_RESET=1 EVIDENCE_DIR=...
-make local-test`. If the integrated `services/api/cmd/whatsapp-worker/main.go`
-exists, it runs the deterministic `ACCEPT_RESET=1 make local-waha-test` step;
-otherwise it prints a clear SKIP awaiting the integrated Anvil binary. It never
-starts real WAHA in CI. Finally it runs `scripts/local/reset-acceptance.sh`,
+generation, secret preservation including the Gate 3A defaults and blank
+provider keys, mode 600, and literal placeholder rejection in a temp copy),
+checks shell syntax with `bash -n scripts/local/*.sh` and
+`node --check scripts/local/fake-waha.mjs scripts/local/fake-embedding.mjs`,
+runs `node scripts/local/fake-embedding-selftest.mjs`, checks the Dockerfile
+conditional packaging lines for the Gate 3A binaries, validates rendered
+default Compose shape (four core volumes, no optional volume/`waha-real`,
+loopback-only ports, worker/harness shapes including dark embedding worker and
+local embedding harness with empty provider keys, API/worker/web WAHA env
+isolation, embedding provider env isolation, no deterministic mounts), validates
+rendered `docker-compose.waha-test.yml` and `docker-compose.waha.yml` shapes,
+proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect
+the project, and proves `make local-reset` without `CONFIRM=1` exits non-zero
+before touching Docker. If both Anvil embedding binaries exist, it first runs
+the deterministic embedding acceptance with
+`ACCEPT_RESET=1 make local-embedding-test`; otherwise it prints a clear SKIP
+awaiting the integrated Gate 3A binaries. It then runs the isolated core
+acceptance stack with `ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. If the
+integrated `services/api/cmd/whatsapp-worker/main.go` exists, it runs the
+deterministic `ACCEPT_RESET=1 make local-waha-test` step; otherwise it prints a
+clear SKIP awaiting the integrated Anvil binary. Embedding acceptance starts a
+subset stack that does not create the `agentdata` volume, so it is ordered
+before the full-stack acceptances and never last before the reset proof. It
+never starts real WAHA or calls live embedding providers in CI. Finally it runs
+`scripts/local/reset-acceptance.sh`,
 which creates a synthetic project-labeled
 `alulum-local-core-wahasessiondata`, invokes
 `COMPOSE_PROJECT_NAME=hostile CONFIRM=1 make local-reset`, and proves the four

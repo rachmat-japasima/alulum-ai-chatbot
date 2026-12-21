@@ -48,6 +48,27 @@ WHATSAPP_DEFAULTS=(
 )
 WHATSAPP_SECRET_KEYS=(WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN)
 
+# Gate 3A non-secret local embedding harness defaults. Provider API keys stay
+# blank/unset unless the owner supplies them for explicit evaluation; generated
+# local env never writes or generates real provider secrets.
+EMBEDDING_DEFAULTS=(
+  "KNOWLEDGE_EMBEDDING_ENABLED=false"
+  "KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s"
+  "KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT=10s"
+  "KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS=3"
+  "KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE=200ms"
+  "KNOWLEDGE_EMBEDDING_WORKER_OWNER=local-core-embedding-worker"
+  "KNOWLEDGE_EMBEDDING_BATCH=16"
+  "KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS=5"
+  "KNOWLEDGE_EMBEDDING_LEASE=60s"
+  "KNOWLEDGE_EMBEDDING_INTERVAL=2s"
+  "KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT=10s"
+  "VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage"
+  "NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt"
+  "VOYAGE_API_KEY="
+  "NEURALWATT_API_KEY="
+)
+
 LOCAL_SEED_DEFAULTS=(
   "LOCAL_SEED_ADMIN_EMAIL=local-admin@example.test"
   "LOCAL_SEED_ADMIN_PASSWORD=local-test-only-admin-password-12345"
@@ -80,6 +101,7 @@ if [ -f .env.local ]; then
   )
 
   missing_k9=()
+  missing_embedding=()
   missing_seed=()
   missing_waha=()
   missing_waha_secrets=()
@@ -87,6 +109,10 @@ if [ -f .env.local ]; then
   for entry in "${K9_DEFAULTS[@]}"; do
     key="${entry%%=*}"
     [ -n "${existing_set[$key]:-}" ] || missing_k9+=("$entry")
+  done
+  for entry in "${EMBEDDING_DEFAULTS[@]}"; do
+    key="${entry%%=*}"
+    [ -n "${existing_set[$key]:-}" ] || missing_embedding+=("$entry")
   done
   for entry in "${LOCAL_SEED_DEFAULTS[@]}"; do
     key="${entry%%=*}"
@@ -102,10 +128,11 @@ if [ -f .env.local ]; then
     fi
   done
 
-  if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ] &&
-     [ "${#missing_waha[@]}" -eq 0 ] && [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
+  if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_embedding[@]}" -eq 0 ] &&
+     [ "${#missing_seed[@]}" -eq 0 ] && [ "${#missing_waha[@]}" -eq 0 ] &&
+     [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
     chmod 600 .env.local
-    echo ".env.local already defines all K9 knowledge defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
+    echo ".env.local already defines all K9 knowledge defaults, Gate 3A embedding defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
     exit 0
   fi
 
@@ -115,6 +142,9 @@ if [ -f .env.local ]; then
   cat .env.local > "$tmp"
   if [ "${#missing_k9[@]}" -gt 0 ]; then
     append_block "$tmp" "K9 knowledge intake and worker defaults (non-secret)" "${missing_k9[@]}"
+  fi
+  if [ "${#missing_embedding[@]}" -gt 0 ]; then
+    append_block "$tmp" "Gate 3A embedding local defaults (non-secret; provider API keys blank/unset)" "${missing_embedding[@]}"
   fi
   if [ "${#missing_seed[@]}" -gt 0 ]; then
     append_block "$tmp" "Local seed test-only identity defaults" "${missing_seed[@]}"
@@ -158,7 +188,7 @@ if [ -f .env.local ]; then
   chmod 600 "$tmp"
   mv "$tmp" .env.local
   trap - EXIT
-  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
+  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_embedding[@]} Gate 3A embedding defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
   exit 0
 fi
 
@@ -198,6 +228,16 @@ sed \
   .env.local.example > "$tmp"
 
 append_block "$tmp" "K9 knowledge intake and worker defaults (non-secret)" "${K9_DEFAULTS[@]}"
+missing_embedding=()
+for entry in "${EMBEDDING_DEFAULTS[@]}"; do
+  key="${entry%%=*}"
+  if ! grep -q "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$key=" "$tmp"; then
+    missing_embedding+=("$entry")
+  fi
+done
+if [ "${#missing_embedding[@]}" -gt 0 ]; then
+  append_block "$tmp" "Gate 3A embedding local defaults (non-secret; provider API keys blank/unset)" "${missing_embedding[@]}"
+fi
 missing_waha=()
 for entry in "${WHATSAPP_DEFAULTS[@]}"; do
   key="${entry%%=*}"

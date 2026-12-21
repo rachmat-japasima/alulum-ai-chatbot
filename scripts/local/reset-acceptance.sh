@@ -119,11 +119,11 @@ grep -Fq -- "docker compose --project-name $PROJECT" "$EVIDENCE_DIR/reset-positi
 if grep -Fq -- "--project-name hostile" "$EVIDENCE_DIR/reset-positive-output.log"; then
   fail "hostile COMPOSE_PROJECT_NAME redirected the reset"
 fi
-for name in whatsapp-worker waha-harness waha-real; do
+for name in knowledge-embedding-worker whatsapp-worker embedding-harness waha-harness waha-real; do
   grep -Fq -- "$name" "$EVIDENCE_DIR/reset-positive-output.log" ||
     fail "guarded reset output does not list $name"
 done
-pass "hostile COMPOSE_PROJECT_NAME did not redirect the pinned reset; guard lists WAHA services"
+pass "hostile COMPOSE_PROJECT_NAME did not redirect the pinned reset; guard lists embedding and WAHA services"
 
 for volume in "${PROJECT_VOLUMES[@]}"; do
   if docker volume inspect "$volume" >/dev/null 2>&1; then

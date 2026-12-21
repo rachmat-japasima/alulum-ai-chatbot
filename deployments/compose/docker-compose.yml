@@ -33,6 +33,20 @@ x-knowledge-env: &knowledge-env
   KNOWLEDGE_JOB_ATTENTION_AFTER: ${KNOWLEDGE_JOB_ATTENTION_AFTER:-10m}
   KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL: ${KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL:-130s}
 
+# Gate 3A embedding provider settings. Dark by default: the feature flag is
+# false and the local provider harness is the default base URL, so the default
+# stack never calls an external provider. Provider API keys stay empty unless
+# the owner supplies them explicitly (evaluation only).
+x-embedding-provider-env: &embedding-provider-env
+  KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
+  KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: ${KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT:-10s}
+  KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: ${KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS:-3}
+  KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: ${KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE:-200ms}
+  VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+  VOYAGE_API_BASE_URL: ${VOYAGE_API_BASE_URL:-http://embedding-harness:8090/voyage}
+  NEURALWATT_API_KEY: ${NEURALWATT_API_KEY:-}
+  NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-http://embedding-harness:8090/neuralwatt}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -139,6 +153,15 @@ services:
       AUTH_JWT_JWKS_URL: ${AUTH_JWT_JWKS_URL}
       WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET}
       WAHA_SESSION: ${WAHA_SESSION:-default}
+      KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
+      KNOWLEDGE_EMBEDDING_VECTOR_BUDGET: ${KNOWLEDGE_EMBEDDING_VECTOR_BUDGET:-2s}
+      KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: ${KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT:-10s}
+      KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: ${KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS:-3}
+      KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: ${KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE:-200ms}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      VOYAGE_API_BASE_URL: ${VOYAGE_API_BASE_URL:-http://embedding-harness:8090/voyage}
+      NEURALWATT_API_KEY: ${NEURALWATT_API_KEY:-}
+      NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-http://embedding-harness:8090/neuralwatt}
       <<: *knowledge-env
     ports:
       - "127.0.0.1:18080:8080"
@@ -197,6 +220,37 @@ services:
     logging: *default-logging
     networks: [internal]
 
+  knowledge-embedding-worker:
+    image: *api-image
+    restart: unless-stopped
+    entrypoint: ["/app/knowledge-embedding-worker"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL}
+      <<: *embedding-provider-env
+      KNOWLEDGE_EMBEDDING_WORKER_OWNER: ${KNOWLEDGE_EMBEDDING_WORKER_OWNER:-local-core-embedding-worker}
+      KNOWLEDGE_EMBEDDING_BATCH: ${KNOWLEDGE_EMBEDDING_BATCH:-16}
+      KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS: ${KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS:-5}
+      KNOWLEDGE_EMBEDDING_LEASE: ${KNOWLEDGE_EMBEDDING_LEASE:-60s}
+      KNOWLEDGE_EMBEDDING_INTERVAL: ${KNOWLEDGE_EMBEDDING_INTERVAL:-2s}
+      KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT: ${KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT:-10s}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 15s
+    mem_limit: 256m
+    logging: *default-logging
+    networks: [internal]
+
   whatsapp-worker:
     image: *api-image
     restart: unless-stopped
@@ -233,6 +287,26 @@ services:
       start_period: 10s
     stop_grace_period: 15s
     mem_limit: 256m
+    logging: *default-logging
+    networks: [internal]
+
+  embedding-harness:
+    image: *web-tools-image
+    restart: unless-stopped
+    command: ["node", "/scripts/fake-embedding.mjs"]
+    environment:
+      EMBEDDING_HARNESS_PORT: "8090"
+    expose:
+      - "8090"
+    volumes:
+      - ../../scripts/local/fake-embedding.mjs:/scripts/fake-embedding.mjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 128m
     logging: *default-logging
     networks: [internal]
 
