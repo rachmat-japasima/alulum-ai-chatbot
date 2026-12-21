@@ -154,6 +154,51 @@ func ftsCandidatesToResults(candidates []ftsCandidate, limit int) []Result {
 	return results
 }
 
+// hybridResults is shared by runtime retrieval and the real-corpus evaluator.
+// It preserves the runtime fallback contract: empty vector candidates, an
+// empty fused set, or a failed evidence hydration return the original FTS
+// ranking and scores.
+func hybridResults(ctx context.Context, store HybridStore, unitID *uuid.UUID, fts []ftsCandidate, vec []vectorCandidate, limit int) ([]Result, bool) {
+	fallback := func() []Result {
+		return ftsCandidatesToResults(fts, limit)
+	}
+	if len(vec) == 0 {
+		return fallback(), false
+	}
+	fused := FuseRRF(fts, vec, limit)
+	if len(fused) == 0 {
+		return fallback(), false
+	}
+	ids := make([]uuid.UUID, 0, len(fused))
+	for _, item := range fused {
+		ids = append(ids, item.ChunkID)
+	}
+	rows, err := store.FetchPublishedChunksByIDs(ctx, unitID, ids)
+	if err != nil {
+		return fallback(), false
+	}
+	byID := make(map[uuid.UUID]Result, len(rows))
+	for _, row := range rows {
+		byID[row.ChunkID] = row
+	}
+	results := make([]Result, 0, len(fused))
+	for _, item := range fused {
+		row, ok := byID[item.ChunkID]
+		if !ok {
+			continue
+		}
+		row.Score = item.Score
+		results = append(results, row)
+	}
+	if len(results) == 0 {
+		return fallback(), false
+	}
+	if len(results) > limit {
+		results = results[:limit]
+	}
+	return results, true
+}
+
 // normalizeProfileFloor converts min_cosine_similarity into the maximum
 // accepted cosine distance. A nil floor disables rejection.
 func normalizeProfileFloor(profile embedding.Profile) *float64 {

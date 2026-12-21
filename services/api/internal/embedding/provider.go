@@ -83,6 +83,24 @@ type ProviderFactory interface {
 	ForProfile(Profile) (Embedder, error)
 }
 
+// ResponseMetadata is observability emitted after a successful provider
+// response. It deliberately excludes request/response bodies, headers,
+// endpoints, and credentials.
+type ResponseMetadata struct {
+	ProfileID      string
+	Provider       string
+	RequestedModel string
+	ResponseModel  string
+	Operation      string
+	InputTokens    int
+	TotalTokens    int
+	DurationMS     float64
+}
+
+type ResponseObserver interface {
+	ObserveProviderResponse(ResponseMetadata)
+}
+
 type ProviderConfig struct {
 	VoyageAPIKey      string
 	VoyageBaseURL     string
@@ -92,6 +110,7 @@ type ProviderConfig struct {
 	MaxAttempts       int
 	RetryBaseDelay    time.Duration
 	HTTPClient        *http.Client
+	Observer          ResponseObserver
 }
 
 type Providers struct {
@@ -149,6 +168,7 @@ func (p Providers) ForProfile(profile Profile) (Embedder, error) {
 		profile: profile, apiKey: apiKey, endpoint: baseURL + "/embeddings",
 		client: client, timeout: cfg.RequestTimeout,
 		maxAttempts: cfg.MaxAttempts, retryBase: cfg.RetryBaseDelay,
+		observer: cfg.Observer,
 	}, nil
 }
 
@@ -160,6 +180,7 @@ type httpEmbedder struct {
 	timeout     time.Duration
 	maxAttempts int
 	retryBase   time.Duration
+	observer    ResponseObserver
 }
 
 func (e *httpEmbedder) Profile() Profile { return e.profile }
@@ -284,6 +305,7 @@ func (e *httpEmbedder) doOnce(ctx context.Context, texts []string, query bool) (
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 
+	requestStarted := time.Now()
 	response, err := e.client.Do(request)
 	if err != nil {
 		if callCtx.Err() != nil {
@@ -327,6 +349,7 @@ func (e *httpEmbedder) doOnce(ctx context.Context, texts []string, query bool) (
 			Index     int       `json:"index"`
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil || len(decoded.Data) != len(inputs) {
 		return nil, &ProviderError{Code: CodeProviderInvalidBody}
@@ -343,6 +366,35 @@ func (e *httpEmbedder) doOnce(ctx context.Context, texts []string, query bool) (
 	validated, err := ValidateVectors(ordered, len(inputs))
 	if err != nil {
 		return nil, &ProviderError{Code: CodeProviderInvalidBody}
+	}
+	if e.observer != nil {
+		var usage struct {
+			InputTokens  int `json:"input_tokens"`
+			PromptTokens int `json:"prompt_tokens"`
+			TotalTokens  int `json:"total_tokens"`
+		}
+		_ = json.Unmarshal(decoded.Usage, &usage)
+		inputTokens := usage.InputTokens
+		if inputTokens == 0 {
+			inputTokens = usage.PromptTokens
+		}
+		if inputTokens == 0 {
+			inputTokens = usage.TotalTokens
+		}
+		totalTokens := usage.TotalTokens
+		if totalTokens == 0 {
+			totalTokens = inputTokens
+		}
+		operation := "documents"
+		if query {
+			operation = "query"
+		}
+		e.observer.ObserveProviderResponse(ResponseMetadata{
+			ProfileID: e.profile.ID, Provider: e.profile.Provider,
+			RequestedModel: e.profile.Model, ResponseModel: decoded.Model,
+			Operation: operation, InputTokens: inputTokens, TotalTokens: totalTokens,
+			DurationMS: float64(time.Since(requestStarted).Microseconds()) / 1000,
+		})
 	}
 	return validated, nil
 }

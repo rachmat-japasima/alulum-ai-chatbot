@@ -62,6 +62,7 @@ type Config struct {
 	KnowledgeJobAttentionAfter         time.Duration
 	KnowledgeIdempotencyInProgressTTL  time.Duration
 	KnowledgeEmbeddingEnabled          bool
+	KnowledgeEmbeddingEvalLive         bool
 	KnowledgeEmbeddingVectorBudget     time.Duration
 	KnowledgeEmbeddingProviderTimeout  time.Duration
 	KnowledgeEmbeddingProviderAttempts int
@@ -187,6 +188,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeEmbeddingEvalLive, err = boolEnv("KNOWLEDGE_EMBEDDING_EVAL_LIVE", false); err != nil {
 		return Config{}, err
 	}
 	if cfg.KnowledgeEmbeddingVectorBudget, err = durationEnv("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", 2*time.Second); err != nil {

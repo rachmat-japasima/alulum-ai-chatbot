@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
@@ -109,5 +110,39 @@ func TestEvaluateCommandRejectsInvalidArguments(t *testing.T) {
 		if err := run(args, &stdout, &stderr); err == nil {
 			t.Fatalf("args %v accepted", args)
 		}
+	}
+}
+
+func TestEvaluateCorpusFailsClosedWithoutExplicitLiveMode(t *testing.T) {
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_LIVE", "false")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL", "")
+	t.Setenv("VOYAGE_API_KEY", "")
+	t.Setenv("NEURALWATT_API_KEY", "")
+	manifestPath, _ := writeEvalManifest(t, t.TempDir())
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "KNOWLEDGE_EMBEDDING_EVAL_LIVE") {
+		t.Fatalf("error = %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestEvaluateCorpusRejectsFixtureManifestBeforeDatabaseOrProviderUse(t *testing.T) {
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_LIVE", "true")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL", "")
+	t.Setenv("VOYAGE_API_KEY", "")
+	t.Setenv("NEURALWATT_API_KEY", "")
+	manifestPath, _ := writeEvalManifest(t, t.TempDir())
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "fixture-only manifest is rejected") {
+		t.Fatalf("error = %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q", stdout.String())
 	}
 }

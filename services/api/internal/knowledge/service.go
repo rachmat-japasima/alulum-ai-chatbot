@@ -176,43 +176,7 @@ func (s *Service) searchHybrid(ctx context.Context, store HybridStore, scope uui
 	if fts.err != nil {
 		return nil, fts.err
 	}
-	fallback := func() []Result {
-		return ftsCandidatesToResults(fts.candidates, limit)
-	}
-	if len(vectorCandidates) == 0 {
-		return fallback(), nil
-	}
-	fused := FuseRRF(fts.candidates, vectorCandidates, limit)
-	if len(fused) == 0 {
-		return fallback(), nil
-	}
-	ids := make([]uuid.UUID, 0, len(fused))
-	for _, item := range fused {
-		ids = append(ids, item.ChunkID)
-	}
-	rows, err := store.FetchPublishedChunksByIDs(ctx, unitID, ids)
-	if err != nil {
-		return fallback(), nil
-	}
-	byID := make(map[uuid.UUID]Result, len(rows))
-	for _, row := range rows {
-		byID[row.ChunkID] = row
-	}
-	results := make([]Result, 0, len(fused))
-	for _, item := range fused {
-		row, ok := byID[item.ChunkID]
-		if !ok {
-			continue
-		}
-		row.Score = item.Score
-		results = append(results, row)
-	}
-	if len(results) == 0 {
-		return fallback(), nil
-	}
-	if len(results) > limit {
-		results = results[:limit]
-	}
+	results, _ := hybridResults(ctx, store, unitID, fts.candidates, vectorCandidates, limit)
 	return results, nil
 }
 

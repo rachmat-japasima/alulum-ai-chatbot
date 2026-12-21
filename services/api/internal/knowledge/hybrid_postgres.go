@@ -10,14 +10,21 @@ import (
 	"gorm.io/gorm"
 )
 
+// knowledgeAsOfDateSQL resolves the retrieval as-of date. Runtime requests
+// leave the GUC unset and keep CURRENT_DATE; the evaluation harness sets it on
+// its isolated scratch connection only.
+const knowledgeAsOfDateSQL = `COALESCE(NULLIF(current_setting('alulum.knowledge_as_of', true), ''), CURRENT_DATE::text)::date`
+
 const knowledgeEligibilityPredicates = `
 	documents.status = 'published'
 	AND documents.archived_at IS NULL
 	AND length(trim(documents.title)) > 0
 	AND versions.status = 'published'
 	AND versions.published_at IS NOT NULL
-	AND (versions.valid_from IS NULL OR versions.valid_from <= CURRENT_DATE)
-	AND (versions.valid_until IS NULL OR versions.valid_until >= CURRENT_DATE)
+	AND (NULLIF(current_setting('alulum.knowledge_as_of', true), '') IS NULL
+		OR versions.published_at < ((` + knowledgeAsOfDateSQL + ` + 1)::timestamp AT TIME ZONE 'UTC'))
+	AND (versions.valid_from IS NULL OR versions.valid_from <= ` + knowledgeAsOfDateSQL + `)
+	AND (versions.valid_until IS NULL OR versions.valid_until >= ` + knowledgeAsOfDateSQL + `)
 	AND length(trim(chunks.content)) > 0`
 
 const knowledgeScopePredicate = `

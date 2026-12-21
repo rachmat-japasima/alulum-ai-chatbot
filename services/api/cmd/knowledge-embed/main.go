@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 )
@@ -26,7 +27,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: knowledge-embed <backfill|status|requeue|evaluate> [flags]")
+		return errors.New("usage: knowledge-embed <backfill|status|requeue|evaluate|evaluate-corpus> [flags]")
 	}
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -34,8 +35,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	profileValue := flags.String("profile", "", "embedding profile UUID")
 	dryRun := flags.Bool("dry-run", false, "report backfill counts without enqueueing jobs")
 	maxAttempts := flags.Int("max-attempts", 0, "maximum embedding attempts (1-5); defaults to config")
-	manifest := flags.String("manifest", "", "evaluation fixture manifest path")
+	manifest := flags.String("manifest", "", "evaluation manifest path")
 	output := flags.String("output", "", "evaluation report output path")
+	asOf := flags.String("as-of", "", "real-corpus evaluation as-of date (YYYY-MM-DD)")
+	markdown := flags.String("markdown", "", "real-corpus Markdown report output path")
+	frozenVectors := flags.String("frozen-vectors", "", "frozen vector cache path (read when present; written after live generation)")
+	refreshVectors := flags.Bool("refresh-vectors", false, "call live providers, compare drift against --frozen-vectors, and replace the cache")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -64,6 +69,57 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return writeJSON(stdout, map[string]any{"output": *output, "report_sha256": report.ReportSHA256})
 		}
 		return writeJSON(stdout, report)
+	}
+	if command == "evaluate-corpus" {
+		evalCfg, err := config.LoadEmbeddingEval()
+		if err != nil {
+			return err
+		}
+		if !evalCfg.Live {
+			return errors.New("real-corpus evaluation is disabled; set KNOWLEDGE_EMBEDDING_EVAL_LIVE=true explicitly")
+		}
+		usage := knowledge.NewEvalProviderUsageRecorder()
+		providers := embedding.Providers{Config: embedding.ProviderConfig{
+			VoyageAPIKey: evalCfg.VoyageAPIKey, VoyageBaseURL: evalCfg.VoyageAPIBaseURL,
+			NeuralWattAPIKey: evalCfg.NeuralWattAPIKey, NeuralWattBaseURL: evalCfg.NeuralWattAPIBaseURL,
+			RequestTimeout: evalCfg.ProviderTimeout, MaxAttempts: evalCfg.ProviderMaxAttempts,
+			RetryBaseDelay: evalCfg.ProviderRetryBase, Observer: usage,
+		}}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		result, err := knowledge.RunEvalCorpus(ctx, knowledge.EvalCorpusRunOptions{
+			Live: evalCfg.Live, ManifestPath: *manifest, AsOf: *asOf,
+			FrozenVectorsPath: *frozenVectors, RefreshVectors: *refreshVectors,
+			AdminDatabaseURL: evalCfg.AdminDatabaseURL, Providers: providers, Usage: usage,
+			Batch: evalCfg.ProviderBatch, VectorBudget: evalCfg.VectorBudget,
+		})
+		if err != nil {
+			return err
+		}
+		if result.FrozenVectors != nil {
+			if err := writeFrozenVectorCache(*frozenVectors, result.FrozenVectors); err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(*markdown) != "" {
+			if err := os.WriteFile(*markdown, knowledge.RenderEvalCorpusMarkdown(result.Report), 0o644); err != nil {
+				return errors.New("write Markdown evaluation report")
+			}
+		}
+		if strings.TrimSpace(*output) != "" {
+			if err := writeArtifact(*output, result.Report); err != nil {
+				return err
+			}
+			summary := map[string]any{"output": *output, "report_sha256": result.Report.ReportSHA256}
+			if strings.TrimSpace(*markdown) != "" {
+				summary["markdown"] = *markdown
+			}
+			if result.FrozenVectors != nil {
+				summary["frozen_vectors"] = *frozenVectors
+			}
+			return writeJSON(stdout, summary)
+		}
+		return writeJSON(stdout, result.Report)
 	}
 
 	cfg, err := config.Load()
@@ -142,4 +198,26 @@ func writeJSON(writer io.Writer, value any) error {
 	}
 	_, err = writer.Write(append(encoded, '\n'))
 	return err
+}
+
+func writeArtifact(path string, value any) error {
+	encoded, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return errors.New("encode evaluation artifact")
+	}
+	if err := os.WriteFile(path, append(encoded, '\n'), 0o644); err != nil {
+		return errors.New("write evaluation artifact")
+	}
+	return nil
+}
+
+func writeFrozenVectorCache(path string, cache *knowledge.EvalVectorCache) error {
+	encoded, err := json.Marshal(cache)
+	if err != nil {
+		return errors.New("encode frozen vector cache")
+	}
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		return errors.New("write frozen vector cache")
+	}
+	return nil
 }

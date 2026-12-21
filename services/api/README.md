@@ -8,7 +8,7 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 - `cmd/migrate` applies embedded, versioned SQL migrations.
 - `cmd/knowledge-worker` runs the knowledge extraction worker against the PostgreSQL ingestion queue.
 - `cmd/knowledge-embedding-worker` runs the separate embedding worker against the PostgreSQL embedding queue.
-- `cmd/knowledge-embed` provides backfill, status, requeue, and offline fixture-evaluation commands.
+- `cmd/knowledge-embed` provides backfill, status, requeue, offline fixture evaluation, and owner-triggered real-corpus evaluation commands.
 - `internal/httpapi` owns transport concerns and standard response envelopes.
 - `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
 - `internal/education` is the first scoped application service.
@@ -148,15 +148,18 @@ go run ./cmd/knowledge-embed backfill --profile 11111111-1111-4111-8111-11111111
 go run ./cmd/knowledge-embed status [--profile <id>]
 go run ./cmd/knowledge-embed requeue --profile <id>
 go run ./cmd/knowledge-embed evaluate --manifest <fixture.json> [--output <report.json>]
+go run ./cmd/knowledge-embed evaluate-corpus --manifest <locked-manifest.json> --as-of 2026-06-01 \
+  --output <report.json> --markdown <report.md> --frozen-vectors <vectors.json>
 ```
 
-Backfill is idempotent and resumable, dry-run reports counts/token estimate without enqueueing or provider calls, and `evaluate` is fully offline (no DB or provider config required). Profiles are seeded as `candidate`; production activation/cutover is a separate owner checkpoint, and rollback is setting `KNOWLEDGE_EMBEDDING_ENABLED=false`. Compose/service/env wiring is owned by Rig; this repository publishes only the env names and worker contract above. Never commit real `VOYAGE_API_KEY` or `NEURALWATT_API_KEY` values.
+Backfill is idempotent and resumable, dry-run reports counts/token estimate without enqueueing or provider calls, and `evaluate` is fully offline and accepts only fixture manifests (no DB or provider config required). `evaluate-corpus` is fail-closed unless `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true`, and it refuses to run with `APP_ENV=production`. It requires a dedicated disposable PostgreSQL server in `KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL`, creates a random scratch database, applies migrations 1 through 15, activates profiles only there, and drops the database on exit. Never point that URL at production. The manifest `code_sha` is verified from Go build metadata or, in a linked worktree without that metadata, from `HEAD` only when the Go and migration source tree is clean. Existing `--frozen-vectors` files are validated and replayed without provider calls. A missing cache is written after explicit live generation, while `--refresh-vectors` compares live vectors with the existing cache and records drift separately. Provider configuration and secrets are required only when live vectors must be generated. Profiles remain seeded as `candidate` in application databases. Production activation/cutover is a separate owner checkpoint, and rollback is setting `KNOWLEDGE_EMBEDDING_ENABLED=false`. Compose/service/env wiring is owned by Rig. Never commit real `VOYAGE_API_KEY` or `NEURALWATT_API_KEY` values.
 
 Focused embedding tests:
 
 ```sh
 go test ./internal/embedding ./internal/config ./internal/knowledge -run 'Test(Embedding|Hybrid|FuseRRF|Eval|Voyage|NeuralWatt|Provider|Fake)' -count=1
 TEST_DATABASE_URL="$DATABASE_URL" go test ./internal/knowledge -run 'TestKnowledgeEmbedding' -count=1
+TEST_DATABASE_URL='postgres://.../postgres' go test ./internal/knowledge -run 'TestEvalCorpus' -count=1
 ```
 
 ## Development identity and RBAC seed
