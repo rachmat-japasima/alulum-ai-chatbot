@@ -633,6 +633,17 @@ jobs:
           grep -Fq "refusing reset" "$EVIDENCE_DIR/reset-rejection.log"
           [ "$(docker ps -aq | sort)" = "$containers_before" ]
           [ "$(docker volume ls -q | sort)" = "$volumes_before" ]
+      # Embedding acceptance starts a subset stack (no agentdata volume), so run
+      # it before the full-stack acceptances that leave all four volumes for the
+      # guarded reset proof at the end.
+      - name: Run deterministic embedding acceptance when binaries exist
+        run: |
+          set -euo pipefail
+          if [[ -f services/api/cmd/knowledge-embedding-worker/main.go && -f services/api/cmd/knowledge-embed/main.go ]]; then
+            ACCEPT_RESET=1 make local-embedding-test
+          else
+            echo "SKIP: deterministic embedding acceptance awaits integrated Gate 3A binaries"
+          fi
       - name: Run isolated acceptance stack
         run: ACCEPT_RESET=1 make local-test
       - name: Run deterministic WAHA acceptance when worker exists
@@ -642,14 +653,6 @@ jobs:
             ACCEPT_RESET=1 make local-waha-test
           else
             echo "SKIP: deterministic WAHA acceptance awaits integrated services/api/cmd/whatsapp-worker (Anvil DLV-07)"
-          fi
-      - name: Run deterministic embedding acceptance when binaries exist
-        run: |
-          set -euo pipefail
-          if [[ -f services/api/cmd/knowledge-embedding-worker/main.go && -f services/api/cmd/knowledge-embed/main.go ]]; then
-            ACCEPT_RESET=1 make local-embedding-test
-          else
-            echo "SKIP: deterministic embedding acceptance awaits integrated Gate 3A binaries"
           fi
       - name: Prove positive guarded reset is project-scoped
         run: bash scripts/local/reset-acceptance.sh

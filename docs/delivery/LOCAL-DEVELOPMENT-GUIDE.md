@@ -631,14 +631,17 @@ isolation, embedding provider env isolation, no deterministic mounts), validates
 rendered `docker-compose.waha-test.yml` and `docker-compose.waha.yml` shapes,
 proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect
 the project, and proves `make local-reset` without `CONFIRM=1` exits non-zero
-before touching Docker. It then runs the isolated core acceptance stack with
-`ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. If the integrated
-`services/api/cmd/whatsapp-worker/main.go` exists, it runs the deterministic
-`ACCEPT_RESET=1 make local-waha-test` step; otherwise it prints a clear SKIP
-awaiting the integrated Anvil binary. If both Anvil embedding binaries exist,
-it runs `ACCEPT_RESET=1 make local-embedding-test`; otherwise it prints a clear
-SKIP awaiting the integrated Gate 3A binaries. It never starts real WAHA or
-calls live embedding providers in CI. Finally it runs
+before touching Docker. If both Anvil embedding binaries exist, it first runs
+the deterministic embedding acceptance with
+`ACCEPT_RESET=1 make local-embedding-test`; otherwise it prints a clear SKIP
+awaiting the integrated Gate 3A binaries. It then runs the isolated core
+acceptance stack with `ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. If the
+integrated `services/api/cmd/whatsapp-worker/main.go` exists, it runs the
+deterministic `ACCEPT_RESET=1 make local-waha-test` step; otherwise it prints a
+clear SKIP awaiting the integrated Anvil binary. Embedding acceptance starts a
+subset stack that does not create the `agentdata` volume, so it is ordered
+before the full-stack acceptances and never last before the reset proof. It
+never starts real WAHA or calls live embedding providers in CI. Finally it runs
 `scripts/local/reset-acceptance.sh`,
 which creates a synthetic project-labeled
 `alulum-local-core-wahasessiondata`, invokes
