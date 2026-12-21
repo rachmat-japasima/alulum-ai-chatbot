@@ -7,15 +7,26 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 )
 
 type Service struct {
-	store  Store
-	access PrincipalLoader
+	store   Store
+	access  PrincipalLoader
+	options ServiceOptions
 }
 
 func NewService(store Store, accessService PrincipalLoader) *Service {
-	return &Service{store: store, access: accessService}
+	return NewServiceWithOptions(store, accessService, ServiceOptions{})
+}
+
+func NewServiceWithOptions(store Store, accessService PrincipalLoader, options ServiceOptions) *Service {
+	if options.VectorBudget <= 0 {
+		options.VectorBudget = DefaultVectorBudget
+	}
+	return &Service{store: store, access: accessService, options: options}
 }
 
 func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResponse, error) {
@@ -57,7 +68,7 @@ func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResp
 		if !principal.AllowsUnit(PermissionRead, *execution.EducationUnitID) {
 			return SearchResponse{}, ErrScopeForbidden
 		}
-		results, err = s.store.SearchPublishedChunks(ctx, *execution.EducationUnitID, request.Query, request.Limit)
+		results, err = s.searchScoped(ctx, *execution.EducationUnitID, request.Query, request.Limit)
 		if err != nil {
 			return SearchResponse{}, err
 		}
@@ -68,7 +79,7 @@ func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResp
 		if !validatedAllUnits(execution.RunMetadata) {
 			return SearchResponse{}, ErrScopeForbidden
 		}
-		results, err = s.store.SearchPublishedChunksAllUnits(ctx, request.Query, request.Limit)
+		results, err = s.searchScoped(ctx, uuid.Nil, request.Query, request.Limit)
 		if err != nil {
 			return SearchResponse{}, err
 		}
@@ -124,4 +135,85 @@ func truncateRunes(value string, limit int) string {
 	}
 	runes := []rune(value)
 	return string(runes[:limit])
+}
+
+func (s *Service) searchScoped(ctx context.Context, scope uuid.UUID, query string, limit int) ([]Result, error) {
+	if !s.options.EmbeddingEnabled {
+		return s.searchFTS(ctx, scope, query, limit)
+	}
+	hybridStore, ok := s.store.(HybridStore)
+	if !ok {
+		return s.searchFTS(ctx, scope, query, limit)
+	}
+	var unitID *uuid.UUID
+	if scope != uuid.Nil {
+		unitID = &scope
+	}
+	return s.searchHybrid(ctx, hybridStore, scope, unitID, query, limit)
+}
+
+func (s *Service) searchFTS(ctx context.Context, scope uuid.UUID, query string, limit int) ([]Result, error) {
+	if scope == uuid.Nil {
+		return s.store.SearchPublishedChunksAllUnits(ctx, query, limit)
+	}
+	return s.store.SearchPublishedChunks(ctx, scope, query, limit)
+}
+
+type ftsSearchResult struct {
+	candidates []ftsCandidate
+	err        error
+}
+
+func (s *Service) searchHybrid(ctx context.Context, store HybridStore, scope uuid.UUID, unitID *uuid.UUID, query string, limit int) ([]Result, error) {
+	ftsChannel := make(chan ftsSearchResult, 1)
+	go func() {
+		candidates, err := store.SearchPublishedChunksRanked(ctx, unitID, query, EmbeddingCandidatePool)
+		ftsChannel <- ftsSearchResult{candidates: candidates, err: err}
+	}()
+
+	vectorCandidates := s.queryVectorCandidates(ctx, store, unitID, query)
+	fts := <-ftsChannel
+	if fts.err != nil {
+		return nil, fts.err
+	}
+	results, _ := hybridResults(ctx, store, unitID, fts.candidates, vectorCandidates, limit)
+	return results, nil
+}
+
+func (s *Service) queryVectorCandidates(ctx context.Context, store HybridStore, unitID *uuid.UUID, query string) []vectorCandidate {
+	if s.options.Providers == nil {
+		return nil
+	}
+	profiles, err := store.ActiveEmbeddingProfiles(ctx)
+	if err != nil || len(profiles) == 0 {
+		return nil
+	}
+	budgetCtx, cancel := context.WithTimeout(ctx, s.options.VectorBudget)
+	defer cancel()
+	for _, profile := range profiles {
+		if budgetCtx.Err() != nil {
+			return nil
+		}
+		embedder, err := s.options.Providers.ForProfile(profile)
+		if err != nil {
+			continue
+		}
+		vector, err := embedder.EmbedQuery(budgetCtx, query)
+		if err != nil {
+			continue
+		}
+		normalized, err := embedding.ValidateVector(vector)
+		if err != nil {
+			continue
+		}
+		candidates, err := store.SearchPublishedChunkVectors(budgetCtx, unitID, profile, normalized, EmbeddingCandidatePool)
+		if err != nil {
+			return nil
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+		return candidates
+	}
+	return nil
 }

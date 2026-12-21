@@ -66,6 +66,8 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 
 	applyKnowledgeMigration(t, client.SQL, 12, "up")
 	applyKnowledgeMigration(t, client.SQL, 13, "up")
+	applyKnowledgeMigration(t, client.SQL, 14, "up")
+	applyKnowledgeMigration(t, client.SQL, 15, "up")
 
 	t.Run("backfills provenance and normalizes lifecycle values", func(t *testing.T) {
 		assertQueryValue(t, client.SQL, `
@@ -440,6 +442,8 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		applyKnowledgeMigration(t, client.SQL, 15, "down")
+		applyKnowledgeMigration(t, client.SQL, 14, "down")
 		applyKnowledgeMigration(t, client.SQL, 13, "down")
 		assertColumnMissing(t, client.SQL, "knowledge_document_versions", "version_notes")
 		applyKnowledgeMigration(t, client.SQL, 12, "down")
@@ -452,6 +456,8 @@ func TestKnowledgeIntakeMigrationAndSchema(t *testing.T) {
 
 		applyKnowledgeMigration(t, client.SQL, 12, "up")
 		applyKnowledgeMigration(t, client.SQL, 13, "up")
+		applyKnowledgeMigration(t, client.SQL, 14, "up")
+		applyKnowledgeMigration(t, client.SQL, 15, "up")
 		assertColumn(t, client.SQL, "knowledge_document_versions", "version_notes", "YES", "")
 		assertQueryValue(t, client.SQL, `
 			SELECT status || '|' || created_by::text

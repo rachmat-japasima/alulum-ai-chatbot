@@ -1,6 +1,6 @@
 # 08 — Data Model (Logical)
 
-Dokumen ini mendefinisikan domain dan entitas logis. Skema knowledge v1 diimplementasikan melalui migration `services/api/migrations/000001_initial_schema.up.sql`, `000012_knowledge_intake.up.sql`, dan `000013_knowledge_version_notes.up.sql`.
+Dokumen ini mendefinisikan domain dan entitas logis. Skema knowledge v1 diimplementasikan melalui migration `services/api/migrations/000001_initial_schema.up.sql`, `000012_knowledge_intake.up.sql`, `000013_knowledge_version_notes.up.sql`, dan `000015_knowledge_embeddings.up.sql` (embedding gelap Gate 3A).
 
 ## 1. Authentication and authorization
 
@@ -105,7 +105,7 @@ Constraint penting:
 
 - `version_id`, `sequence` (unik per versi), `content`, `metadata` JSONB, `created_at`.
 - `search_vector` tsvector generated untuk PostgreSQL FTS (`to_tsvector('simple', coalesce(content, ''))`).
-- `embedding` vector nullable tanpa dimensi. Kolom ini sengaja dibiarkan unresolved sampai keputusan Gate 3A/ADR-009; migration v1 tidak menambah dimensi, provider, model, atau vector index.
+- `embedding` vector nullable tanpa dimensi. Kolom legacy ini sengaja tidak diubah oleh migration `000015` dan tidak pernah diisi oleh kode; selalu NULL. Vector embedding disimpan di `knowledge_chunk_embeddings`.
 - Chunk dibentuk saat publish dari snapshot extraction (maks. 1,000 chunk, maks. 1,200 code point per chunk) dan dipertahankan saat versi superseded/archived.
 
 ### 4.4 `knowledge_reviews`
@@ -151,11 +151,23 @@ Reservasi in-progress commit terpisah; update ke completed, baris dokumen/versi,
 - `review_count` (version detail): total tidak terbatas via `count(*) OVER ()`; UI dapat menampilkan "N total, terbaru 100".
 - `last_review` tetap review terbaru atau null dan sama dengan `reviews[0]` bila ada.
 
+### 4.8 `embedding_configs`, `knowledge_chunk_embeddings`, dan `knowledge_embedding_jobs` (Gate 3A)
+
+Perubahan migration `000015_knowledge_embeddings`:
+
+- `embedding_configs.dimension` menjadi `NOT NULL CHECK (dimension = 1024)`; kolom baru `role` (`primary`, `fallback`, `evaluation`), `adapter_version`, `settings` JSONB non-rahasia (mis. `min_cosine_similarity`). Partial unique index menjaga satu primary aktif (`status='active'`) dan maksimal satu fallback aktif. Seed candidate tetap tanpa aktivasi: Voyage `voyage-4-lite` primary (`11111111-1111-4111-8111-111111111111`), NeuralWatt `qwen3-embedding-8b` fallback (`22222222-2222-4222-8222-222222222222`), Voyage `voyage-4` evaluation (`33333333-3333-4333-8333-333333333333`). Provider/model/dimension/adapter_version immutable setelah ada job atau vector.
+- `knowledge_chunk_embeddings`: PK `(chunk_id, embedding_config_id)`, `embedding vector(1024) NOT NULL`, `content_sha256 char(64)` lowercase hex, `created_at`; FK chunk cascade dan config restrict. Partial HNSW cosine index per profile (`m=16, ef_construction=64`) pada `embedding_config_id` tetap.
+- `knowledge_embedding_jobs`: antrean embedding PostgreSQL dengan `chunk_id`, `embedding_config_id`, `content_sha256`, `state` (`queued`, `leased`, `succeeded`, `failed`, `cancelled`), `attempts` 0..5 dan `max_attempts` 1..5, `available_at`, lease owner/expiry, `fencing_generation`, `last_error_code`, timestamp. Partial unique index aktif menjaga satu job `queued`/`leased` per `(chunk_id, embedding_config_id)`.
+
+Publish menyisipkan chunk (dengan `knowledge_chunks.embedding` NULL) dan job untuk profile aktif primary/fallback dalam satu transaksi; tidak ada panggilan provider saat publish. Worker embedding terpisah (`cmd/knowledge-embedding-worker`) hanya mengklaim job saat `KNOWLEDGE_EMBEDDING_ENABLED=true`; saat `false` worker idle tanpa klaim atau panggilan provider. Saat aktif, worker memvalidasi ulang status published/non-archived, hash konten, title, unit, dan isi chunk sebelum panggilan provider; validity-window selalu ditegakkan saat retrieval.
+
 ## 5. Configuration and audit
 
 - `ai_provider_configs`
 - `ai_model_configs`
 - `embedding_configs`
+- `knowledge_chunk_embeddings`
+- `knowledge_embedding_jobs`
 - `bot_settings`
 - `unit_fallback_contacts`
 - `audit_logs`
@@ -178,6 +190,8 @@ Credential provider harus dienkripsi atau disimpan melalui secret management; ja
 
 PostgreSQL menjadi source of truth. Redis dapat menyimpan cache, lock, debounce, dan ephemeral state. Redis restart tidak boleh menghilangkan conversation history. Ingestion knowledge tidak membutuhkan Redis.
 
-## 8. Embedding data (Gate 3A — belum diimplementasikan)
+## 8. Embedding data (Gate 3A — implementasi gelap)
 
-Rencana data embedding (provider, model, dimension, created_at, chunk/version reference) tetap berada di bawah Gate 3A/DLV-06 yang berstatus `BLOCKED`. Tidak ada provider, model, dimensi, tabel config terpakai, atau vector index yang ditetapkan di skema v1 selain kolom nullable `knowledge_chunks.embedding` yang sengaja unresolved. Jangan mencampur embedding dari model/dimensi berbeda tanpa strategi pemisahan dan re-index setelah Gate 3A disetujui.
+Provider/model/dimensi embedding sudah ditetapkan (Voyage `voyage-4-lite` primary dan NeuralWatt `qwen3-embedding-8b` fallback, keduanya 1024 dimensi; `voyage-4` evaluation) dan migration `000015` menambahkan tabel serta index di bagian 4.8. Default runtime tetap gelap: `KNOWLEDGE_EMBEDDING_ENABLED=false`, profile seed masih `candidate`, dan retrieval tetap FTS-only sampai aktivasi/cutover disetujui owner secara terpisah.
+
+Jangan mencampur embedding dari provider/model/dimensi/adapter_version berbeda dalam satu profile atau query tanpa pemisahan dan re-index.

@@ -139,6 +139,92 @@ func TestJWTClockSkewCannotExtendExpiryGrace(t *testing.T) {
 	}
 }
 
+func TestEmbeddingConfigDefaultsParsingAndBounds(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AGENT_RUNTIME_URL", "")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "")
+	for _, key := range []string{
+		"KNOWLEDGE_EMBEDDING_ENABLED", "KNOWLEDGE_EMBEDDING_VECTOR_BUDGET",
+		"KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", "KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS",
+		"KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "KNOWLEDGE_EMBEDDING_BATCH",
+		"KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", "KNOWLEDGE_EMBEDDING_LEASE",
+		"KNOWLEDGE_EMBEDDING_INTERVAL", "KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT",
+		"VOYAGE_API_KEY", "VOYAGE_API_BASE_URL", "NEURALWATT_API_KEY", "NEURALWATT_API_BASE_URL",
+	} {
+		t.Setenv(key, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.KnowledgeEmbeddingEnabled || cfg.KnowledgeEmbeddingVectorBudget != 2*time.Second ||
+		cfg.KnowledgeEmbeddingProviderTimeout != 10*time.Second || cfg.KnowledgeEmbeddingProviderAttempts != 3 ||
+		cfg.KnowledgeEmbeddingRetryBaseDelay != 200*time.Millisecond || cfg.KnowledgeEmbeddingBatch != 16 ||
+		cfg.KnowledgeEmbeddingMaxAttempts != 5 || cfg.KnowledgeEmbeddingLease != 60*time.Second ||
+		cfg.KnowledgeEmbeddingInterval != 2*time.Second || cfg.KnowledgeEmbeddingShutdownTimeout != 10*time.Second ||
+		cfg.VoyageAPIBaseURL != "https://api.voyageai.com/v1" || cfg.NeuralWattAPIBaseURL != "" {
+		t.Fatalf("unexpected embedding defaults: %+v", cfg)
+	}
+	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "true")
+	t.Setenv("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "1500ms")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", "7s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", "4")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "300ms")
+	t.Setenv("KNOWLEDGE_EMBEDDING_BATCH", "8")
+	t.Setenv("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", "2")
+	t.Setenv("KNOWLEDGE_EMBEDDING_LEASE", "45s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_INTERVAL", "3s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", "12s")
+	t.Setenv("VOYAGE_API_KEY", "voyage-placeholder")
+	t.Setenv("VOYAGE_API_BASE_URL", "https://voyage.example.test/v1")
+	t.Setenv("NEURALWATT_API_KEY", "neuralwatt-placeholder")
+	t.Setenv("NEURALWATT_API_BASE_URL", "https://neuralwatt.example.test/v1")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.KnowledgeEmbeddingEnabled || cfg.KnowledgeEmbeddingVectorBudget != 1500*time.Millisecond ||
+		cfg.KnowledgeEmbeddingProviderTimeout != 7*time.Second || cfg.KnowledgeEmbeddingProviderAttempts != 4 ||
+		cfg.KnowledgeEmbeddingRetryBaseDelay != 300*time.Millisecond || cfg.KnowledgeEmbeddingBatch != 8 ||
+		cfg.KnowledgeEmbeddingMaxAttempts != 2 || cfg.KnowledgeEmbeddingLease != 45*time.Second ||
+		cfg.KnowledgeEmbeddingInterval != 3*time.Second || cfg.KnowledgeEmbeddingShutdownTimeout != 12*time.Second ||
+		cfg.VoyageAPIKey != "voyage-placeholder" || cfg.VoyageAPIBaseURL != "https://voyage.example.test/v1" ||
+		cfg.NeuralWattAPIKey != "neuralwatt-placeholder" || cfg.NeuralWattAPIBaseURL != "https://neuralwatt.example.test/v1" {
+		t.Fatalf("unexpected parsed embedding config: %+v", cfg)
+	}
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "")
+	invalid := []struct {
+		key, value, want string
+	}{
+		{"KNOWLEDGE_EMBEDDING_ENABLED", "sometimes", "KNOWLEDGE_EMBEDDING_ENABLED"},
+		{"KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "0s", "KNOWLEDGE_EMBEDDING_VECTOR_BUDGET"},
+		{"KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "6s", "KNOWLEDGE_EMBEDDING_VECTOR_BUDGET"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", "61s", "KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", "6", "KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "11s", "KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE"},
+		{"KNOWLEDGE_EMBEDDING_BATCH", "0", "KNOWLEDGE_EMBEDDING_BATCH"},
+		{"KNOWLEDGE_EMBEDDING_BATCH", "101", "KNOWLEDGE_EMBEDDING_BATCH"},
+		{"KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", "6", "KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS"},
+		{"KNOWLEDGE_EMBEDDING_LEASE", "0s", "KNOWLEDGE_EMBEDDING_LEASE"},
+		{"KNOWLEDGE_EMBEDDING_INTERVAL", "0s", "KNOWLEDGE_EMBEDDING_INTERVAL"},
+		{"KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", "0s", "KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT"},
+		{"VOYAGE_API_BASE_URL", "ftp://voyage.example.test", "VOYAGE_API_BASE_URL"},
+		{"NEURALWATT_API_BASE_URL", "not-a-url", "NEURALWATT_API_BASE_URL"},
+	}
+	for _, test := range invalid {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "300ms")
+			t.Setenv(test.key, test.value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected error containing %q, got %v", test.want, err)
+			}
+		})
+	}
+}
+
 func baseWorkerEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("APP_ENV", "development")

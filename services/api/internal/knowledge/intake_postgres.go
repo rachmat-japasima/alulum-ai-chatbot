@@ -16,18 +16,20 @@ import (
 )
 
 type PostgresIntakeRepository struct {
-	db             *gorm.DB
-	attentionAfter time.Duration
-	// afterSupersede and afterArchiveDocumentLock are test-only fault injection points.
-	// Production leaves them nil.
+	db                   *gorm.DB
+	attentionAfter       time.Duration
+	embeddingMaxAttempts int
+	// afterSupersede, afterArchiveDocumentLock, and afterPublishChunks are
+	// test-only fault injection points. Production leaves them nil.
 	afterSupersede           func(*gorm.DB) error
 	afterArchiveDocumentLock func(*gorm.DB) error
+	afterPublishChunks       func(*gorm.DB) error
 }
 
 var _ IntakeRepository = (*PostgresIntakeRepository)(nil)
 
 func NewPostgresIntakeRepository(db *gorm.DB) *PostgresIntakeRepository {
-	return &PostgresIntakeRepository{db: db, attentionAfter: DefaultJobAttentionAfter}
+	return &PostgresIntakeRepository{db: db, attentionAfter: DefaultJobAttentionAfter, embeddingMaxAttempts: EmbeddingMaxAttemptsLimit}
 }
 
 type versionSummaryRow struct {
@@ -1176,10 +1178,23 @@ func (r *PostgresIntakeRepository) PublishVersion(ctx context.Context, params Pu
 				return err
 			}
 		}
+		chunkIDs := make([]uuid.UUID, 0, len(params.Chunks))
 		for _, chunk := range params.Chunks {
+			chunkID := uuid.New()
 			metadata, _ := json.Marshal(map[string]any{"char_offset": chunk.CharOffset, "extractor": "publish-v1"})
-			if err := tx.Exec(`INSERT INTO knowledge_chunks (version_id, sequence, content, metadata, embedding) VALUES (?, ?, ?, ?::jsonb, NULL)`, params.VersionID, chunk.Sequence, chunk.Content, string(metadata)).Error; err != nil {
+			if err := tx.Exec(`INSERT INTO knowledge_chunks (id, version_id, sequence, content, metadata, embedding) VALUES (?, ?, ?, ?, ?::jsonb, NULL)`, chunkID, params.VersionID, chunk.Sequence, chunk.Content, string(metadata)).Error; err != nil {
 				return fmt.Errorf("insert published knowledge chunk: %w", err)
+			}
+			chunkIDs = append(chunkIDs, chunkID)
+		}
+		if r.afterPublishChunks != nil {
+			if err := r.afterPublishChunks(tx); err != nil {
+				return err
+			}
+		}
+		for index, chunkID := range chunkIDs {
+			if err := enqueueEmbeddingJobsForChunk(tx, chunkID, params.Chunks[index].Content, r.embeddingMaxAttemptsValue()); err != nil {
+				return err
 			}
 		}
 		if err := tx.Exec(`UPDATE knowledge_document_versions SET status = 'published', published_by = ?, published_at = now(), revision = revision + 1, failure_code = NULL WHERE id = ?`, params.Actor.UserID, params.VersionID).Error; err != nil {

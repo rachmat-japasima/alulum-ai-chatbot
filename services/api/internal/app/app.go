@@ -18,6 +18,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
@@ -123,7 +124,21 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	}
 
 	draining := &atomic.Bool{}
-	intakeService := knowledge.NewIntakeService(knowledge.NewPostgresIntakeRepository(db.DB), objectStore, intakePolicy(cfg))
+	intakeRepository := knowledge.NewPostgresIntakeRepository(db.DB)
+	intakeRepository.ConfigureEmbeddingMaxAttempts(cfg.KnowledgeEmbeddingMaxAttempts)
+	intakeService := knowledge.NewIntakeService(intakeRepository, objectStore, intakePolicy(cfg))
+	embeddingProviders := embedding.Providers{Config: embedding.ProviderConfig{
+		VoyageAPIKey: cfg.VoyageAPIKey, VoyageBaseURL: cfg.VoyageAPIBaseURL,
+		NeuralWattAPIKey: cfg.NeuralWattAPIKey, NeuralWattBaseURL: cfg.NeuralWattAPIBaseURL,
+		RequestTimeout: cfg.KnowledgeEmbeddingProviderTimeout,
+		MaxAttempts:    cfg.KnowledgeEmbeddingProviderAttempts,
+		RetryBaseDelay: cfg.KnowledgeEmbeddingRetryBaseDelay,
+	}}
+	knowledgeService := knowledge.NewServiceWithOptions(knowledge.NewPostgresStore(db.DB), accessService, knowledge.ServiceOptions{
+		EmbeddingEnabled: cfg.KnowledgeEmbeddingEnabled,
+		VectorBudget:     cfg.KnowledgeEmbeddingVectorBudget,
+		Providers:        embeddingProviders,
+	})
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:                logger,
 		Environment:           cfg.Environment,
@@ -131,7 +146,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Authenticator:         authenticator,
 		Education:             education.NewService(education.NewPostgresRepository(db.DB)),
 		Conversations:         conversationService,
-		Knowledge:             knowledge.NewService(knowledge.NewPostgresStore(db.DB), accessService),
+		Knowledge:             knowledgeService,
 		StaffInvitations:      staffinvitation.NewService(db.DB, auditService),
 		AuthRecovery:          authrecovery.NewService(db.DB, auditService),
 		Audit:                 auditService,
