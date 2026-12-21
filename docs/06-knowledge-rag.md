@@ -4,7 +4,7 @@
 
 Knowledge base menjadi sumber resmi bagi jawaban AI. Dokumen tidak boleh langsung digunakan hanya karena berhasil diunggah. Hanya versi `published` yang valid dan masih berlaku yang boleh menjadi sumber retrieval.
 
-Dokumen ini mengikat intake v1 (DLV-04) dan retrieval saat ini. Gate 3A/DLV-06 (embedding/hybrid retrieval) tetap `BLOCKED` dan tidak mengubah perilaku v1.
+Dokumen ini mengikat intake v1 (DLV-04) dan retrieval saat ini. Gate 3A/DLV-06 (embedding/hybrid retrieval) sudah disetujui untuk implementasi gelap + evaluasi dengan flag `KNOWLEDGE_EMBEDDING_ENABLED=false` sebagai default; perilaku v1 tetap FTS-only. Aktivasi produksi/cutover hybrid adalah checkpoint owner terpisah dan belum dijalankan.
 
 ## 2. Format unggahan yang didukung (v1)
 
@@ -37,6 +37,8 @@ Driver storage v1 hanya adapter filesystem lokal (`KNOWLEDGE_STORAGE_DRIVER=fs`,
 
 PostgreSQL adalah antrean ingestion (`knowledge_ingestion_jobs`); Redis tidak diperlukan untuk ingestion. Worker mengklaim pekerjaan dengan `FOR UPDATE SKIP LOCKED`, lease, `fencing_generation`, dan batas tiga percobaan. Metadata filename, MIME, ukuran, unit, dan identitas versi dimiliki PostgreSQL; metadata storage tidak otoritatif. Objek sumber disimpan dengan key yang berasal dari UUID dokumen/versi, bukan nama berkas pengguna.
 
+Embedding memakai antrean PostgreSQL terpisah (`knowledge_embedding_jobs`) dan proses worker terpisah `services/api/cmd/knowledge-embedding-worker` dari image yang sama tanpa mount storage knowledge. Publish tidak memanggil provider; ia hanya mengantrekan job per `(chunk, profile aktif)` secara atomik. Worker hanya mengklaim job saat `KNOWLEDGE_EMBEDDING_ENABLED=true`; saat `false` worker idle tanpa klaim dan tanpa panggilan provider meskipun ada profile aktif. Saat aktif, worker mengklaim per profile dengan `FOR UPDATE SKIP LOCKED`, lease, `fencing_generation`, batch default 16, retry transien dengan backoff, dan maksimal 5 percobaan; kegagalan provider tidak mengubah status dokumen/versi.
+
 ## 4. Lifecycle dokumen dan versi
 
 Versi memiliki state workflow. Dokumen mengekspos dua fakta terpisah:
@@ -68,7 +70,7 @@ Aturan:
 - Koreksi extraction manual mengganti satu teks saat ini, menaikkan `revision`, dan mencatat hash sebelumnya, hash pengganti, aktor, waktu, dan alasan di `audit_logs`. Versi `approved` yang diedit kembali ke `pending_review`.
 - Review menerima `approved`, `changes_requested`, atau `rejected`. Reviewer boleh menyetujui versi yang ia unggah selama memegang `knowledge.review` di unit tersebut; tidak ada aturan four-eyes atau `SELF_REVIEW_FORBIDDEN`. Rejected terminal dan membutuhkan versi baru.
 - Reprocess hanya dari `failed`, `pending_review`, atau `approved`; membuang extraction saat ini, meng-invalidasi approval, mencatat hash sebelumnya (nullable bila belum pernah ada extraction) dan alasan `reprocess`, lalu mengantrekan satu job.
-- Publish eksplisit memerlukan `knowledge.publish`, expected revision, status `approved`, hash extraction tidak berubah, teks non-indent, dan validity window valid. Satu transaksi menggantikan versi published sebelumnya, menyisipkan chunk dengan `embedding` NULL, menandai versi target `published`, dan menulis audit. Partial unique index memastikan paling banyak satu versi published per dokumen. Chunk versi lama tetap disimpan karena evidence percakapan dapat merujuk `chunk_id`.
+- Publish eksplisit memerlukan `knowledge.publish`, expected revision, status `approved`, hash extraction tidak berubah, teks non-indent, dan validity window valid. Satu transaksi menggantikan versi published sebelumnya, menyisipkan chunk dengan `embedding` legacy NULL, mengantrekan `knowledge_embedding_jobs` untuk profile aktif primary/fallback dengan hash konten chunk, menandai versi target `published`, dan menulis audit. Partial unique index memastikan paling banyak satu versi published per dokumen. Chunk versi lama tetap disimpan karena evidence percakapan dapat merujuk `chunk_id`. Tidak ada panggilan provider di dalam transaksi atau request publish.
 - Archive memakai permission `knowledge.publish` (tidak ada `knowledge.archive`), mengarsipkan versi aktif/kerja dan membatalkan job aktif, tetapi mempertahankan objek sumber dan seluruh riwayat `rejected`/`superseded`. Source object tidak pernah dihapus oleh archive.
 
 ## 5. Ingestion pipeline
@@ -79,7 +81,7 @@ Aturan:
    - TXT/MD dinormalisasi menjadi teks UTF-8;
    - CSV diparse per record menjadi baris tab-separated;
    - DOCX distream dengan `archive/zip` dan `encoding/xml` (`w:p`, `w:t`, `w:tab`, `w:br`; tabel menjadi baris tab-separated).
-4. Worker menulis extraction, metadata bertipe (`extractor`, `extractor_version`, `content_sha256`, counts, warnings), status `pending_review`, dan audit. Worker tidak pernah menulis embedding.
+4. Worker menulis extraction, metadata bertipe (`extractor`, `extractor_version`, `content_sha256`, counts, warnings), status `pending_review`, dan audit. Worker extraction tidak pernah memanggil provider embedding atau menulis vector.
 5. System menampilkan hasil extraction kepada reviewer dalam window code point (`GET .../extraction`), bukan body penuh di detail.
 6. Reviewer dapat mengoreksi extraction (dengan alasan 3..500 karakter), lalu menyetujui, meminta koreksi, atau menolak.
 7. Publish eksplisit membangun chunk dari snapshot extraction dan mempublikasikan secara atomik.
@@ -102,7 +104,7 @@ Minimal metadata yang disimpan/divalidasi:
 - `extraction_char_count`, `extraction_byte_count`, `content_sha256`, warnings.
 - `version_notes` opsional (maksimal 2,000 code point) untuk konteks review/audit; tidak diekstrak, tidak menjadi chunk, dan tidak dipakai retrieval.
 
-Hash extraction (`content_sha256`) dihitung dari teks extraction saat ini, null sebelum extraction pertama dan setelah reprocess membersihkan extraction. Metadata embedding hanya berada di ruang lingkup Gate 3A (lihat bagian 9) dan bukan bagian perilaku v1 saat ini.
+Hash extraction (`content_sha256`) dihitung dari teks extraction saat ini, null sebelum extraction pertama dan setelah reprocess membersihkan extraction. Metadata embedding (profile, vector, status job) berada di ruang lingkup Gate 3A (lihat bagian 9) dan tidak mengubah kontrak respons v1.
 
 ## 7. Retrieval pipeline saat ini
 
@@ -114,22 +116,39 @@ Hash extraction (`content_sha256`) dihitung dari teks extraction saat ini, null 
 6. Maksimal 5 hasil, masing-masing metadata sumber stabil (`chunk_id`, `document_id`, `title`, `education_unit_id`) dan konten untrusted maksimal 1,200 karakter.
 7. `score` adalah sinyal ranking, bukan probabilitas kebenaran.
 
-Chunk dari versi `processing`, `pending_review`, `approved`, `failed`, `rejected`, `superseded`, dan `archived` dikecualikan. Tidak ada embedding, dimensi, vector index, reranker, atau hybrid retrieval yang dijalankan di v1.
+Hasil juga wajib lolos filter validity window saat retrieval: `valid_from <= CURRENT_DATE` dan `valid_until >= CURRENT_DATE`. Chunk dari versi `processing`, `pending_review`, `approved`, `failed`, `rejected`, `superseded`, dan `archived` dikecualikan.
+
+Dengan `KNOWLEDGE_EMBEDDING_ENABLED=false` (default), retrieval tetap **FTS-only** seperti perilaku v1: hanya `knowledge_chunks.search_vector` top-`limit` yang dikembalikan, tanpa panggilan provider embedding, tanpa query vector, dan tanpa perubahan skor/urutan. Kontrak `POST /internal/v1/knowledge/search` tidak berubah (`chunk_id`, `document_id`, `title`, `content` maks. 1,200 karakter, `education_unit_id`, `score` sebagai sinyal ranking).
 
 ## 8. Structured tables (di luar v1)
 
 Jangan membuat physical SQL table secara dinamis untuk setiap tabel yang diunggah admin. Tabel relasional `knowledge_tables`, `knowledge_table_columns`, dan `knowledge_table_rows` ada di skema awal, tetapi structured-table extraction dan structured retrieval bukan perilaku v1 dan tidak diuji sebagai alur intake v1. Tabel di dalam DOCX diratakan menjadi teks tab-separated.
 
-## 9. Gate 3A dan embedding (BELUM DIIMPLEMENTASIKAN)
+## 9. Gate 3A dan embedding (implementasi gelap + evaluasi; aktivasi terpisah)
 
-DLV-06/Gate 3A tetap `BLOCKED`:
+Gate 3A disetujui untuk implementasi gelap di belakang flag `KNOWLEDGE_EMBEDDING_ENABLED=false` dan evaluasi offline. Aktivasi produksi/cutover tetap memerlukan checkpoint owner terpisah dan belum dijalankan.
 
-- Tidak ada provider/model/dimensi embedding yang dipilih atau dijalankan.
-- Tidak ada vector index atau dimensi kolom yang ditetapkan; `knowledge_chunks.embedding` sengaja nullable tanpa dimensi.
-- Tidak ada hybrid retrieval (FTS + pgvector), re-index, backfill, atau evaluasi retrieval embedding.
-- Metadata embedding seperti `embedding_provider`, `embedding_model`, `embedding_dimension` hanya boleh dikerjakan setelah keputusan Gate 3A dan tidak menggambarkan perilaku v1 saat ini.
+Profil embedding (fixed UUID, status seed `candidate`, 1024 dimensi):
 
-Gate 3A tidak diperlukan untuk intake, review, publish, archive, source download, atau published-only FTS retrieval v1.
+- Primary: Voyage `voyage-4-lite` (`11111111-1111-4111-8111-111111111111`).
+- Fallback: NeuralWatt `qwen3-embedding-8b` (`22222222-2222-4222-8222-222222222222`).
+- Evaluation: Voyage `voyage-4` (`33333333-3333-4333-8333-333333333333`), hanya perbandingan/evaluasi dan tidak di-enqueue publish.
+
+Skema migration `000015`:
+
+- `embedding_configs` diperluas: `dimension NOT NULL CHECK (dimension = 1024)`, `role` (`primary`, `fallback`, `evaluation`), `adapter_version`, `settings` JSONB non-rahasia; partial unique index menjaga satu primary aktif dan maksimal satu fallback aktif. Identity provider/model/dimension/adapter_version immutable setelah ada job atau vector.
+- `knowledge_chunk_embeddings` menyimpan `vector(1024)` per `(chunk_id, embedding_config_id)` dengan `content_sha256`; partial HNSW cosine index per profile (`m=16, ef_construction=64`). Kolom legacy `knowledge_chunks.embedding` tetap nullable, tanpa dimensi, dan selalu NULL.
+- `knowledge_embedding_jobs` adalah antrean PostgreSQL dengan attempts 0..5, partial unique index aktif per `(chunk_id, embedding_config_id)`, lease/fencing, dan retry transien.
+
+Worker `cmd/knowledge-embedding-worker` memvalidasi ulang status published/non-archived, hash konten, title, unit, dan isi chunk sebelum memanggil provider; sumber stale dibatalkan tanpa panggilan provider. Validity-window tanggal diabaikan saat indexing (agar versi published future-valid siap), tetapi selalu ditegakkan saat retrieval. Provider adapter: Voyage `POST /embeddings` dengan `input_type=document|query` dan `output_dimension=1024`; NeuralWatt OpenAI-compatible `/embeddings` dengan `dimensions=1024` dan instruksi query Qwen3 tetap. Response dibatasi 4 MiB, vector wajib finite non-nol 1024 dimensi lalu dinormalisasi L2; timeout dan retry hanya untuk error transien; log tidak memuat secret, header, konten, atau vector. `NEURALWATT_API_BASE_URL` wajib diisi agar profile NeuralWatt dapat digunakan; `VOYAGE_API_BASE_URL` default `https://api.voyageai.com/v1`.
+
+CLI `cmd/knowledge-embed`: `backfill --profile <id> [--dry-run]`, `status`, `requeue`, `evaluate --manifest <path> [--output <path>]`, dan `evaluate-corpus --manifest <path> --as-of <YYYY-MM-DD> [--output <path>] [--markdown <path>] [--frozen-vectors <path>]`. Backfill idempotent/resumable dan dry-run tidak memanggil provider. `evaluate` tetap sepenuhnya offline dan hanya menerima fixture manifest. `evaluate-corpus` gagal tertutup kecuali `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true`, memakai database PostgreSQL scratch sementara yang dibuat dan dihapus oleh command dengan migration 1 sampai 15, serta tidak pernah memakai `DATABASE_URL` aplikasi. Mode itu membandingkan FTS-only, vector-only raw dan floored, serta hybrid floored untuk profile yang dikonfigurasi. Label emas harus `manual_locked`, dan manifest wajib memuat split dev/test, bucket, ANSWER/NO_ANSWER, chunk/answer point yang diharapkan, hash corpus/schema/code, `as_of`, serta cosine floor. Cache vector beku direproduksi tanpa panggilan provider, sedangkan `--refresh-vectors` mencatat live drift terpisah dari metric.
+
+Saat flag `true`, retrieval hybrid mengambil FTS top-20 dan vector top-20, menggabungkannya dengan equal-weight RRF (`k=60`), dan mengembalikan maksimal `limit` (≤5) hasil. Query embedding mencoba primary lalu fallback hanya bila primary gagal dan budget vector (default 2s) masih tersisa. Kegagalan provider, timeout, deadline habis, tidak ada vector, atau kegagalan query SQL vector menghasilkan fallback FTS-only dengan skor/urutan FTS asli; `settings.min_cosine_similarity` per profile bersifat opsional untuk floor cosine. Retrieval selalu menerapkan filter published/non-archived/unit/validity-window yang sama.
+
+Env names (nilai rahasia hanya lewat environment/secret manager, bukan repo): `KNOWLEDGE_EMBEDDING_ENABLED`, `KNOWLEDGE_EMBEDDING_EVAL_LIVE`, `KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL`, `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET`, `KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT`, `KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS`, `KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE`, `KNOWLEDGE_EMBEDDING_BATCH`, `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS`, `KNOWLEDGE_EMBEDDING_LEASE`, `KNOWLEDGE_EMBEDDING_INTERVAL`, `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT`, `KNOWLEDGE_EMBEDDING_WORKER_OWNER`, `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, `NEURALWATT_API_BASE_URL`.
+
+Gate 3A tidak mengubah intake, review, publish, archive, source download, atau kontrak respons retrieval. Rollback cepat adalah mematikan flag ke `false` (FTS-only) tanpa menghapus vector.
 
 ## 10. Versioning and publishing
 

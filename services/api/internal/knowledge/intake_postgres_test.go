@@ -1214,7 +1214,7 @@ func newK3Fixture(t *testing.T, databaseURL string) *k3Fixture {
 	if _, err := client.SQL.ExecContext(ctx, "SET search_path TO "+schema+", public"); err != nil {
 		t.Fatal(err)
 	}
-	for version := int64(1); version <= 13; version++ {
+	for version := int64(1); version <= 15; version++ {
 		applyKnowledgeMigration(t, client.SQL, version, "up")
 	}
 	t.Cleanup(func() {
