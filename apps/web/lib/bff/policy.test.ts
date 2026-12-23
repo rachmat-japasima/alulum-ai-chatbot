@@ -226,6 +226,7 @@ test("BFF mutation requires exact same-origin browser metadata", () => {
 
 const ADMIN_OPERATIONS: Array<{ method: string; path: string }> = [
   { method: "GET", path: "/api/v1/admin/conversations" },
+  { method: "GET", path: "/api/v1/admin/conversations/assignees" },
   { method: "GET", path: `/api/v1/admin/conversations/${document}` },
   { method: "GET", path: `/api/v1/admin/conversations/${document}/messages` },
   { method: "POST", path: `/api/v1/admin/conversations/${document}/messages` },
@@ -242,7 +243,7 @@ const ADMIN_OPERATIONS: Array<{ method: string; path: string }> = [
   { method: "GET", path: "/api/v1/admin/monitoring/snapshot" },
 ];
 
-test("BFF allowlist covers exactly the 15 approved admin operations", () => {
+test("BFF allowlist covers exactly the 16 approved admin operations", () => {
   for (const operation of ADMIN_OPERATIONS) {
     assert.equal(isAllowedBFFRoute(operation.method, operation.path), true, `${operation.method} ${operation.path}`);
   }
@@ -252,6 +253,8 @@ test("BFF allowlist covers exactly the 15 approved admin operations", () => {
     ["GET", `/api/v1/admin/conversations/${document}/`],
     ["GET", "/api/v1/admin/conversations/not-a-uuid"],
     ["GET", `/api/v1/admin/users/${"A".repeat(36)}`],
+    ["POST", "/api/v1/admin/conversations/assignees"],
+    ["GET", "/api/v1/admin/conversations/assignees/"],
     ["PUT", `/api/v1/admin/conversations/${document}/messages`],
     ["DELETE", `/api/v1/admin/users/${adminUser}/assignments/${document}`],
   ] as const;

@@ -691,6 +691,22 @@ export async function listAdminConversations(params: {
   };
 }
 
+export function parseAdminAssigneesBody(body: unknown): UserRef[] {
+  return reqArray(parseData(body)).map((item) => {
+    const ref = parseUserRef(item);
+    if (!ref) throw new AdminContractError();
+    return ref;
+  });
+}
+
+export async function listAdminAssignees(conversationId?: string): Promise<UserRef[]> {
+  const query = conversationId
+    ? `?conversation=${encodeURIComponent(conversationId)}`
+    : "";
+  const { body } = await requestEnvelope(`${endpoints.admin.assignees}${query}`);
+  return parseAdminAssigneesBody(body);
+}
+
 export async function getAdminConversation(id: string): Promise<AdminConversationDetail> {
   const { body } = await requestEnvelope(endpoints.admin.conversation(id));
   return parseConversationDetail(parseData(body));

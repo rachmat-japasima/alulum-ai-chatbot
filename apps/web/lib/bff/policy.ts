@@ -78,6 +78,7 @@ const ROUTES: Array<{
     pattern: new RegExp(`^/api/v1/knowledge/documents/${UUID}/archive$`, "u"),
   },
   { method: "GET", pattern: /^\/api\/v1\/admin\/conversations$/u },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/conversations\/assignees$/u },
   { method: "GET", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}$`, "u") },
   { method: "GET", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/messages$`, "u") },
   { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/messages$`, "u") },

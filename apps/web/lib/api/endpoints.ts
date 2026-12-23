@@ -14,6 +14,7 @@ export const endpoints = {
   },
   admin: {
     conversations: "/admin/conversations",
+    assignees: "/admin/conversations/assignees",
     conversation: (id: string) =>
       `/admin/conversations/${encodeURIComponent(id)}`,
     conversationMessages: (id: string) =>

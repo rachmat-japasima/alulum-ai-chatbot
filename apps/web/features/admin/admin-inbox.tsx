@@ -15,9 +15,11 @@ import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   adminErrorMessage,
+  listAdminAssignees,
   listAdminConversations,
   type AdminConversationSummary,
   type PageMeta,
+  type UserRef,
 } from "@/lib/api/admin.ts";
 import { apiFetch } from "@/lib/api/client.ts";
 import {
@@ -48,6 +50,10 @@ export function AdminInbox() {
   const [error, setError] = useState<string | null>(null);
   const [units, setUnits] = useState<EducationUnit[]>([]);
   const [unitsError, setUnitsError] = useState(false);
+  const [assignees, setAssignees] = useState<UserRef[]>([]);
+  const [assigneesLoading, setAssigneesLoading] = useState(true);
+  const [assigneesError, setAssigneesError] = useState<string | null>(null);
+  const [assigneesReload, setAssigneesReload] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +70,30 @@ export function AdminInbox() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setAssigneesLoading(true);
+      setAssigneesError(null);
+      try {
+        const result = await listAdminAssignees();
+        if (!active) return;
+        setAssignees(result);
+      } catch (caught) {
+        if (!active) return;
+        setAssigneesError(adminErrorMessage(caught));
+        setAssignees([]);
+        setAssignee("");
+        setPage(0);
+      } finally {
+        if (active) setAssigneesLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [assigneesReload]);
 
   useEffect(() => {
     let active = true;
@@ -154,6 +184,24 @@ export function AdminInbox() {
 
       <Card>
         <CardContent className="space-y-4 p-4 sm:p-5">
+          {assigneesError ? (
+            <Callout
+              tone="warning"
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-11"
+                  onClick={() => setAssigneesReload((value) => value + 1)}
+                >
+                  Coba lagi
+                </Button>
+              }
+            >
+              Daftar assignee tidak dapat dimuat. Filter assignee dinonaktifkan;
+              daftar percakapan tetap dapat digunakan.
+            </Callout>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <label className="space-y-1.5 text-sm">
               <span className="text-xs font-medium text-muted-foreground">Cari</span>
@@ -185,16 +233,36 @@ export function AdminInbox() {
               <span className="text-xs font-medium text-muted-foreground">Assignee</span>
               <select
                 aria-label="Assignee"
+                aria-busy={assigneesLoading}
                 value={assignee}
+                disabled={assigneesLoading || Boolean(assigneesError)}
                 onChange={(event) => {
                   setAssignee(event.target.value);
                   setPage(0);
                 }}
-                className="flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <option value="">Semua assignee</option>
-                <option value="me">Saya</option>
-                <option value="unassigned">Belum ditugaskan</option>
+                {assigneesLoading ? (
+                  <option value="">Memuat assignee...</option>
+                ) : assigneesError ? (
+                  <option value="">Semua assignee</option>
+                ) : (
+                  <>
+                    <option value="">Semua assignee</option>
+                    <option value="me">Saya</option>
+                    <option value="unassigned">Belum ditugaskan</option>
+                    {assignees.length === 0 ? (
+                      <option value="" disabled>
+                        Belum ada staf eligible
+                      </option>
+                    ) : null}
+                    {assignees.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.display_name}
+                      </option>
+                    ))}
+                  </>
+                )}
               </select>
             </label>
             <label className="space-y-1.5 text-sm">

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   parseAccessCatalogBody,
+  parseAdminAssigneesBody,
   parseAdminConversationDetailBody,
   parseAdminConversationPageBody,
   parseAdminMessagePageBody,
@@ -91,4 +92,13 @@ test("monitoring parser rejects missing components", () => {
       data: { generated_at: "2026-12-23T08:00:00Z", duration_ms: 1, status: "ok", components: {} },
     }),
   );
+});
+
+
+test("admin assignee parser handles staff list, empty list, and rejects error envelope", () => {
+  const list = parseAdminAssigneesBody(fixture("admin-assignees.json"));
+  assert.equal(list.length, 2);
+  assert.deepEqual(list[0], { id: "20000000-0000-4000-8000-000000000001", display_name: "Staff Unit A" });
+  assert.deepEqual(parseAdminAssigneesBody(fixture("admin-assignees-empty.json")), []);
+  assert.throws(() => parseAdminAssigneesBody(fixture("admin-assignees-error.json")));
 });

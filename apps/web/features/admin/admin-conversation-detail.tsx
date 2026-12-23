@@ -23,12 +23,12 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   adminErrorMessage,
   assignConversationUnit,
   getAdminConversation,
+  listAdminAssignees,
   listAdminMessages,
   newIdempotencyKey,
   reassignConversation,
@@ -38,6 +38,7 @@ import {
   type AdminConversationDetail,
   type AdminMessage,
   type AdminMessageDelivery,
+  type UserRef,
 } from "@/lib/api/admin.ts";
 import { apiFetch } from "@/lib/api/client.ts";
 import {
@@ -209,7 +210,11 @@ export function AdminConversationDetailView({
   const [replyKeyState, setReplyKeyState] = useState<{ key: string; text: string } | null>(null);
 
   const [reassignOpen, setReassignOpen] = useState(false);
-  const [reassignUserId, setReassignUserId] = useState("");
+  const [reassignUsers, setReassignUsers] = useState<UserRef[]>([]);
+  const [reassignSelected, setReassignSelected] = useState("");
+  const [reassignLoading, setReassignLoading] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
+  const [reassignSubmitError, setReassignSubmitError] = useState<string | null>(null);
   const [returnOpen, setReturnOpen] = useState(false);
   const [unitOpen, setUnitOpen] = useState(false);
   const [unitId, setUnitId] = useState("");
@@ -276,6 +281,7 @@ export function AdminConversationDetailView({
   async function runAction(
     kind: Exclude<PendingAction, "reply" | null>,
     action: () => Promise<string | null>,
+    onError?: (message: string) => void,
   ) {
     setPending(kind);
     setActionError(null);
@@ -288,7 +294,9 @@ export function AdminConversationDetailView({
       setReload((value) => value + 1);
       if (message) setNotice(message);
     } catch (caught) {
-      setActionError(adminErrorMessage(caught));
+      const message = adminErrorMessage(caught);
+      if (onError) onError(message);
+      else setActionError(message);
     } finally {
       setPending(null);
     }
@@ -308,22 +316,53 @@ export function AdminConversationDetailView({
     });
   }
 
+  async function loadReassignUsers() {
+    setReassignLoading(true);
+    setReassignError(null);
+    try {
+      const users = await listAdminAssignees(id);
+      setReassignUsers(users);
+      setReassignSelected((current) =>
+        users.some((entry) => entry.id === current) ? current : "",
+      );
+    } catch (caught) {
+      setReassignUsers([]);
+      setReassignError(adminErrorMessage(caught));
+    } finally {
+      setReassignLoading(false);
+    }
+  }
+
+  function openReassignDialog() {
+    setReassignOpen(true);
+    setReassignUsers([]);
+    setReassignSelected("");
+    setReassignError(null);
+    setReassignSubmitError(null);
+    void loadReassignUsers();
+  }
+
   async function onReassign() {
     if (!detail) return;
-    const assignee = reassignUserId.trim();
-    if (!UUID_PATTERN.test(assignee)) {
-      setActionError("ID staf tujuan harus UUID yang valid.");
+    if (!reassignSelected) {
+      setReassignSubmitError("Pilih staf tujuan terlebih dahulu.");
       return;
     }
-    await runAction("reassign", async () => {
-      await reassignConversation(
-        id,
-        { expected_handling_revision: detail.handling_revision, assignee_user_id: assignee },
-        newIdempotencyKey(),
-      );
-      setReassignUserId("");
-      return "Reassign berhasil. Assignee diperbarui dan dicatat di audit.";
-    });
+    setReassignSubmitError(null);
+    await runAction(
+      "reassign",
+      async () => {
+        await reassignConversation(
+          id,
+          { expected_handling_revision: detail.handling_revision, assignee_user_id: reassignSelected },
+          newIdempotencyKey(),
+        );
+        setReassignSelected("");
+        setReassignSubmitError(null);
+        return "Reassign berhasil. Assignee diperbarui dan dicatat di audit.";
+      },
+      setReassignSubmitError,
+    );
   }
 
   async function onReturnToAi() {
@@ -477,7 +516,7 @@ export function AdminConversationDetailView({
                 </Button>
               ) : null}
               {isHuman && canReassign ? (
-                <Button variant="outline" className="h-11" onClick={() => setReassignOpen(true)} disabled={pending !== null}>
+                <Button variant="outline" className="h-11" onClick={openReassignDialog} disabled={pending !== null}>
                   Reassign
                 </Button>
               ) : null}
@@ -670,22 +709,93 @@ export function AdminConversationDetailView({
         description="Pilih staf aktif yang memiliki cakupan unit dan izin membalas. Assignee bukan kunci eksklusif balasan."
         confirmLabel="Reassign"
         pending={pending === "reassign"}
+        confirmDisabled={
+          reassignLoading ||
+          Boolean(reassignError) ||
+          reassignUsers.length === 0 ||
+          !reassignSelected
+        }
         onConfirm={() => void onReassign()}
         onClose={() => {
-          if (pending !== "reassign") setReassignOpen(false);
+          if (pending !== "reassign") {
+            setReassignOpen(false);
+            setReassignSubmitError(null);
+          }
         }}
       >
-        <label htmlFor="reassign-user" className="block space-y-1.5 text-sm font-medium">
-          <span>ID pengguna staf tujuan (UUID)</span>
-          <Input
-            id="reassign-user"
-            value={reassignUserId}
-            onChange={(event) => setReassignUserId(event.target.value)}
-            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            disabled={pending === "reassign"}
-            className="h-11"
-          />
-        </label>
+        {reassignLoading ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            Memuat staf eligible...
+          </p>
+        ) : reassignError ? (
+          <Callout
+            tone="danger"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-11"
+                onClick={() => void loadReassignUsers()}
+                disabled={pending !== null}
+              >
+                Coba lagi
+              </Button>
+            }
+          >
+            {reassignError}
+          </Callout>
+        ) : reassignUsers.length === 0 ? (
+          <Callout
+            tone="warning"
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-11"
+                onClick={() => void loadReassignUsers()}
+                disabled={pending !== null}
+              >
+                Muat ulang
+              </Button>
+            }
+          >
+            Tidak ada staf eligible untuk percakapan ini.
+          </Callout>
+        ) : (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Pilih staf tujuan</legend>
+            <div className="space-y-2">
+              {reassignUsers.map((user) => (
+                <label
+                  key={user.id}
+                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm focus-within:ring-2 focus-within:ring-ring has-[:checked]:border-primary has-[:checked]:bg-primary/5"
+                >
+                  <input
+                    type="radio"
+                    name="reassign-assignee"
+                    value={user.id}
+                    checked={reassignSelected === user.id}
+                    onChange={() => {
+                      setReassignSelected(user.id);
+                      setReassignSubmitError(null);
+                    }}
+                    disabled={pending === "reassign"}
+                    className="size-4 shrink-0 accent-[var(--primary)]"
+                  />
+                  <span className="min-w-0">
+                    {user.display_name}
+                    {user.id === detail.assigned_user_id ? (
+                      <span className="ml-1 text-xs text-muted-foreground">(saat ini)</span>
+                    ) : null}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        {reassignSubmitError ? (
+          <Callout tone="danger">{reassignSubmitError}</Callout>
+        ) : null}
       </ConfirmDialog>
 
       <ConfirmDialog

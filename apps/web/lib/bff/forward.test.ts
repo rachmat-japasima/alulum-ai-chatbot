@@ -889,3 +889,20 @@ test("admin mutation requires a valid Idempotency-Key before upstream", async ()
   const body = (await response.json()) as { error: { code: string } };
   assert.equal(body.error.code, "INVALID_IDEMPOTENCY_KEY");
 });
+
+
+test("admin assignees GET forwards the optional conversation query with auth", async () => {
+  const conversation = "23000000-0000-4000-8000-000000000001";
+  const path = `/api/v1/admin/conversations/assignees?conversation=${conversation}`;
+  const { calls, fetchImpl } = capture(Response.json({ data: [] }, { status: 200 }));
+  const response = await forwardWithDependencies(
+    request("GET", path),
+    dependencies(fetchImpl),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, `${UPSTREAM}${path}`);
+  assert.equal(calls[0]?.init.method, "GET");
+  const headers = new Headers(calls[0]?.init.headers);
+  assert.equal(headers.get("authorization"), "Bearer token-1");
+});

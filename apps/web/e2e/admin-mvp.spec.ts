@@ -40,6 +40,16 @@ async function installAdminMocks(page: Page) {
   const units = fixture("education-units.json");
   let mode: "human" | "ai" = "human";
   let revision = 2;
+  const captured: { reassignAssignee?: string; reassignRevision?: number; reassignKey?: string | null } = {};
+  let assigneesFailOnce = false;
+  let assigneesEmpty = false;
+  (page as unknown as { __adminCaptured?: typeof captured }).__adminCaptured = captured;
+  (page as unknown as { __setAssigneesFailOnce?: (value: boolean) => void }).__setAssigneesFailOnce = (value: boolean) => {
+    assigneesFailOnce = value;
+  };
+  (page as unknown as { __setAssigneesEmpty?: (value: boolean) => void }).__setAssigneesEmpty = (value: boolean) => {
+    assigneesEmpty = value;
+  };
 
   await page.route("**/api/v1/**", async (route: Route) => {
     const request = route.request();
@@ -54,6 +64,13 @@ async function installAdminMocks(page: Page) {
       });
 
     if (path === "/api/v1/education-units") return fulfill(units);
+    if (path === "/api/v1/admin/conversations/assignees" && request.method() === "GET") {
+      if (assigneesFailOnce) {
+        assigneesFailOnce = false;
+        return fulfill(fixture("admin-assignees-error.json"), 503);
+      }
+      return fulfill(fixture(assigneesEmpty ? "admin-assignees-empty.json" : "admin-assignees.json"));
+    }
     if (path === "/api/v1/admin/conversations" && request.method() === "GET") {
       return fulfill(list);
     }
@@ -79,6 +96,27 @@ async function installAdminMocks(page: Page) {
         });
       }
       return fulfill(reply, 201);
+    }
+    if (path.endsWith("/reassign") && request.method() === "POST") {
+      const body = request.postDataJSON() as { assignee_user_id?: string; expected_handling_revision?: number };
+      captured.reassignAssignee = body.assignee_user_id;
+      captured.reassignRevision = body.expected_handling_revision;
+      captured.reassignKey = request.headers()["idempotency-key"] ?? null;
+      mode = "human";
+      revision += 1;
+      return fulfill({
+        data: {
+          conversation_id: conversationId,
+          handling_mode: "human",
+          assigned_user_id: body.assignee_user_id ?? null,
+          assignee: { id: body.assignee_user_id ?? "", display_name: "Staff Unit B" },
+          handling_revision: revision,
+          changed: true,
+          fenced_run_id: null,
+          updated_at: now,
+        },
+        meta: detailBase.meta,
+      });
     }
     if (path.endsWith("/takeover")) {
       mode = "human";
@@ -137,6 +175,12 @@ test("admin inbox and detail takeover/reply/return are usable on mobile and desk
   await expect(page.getByRole("heading", { name: "Percakapan", level: 1 })).toBeVisible();
   await expect(page.getByText("Siti Rahmawati").first()).toBeVisible();
   await expect(page.getByText("Unit belum terdeteksi").first()).toBeVisible();
+  const assigneeFilter = page.getByLabel("Assignee");
+  await expect(assigneeFilter).toBeEnabled();
+  await expect(assigneeFilter.locator("option", { hasText: "Staff Unit A" })).toHaveCount(1);
+  await assigneeFilter.selectOption({ label: "Staff Unit A" });
+  await expect(assigneeFilter).toHaveValue("20000000-0000-4000-8000-000000000001");
+  await assigneeFilter.selectOption("");
 
   await page.setViewportSize({ width: 360, height: 800 });
   await expectNoHorizontalOverflow(page);
@@ -152,6 +196,22 @@ test("admin inbox and detail takeover/reply/return are usable on mobile and desk
   await page.getByRole("button", { name: "Kirim balasan" }).click();
   await expect(page.getByText("Terima kasih, kami bantu cek.")).toBeVisible();
   await expect(page.getByText(/Balasan masuk antrean|Balasan staf tersimpan/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Reassign" }).first().click();
+  const reassignDialog = page.getByRole("dialog");
+  await expect(reassignDialog.getByRole("heading", { name: "Reassign percakapan" })).toBeVisible();
+  await expect(reassignDialog.getByRole("radio", { name: /Staff Unit A/ })).toBeVisible();
+  const reassignButton = reassignDialog.getByRole("button", { name: "Reassign" });
+  await expect(reassignButton).toBeDisabled();
+  await reassignDialog.getByRole("radio", { name: /Staff Unit B/ }).check();
+  await expect(reassignButton).toBeEnabled();
+  await reassignButton.click();
+  await expect(reassignDialog).toHaveCount(0);
+  await expect(page.getByText(/Reassign berhasil/)).toBeVisible();
+  const captured = (page as unknown as { __adminCaptured?: { reassignAssignee?: string; reassignRevision?: number; reassignKey?: string | null } }).__adminCaptured;
+  expect(captured?.reassignAssignee).toBe("20000000-0000-4000-8000-000000000002");
+  expect(captured?.reassignRevision).toBe(3);
+  expect(captured?.reassignKey).toBeTruthy();
 
   await page.getByRole("button", { name: "Kembalikan ke AI" }).first().click();
   const dialog = page.getByRole("dialog");
@@ -188,6 +248,47 @@ test("monitoring partial and audit metadata stay readable and secret-safe across
   await expect(page.getByText("Metadata aman (hasil redaksi API)")).toBeVisible();
   await expect(page.getByText("conversation_id").first()).toBeVisible();
   await expect(page.getByText("MUST_NOT_APPEAR")).toHaveCount(0);
+
+  await context.close();
+});
+
+
+test("assignee list failure disables inbox filter and reassign picker retries cleanly", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await installAdminMocks(page);
+  await login(page);
+  (page as unknown as { __setAssigneesFailOnce?: (value: boolean) => void }).__setAssigneesFailOnce?.(true);
+
+  await page.goto("/admin/conversations");
+  await expect(page.getByRole("heading", { name: "Percakapan", level: 1 })).toBeVisible();
+  await expect(page.getByText("Daftar assignee tidak dapat dimuat", { exact: false })).toBeVisible();
+  await expect(page.getByText("Siti Rahmawati").first()).toBeVisible();
+  await expect(page.getByLabel("Assignee")).toBeDisabled();
+
+  (page as unknown as { __setAssigneesFailOnce?: (value: boolean) => void }).__setAssigneesFailOnce?.(true);
+  await page.goto(`/admin/conversations/${conversationId}`);
+  await expect(page.getByRole("heading", { name: "Biaya pendidikan semester", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Reassign" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Layanan pendukung sedang tidak tersedia", { exact: false })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Reassign" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Coba lagi" }).click();
+  await expect(dialog.getByRole("radio", { name: /Staff Unit A/ })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /Staff Unit B/ })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  (page as unknown as { __setAssigneesEmpty?: (value: boolean) => void }).__setAssigneesEmpty?.(true);
+  await page.getByRole("button", { name: "Reassign" }).first().click();
+  const emptyDialog = page.getByRole("dialog");
+  await expect(emptyDialog.getByText("Tidak ada staf eligible untuk percakapan ini.")).toBeVisible();
+  await expect(emptyDialog.getByRole("button", { name: "Reassign" })).toBeDisabled();
+  await page.keyboard.press("Escape");
 
   await context.close();
 });
