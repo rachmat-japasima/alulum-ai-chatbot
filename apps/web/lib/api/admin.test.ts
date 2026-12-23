@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   parseAccessCatalogBody,
+  parseAdminAssignmentBody,
   parseAdminAssigneesBody,
   parseAdminConversationDetailBody,
   parseAdminConversationPageBody,
@@ -29,6 +30,7 @@ test("admin conversation list/detail parsers preserve mode, assignee, and unreso
   assert.equal(page.items[2]?.education_unit_id, null);
 
   const detail = parseAdminConversationDetailBody(fixture("admin-conversation-detail.json"));
+  assert.equal(detail.contact?.id, "26000000-0000-4000-8000-000000000001");
   assert.equal(detail.owner?.email, "owner@example.test");
   assert.equal(detail.latest_run?.status, "completed");
 });
@@ -101,4 +103,11 @@ test("admin assignee parser handles staff list, empty list, and rejects error en
   assert.deepEqual(list[0], { id: "20000000-0000-4000-8000-000000000001", display_name: "Staff Unit A" });
   assert.deepEqual(parseAdminAssigneesBody(fixture("admin-assignees-empty.json")), []);
   assert.throws(() => parseAdminAssigneesBody(fixture("admin-assignees-error.json")));
+});
+
+
+test("admin assignment parser normalizes Anvil null education_unit_ids on empty scope", () => {
+  const assignment = parseAdminAssignmentBody(fixture("admin-assignment-null-units.json"));
+  assert.deepEqual(assignment.education_unit_ids, []);
+  assert.equal(assignment.scope_type, "system");
 });

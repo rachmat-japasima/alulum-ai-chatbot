@@ -413,6 +413,8 @@ export function Chat({
         clearRecovery(storage, conversationId);
         setActionError(safeChatErrorMessage(error));
         setRetryMode(null);
+        // The server still persists the inbound message before returning 409.
+        void refreshHistoryRef.current();
         return;
       }
 

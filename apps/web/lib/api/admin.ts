@@ -19,6 +19,10 @@ export type AdminContact = {
   address_masked: string;
 };
 
+export type AdminContactDetail = AdminContact & {
+  id: string;
+};
+
 export type AdminActiveRun = { id: string; status: "queued" | "running" };
 
 export type AdminConversationSummary = {
@@ -40,7 +44,8 @@ export type AdminConversationSummary = {
   updated_at: string;
 };
 
-export type AdminConversationDetail = AdminConversationSummary & {
+export type AdminConversationDetail = Omit<AdminConversationSummary, "contact"> & {
+  contact: AdminContactDetail | null;
   owner: { id: string; email: string; display_name: string } | null;
   latest_run: {
     id: string;
@@ -338,6 +343,14 @@ function parseContact(value: unknown): AdminContact | null {
   };
 }
 
+function parseContactDetail(value: unknown): AdminContactDetail | null {
+  if (value === null) return null;
+  const summary = parseContact(value);
+  if (!summary) return null;
+  const item = reqRecord(value);
+  return { ...summary, id: reqString(item.id) };
+}
+
 function parseActiveRun(value: unknown): AdminActiveRun | null {
   if (value === null) return null;
   const item = reqRecord(value);
@@ -392,7 +405,12 @@ function parseConversationDetail(value: unknown): AdminConversationDetail {
           completed_at: nullableDate(r.completed_at),
         };
       })();
-  return { ...summary, owner, latest_run };
+  return {
+    ...summary,
+    contact: parseContactDetail(item.contact),
+    owner,
+    latest_run,
+  };
 }
 
 function parseDelivery(value: unknown): AdminMessageDelivery | null {
@@ -463,7 +481,9 @@ function parseAssignment(value: unknown): AdminAssignment {
     id: reqString(item.id),
     role_key: reqString(item.role_key),
     scope_type: reqEnum(item.scope_type, ["system", "all_units", "selected_units", "unit"] as const),
-    education_unit_ids: reqStringArray(item.education_unit_ids),
+    // Anvil currently marshals an empty Go slice as null on create/update;
+    // normalize to the contract's empty array while preserving non-empty arrays.
+    education_unit_ids: item.education_unit_ids === null ? [] : reqStringArray(item.education_unit_ids),
     status: reqEnum(item.status, ["active", "inactive"] as const),
     revision: reqNumber(item.revision),
     created_at: reqDate(item.created_at),
@@ -689,6 +709,10 @@ export async function listAdminConversations(params: {
       total: items.length,
     }),
   };
+}
+
+export function parseAdminAssignmentBody(body: unknown): AdminAssignment {
+  return parseAssignment(parseData(body));
 }
 
 export function parseAdminAssigneesBody(body: unknown): UserRef[] {
