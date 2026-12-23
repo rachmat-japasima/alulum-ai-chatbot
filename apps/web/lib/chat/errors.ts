@@ -101,6 +101,8 @@ function messageForCode(code: string | undefined): string {
     case "INVALID_REQUEST":
     case "INVALID_ID":
       return "Permintaan pesan tidak valid.";
+    case "HANDLING_MODE_CONFLICT":
+      return "Mode manusia aktif — pesan tetap tersimpan, tetapi balasan AI tidak dijalankan.";
     case "REPLAY_UNAVAILABLE":
       return "Hasil eksekusi tersimpan belum dapat diputar ulang.";
     default:

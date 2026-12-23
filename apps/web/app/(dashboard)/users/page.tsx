@@ -1,71 +1,62 @@
 import type { Metadata } from "next";
-import { Users } from "lucide-react";
-import { PageHeader } from "@/components/page-header";
 import { PermissionGate } from "@/components/permission-gate";
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { StaffInviteForm } from "@/features/auth/staff-invite-form";
 import { MfaRecoveryForm } from "@/features/auth/mfa-recovery-form";
 import { StaffStatusForm } from "@/features/auth/staff-status-form";
+import { UsersAccess } from "@/features/admin/users-access";
 import { requireApplicationSession } from "@/lib/auth/application-session";
+import { can, hasSystemScopedPermission } from "@/lib/auth/permissions";
 
 export const metadata: Metadata = { title: "Pengguna & Peran" };
 
-const concepts = [
-  {
-    title: "Peran",
-    description:
-      "Kumpulan tanggung jawab. Satu pengguna dapat memiliki beberapa peran.",
-  },
-  {
-    title: "Izin",
-    description:
-      "Tindakan yang boleh dilakukan, misalnya membaca percakapan atau mempublikasikan pengetahuan.",
-  },
-  {
-    title: "Cakupan",
-    description:
-      "Unit tempat izin berlaku: sistem, semua unit, unit terpilih, atau satu unit.",
-  },
-];
-
 export default async function UsersPage() {
   const session = await requireApplicationSession();
-  const canInvite = session.roles.some(
-    (role) => role.role_key === "super_admin" && role.scope_type === "system",
-  );
+  const canManage =
+    can(session, "users.manage") &&
+    can(session, "roles.manage") &&
+    hasSystemScopedPermission(session, "users.manage") &&
+    hasSystemScopedPermission(session, "roles.manage");
+
   return (
-    <PermissionGate permission="users.read">
+    <PermissionGate permission="users.read" systemAdmin>
       <div className="space-y-6">
-        <PageHeader
-          title="Pengguna & Peran"
-          description="Kelola akses berdasarkan peran, izin, dan cakupan unit. Penegakan otorisasi tetap di Go API."
-        />
-        {canInvite ? <StaffInviteForm /> : null}
-        {canInvite ? <MfaRecoveryForm /> : null}
-        {canInvite ? <StaffStatusForm /> : null}
+        <UsersAccess canManage={canManage} />
 
-        <div className="grid gap-4 md:grid-cols-3">
-          {concepts.map((concept) => (
-            <Card key={concept.title}>
+        <details className="rounded-xl border bg-card p-4">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Operasi Super Admin lain
+          </summary>
+          <div className="mt-4 grid gap-4 xl:grid-cols-3">
+            <Card>
               <CardHeader>
-                <CardTitle>{concept.title}</CardTitle>
-                <CardDescription>{concept.description}</CardDescription>
+                <CardTitle>Undang staf</CardTitle>
+                <CardDescription>Kirim undangan aktivasi staf baru.</CardDescription>
               </CardHeader>
+              <CardContent>
+                <StaffInviteForm />
+              </CardContent>
             </Card>
-          ))}
-        </div>
-
-        <EmptyState
-          icon={<Users className="size-8" />}
-          title="Data pengguna belum tersedia"
-          description="Daftar pengguna, penugasan peran, dan pratinjau izin efektif akan tampil setelah endpoint akses dari Go API tersedia."
-        />
+            <Card>
+              <CardHeader>
+                <CardTitle>Pemulihan MFA</CardTitle>
+                <CardDescription>Mulai alur pemulihan MFA Super Admin.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <MfaRecoveryForm />
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Aktivasi / penonaktifan cepat</CardTitle>
+                <CardDescription>Form status lama dipertahankan.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <StaffStatusForm />
+              </CardContent>
+            </Card>
+          </div>
+        </details>
       </div>
     </PermissionGate>
   );

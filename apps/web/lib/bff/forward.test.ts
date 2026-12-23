@@ -216,6 +216,7 @@ test("route module exports GET, POST, and PUT with the server-only guard", () =>
   assert.match(source, /export const GET = forwardToGo;/u);
   assert.match(source, /export const POST = forwardToGo;/u);
   assert.match(source, /export const PUT = forwardToGo;/u);
+  assert.match(source, /export const PATCH = forwardToGo;/u);
   assert.match(source, /import "server-only";/u);
 });
 
@@ -845,4 +846,63 @@ test("unapproved routes are rejected without a broad knowledge proxy", async () 
   );
   assert.equal(response.status, 404);
   assert.equal(calls.length, 0);
+});
+
+
+test("admin PATCH forwards JSON body, Idempotency-Key, and replay headers", async () => {
+  const userId = "20000000-0000-4000-8000-000000000001";
+  const assignmentId = "27000000-0000-4000-8000-000000000001";
+  const { calls, fetchImpl } = capture(
+    Response.json(
+      { data: { id: assignmentId, revision: 2 } },
+      { status: 200, headers: { "x-idempotency-replay": "true" } },
+    ),
+  );
+  const response = await forwardWithDependencies(
+    request("PATCH", `/api/v1/admin/users/${userId}/assignments/${assignmentId}`, {
+      body: JSON.stringify({ expected_revision: 1, status: "active" }),
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": "web-key-1",
+      },
+    }),
+    dependencies(fetchImpl),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(calls[0]?.init.method, "PATCH");
+  const headers = new Headers(calls[0]?.init.headers);
+  assert.equal(headers.get("idempotency-key"), "web-key-1");
+  assert.equal(response.headers.get("x-idempotency-replay"), "true");
+});
+
+test("admin mutation requires a valid Idempotency-Key before upstream", async () => {
+  const { calls, fetchImpl } = capture(Response.json({}, { status: 200 }));
+  const response = await forwardWithDependencies(
+    request("POST", "/api/v1/admin/conversations/23000000-0000-4000-8000-000000000001/takeover", {
+      body: "{}",
+      headers: { "content-type": "application/json", "idempotency-key": "bad key!" },
+    }),
+    dependencies(fetchImpl),
+  );
+  assert.equal(response.status, 400);
+  assert.equal(calls.length, 0);
+  const body = (await response.json()) as { error: { code: string } };
+  assert.equal(body.error.code, "INVALID_IDEMPOTENCY_KEY");
+});
+
+
+test("admin assignees GET forwards the optional conversation query with auth", async () => {
+  const conversation = "23000000-0000-4000-8000-000000000001";
+  const path = `/api/v1/admin/conversations/assignees?conversation=${conversation}`;
+  const { calls, fetchImpl } = capture(Response.json({ data: [] }, { status: 200 }));
+  const response = await forwardWithDependencies(
+    request("GET", path),
+    dependencies(fetchImpl),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, `${UPSTREAM}${path}`);
+  assert.equal(calls[0]?.init.method, "GET");
+  const headers = new Headers(calls[0]?.init.headers);
+  assert.equal(headers.get("authorization"), "Bearer token-1");
 });

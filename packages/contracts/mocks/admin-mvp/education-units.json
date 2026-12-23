@@ -1,0 +1,27 @@
+{
+  "data": [
+    {
+      "id": "21000000-0000-4000-8000-000000000001",
+      "code": "SMP",
+      "name": "SMP",
+      "slug": "smp",
+      "status": "active"
+    },
+    {
+      "id": "21000000-0000-4000-8000-000000000002",
+      "code": "SD",
+      "name": "SD",
+      "slug": "sd",
+      "status": "active"
+    }
+  ],
+  "meta": {
+    "request_id": "req-10",
+    "trace_id": "00000000000000000000000000000000",
+    "pagination": {
+      "limit": 100,
+      "offset": 0,
+      "total": 2
+    }
+  }
+}

@@ -29,6 +29,8 @@ export type HistoryMessage = {
   content: string;
   status: string;
   metadata?: Record<string, unknown> | null;
+  sender_user_id?: string | null;
+  sender_user?: { id: string; display_name: string } | null;
   created_at: string;
 };
 
@@ -84,6 +86,17 @@ export function historyToUIMessages(
         type: "data-sources",
         id: `sources-${message.id}`,
         data: { sources: evidence },
+      });
+    }
+
+    if (message.sender_type === "admin") {
+      parts.push({
+        type: "data-staff",
+        id: `staff-${message.id}`,
+        data: {
+          sender_user_id: message.sender_user_id ?? message.sender_user?.id ?? null,
+          sender_name: message.sender_user?.display_name ?? null,
+        },
       });
     }
 

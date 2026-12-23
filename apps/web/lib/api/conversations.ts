@@ -17,6 +17,9 @@ export type Conversation = {
   title: string;
   status: ConversationStatus;
   last_message_at?: string;
+  handling_mode?: "ai" | "human";
+  assigned_user_id?: string | null;
+  handling_revision?: number;
   created_at: string;
   updated_at: string;
 };
@@ -174,6 +177,31 @@ function parseConversation(value: unknown): Conversation {
   if (lastMessageAt !== undefined && typeof lastMessageAt !== "string") {
     throw invalidResponse();
   }
+  const handlingMode = value.handling_mode;
+  if (
+    handlingMode !== undefined &&
+    handlingMode !== "ai" &&
+    handlingMode !== "human"
+  ) {
+    throw invalidResponse();
+  }
+  const assignedUserId = value.assigned_user_id;
+  if (
+    assignedUserId !== undefined &&
+    assignedUserId !== null &&
+    typeof assignedUserId !== "string"
+  ) {
+    throw invalidResponse();
+  }
+  const handlingRevision = value.handling_revision;
+  if (
+    handlingRevision !== undefined &&
+    (typeof handlingRevision !== "number" ||
+      !Number.isInteger(handlingRevision) ||
+      handlingRevision < 1)
+  ) {
+    throw invalidResponse();
+  }
   return {
     id: value.id,
     owner_user_id: value.owner_user_id,
@@ -181,6 +209,9 @@ function parseConversation(value: unknown): Conversation {
     title: value.title,
     status: value.status,
     last_message_at: lastMessageAt,
+    ...(handlingMode === undefined ? {} : { handling_mode: handlingMode }),
+    ...(assignedUserId === undefined ? {} : { assigned_user_id: assignedUserId }),
+    ...(handlingRevision === undefined ? {} : { handling_revision: handlingRevision }),
     created_at: value.created_at,
     updated_at: value.updated_at,
   };

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "STAFF_ADMIN_UNAVAILABLE",
+    "message": "Layanan pengguna sedang tidak tersedia.",
+    "request_id": "req-assignees-error"
+  }
+}
