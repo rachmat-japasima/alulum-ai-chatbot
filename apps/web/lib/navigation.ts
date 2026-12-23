@@ -18,6 +18,8 @@ export type NavItem = {
   permission: Permission | null;
   /** Requires a system-scoped role holding the permission. */
   systemScope?: boolean;
+  /** Hidden when this permission is present (e.g. dedicated admin inbox). */
+  hiddenWhenPermission?: Permission;
 };
 
 export const navigation: NavItem[] = [
@@ -32,10 +34,11 @@ export const navigation: NavItem[] = [
     label: "Percakapan",
     icon: "conversations",
     permission: "conversations.read",
+    hiddenWhenPermission: "conversations.admin_read",
   },
   {
     href: "/admin/conversations",
-    label: "Kotak Masuk",
+    label: "Percakapan",
     icon: "conversations",
     permission: "conversations.admin_read",
   },
@@ -88,6 +91,12 @@ export function visibleNavigation(
   return navigation.filter((item) => {
     if (item.permission === null) return true;
     if (!permissions.includes(item.permission)) return false;
+    if (
+      item.hiddenWhenPermission &&
+      permissions.includes(item.hiddenWhenPermission)
+    ) {
+      return false;
+    }
     if (item.systemScope && roles) {
       return roles.some(
         (role) =>

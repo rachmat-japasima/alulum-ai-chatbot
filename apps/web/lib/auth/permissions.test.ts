@@ -22,11 +22,24 @@ test("visibleNavigation() hides permission-gated items", () => {
   );
 });
 
-test("visibleNavigation() shows every item for a fully privileged session", () => {
+test("visibleNavigation() uses the admin Percakapan entry for privileged sessions", () => {
   const items = visibleNavigation(PERMISSIONS);
 
-  assert.equal(items.length, navigation.length);
+  assert.equal(items.length, navigation.length - 1);
   assert.equal(items.filter((item) => item.permission === null).length, 1);
+  assert.equal(
+    items.find((item) => item.href === "/admin/conversations")?.label,
+    "Percakapan",
+  );
+  assert.equal(
+    items.some((item) => item.href === "/conversations"),
+    false,
+  );
+});
+
+test("owner-only readers keep Percakapan pointing to /conversations", () => {
+  const items = visibleNavigation(["conversations.read"]);
+  assert.equal(items.find((item) => item.label === "Percakapan")?.href, "/conversations");
 });
 
 
