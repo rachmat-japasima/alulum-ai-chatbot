@@ -20,12 +20,13 @@ import (
 type adminHTTPStore struct {
 	conversationapp.Store
 	conversationapp.AdminStore
-	handling  conversationapp.ConversationHandling
-	reply     conversationapp.AdminMessage
-	unit      conversationapp.ConversationUnitAssignment
-	assignees []conversationapp.UserRef
-	err       error
-	mutated   bool
+	handling       conversationapp.ConversationHandling
+	reply          conversationapp.AdminMessage
+	unit           conversationapp.ConversationUnitAssignment
+	assignees      []conversationapp.UserRef
+	assigneesScope *uuid.UUID
+	err            error
+	mutated        bool
 }
 
 func (s *adminHTTPStore) ListAdminConversations(context.Context, access.Principal, conversationapp.AdminListParams, int, int) ([]conversationapp.AdminConversationSummary, int64, error) {
@@ -42,7 +43,8 @@ func (s *adminHTTPStore) GetAdminConversation(context.Context, access.Principal,
 	return conversationapp.AdminConversationDetail{}, nil
 }
 
-func (s *adminHTTPStore) ListAdminAssignees(context.Context, access.Principal, *uuid.UUID) ([]conversationapp.UserRef, error) {
+func (s *adminHTTPStore) ListAdminAssignees(_ context.Context, _ access.Principal, conversationID *uuid.UUID) ([]conversationapp.UserRef, error) {
+	s.assigneesScope = conversationID
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -300,14 +302,19 @@ func TestAdminSupportEndpointsAuthValidationAndUnavailable(t *testing.T) {
 	}
 }
 
-func TestAdminAssigneesHTTPResponseShape(t *testing.T) {
+func TestAdminAssigneesHTTPResponseShapeAndErrors(t *testing.T) {
 	principal := adminHTTPPrincipal(access.Scope{Type: access.ScopeAllUnits}, strings.Fields(allAdminPermissions)...)
 	staffID := uuid.New()
 	store := &adminHTTPStore{assignees: []conversationapp.UserRef{{ID: staffID, DisplayName: "Staff One"}}}
 	router := adminTestRouter(principal, store)
-	recorder := adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees?conversation="+uuid.NewString(), "", "")
+	conversationID := uuid.NewString()
+
+	recorder := adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees?conversation="+conversationID, "", "")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if store.assigneesScope == nil || store.assigneesScope.String() != conversationID {
+		t.Fatalf("conversation scope = %v, want %s", store.assigneesScope, conversationID)
 	}
 	var body struct {
 		Data []map[string]any `json:"data"`
@@ -321,5 +328,36 @@ func TestAdminAssigneesHTTPResponseShape(t *testing.T) {
 	}
 	if body.Meta == nil {
 		t.Fatalf("assignees meta missing: %s", recorder.Body.String())
+	}
+
+	// Without ?conversation the store receives nil and lists caller-scope options.
+	recorder = adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees", "", "")
+	if recorder.Code != http.StatusOK || store.assigneesScope != nil {
+		t.Fatalf("unscoped assignees: status=%d scope=%v body=%s", recorder.Code, store.assigneesScope, recorder.Body.String())
+	}
+
+	store.err = conversationapp.ErrNotFound
+	recorder = adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees?conversation="+conversationID, "", "")
+	if recorder.Code != http.StatusNotFound || adminErrorCode(t, recorder) != "CONVERSATION_NOT_FOUND" {
+		t.Fatalf("assignees not found: %d %s", recorder.Code, recorder.Body.String())
+	}
+	store.err = conversationapp.ErrForbidden
+	recorder = adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees", "", "")
+	if recorder.Code != http.StatusForbidden || adminErrorCode(t, recorder) != "FORBIDDEN" {
+		t.Fatalf("assignees forbidden: %d %s", recorder.Code, recorder.Body.String())
+	}
+	store.err = conversationapp.ErrAdminUnavailable
+	recorder = adminRequest(router, http.MethodGet, "/api/v1/admin/conversations/assignees", "", "")
+	if recorder.Code != http.StatusServiceUnavailable || adminErrorCode(t, recorder) != "CONVERSATIONS_UNAVAILABLE" {
+		t.Fatalf("assignees unavailable: %d %s", recorder.Code, recorder.Body.String())
+	}
+	store.err = nil
+	recorder = adminRequest(router, http.MethodPost, "/api/v1/admin/conversations/assignees", "", "")
+	if recorder.Code != http.StatusMethodNotAllowed || adminErrorCode(t, recorder) != "METHOD_NOT_ALLOWED" {
+		t.Fatalf("assignees method: %d %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = adminRequest(adminTestRouter(access.Principal{UserID: uuid.New()}, store), http.MethodGet, "/api/v1/admin/conversations/assignees", "", "")
+	if recorder.Code != http.StatusForbidden || adminErrorCode(t, recorder) != "FORBIDDEN" {
+		t.Fatalf("assignees without admin_read: %d %s", recorder.Code, recorder.Body.String())
 	}
 }
