@@ -587,12 +587,18 @@ const apiServer = http.createServer((req, res) => {
     if (!res.headersSent) sendJson(res, 500, { error: "internal-error" });
   });
 });
-
 const controlServer = http.createServer((req, res) => {
   handleControl(req, res).catch(() => {
     if (!res.headersSent) sendJson(res, 500, { error: "internal-error" });
   });
 });
+// Keep idle HTTP/1.1 connections alive longer than the default 5s so a
+// keep-alive reuse race cannot turn the next outbox send into a spurious
+// ambiguous write in deterministic acceptance runs.
+for (const server of [apiServer, controlServer]) {
+  server.keepAliveTimeout = 300_000;
+  server.headersTimeout = 305_000;
+}
 
 for (const [server, label] of [
   [apiServer, "api"],
