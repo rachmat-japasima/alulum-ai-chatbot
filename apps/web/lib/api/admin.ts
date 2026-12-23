@@ -315,6 +315,10 @@ function reqStringArray(value: unknown): string[] {
   return reqArray(value).map(reqString);
 }
 
+function nullableNumber(value: unknown): number | null {
+  return value === null ? null : reqNumber(value);
+}
+
 function parseData(body: unknown): unknown {
   return reqRecord(body).data;
 }
@@ -567,34 +571,166 @@ function parseAuditEvent(value: unknown): AuditEvent {
   };
 }
 
+const MONITORING_COMPONENT_STATUSES = [
+  "ok",
+  "degraded",
+  "stale",
+  "unavailable",
+  "not_configured",
+  "disabled",
+] as const;
+
+function parseMonitoringBase(value: unknown): {
+  status: MonitoringComponentStatus;
+  checked_at: string;
+  error_code: string | null;
+} {
+  const item = reqRecord(value);
+  return {
+    status: reqEnum(item.status, MONITORING_COMPONENT_STATUSES),
+    checked_at: reqDate(item.checked_at),
+    error_code: nullableString(item.error_code),
+  };
+}
+
+function parseInboundQueue(value: unknown): MonitoringSnapshot["components"]["queues"]["inbound"] {
+  const item = reqRecord(value);
+  const counts = reqRecord(item.counts);
+  const last = reqRecord(item.last_24h);
+  return {
+    ...parseMonitoringBase(item),
+    counts: { queued: reqNumber(counts.queued), leased: reqNumber(counts.leased) },
+    last_24h: {
+      succeeded: reqNumber(last.succeeded),
+      failed: reqNumber(last.failed),
+      dead_lettered: reqNumber(last.dead_lettered),
+      skipped: reqNumber(last.skipped),
+      cancelled: reqNumber(last.cancelled),
+    },
+    oldest_queued_age_seconds: nullableNumber(item.oldest_queued_age_seconds),
+    expired_leases: reqNumber(item.expired_leases),
+  };
+}
+
+function parseOutboxQueue(value: unknown): MonitoringSnapshot["components"]["queues"]["outbox"] {
+  const item = reqRecord(value);
+  const counts = reqRecord(item.counts);
+  const last = reqRecord(item.last_24h);
+  return {
+    ...parseMonitoringBase(item),
+    counts: { pending: reqNumber(counts.pending), processing: reqNumber(counts.processing) },
+    last_24h: {
+      sent: reqNumber(last.sent),
+      failed: reqNumber(last.failed),
+      dead_lettered: reqNumber(last.dead_lettered),
+      cancelled: reqNumber(last.cancelled),
+    },
+    oldest_pending_age_seconds: nullableNumber(item.oldest_pending_age_seconds),
+    expired_leases: reqNumber(item.expired_leases),
+  };
+}
+
 function parseMonitoring(value: unknown): MonitoringSnapshot {
   const item = reqRecord(value);
   const generated_at = reqDate(item.generated_at);
   const duration_ms = reqNumber(item.duration_ms);
   const status = reqEnum(item.status, ["ok", "degraded", "partial"] as const);
   const components = reqRecord(item.components);
-  for (const key of [
-    "postgres",
-    "redis",
-    "waha",
-    "queues",
-    "agent_runs",
-    "knowledge_attention",
-    "provider",
-    "channel",
-    "embedding",
-  ]) {
-    reqRecord(components[key]);
-  }
-  const embedding = reqRecord(components.embedding);
-  if (embedding.status !== "disabled" || embedding.enabled !== false || embedding.mode !== "fts_only") {
+
+  const postgresRaw = reqRecord(components.postgres);
+  const redisRaw = reqRecord(components.redis);
+  const wahaRaw = reqRecord(components.waha);
+  const queuesRaw = reqRecord(components.queues);
+  const agentRunsRaw = reqRecord(components.agent_runs);
+  const knowledgeRaw = reqRecord(components.knowledge_attention);
+  const providerRaw = reqRecord(components.provider);
+  const channelRaw = reqRecord(components.channel);
+
+  const providerRuntimeRaw = reqRecord(providerRaw.agent_runtime);
+  const providerChatRaw = reqRecord(providerRaw.chat);
+  const embeddingRaw = reqRecord(components.embedding);
+  if (
+    embeddingRaw.status !== "disabled" ||
+    embeddingRaw.enabled !== false ||
+    embeddingRaw.mode !== "fts_only"
+  ) {
     throw new AdminContractError();
   }
+
   return {
     generated_at,
     duration_ms,
     status,
-    components: components as unknown as MonitoringSnapshot["components"],
+    components: {
+      postgres: { ...parseMonitoringBase(postgresRaw), latency_ms: reqNumber(postgresRaw.latency_ms) },
+      redis: { ...parseMonitoringBase(redisRaw), latency_ms: reqNumber(redisRaw.latency_ms) },
+      waha: {
+        ...parseMonitoringBase(wahaRaw),
+        observed_at: nullableDate(wahaRaw.observed_at),
+        stale_after_seconds: reqNumber(wahaRaw.stale_after_seconds),
+        session_status: reqEnum(wahaRaw.session_status, ["connected", "disconnected", "unknown"] as const),
+      },
+      queues: {
+        inbound: parseInboundQueue(queuesRaw.inbound),
+        outbox: parseOutboxQueue(queuesRaw.outbox),
+      },
+      agent_runs: {
+        ...parseMonitoringBase(agentRunsRaw),
+        queued: reqNumber(agentRunsRaw.queued),
+        running: reqNumber(agentRunsRaw.running),
+        oldest_active_age_seconds: nullableNumber(agentRunsRaw.oldest_active_age_seconds),
+        last_24h: (() => {
+          const last = reqRecord(agentRunsRaw.last_24h);
+          return {
+            completed: reqNumber(last.completed),
+            failed: reqNumber(last.failed),
+            cancelled: reqNumber(last.cancelled),
+            timed_out: reqNumber(last.timed_out),
+          };
+        })(),
+      },
+      knowledge_attention: {
+        ...parseMonitoringBase(knowledgeRaw),
+        attention_count: reqNumber(knowledgeRaw.attention_count),
+        oldest_attention_age_seconds: nullableNumber(knowledgeRaw.oldest_attention_age_seconds),
+      },
+      provider: {
+        ...parseMonitoringBase(providerRaw),
+        agent_runtime: {
+          configured: reqBoolean(providerRuntimeRaw.configured),
+          status: reqEnum(providerRuntimeRaw.status, ["ok", "degraded", "unavailable", "unknown"] as const),
+          last_success_at: nullableDate(providerRuntimeRaw.last_success_at),
+          last_failure_at: nullableDate(providerRuntimeRaw.last_failure_at),
+          last_error_code: nullableString(providerRuntimeRaw.last_error_code),
+        },
+        chat: {
+          provider: nullableString(providerChatRaw.provider),
+          model: nullableString(providerChatRaw.model),
+          last_success_at: nullableDate(providerChatRaw.last_success_at),
+          last_failure_at: nullableDate(providerChatRaw.last_failure_at),
+          last_error_code: nullableString(providerChatRaw.last_error_code),
+        },
+      },
+      channel: {
+        ...parseMonitoringBase(channelRaw),
+        items: reqArray(channelRaw.items).map((raw) => {
+          const entry = reqRecord(raw);
+          return {
+            key: reqString(entry.key),
+            type: reqEnum(entry.type, ["whatsapp", "web"] as const),
+            provider: reqString(entry.provider),
+            status: reqString(entry.status),
+            updated_at: reqDate(entry.updated_at),
+          };
+        }),
+      },
+      embedding: {
+        status: "disabled",
+        enabled: false,
+        mode: "fts_only",
+        checked_at: reqDate(embeddingRaw.checked_at),
+      },
+    },
   };
 }
 
@@ -629,6 +765,44 @@ export function newIdempotencyKey(): string {
 
 export function isIdempotencyReplay(response: Response): boolean {
   return response.headers.get("X-Idempotency-Replay") === "true";
+}
+
+export type ReplyKeyState = { key: string; text: string };
+
+/**
+ * Same normalized reply text always keeps the same idempotency key, regardless
+ * of whether the user pressed Enter, clicked Kirim balasan, or clicked retry.
+ * A changed text is a new logical reply and gets a fresh key.
+ */
+export function resolveReplyKey(
+  previous: ReplyKeyState | null,
+  text: string,
+  createKey: () => string = newIdempotencyKey,
+): ReplyKeyState {
+  const normalized = text.trim();
+  if (previous && previous.text === normalized) return previous;
+  return { key: createKey(), text: normalized };
+}
+
+export function resolveInitialUnitId(
+  units: ReadonlyArray<{ id: string }>,
+  current: string,
+): string {
+  if (units.some((unit) => unit.id === current)) return current;
+  return units[0]?.id ?? "";
+}
+
+export const ADMIN_MESSAGE_PAGE_SIZE = 100;
+export const ADMIN_MESSAGE_MAX_PAGES = 10;
+
+export function messageLoadWindow(
+  total: number,
+  pageSize = ADMIN_MESSAGE_PAGE_SIZE,
+  maxPages = ADMIN_MESSAGE_MAX_PAGES,
+): { start: number; truncated: boolean } {
+  const safeTotal = Math.max(0, total);
+  const start = Math.max(0, safeTotal - pageSize * maxPages);
+  return { start, truncated: start > 0 };
 }
 
 export function parseAdminConversationPageBody(body: unknown): { items: AdminConversationSummary[]; pagination: PageMeta } {

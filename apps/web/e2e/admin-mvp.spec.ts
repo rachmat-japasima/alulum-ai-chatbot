@@ -38,17 +38,27 @@ async function installAdminMocks(page: Page) {
   const messages = fixture("admin-conversation-messages.json");
   const reply = fixture("staff-reply.json");
   const units = fixture("education-units.json");
+  const messagesData = (messages.data as Array<Record<string, unknown>>).map((item) => ({ ...item }));
   let mode: "human" | "ai" = "human";
   let revision = 2;
-  const captured: { reassignAssignee?: string; reassignRevision?: number; reassignKey?: string | null } = {};
+  const captured: {
+    reassignAssignee?: string;
+    reassignRevision?: number;
+    reassignKey?: string | null;
+    replyCalls: Array<{ message: string | null; key: string | null }>;
+  } = { replyCalls: [] };
   let assigneesFailOnce = false;
   let assigneesEmpty = false;
+  let replyFailOnce = false;
   (page as unknown as { __adminCaptured?: typeof captured }).__adminCaptured = captured;
   (page as unknown as { __setAssigneesFailOnce?: (value: boolean) => void }).__setAssigneesFailOnce = (value: boolean) => {
     assigneesFailOnce = value;
   };
   (page as unknown as { __setAssigneesEmpty?: (value: boolean) => void }).__setAssigneesEmpty = (value: boolean) => {
     assigneesEmpty = value;
+  };
+  (page as unknown as { __setReplyFailOnce?: (value: boolean) => void }).__setReplyFailOnce = (value: boolean) => {
+    replyFailOnce = value;
   };
 
   await page.route("**/api/v1/**", async (route: Route) => {
@@ -89,13 +99,36 @@ async function installAdminMocks(page: Page) {
     }
     if (path === `/api/v1/admin/conversations/${conversationId}/messages`) {
       if (request.method() === "GET") {
-        const data = messages.data as unknown[];
         return fulfill({
           ...messages,
-          meta: { ...(messages.meta as object), pagination: { limit: 100, offset: 0, total: data.length } },
+          data: messagesData,
+          meta: { ...(messages.meta as object), pagination: { limit: 100, offset: 0, total: messagesData.length } },
         });
       }
-      return fulfill(reply, 201);
+      const body = request.postDataJSON() as { message?: string } | null;
+      const replyMessage = typeof body?.message === "string" ? body.message : null;
+      const replyKey = request.headers()["idempotency-key"] ?? null;
+      captured.replyCalls.push({ message: replyMessage, key: replyKey });
+      if (replyFailOnce) {
+        replyFailOnce = false;
+        return fulfill(
+          {
+            error: {
+              code: "WAHA_UNAVAILABLE",
+              message: "WhatsApp delivery is temporarily unavailable.",
+              request_id: "req-reply-fail",
+            },
+          },
+          503,
+        );
+      }
+      const replyData = {
+        ...(reply.data as Record<string, unknown>),
+        id: "25000000-0000-4000-8000-000000000099",
+        content: replyMessage ?? "",
+      };
+      messagesData.push(replyData);
+      return fulfill({ ...reply, data: replyData }, 201);
     }
     if (path.endsWith("/reassign") && request.method() === "POST") {
       const body = request.postDataJSON() as { assignee_user_id?: string; expected_handling_revision?: number };
@@ -200,17 +233,24 @@ test("admin inbox and detail takeover/reply/return are usable on mobile and desk
   await page.getByRole("button", { name: "Reassign" }).first().click();
   const reassignDialog = page.getByRole("dialog");
   await expect(reassignDialog.getByRole("heading", { name: "Reassign percakapan" })).toBeVisible();
-  await expect(reassignDialog.getByRole("radio", { name: /Staff Unit A/ })).toBeVisible();
+  const radioA = reassignDialog.getByRole("radio", { name: /Staff Unit A/ });
+  const radioB = reassignDialog.getByRole("radio", { name: /Staff Unit B/ });
+  await expect(radioA).toBeVisible();
+  await expect(radioB).toBeVisible();
   const reassignButton = reassignDialog.getByRole("button", { name: "Reassign" });
   await expect(reassignButton).toBeDisabled();
-  await reassignDialog.getByRole("radio", { name: /Staff Unit B/ }).check();
+  await radioA.check();
+  await expect(radioA).toBeFocused();
+  await radioB.check();
+  await expect(radioB).toBeChecked();
+  await expect(radioB).toBeFocused();
   await expect(reassignButton).toBeEnabled();
   await reassignButton.click();
   await expect(reassignDialog).toHaveCount(0);
   await expect(page.getByText(/Reassign berhasil/)).toBeVisible();
   const captured = (page as unknown as { __adminCaptured?: { reassignAssignee?: string; reassignRevision?: number; reassignKey?: string | null } }).__adminCaptured;
   expect(captured?.reassignAssignee).toBe("20000000-0000-4000-8000-000000000002");
-  expect(captured?.reassignRevision).toBe(3);
+  expect(captured?.reassignRevision).toBe(2);
   expect(captured?.reassignKey).toBeTruthy();
 
   await page.getByRole("button", { name: "Kembalikan ke AI" }).first().click();

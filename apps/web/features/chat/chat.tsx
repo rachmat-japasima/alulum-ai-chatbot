@@ -148,6 +148,8 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
   const staffPart = message.parts.find((part) => part.type === "data-staff");
   const isStaff = staffPart !== undefined;
   const alignEnd = isUser || isStaff;
+  const hasText = message.parts.some((part) => part.type === "text" && part.text.trim() !== "");
+  const hasHandling = message.parts.some((part) => part.type === "data-handling");
   const hasContent = message.parts.some(
     (part) =>
       part.type === "text" ||
@@ -163,7 +165,15 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
   return (
     <article
       className={cn("flex gap-2.5", alignEnd ? "flex-row-reverse" : "flex-row")}
-      aria-label={isUser ? "Pesan Anda" : isStaff ? "Pesan staf" : "Pesan asisten"}
+      aria-label={
+        isUser
+          ? "Pesan Anda"
+          : isStaff
+            ? "Pesan staf"
+            : hasHandling && !hasText
+              ? "Status mode manusia"
+              : "Pesan asisten"
+      }
     >
       <div
         className={cn(
@@ -563,6 +573,7 @@ export function Chat({
     historyGuard.invalidate();
     terminalErrorRef.current = null;
     setInput("");
+    setHandlingNotice(null);
     setActionError(null);
     setRetryMode(null);
     setActivity(null);

@@ -12,6 +12,9 @@ import {
   parseAdminUserPageBody,
   parseAuditEventPageBody,
   parseMonitoringSnapshotBody,
+  messageLoadWindow,
+  resolveInitialUnitId,
+  resolveReplyKey,
   safeMetadataEntries,
 } from "./admin.ts";
 import { parseConversationDetail } from "./conversations.ts";
@@ -78,6 +81,8 @@ test("monitoring parser accepts healthy and partial snapshots and keeps embeddin
   const partial = parseMonitoringSnapshotBody(fixture("monitoring-partial.json"));
   assert.equal(partial.status, "partial");
   assert.equal(partial.components.redis.status, "unavailable");
+  assert.equal(partial.components.queues.inbound.error_code, "QUEUE_AGGREGATE_FAILED");
+  assert.equal(partial.components.provider.error_code, "PROVIDER_STATUS_UNAVAILABLE");
 });
 
 test("owner conversation parser retains additive handling fields", () => {
@@ -110,4 +115,35 @@ test("admin assignment parser normalizes Anvil null education_unit_ids on empty 
   const assignment = parseAdminAssignmentBody(fixture("admin-assignment-null-units.json"));
   assert.deepEqual(assignment.education_unit_ids, []);
   assert.equal(assignment.scope_type, "system");
+});
+
+
+test("monitoring parser rejects nested component drift", () => {
+  const malformed = fixture("monitoring-partial.json") as {
+    data: { components: { redis: Record<string, unknown> } };
+  };
+  delete malformed.data.components.redis.checked_at;
+  assert.throws(() => parseMonitoringSnapshotBody(malformed));
+});
+
+test("reply key reuses the same key for identical trimmed text and rotates on change", () => {
+  const first = resolveReplyKey(null, "  Halo staf  ", () => "key-1");
+  assert.deepEqual(first, { key: "key-1", text: "Halo staf" });
+  assert.equal(resolveReplyKey(first, "Halo staf", () => "key-2"), first);
+  const changed = resolveReplyKey(first, "Halo staf!", () => "key-3");
+  assert.deepEqual(changed, { key: "key-3", text: "Halo staf!" });
+});
+
+test("message load window keeps newest pages and reports truncation above 1000", () => {
+  assert.deepEqual(messageLoadWindow(0), { start: 0, truncated: false });
+  assert.deepEqual(messageLoadWindow(1000), { start: 0, truncated: false });
+  assert.deepEqual(messageLoadWindow(1200), { start: 200, truncated: true });
+});
+
+test("unit dialog selection resolves preloaded units to a valid current selection", () => {
+  const units = [{ id: "unit-1" }, { id: "unit-2" }];
+  assert.equal(resolveInitialUnitId(units, ""), "unit-1");
+  assert.equal(resolveInitialUnitId(units, "unit-2"), "unit-2");
+  assert.equal(resolveInitialUnitId(units, "missing"), "unit-1");
+  assert.equal(resolveInitialUnitId([], ""), "");
 });

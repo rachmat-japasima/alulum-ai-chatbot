@@ -208,9 +208,9 @@ export function AdminInbox() {
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Cari kontak atau judul"
+                placeholder="Cari di halaman ini"
                 className="h-11"
-                aria-label="Cari percakapan"
+                aria-label="Cari percakapan di halaman ini"
               />
             </label>
             <label className="space-y-1.5 text-sm">
@@ -305,7 +305,11 @@ export function AdminInbox() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
-              {loading ? "Memuat percakapan..." : `${pagination.total} percakapan · diurutkan berdasarkan aktivitas terakhir`}
+              {loading
+                ? "Memuat percakapan..."
+                : search.trim()
+                  ? `${filtered.length} dari ${items.length} di halaman ini · ${pagination.total} total percakapan`
+                  : `${pagination.total} percakapan · diurutkan berdasarkan aktivitas terakhir`}
             </span>
             {hasFilters ? (
               <Button variant="ghost" size="sm" className="h-11" onClick={resetFilters}>
@@ -338,10 +342,10 @@ export function AdminInbox() {
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={<Inbox className="size-8" />}
-          title={hasFilters ? "Tidak ada percakapan yang cocok" : "Belum ada percakapan"}
+          title={hasFilters ? "Tidak ada percakapan yang cocok di halaman ini" : "Belum ada percakapan"}
           description={
             hasFilters
-              ? "Ubah atau reset filter untuk melihat percakapan lain."
+              ? "Pencarian hanya memfilter halaman ini. Ubah atau reset filter, atau buka halaman lain."
               : "Percakapan yang masuk ke unit Anda akan tampil di sini."
           }
           action={

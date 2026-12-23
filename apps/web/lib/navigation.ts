@@ -97,8 +97,8 @@ export function visibleNavigation(
     ) {
       return false;
     }
-    if (item.systemScope && roles) {
-      return roles.some(
+    if (item.systemScope) {
+      return (roles ?? []).some(
         (role) =>
           role.scope_type === "system" &&
           role.permissions.includes(item.permission as string),

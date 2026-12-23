@@ -85,7 +85,6 @@ export function MonitoringView() {
     (component) => "status" in component && component.status === "unavailable",
   ).length;
   const staleWaha = components.waha.status === "stale";
-  const redisUnavailable = components.redis.status === "unavailable";
 
   const summaryTone =
     snapshot.status === "ok" ? "success" : "warning";
@@ -162,23 +161,11 @@ export function MonitoringView() {
           icon={<Inbox className="size-4" aria-hidden />}
           title="Antrean inbound"
           hint="Redis queue"
-          badge={
-            <MonitoringBadge
-              status={redisUnavailable ? "unavailable" : components.queues.inbound.status}
-            />
-          }
-          metric={
-            redisUnavailable
-              ? "Tidak diperiksa karena Redis gagal"
-              : `${components.queues.inbound.counts.queued} antre · ${components.queues.inbound.counts.leased} diproses`
-          }
+          badge={<MonitoringBadge status={components.queues.inbound.status} />}
+          metric={`${components.queues.inbound.counts.queued} antre · ${components.queues.inbound.counts.leased} diproses`}
           checkedAt={components.queues.inbound.checked_at}
           errorCode={components.queues.inbound.error_code}
-          note={
-            redisUnavailable
-              ? undefined
-              : `24 jam: ${components.queues.inbound.last_24h.succeeded} selesai · ${components.queues.inbound.last_24h.failed} gagal · ${components.queues.inbound.last_24h.dead_lettered} dead-letter`
-          }
+          note={`24 jam: ${components.queues.inbound.last_24h.succeeded} selesai · ${components.queues.inbound.last_24h.failed} gagal · ${components.queues.inbound.last_24h.dead_lettered} dead-letter`}
         />
 
         <MonitoringCard

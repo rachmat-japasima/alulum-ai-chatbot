@@ -22,8 +22,15 @@ test("visibleNavigation() hides permission-gated items", () => {
   );
 });
 
-test("visibleNavigation() uses the admin Percakapan entry for privileged sessions", () => {
+test("visibleNavigation() fails closed for system-scoped items without roles", () => {
   const items = visibleNavigation(PERMISSIONS);
+  assert.equal(items.some((item) => item.href === "/users"), false);
+});
+
+test("visibleNavigation() uses the admin Percakapan entry for privileged sessions", () => {
+  const items = visibleNavigation(PERMISSIONS, [
+    { scope_type: "system", permissions: ["users.read"] },
+  ]);
 
   assert.equal(items.length, navigation.length - 1);
   assert.equal(items.filter((item) => item.permission === null).length, 1);

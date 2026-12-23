@@ -41,7 +41,7 @@
           },
           "oldest_queued_age_seconds": null,
           "expired_leases": 0,
-          "error_code": "REDIS_UNAVAILABLE"
+          "error_code": "QUEUE_AGGREGATE_FAILED"
         },
         "outbox": {
           "status": "ok",
@@ -99,7 +99,7 @@
           "last_failure_at": null,
           "last_error_code": null
         },
-        "error_code": "PROVIDER_UNKNOWN"
+        "error_code": "PROVIDER_STATUS_UNAVAILABLE"
       },
       "channel": {
         "status": "ok",

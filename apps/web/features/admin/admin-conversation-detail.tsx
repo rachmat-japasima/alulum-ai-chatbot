@@ -25,13 +25,18 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  ADMIN_MESSAGE_MAX_PAGES,
+  ADMIN_MESSAGE_PAGE_SIZE,
   adminErrorMessage,
   assignConversationUnit,
   getAdminConversation,
   listAdminAssignees,
   listAdminMessages,
+  messageLoadWindow,
   newIdempotencyKey,
   reassignConversation,
+  resolveInitialUnitId,
+  resolveReplyKey,
   returnConversationToAi,
   sendStaffReply,
   takeoverConversation,
@@ -198,6 +203,7 @@ export function AdminConversationDetailView({
   const [detail, setDetail] = useState<AdminConversationDetail | null>(null);
   const [messages, setMessages] = useState<AdminMessage[]>([]);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [messagesTruncated, setMessagesTruncated] = useState<{ shown: number; total: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -216,8 +222,10 @@ export function AdminConversationDetailView({
   const [reassignError, setReassignError] = useState<string | null>(null);
   const [reassignSubmitError, setReassignSubmitError] = useState<string | null>(null);
   const [returnOpen, setReturnOpen] = useState(false);
+  const [returnSubmitError, setReturnSubmitError] = useState<string | null>(null);
   const [unitOpen, setUnitOpen] = useState(false);
   const [unitId, setUnitId] = useState("");
+  const [unitSubmitError, setUnitSubmitError] = useState<string | null>(null);
   const [units, setUnits] = useState<EducationUnit[]>([]);
   const [unitsLoading, setUnitsLoading] = useState(false);
   const [unitsError, setUnitsError] = useState<string | null>(null);
@@ -229,21 +237,60 @@ export function AdminConversationDetailView({
       setError(null);
       setActionError(null);
       setMessagesError(null);
+      setMessagesTruncated(null);
       try {
         const nextDetail = await getAdminConversation(id);
         if (!active) return;
         setDetail(nextDetail);
         try {
+          const first = await listAdminMessages(id, {
+            limit: ADMIN_MESSAGE_PAGE_SIZE,
+            offset: 0,
+          });
+          if (!active) return;
+          const total = Math.max(first.pagination.total, first.items.length);
+          const window = messageLoadWindow(total);
           const all: AdminMessage[] = [];
           let offset = 0;
-          for (let page = 0; page < 10; page += 1) {
-            const result = await listAdminMessages(id, { limit: 100, offset });
-            if (!active) return;
-            all.push(...result.items);
-            offset += result.items.length;
-            if (result.items.length < 100 || offset >= result.pagination.total) break;
+
+          if (!window.truncated) {
+            all.push(...first.items);
+            offset = first.items.length;
+            setMessages([...all]);
+            for (
+              let page = 1;
+              page < ADMIN_MESSAGE_MAX_PAGES && offset < total;
+              page += 1
+            ) {
+              const result = await listAdminMessages(id, {
+                limit: ADMIN_MESSAGE_PAGE_SIZE,
+                offset,
+              });
+              if (!active) return;
+              all.push(...result.items);
+              offset += result.items.length;
+              setMessages([...all]);
+              if (result.items.length < ADMIN_MESSAGE_PAGE_SIZE) break;
+            }
+          } else {
+            offset = window.start;
+            for (
+              let page = 0;
+              page < ADMIN_MESSAGE_MAX_PAGES && offset < total;
+              page += 1
+            ) {
+              const result = await listAdminMessages(id, {
+                limit: ADMIN_MESSAGE_PAGE_SIZE,
+                offset,
+              });
+              if (!active) return;
+              all.push(...result.items);
+              offset += result.items.length;
+              setMessages([...all]);
+              setMessagesTruncated({ shown: all.length, total });
+              if (result.items.length < ADMIN_MESSAGE_PAGE_SIZE) break;
+            }
           }
-          if (active) setMessages(all);
         } catch (caught) {
           if (active) setMessagesError(adminErrorMessage(caught));
         }
@@ -266,7 +313,7 @@ export function AdminConversationDetailView({
         "Unit tidak tersedia";
 
   useEffect(() => {
-    if (!detail || detail.unit_state !== "unresolved" || units.length > 0) return;
+    if (!detail || units.length > 0) return;
     let active = true;
     apiFetch<unknown>("/education-units?status=active&limit=100&offset=0")
       .then((body) => {
@@ -365,28 +412,42 @@ export function AdminConversationDetailView({
     );
   }
 
+  function openReturnDialog() {
+    setReturnSubmitError(null);
+    setReturnOpen(true);
+  }
+
   async function onReturnToAi() {
     if (!detail) return;
-    await runAction("return", async () => {
-      await returnConversationToAi(
-        id,
-        { expected_handling_revision: detail.handling_revision },
-        newIdempotencyKey(),
-      );
-      return "Percakapan dikembalikan ke AI. Pesan lama tidak dijawab otomatis.";
-    });
+    setReturnSubmitError(null);
+    await runAction(
+      "return",
+      async () => {
+        await returnConversationToAi(
+          id,
+          { expected_handling_revision: detail.handling_revision },
+          newIdempotencyKey(),
+        );
+        return "Percakapan dikembalikan ke AI. Pesan lama tidak dijawab otomatis.";
+      },
+      setReturnSubmitError,
+    );
   }
 
   async function openUnitDialog() {
     setUnitOpen(true);
     setUnitsError(null);
-    if (units.length > 0) return;
+    setUnitSubmitError(null);
+    if (units.length > 0) {
+      setUnitId((current) => resolveInitialUnitId(units, current));
+      return;
+    }
     setUnitsLoading(true);
     try {
       const body = await apiFetch<unknown>("/education-units?status=active&limit=100&offset=0");
       const parsed = parseEducationUnitsPage(body).units;
       setUnits(parsed);
-      setUnitId(parsed[0]?.id ?? "");
+      setUnitId((current) => resolveInitialUnitId(parsed, current));
     } catch (caught) {
       setUnitsError(adminErrorMessage(caught));
     } finally {
@@ -397,26 +458,31 @@ export function AdminConversationDetailView({
   async function onAssignUnit() {
     if (!detail) return;
     if (!UUID_PATTERN.test(unitId)) {
-      setActionError("Pilih unit pendidikan yang valid.");
+      setUnitSubmitError("Pilih unit pendidikan yang valid.");
       return;
     }
-    await runAction("unit", async () => {
-      await assignConversationUnit(
-        id,
-        { expected_handling_revision: detail.handling_revision, education_unit_id: unitId },
-        newIdempotencyKey(),
-      );
-      return "Unit percakapan berhasil ditetapkan.";
-    });
+    setUnitSubmitError(null);
+    await runAction(
+      "unit",
+      async () => {
+        await assignConversationUnit(
+          id,
+          { expected_handling_revision: detail.handling_revision, education_unit_id: unitId },
+          newIdempotencyKey(),
+        );
+        return "Unit percakapan berhasil ditetapkan.";
+      },
+      setUnitSubmitError,
+    );
   }
 
-  async function onSendReply(retry = false) {
+  async function onSendReply() {
     if (!detail) return;
     const text = replyText.trim();
     if (!text) return;
-    const sameText = replyKeyState?.text === text;
-    const key = retry && sameText ? replyKeyState.key : newIdempotencyKey();
-    if (!sameText) setReplyKeyState({ key, text });
+    const nextKeyState = resolveReplyKey(replyKeyState, text);
+    if (nextKeyState !== replyKeyState) setReplyKeyState(nextKeyState);
+    const key = nextKeyState.key;
     setPending("reply");
     setReplyError(null);
     setActionError(null);
@@ -521,7 +587,7 @@ export function AdminConversationDetailView({
                 </Button>
               ) : null}
               {isHuman && canReturn ? (
-                <Button variant="outline" className="h-11" onClick={() => setReturnOpen(true)} disabled={pending !== null}>
+                <Button variant="outline" className="h-11" onClick={openReturnDialog} disabled={pending !== null}>
                   Kembalikan ke AI
                 </Button>
               ) : null}
@@ -566,6 +632,11 @@ export function AdminConversationDetailView({
             aria-label="Riwayat pesan percakapan"
             className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
           >
+            {messagesTruncated ? (
+              <p role="status" className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Menampilkan {messagesTruncated.shown} pesan terbaru dari {messagesTruncated.total} pesan; pesan lebih lama tidak dimuat.
+              </p>
+            ) : null}
             {messages.length === 0 ? (
               <EmptyState
                 title="Belum ada pesan"
@@ -591,7 +662,7 @@ export function AdminConversationDetailView({
                   className="space-y-2"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void onSendReply(false);
+                    void onSendReply();
                   }}
                 >
                   <label htmlFor="staff-reply" className="sr-only">
@@ -601,14 +672,15 @@ export function AdminConversationDetailView({
                     id="staff-reply"
                     value={replyText}
                     onChange={(event) => {
-                      setReplyText(event.target.value);
-                      setReplyKeyState(null);
+                      const next = event.target.value;
+                      setReplyText(next);
+                      if (next.trim() !== replyKeyState?.text) setReplyKeyState(null);
                       setReplyError(null);
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
-                        void onSendReply(false);
+                        void onSendReply();
                       }
                     }}
                     rows={2}
@@ -640,7 +712,7 @@ export function AdminConversationDetailView({
                             variant="outline"
                             size="sm"
                             className="h-11"
-                            onClick={() => void onSendReply(true)}
+                            onClick={() => void onSendReply()}
                             disabled={pending !== null}
                           >
                             Kirim ulang
@@ -806,9 +878,14 @@ export function AdminConversationDetailView({
         pending={pending === "return"}
         onConfirm={() => void onReturnToAi()}
         onClose={() => {
-          if (pending !== "return") setReturnOpen(false);
+          if (pending !== "return") {
+            setReturnOpen(false);
+            setReturnSubmitError(null);
+          }
         }}
-      />
+      >
+        {returnSubmitError ? <Callout tone="danger">{returnSubmitError}</Callout> : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={unitOpen}
@@ -816,9 +893,13 @@ export function AdminConversationDetailView({
         description="Hanya untuk percakapan yang unitnya belum terdeteksi. Setelah ditetapkan, staf unit tersebut dapat melihat dan menangani percakapan."
         confirmLabel="Tetapkan unit"
         pending={pending === "unit"}
+        confirmDisabled={unitsLoading || Boolean(unitsError) || units.length === 0 || !UUID_PATTERN.test(unitId)}
         onConfirm={() => void onAssignUnit()}
         onClose={() => {
-          if (pending !== "unit") setUnitOpen(false);
+          if (pending !== "unit") {
+            setUnitOpen(false);
+            setUnitSubmitError(null);
+          }
         }}
       >
         {unitsLoading ? (
@@ -831,7 +912,10 @@ export function AdminConversationDetailView({
             <select
               id="assign-unit-id"
               value={unitId}
-              onChange={(event) => setUnitId(event.target.value)}
+              onChange={(event) => {
+                setUnitId(event.target.value);
+                setUnitSubmitError(null);
+              }}
               disabled={pending === "unit"}
               className="flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -843,6 +927,7 @@ export function AdminConversationDetailView({
             </select>
           </label>
         )}
+        {unitSubmitError ? <Callout tone="danger">{unitSubmitError}</Callout> : null}
       </ConfirmDialog>
     </div>
   );

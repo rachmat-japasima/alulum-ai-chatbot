@@ -237,7 +237,7 @@ function AssignmentForm({
   units: EducationUnit[];
   onSaved: () => void;
 }) {
-  const [roleKey, setRoleKey] = useState(catalog?.roles[0]?.key ?? "authorized_staff");
+  const [roleKey, setRoleKey] = useState("");
   const [scopeType, setScopeType] = useState<AssignmentScopeType>(
     assignment?.scope_type ?? "selected_units",
   );
@@ -247,8 +247,6 @@ function AssignmentForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const effectiveRoleKey = roleKey || catalog?.roles[0]?.key || "authorized_staff";
 
   function resetKey() {
     setIdempotencyKey(null);
@@ -275,6 +273,10 @@ function AssignmentForm({
       setError("Pilih tepat satu unit untuk cakupan unit.");
       return;
     }
+    if (!assignment && !roleKey) {
+      setError("Pilih peran terlebih dahulu.");
+      return;
+    }
     const scopedUnits =
       scopeType === "selected_units" || scopeType === "unit" ? unitIds : [];
     const key = idempotencyKey ?? newIdempotencyKey();
@@ -297,7 +299,7 @@ function AssignmentForm({
       } else {
         await createAssignment(
           userId,
-          { role_key: effectiveRoleKey, scope_type: scopeType, education_unit_ids: scopedUnits },
+          { role_key: roleKey, scope_type: scopeType, education_unit_ids: scopedUnits },
           key,
         );
         setNotice("Assignment dibuat dan dicatat di audit.");
@@ -325,13 +327,16 @@ function AssignmentForm({
           <label className="space-y-1.5 text-sm">
             <span className="text-xs font-medium text-muted-foreground">Peran</span>
             <select
-              value={effectiveRoleKey}
+              value={roleKey}
               onChange={(event) => {
                 setRoleKey(event.target.value);
                 resetKey();
               }}
               className="flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <option value="" disabled>
+                Pilih peran...
+              </option>
               {(catalog?.roles ?? []).map((entry) => (
                 <option key={entry.key} value={entry.key}>
                   {entry.name}
@@ -404,7 +409,7 @@ function AssignmentForm({
       {error ? <Callout tone="danger">{error}</Callout> : null}
       {notice ? <Callout tone="success">{notice}</Callout> : null}
 
-      <Button type="submit" className="h-11" disabled={pending}>
+      <Button type="submit" className="h-11" disabled={pending || (!assignment && !roleKey)}>
         <Check aria-hidden />
         {pending ? "Menyimpan..." : assignment ? "Simpan assignment" : "Tambah assignment"}
       </Button>
