@@ -74,6 +74,13 @@ LOCAL_SEED_DEFAULTS=(
   "LOCAL_SEED_ADMIN_PASSWORD=local-test-only-admin-password-12345"
 )
 
+# DLV-08/09 non-secret monitoring thresholds. Snapshot component status uses
+# these without exposing secrets or live WAHA/provider calls.
+MONITORING_DEFAULTS=(
+  "MONITORING_QUEUE_AGE_WARN_SECONDS=300"
+  "MONITORING_WAHA_STALE_SECONDS=120"
+)
+
 append_block() {
   local target=$1
   local heading=$2
@@ -102,6 +109,7 @@ if [ -f .env.local ]; then
 
   missing_k9=()
   missing_embedding=()
+  missing_monitoring=()
   missing_seed=()
   missing_waha=()
   missing_waha_secrets=()
@@ -113,6 +121,10 @@ if [ -f .env.local ]; then
   for entry in "${EMBEDDING_DEFAULTS[@]}"; do
     key="${entry%%=*}"
     [ -n "${existing_set[$key]:-}" ] || missing_embedding+=("$entry")
+  done
+  for entry in "${MONITORING_DEFAULTS[@]}"; do
+    key="${entry%%=*}"
+    [ -n "${existing_set[$key]:-}" ] || missing_monitoring+=("$entry")
   done
   for entry in "${LOCAL_SEED_DEFAULTS[@]}"; do
     key="${entry%%=*}"
@@ -129,10 +141,10 @@ if [ -f .env.local ]; then
   done
 
   if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_embedding[@]}" -eq 0 ] &&
-     [ "${#missing_seed[@]}" -eq 0 ] && [ "${#missing_waha[@]}" -eq 0 ] &&
-     [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
+     [ "${#missing_monitoring[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ] &&
+     [ "${#missing_waha[@]}" -eq 0 ] && [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
     chmod 600 .env.local
-    echo ".env.local already defines all K9 knowledge defaults, Gate 3A embedding defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
+    echo ".env.local already defines all K9 knowledge defaults, Gate 3A embedding defaults, monitoring defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
     exit 0
   fi
 
@@ -145,6 +157,9 @@ if [ -f .env.local ]; then
   fi
   if [ "${#missing_embedding[@]}" -gt 0 ]; then
     append_block "$tmp" "Gate 3A embedding local defaults (non-secret; provider API keys blank/unset)" "${missing_embedding[@]}"
+  fi
+  if [ "${#missing_monitoring[@]}" -gt 0 ]; then
+    append_block "$tmp" "DLV-08/09 monitoring defaults (non-secret)" "${missing_monitoring[@]}"
   fi
   if [ "${#missing_seed[@]}" -gt 0 ]; then
     append_block "$tmp" "Local seed test-only identity defaults" "${missing_seed[@]}"
@@ -188,7 +203,7 @@ if [ -f .env.local ]; then
   chmod 600 "$tmp"
   mv "$tmp" .env.local
   trap - EXIT
-  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_embedding[@]} Gate 3A embedding defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
+  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_embedding[@]} Gate 3A embedding defaults, ${#missing_monitoring[@]} monitoring defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
   exit 0
 fi
 
@@ -250,6 +265,16 @@ if [ "${#missing_waha[@]}" -gt 0 ]; then
 fi
 if ! grep -q '^LOCAL_SEED_ADMIN_EMAIL=' "$tmp" || ! grep -q '^LOCAL_SEED_ADMIN_PASSWORD=' "$tmp"; then
   append_block "$tmp" "Local seed test-only identity defaults" "${LOCAL_SEED_DEFAULTS[@]}"
+fi
+missing_monitoring=()
+for entry in "${MONITORING_DEFAULTS[@]}"; do
+  key="${entry%%=*}"
+  if ! grep -q "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$key=" "$tmp"; then
+    missing_monitoring+=("$entry")
+  fi
+done
+if [ "${#missing_monitoring[@]}" -gt 0 ]; then
+  append_block "$tmp" "DLV-08/09 monitoring defaults (non-secret)" "${missing_monitoring[@]}"
 fi
 
 if grep -q '__GENERATED_[A-Z][A-Z_]*__' "$tmp"; then
