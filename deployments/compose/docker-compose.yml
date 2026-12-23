@@ -1,6 +1,6 @@
 # Isolated local core MVP stack. Test-only; loopback publishing.
 # Run through the root Makefile so --env-file .env.local is supplied.
-name: alulum-local-core
+name: ${ALULUM_LOCAL_PROJECT:-alulum-local-core}
 
 x-logging: &default-logging
   driver: json-file
@@ -8,10 +8,10 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-x-api-image: &api-image alulum-local-core-api:local
-x-web-image: &web-image alulum-local-core-web:local
-x-web-tools-image: &web-tools-image alulum-local-core-web-tools:local
-x-agent-image: &agent-image alulum-local-core-agent:local
+x-api-image: &api-image "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-api:local"
+x-web-image: &web-image "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-web:local"
+x-web-tools-image: &web-tools-image "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-web-tools:local"
+x-agent-image: &agent-image "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-agent:local"
 
 # Shared knowledge intake settings. The API and worker must agree on storage
 # and every contract limit, so both services merge this anchor.
@@ -56,7 +56,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${ALULUM_LOCAL_PG_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -74,7 +74,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--save", ""]
     ports:
-      - "127.0.0.1:56379:6379"
+      - "127.0.0.1:${ALULUM_LOCAL_REDIS_PORT:-56379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -168,7 +168,7 @@ services:
       NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-http://embedding-harness:8090/neuralwatt}
       <<: *knowledge-env
     ports:
-      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:${ALULUM_LOCAL_API_PORT:-18080}:8080"
     volumes:
       - knowledgedata:${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}
     depends_on:
@@ -329,7 +329,7 @@ services:
     expose:
       - "3000"
     ports:
-      - "127.0.0.1:18081:18081"
+      - "127.0.0.1:${ALULUM_LOCAL_WAHA_CONTROL_PORT:-18081}:18081"
     volumes:
       - ../../scripts/local/fake-waha.mjs:/scripts/fake-waha.mjs:ro
     healthcheck:
@@ -401,7 +401,7 @@ services:
       AUTH_E2E_TEST_MODE: ${AUTH_E2E_TEST_MODE}
       AUTH_EMAIL_TEST_CAPTURE_PATH: ${AUTH_EMAIL_TEST_CAPTURE_PATH}
     ports:
-      - "127.0.0.1:13000:3000"
+      - "127.0.0.1:${ALULUM_LOCAL_WEB_PORT:-13000}:3000"
     # api is readiness-gated above; seed must finish before web serves the
     # deterministic local identities.
     depends_on:
@@ -462,15 +462,15 @@ services:
 
 volumes:
   pgdata:
-    name: alulum-local-core-pgdata
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-pgdata"
   redisdata:
-    name: alulum-local-core-redisdata
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-redisdata"
   agentdata:
-    name: alulum-local-core-agentdata
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-agentdata"
   knowledgedata:
-    name: alulum-local-core-knowledgedata
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-knowledgedata"
 
 networks:
   internal:
-    name: alulum-local-core-internal
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-internal"
     driver: bridge

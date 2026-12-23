@@ -31,11 +31,19 @@ pins `--project-name alulum-local-core`, checks the Compose project label and
 name prefix, and removes only the four core project volumes plus the optional
 real-WAHA session volume when it exists and carries the project label.
 
-Project: `alulum-local-core`. Network: `alulum-local-core-internal`.
+Default project: `alulum-local-core`. Network: `alulum-local-core-internal`.
 Core volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
 `alulum-local-core-agentdata`, `alulum-local-core-knowledgedata`.
 Optional real-WAHA volume (defined only in `docker-compose.waha.yml`):
 `alulum-local-core-wahasessiondata`.
+The Compose definitions accept `ALULUM_LOCAL_PROJECT` (default
+`alulum-local-core`), `ALULUM_LOCAL_PG_PORT` (`55432`), `ALULUM_LOCAL_REDIS_PORT`
+(`56379`), `ALULUM_LOCAL_API_PORT` (`18080`), `ALULUM_LOCAL_WEB_PORT` (`13000`),
+`ALULUM_LOCAL_WAHA_CONTROL_PORT` (`18081`), and
+`ALULUM_LOCAL_WAHA_REAL_PORT` (`18082`) so acceptance can run a disposable stack
+with prefixed volume/network/image names without colliding with the persistent
+default stack. Defaults and Makefile-pinned `--project-name alulum-local-core`
+remain unchanged.
 
 ## Knowledge worker and shared storage
 
@@ -123,8 +131,17 @@ exits 0, so no E2E claim is made. Once integrated it uses base Compose plus
   on Redis stop, and degraded on WAHA disconnect; embedding reports disabled/FTS-only;
   secret/content log scans.
 
-`acceptance-admin.sh` uses the same guarded fresh-volume rule (`ACCEPT_RESET=1`
-or a clean project) and stops the stack unless `KEEP=1`. Legacy containers/volumes
+`acceptance-admin.sh` is isolated from the persistent local stack by default:
+project `alulum-local-core-accept`, volumes/network/images prefixed with that
+project, and host ports `23000` (web), `28080` (api), `25432` (postgres),
+`26379` (redis), and `28081` (WAHA control). Override with
+`ALULUM_ACCEPT_PROJECT` and `ALULUM_ACCEPT_{WEB,API,PG,REDIS,WAHA_CONTROL}_PORT`;
+the script rejects the persistent project name and default persistent ports.
+It overrides the in-container `BETTER_AUTH_URL`/`AUTH_JWT_ISSUER`/
+`CORS_ALLOWED_ORIGINS` for the disposable web origin, uses the guarded
+fresh-volume rule (`ACCEPT_RESET=1` only for this acceptance project), and
+stops the stack unless `KEEP=1`. It never starts, resets, or inspects the
+persistent `alulum-local-core` containers/volumes; legacy containers/volumes
 and the optional real-WAHA volume are never touched.
 
 ## Gate 3A embedding worker and deterministic harness

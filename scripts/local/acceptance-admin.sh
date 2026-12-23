@@ -2,26 +2,60 @@
 # Test-only deterministic takeover/admin/monitoring acceptance.
 # Explicit override only:
 #   deployments/compose/docker-compose.yml + docker-compose.waha-test.yml
-# No live WAHA/provider, no host port changes, no default stack changes.
+# Runs a disposable Compose project/network/volumes/ports, never persistent alulum-local-core.
+# No live WAHA/provider, no default stack changes.
 # Requires integrated DLV-08/09 migration 000016, admin/monitoring API routes,
 # Forge BFF allowlist entries, and Anvil DLV-07 whatsapp-worker. Until those
 # land it exits 0 with a clear SKIP so CI never claims E2E completion.
 # Stops preserving named volumes unless KEEP=1. ACCEPT_RESET=1 resets only the
-# four project-owned core volumes through guarded symbol checks first.
+# four acceptance-project volumes through guarded symbol checks first.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 ENV_FILE="$ROOT/.env.local"
-PROJECT=alulum-local-core
+PROJECT="${ALULUM_ACCEPT_PROJECT:-alulum-local-core-accept}"
+WEB_PORT="${ALULUM_ACCEPT_WEB_PORT:-23000}"
+API_PORT="${ALULUM_ACCEPT_API_PORT:-28080}"
+PG_PORT="${ALULUM_ACCEPT_PG_PORT:-25432}"
+REDIS_PORT="${ALULUM_ACCEPT_REDIS_PORT:-26379}"
+WAHA_CONTROL_PORT="${ALULUM_ACCEPT_WAHA_CONTROL_PORT:-28081}"
+[[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] \
+  || { echo "invalid ALULUM_ACCEPT_PROJECT: '$PROJECT'" >&2; exit 2; }
+[ "$PROJECT" != "alulum-local-core" ] \
+  || { echo "ALULUM_ACCEPT_PROJECT must not be the persistent alulum-local-core project" >&2; exit 2; }
+for name in WEB_PORT API_PORT PG_PORT REDIS_PORT WAHA_CONTROL_PORT; do
+  value="${!name}"
+  [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1 ] && [ "$value" -le 65535 ] \
+    || { echo "invalid $name: '$value'" >&2; exit 2; }
+done
+PORTS=("$WEB_PORT" "$API_PORT" "$PG_PORT" "$REDIS_PORT" "$WAHA_CONTROL_PORT")
+[ "$(printf '%s\n' "${PORTS[@]}" | sort -u | wc -l)" = "${#PORTS[@]}" ] \
+  || { echo "ALULUM_ACCEPT_* ports must be distinct: ${PORTS[*]}" >&2; exit 2; }
+for port in "${PORTS[@]}"; do
+  case "$port" in
+    13000|18080|55432|56379|18081|18082)
+      echo "ALULUM_ACCEPT_* port $port collides with the persistent local-stack default" >&2
+      exit 2
+      ;;
+  esac
+done
+WEB_ORIGIN="http://localhost:$WEB_PORT"
+API_ORIGIN="http://127.0.0.1:$API_PORT"
+CONTROL_URL="http://127.0.0.1:$WAHA_CONTROL_PORT"
+CONTROL_TOKEN=""
+PROJECT_VOLUMES=("$PROJECT-pgdata" "$PROJECT-redisdata" "$PROJECT-agentdata" "$PROJECT-knowledgedata")
+WAHA_SESSION_VOLUME="$PROJECT-wahasessiondata"
 KEEP="${KEEP:-0}"
 ACCEPT_RESET="${ACCEPT_RESET:-0}"
 EVIDENCE_DIR="${EVIDENCE_DIR:-}"
-CONTROL_URL="http://127.0.0.1:18081"
-CONTROL_TOKEN=""
-PROJECT_VOLUMES=(alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata)
-WAHA_SESSION_VOLUME=alulum-local-core-wahasessiondata
+export ALULUM_LOCAL_PROJECT="$PROJECT"
+export ALULUM_LOCAL_WEB_PORT="$WEB_PORT"
+export ALULUM_LOCAL_API_PORT="$API_PORT"
+export ALULUM_LOCAL_PG_PORT="$PG_PORT"
+export ALULUM_LOCAL_REDIS_PORT="$REDIS_PORT"
+export ALULUM_LOCAL_WAHA_CONTROL_PORT="$WAHA_CONTROL_PORT"
 HAS_EMBEDDING_WORKER=0
 if [ -f "$ROOT/services/api/cmd/knowledge-embedding-worker/main.go" ]; then
   HAS_EMBEDDING_WORKER=1
@@ -326,6 +360,10 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+BETTER_AUTH_URL="$WEB_ORIGIN"
+AUTH_JWT_ISSUER="$WEB_ORIGIN"
+CORS_ALLOWED_ORIGINS="$WEB_ORIGIN"
+export BETTER_AUTH_URL AUTH_JWT_ISSUER CORS_ALLOWED_ORIGINS
 POSTGRES_USER="${POSTGRES_USER:-alulum}"
 POSTGRES_DB="${POSTGRES_DB:-alulum}"
 WAHA_SESSION="${WAHA_SESSION:-default}"
@@ -352,21 +390,39 @@ if docker volume inspect "$WAHA_SESSION_VOLUME" >/dev/null 2>&1; then
 fi
 pass "optional real-WAHA session volume absent"
 "${COMPOSE[@]}" config --quiet || fail "compose config is invalid"
-jq -e '
-  .name == "alulum-local-core" and
+jq -e --arg project "$PROJECT" --arg web "$WEB_PORT" --arg api "$API_PORT" \
+  --arg pg "$PG_PORT" --arg redis "$REDIS_PORT" --arg waha "$WAHA_CONTROL_PORT" '
+  .name == $project and
+  .networks.internal.name == ($project + "-internal") and
+  .volumes.pgdata.name == ($project + "-pgdata") and
+  .volumes.redisdata.name == ($project + "-redisdata") and
+  .volumes.agentdata.name == ($project + "-agentdata") and
+  .volumes.knowledgedata.name == ($project + "-knowledgedata") and
   (.volumes | length == 4) and
   ((.volumes | has("wahasessiondata")) | not) and
   ((.services | has("waha-real")) | not) and
+  (.services.postgres.ports[0].host_ip == "127.0.0.1") and
+  ((.services.postgres.ports[0].published | tostring) == $pg) and
+  (.services.redis.ports[0].host_ip == "127.0.0.1") and
+  ((.services.redis.ports[0].published | tostring) == $redis) and
+  (.services.api.ports[0].host_ip == "127.0.0.1") and
+  ((.services.api.ports[0].published | tostring) == $api) and
+  (.services.web.ports[0].host_ip == "127.0.0.1") and
+  ((.services.web.ports[0].published | tostring) == $web) and
+  (.services["waha-harness"].ports[0].host_ip == "127.0.0.1") and
+  ((.services["waha-harness"].ports[0].published | tostring) == $waha) and
   (.services["agent-runtime"].command | index("/test-e2e/deterministic_adk.py") != null) and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS != "") and
   (.services.api.environment.MONITORING_WAHA_STALE_SECONDS != "") and
+  (.services.api.environment.CORS_ALLOWED_ORIGINS == ("http://localhost:" + $web)) and
+  (.services.web.environment.BETTER_AUTH_URL == ("http://localhost:" + $web)) and
   ((.services.api.environment | has("WAHA_API_KEY")) | not) and
   ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
   ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "takeover/admin compose shape drifted (embedding OFF, FTS-only, WAHA isolation, deterministic ADK required)"
-pass "compose renders deterministic ADK + WAHA override with embedding OFF and WAHA isolation"
+  || fail "takeover/admin disposable compose shape drifted (project/ports/volumes, embedding OFF, FTS-only, WAHA isolation, deterministic ADK required)"
+pass "compose renders disposable project/ports/volumes with deterministic ADK + WAHA override, embedding OFF, and WAHA isolation"
 
 existing=0
 for volume in "${PROJECT_VOLUMES[@]}"; do
@@ -376,7 +432,7 @@ if [ "$existing" = "1" ]; then
   if [ "$ACCEPT_RESET" = "1" ]; then
     project_reset
   else
-    fail "project volumes already exist; run 'make local-reset CONFIRM=1' or ACCEPT_RESET=1"
+    fail "project volumes already exist; run with ACCEPT_RESET=1 only for disposable acceptance project $PROJECT or remove those acceptance volumes manually"
   fi
 fi
 pass "starting from fresh project volumes"
@@ -404,14 +460,14 @@ for service in migrate auth-migrate seed; do
 done
 
 # 1. Health/readiness contract: existing endpoints only, no new ports/services.
-wait_http http://127.0.0.1:18080/health/live "API /health/live"
-curl -fsS http://127.0.0.1:18080/health/live | jq -e '.status == "ok"' >/dev/null \
+wait_http "$API_ORIGIN/health/live" "API /health/live"
+curl -fsS "$API_ORIGIN/health/live" | jq -e '.status == "ok"' >/dev/null \
   || fail "API /health/live body drifted"
-wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
-curl -fsS http://127.0.0.1:18080/health/ready | jq -e '.status == "ready"' >/dev/null \
+wait_http "$API_ORIGIN/health/ready" "API /health/ready"
+curl -fsS "$API_ORIGIN/health/ready" | jq -e '.status == "ready"' >/dev/null \
   || fail "API /health/ready body drifted"
-wait_http http://127.0.0.1:13000/api/health "web /api/health"
-curl -fsS http://127.0.0.1:13000/api/health | jq -e '.status == "ok"' >/dev/null \
+wait_http "$WEB_ORIGIN/api/health" "web /api/health"
+curl -fsS "$WEB_ORIGIN/api/health" | jq -e '.status == "ok"' >/dev/null \
   || fail "web /api/health body drifted"
 "${COMPOSE[@]}" exec -T agent-runtime python -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/live", timeout=3).read().decode())' \
@@ -446,12 +502,12 @@ ADMIN_EMAIL="$LOCAL_SEED_ADMIN_EMAIL" ADMIN_PASSWORD="$LOCAL_SEED_ADMIN_PASSWORD
   'process.stdout.write(JSON.stringify({email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD}))' \
   > "$TMP/admin-signin-payload.json"
 status="$(bff_status "$TMP/admin-signin.json" -c "$ADMIN_COOKIE" \
-  -X POST http://localhost:13000/api/auth/sign-in/email \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/auth/sign-in/email" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   --data-binary @"$TMP/admin-signin-payload.json")"
 rm -f "$TMP/admin-signin-payload.json"
 [ "$status" = "200" ] || fail "local admin sign-in returned HTTP $status"
-status="$(bff_status "$TMP/admin-pre-mfa.json" -b "$ADMIN_COOKIE" http://localhost:13000/api/v1/auth/me)"
+status="$(bff_status "$TMP/admin-pre-mfa.json" -b "$ADMIN_COOKIE" "$WEB_ORIGIN/api/v1/auth/me")"
 [ "$status" = "403" ] || fail "admin pre-MFA gate returned HTTP $status, expected 403"
 [ "$(jq -r '.error.code // empty' "$TMP/admin-pre-mfa.json")" = "MFA_REQUIRED" ] \
   || fail "admin pre-MFA gate did not return MFA_REQUIRED"
@@ -459,8 +515,8 @@ ADMIN_PASSWORD="$LOCAL_SEED_ADMIN_PASSWORD" node -e \
   'process.stdout.write(JSON.stringify({password: process.env.ADMIN_PASSWORD, method: "totp"}))' \
   > "$TMP/admin-mfa-enable-payload.json"
 status="$(bff_status "$TMP/admin-mfa-enable.json" -b "$ADMIN_COOKIE" -c "$ADMIN_COOKIE" \
-  -X POST http://localhost:13000/api/auth/two-factor/enable \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/auth/two-factor/enable" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   --data-binary @"$TMP/admin-mfa-enable-payload.json")"
 rm -f "$TMP/admin-mfa-enable-payload.json"
 chmod 600 "$TMP/admin-mfa-enable.json" 2>/dev/null || true
@@ -473,12 +529,12 @@ ADMIN_TOTP_CODE="$totp_code" node -e \
   > "$TMP/admin-mfa-verify-payload.json"
 totp_code=""
 status="$(bff_status "$TMP/admin-mfa-verify.json" -b "$ADMIN_COOKIE" -c "$ADMIN_COOKIE" \
-  -X POST http://localhost:13000/api/auth/two-factor/verify-totp \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/auth/two-factor/verify-totp" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   --data-binary @"$TMP/admin-mfa-verify-payload.json")"
 rm -f "$TMP/admin-mfa-verify-payload.json" "$TMP/admin-mfa-verify.json"
 [ "$status" = "200" ] || fail "admin TOTP verification returned HTTP $status"
-status="$(bff_status "$TMP/admin-me.json" -b "$ADMIN_COOKIE" http://localhost:13000/api/v1/auth/me)"
+status="$(bff_status "$TMP/admin-me.json" -b "$ADMIN_COOKIE" "$WEB_ORIGIN/api/v1/auth/me")"
 [ "$status" = "200" ] || fail "admin /auth/me returned HTTP $status after MFA"
 jq -e --arg email "$LOCAL_SEED_ADMIN_EMAIL" '.data.user.email == $email' "$TMP/admin-me.json" >/dev/null \
   || fail "admin /auth/me returned unexpected identity"
@@ -500,27 +556,27 @@ LOCAL_SEED_STAFF_EMAIL="$LOCAL_SEED_STAFF_EMAIL" LOCAL_SEED_STAFF_PASSWORD="$LOC
   'process.stdout.write(JSON.stringify({email: process.env.LOCAL_SEED_STAFF_EMAIL, password: process.env.LOCAL_SEED_STAFF_PASSWORD}))' \
   > "$TMP/staff-signin-payload.json"
 status="$(bff_status "$TMP/staff-signin.json" -c "$STAFF_COOKIE" \
-  -X POST http://localhost:13000/api/auth/sign-in/email \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/auth/sign-in/email" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   --data-binary @"$TMP/staff-signin-payload.json")"
 rm -f "$TMP/staff-signin-payload.json"
 [ "$status" = "200" ] || fail "local staff sign-in returned HTTP $status"
-status="$(bff_status "$TMP/staff-me.json" -b "$STAFF_COOKIE" http://localhost:13000/api/v1/auth/me)"
+status="$(bff_status "$TMP/staff-me.json" -b "$STAFF_COOKIE" "$WEB_ORIGIN/api/v1/auth/me")"
 [ "$status" = "200" ] || fail "local staff /auth/me returned HTTP $status"
 pass "local authorized_staff sign-in succeeds"
 
 # 3. Web-channel AI -> human -> web staff reply (delivery null) -> AI.
 status="$(bff_status "$TMP/web-conversation.json" -b "$STAFF_COOKIE" \
-  -X POST http://localhost:13000/api/v1/conversations \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/conversations" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   --data '{"education_unit_id":"'"$UNIT_ID"'","title":"Admin takeover acceptance web"}')"
 [ "$status" = "201" ] || fail "create web conversation returned HTTP $status"
 WEB_CONV_ID="$(jq -r '.data.id // empty' "$TMP/web-conversation.json")"
 [[ "$WEB_CONV_ID" =~ ^[0-9a-f-]{36}$ ]] || fail "create web conversation returned no UUID"
 
 status="$(bff_status "$TMP/web-takeover.json" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WEB_CONV_ID/takeover" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WEB_CONV_ID/takeover" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-taking-web-1' \
   --data '{"expected_handling_revision":1}')"
 [ "$status" = "200" ] || fail "web takeover returned HTTP $status: $(jq -c '.error // {}' "$TMP/web-takeover.json")"
@@ -530,8 +586,8 @@ jq -e --arg uid "$ADMIN_USER_ID" '
 ' "$TMP/web-takeover.json" >/dev/null || fail "web takeover response semantics drifted"
 
 status="$(bff_status "$TMP/web-reply.json" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WEB_CONV_ID/messages" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WEB_CONV_ID/messages" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-web-reply-1' \
   --data '{"message":"Balasan web admin acceptance"}')"
 [ "$status" = "201" ] || fail "web staff reply returned HTTP $status: $(jq -c '.error // {}' "$TMP/web-reply.json")"
@@ -549,8 +605,8 @@ jq -e '
   || fail "web staff reply was not persisted as admin sent message"
 
 bff_status "$TMP/web-reply-replay.json" -D "$TMP/web-reply-replay.headers" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WEB_CONV_ID/messages" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WEB_CONV_ID/messages" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-web-reply-1' \
   --data '{"message":"Balasan web admin acceptance"}' >/dev/null
 grep -qi '^x-idempotency-replay: *true' "$TMP/web-reply-replay.headers" \
@@ -559,8 +615,8 @@ grep -qi '^x-idempotency-replay: *true' "$TMP/web-reply-replay.headers" \
   || fail "web staff reply replay created a duplicate message"
 
 status="$(bff_status "$TMP/web-return.json" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WEB_CONV_ID/return-to-ai" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WEB_CONV_ID/return-to-ai" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-return-web-1' \
   --data '{"expected_handling_revision":2}')"
 [ "$status" = "200" ] || fail "web return-to-ai returned HTTP $status: $(jq -c '.error // {}' "$TMP/web-return.json")"
@@ -626,8 +682,8 @@ pass "human-mode WAHA inbound persisted with job skipped and no AI run/outbox/re
 # then return-to-AI and confirm a new inbound produces exactly one AI reply.
 outbound_requests_before="$(harness_state | jq -r '.outbound.requests')"
 status="$(bff_status "$TMP/waha-reply.json" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WAHA_CONV_ID/messages" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WAHA_CONV_ID/messages" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-wa-reply-1' \
   --data '{"message":"Balasan WhatsApp admin acceptance"}')"
 [ "$status" = "201" ] || fail "WhatsApp staff reply returned HTTP $status: $(jq -c '.error // {}' "$TMP/waha-reply.json")"
@@ -652,8 +708,8 @@ wait_sql_for "WhatsApp staff reply DEVICE ACK delivered" "delivered" 15 \
   "SELECT status FROM message_deliveries WHERE provider_message_id = '$PROVIDER_ID'"
 
 bff_status "$TMP/waha-reply-replay.json" -D "$TMP/waha-reply-replay.headers" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WAHA_CONV_ID/messages" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WAHA_CONV_ID/messages" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-wa-reply-1' \
   --data '{"message":"Balasan WhatsApp admin acceptance"}' >/dev/null
 grep -qi '^x-idempotency-replay: *true' "$TMP/waha-reply-replay.headers" \
@@ -662,8 +718,8 @@ grep -qi '^x-idempotency-replay: *true' "$TMP/waha-reply-replay.headers" \
   || fail "WhatsApp staff reply replay created a duplicate outbox row"
 
 status="$(bff_status "$TMP/waha-return.json" -b "$ADMIN_COOKIE" \
-  -X POST "http://localhost:13000/api/v1/admin/conversations/$WAHA_CONV_ID/return-to-ai" \
-  -H 'content-type: application/json' -H 'origin: http://localhost:13000' -H 'sec-fetch-site: same-origin' \
+  -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WAHA_CONV_ID/return-to-ai" \
+  -H 'content-type: application/json' -H "origin: $WEB_ORIGIN" -H 'sec-fetch-site: same-origin' \
   -H 'Idempotency-Key: acceptance-admin-return-wa-1' \
   --data '{"expected_handling_revision":2}')"
 [ "$status" = "200" ] || fail "WAHA return-to-ai returned HTTP $status: $(jq -c '.error // {}' "$TMP/waha-return.json")"
@@ -690,7 +746,7 @@ emit_assert accepted
 wait_sql_for "whatsapp channel active before monitoring snapshot" "active" 15 \
   "SELECT status FROM channels WHERE key = 'whatsapp'"
 status="$(bff_status "$TMP/snapshot-ok.json" -b "$ADMIN_COOKIE" \
-  http://localhost:13000/api/v1/admin/monitoring/snapshot)"
+  "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "monitoring snapshot returned HTTP $status"
 jq -e '
   .data.components.postgres.status == "ok" and
@@ -713,7 +769,7 @@ WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha';
 COMMIT;
 SQL
 status="$(bff_status "$TMP/snapshot-stale.json" -b "$ADMIN_COOKIE" \
-  http://localhost:13000/api/v1/admin/monitoring/snapshot)"
+  "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "stale monitoring snapshot returned HTTP $status"
 jq -e '
   .data.components.waha.status == "stale" and
@@ -728,7 +784,7 @@ evidence "monitoring_snapshot_stale=ok"
 
 "${COMPOSE[@]}" stop redis >/dev/null
 status="$(bff_status "$TMP/snapshot-partial.json" -b "$ADMIN_COOKIE" \
-  http://localhost:13000/api/v1/admin/monitoring/snapshot)"
+  "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 "${COMPOSE[@]}" start redis >/dev/null
 wait_service_healthy redis
 [ "$status" = "200" ] || fail "partial monitoring snapshot returned HTTP $status"
@@ -737,7 +793,7 @@ jq -e '
   .data.components.redis.status == "unavailable" and
   .data.components.embedding.status == "disabled"
 ' "$TMP/snapshot-partial.json" >/dev/null || fail "partial monitoring snapshot semantics drifted"
-wait_http http://127.0.0.1:18080/health/ready "API readiness after Redis restore"
+wait_http "$API_ORIGIN/health/ready" "API readiness after Redis restore"
 evidence "monitoring_snapshot_partial=ok"
 
 emit_session evt-admin-session-stop-1 STOPPED
@@ -745,7 +801,7 @@ emit_assert accepted
 wait_sql_for "whatsapp channel disconnected before degraded snapshot" "disconnected" 15 \
   "SELECT status FROM channels WHERE key = 'whatsapp'"
 status="$(bff_status "$TMP/snapshot-degraded.json" -b "$ADMIN_COOKIE" \
-  http://localhost:13000/api/v1/admin/monitoring/snapshot)"
+  "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "degraded monitoring snapshot returned HTTP $status"
 jq -e '
   .data.status == "degraded" and
