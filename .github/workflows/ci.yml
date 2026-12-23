@@ -432,6 +432,33 @@ jobs:
             echo "generate-env accepted a literal generated placeholder" >&2
             exit 1
           fi
+      - name: Verify takeover/admin acceptance guards reject live WAHA and ignore local override env
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          backup="$(mktemp)"
+          cp .env.local "$backup"
+          trap 'cp "$backup" .env.local; rm -f "$backup"' EXIT
+          for override in \
+            'WAHA_BASE_URL=https://live-waha.invalid' \
+            'WAHA_WEBHOOK_URL=https://live-waha.invalid/webhooks/whatsapp' \
+            'MONITORING_WAHA_STALE_SECONDS=not-a-number'; do
+            cp "$backup" .env.local
+            printf '\n%s\n' "$override" >> .env.local
+            name="${override%%=*}"
+            if ACCEPT_ADMIN_GUARD_ONLY=1 bash scripts/local/acceptance-admin.sh \
+              > "$EVIDENCE_DIR/admin-guard-${name}.log" 2>&1; then
+              echo "acceptance-admin accepted unsafe override: $name" >&2
+              exit 1
+            fi
+            grep -Fq "$name" "$EVIDENCE_DIR/admin-guard-${name}.log"
+          done
+          cp "$backup" .env.local
+          printf '\nALULUM_LOCAL_PROJECT=hostile\nALULUM_LOCAL_WEB_PORT=13000\n' >> .env.local
+          ACCEPT_ADMIN_GUARD_ONLY=1 bash scripts/local/acceptance-admin.sh \
+            > "$EVIDENCE_DIR/admin-guard-disposable-env.log" 2>&1
+          grep -Fq 'PASS: takeover-admin acceptance guard checks' \
+            "$EVIDENCE_DIR/admin-guard-disposable-env.log"
       - name: Validate rendered Compose shape
         run: |
           mkdir -p "$EVIDENCE_DIR"
@@ -630,8 +657,8 @@ jobs:
             ((.services["whatsapp-worker"].ports // []) | length == 0) and
             (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"])
           ' /tmp/waha-real-compose.json
-      - name: Prove hostile COMPOSE_PROJECT_NAME cannot redirect
-        run: COMPOSE_PROJECT_NAME=hostile make local-project-check
+      - name: Prove hostile COMPOSE_PROJECT_NAME and ALULUM_LOCAL_PROJECT cannot redirect
+        run: COMPOSE_PROJECT_NAME=hostile ALULUM_LOCAL_PROJECT=hostile make local-project-check
       - name: Reject unsafe reset without confirmation
         run: |
           set -euo pipefail
@@ -667,16 +694,7 @@ jobs:
             echo "SKIP: deterministic WAHA acceptance awaits integrated services/api/cmd/whatsapp-worker (Anvil DLV-07)"
           fi
       - name: Run deterministic takeover/admin acceptance when integrated
-        run: |
-          set -euo pipefail
-          if [[ -f services/api/migrations/000016_human_takeover_admin_read.up.sql ]] \
-            && grep -q 'admin/monitoring/snapshot' services/api/internal/httpapi/router.go \
-            && grep -Eq 'admin.*conversations' apps/web/lib/bff/policy.ts \
-            && grep -Eq 'admin.*monitoring' apps/web/lib/bff/policy.ts; then
-            ACCEPT_RESET=1 bash scripts/local/acceptance-admin.sh
-          else
-            echo "SKIP: deterministic takeover/admin acceptance awaits integrated DLV-08/09 migration 000016, admin/monitoring routes, and Forge BFF allowlist"
-          fi
+        run: ACCEPT_RESET=1 bash scripts/local/acceptance-admin.sh
       - name: Prove positive guarded reset is project-scoped
         run: bash scripts/local/reset-acceptance.sh
       - name: Upload local-stack evidence

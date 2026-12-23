@@ -97,7 +97,8 @@ DLV-08/09 keeps the existing health and readiness paths (`api` `/health/live` an
 `/health/ready`, web `/api/health`, ADK `/health/live` and `/health/ready`), ports,
 and services. Forge's UI/BFF needs no new environment variables, ports, or health
 routes. The API keeps WAHA isolation: only `WAHA_WEBHOOK_SECRET` and `WAHA_SESSION`
-reach `api`; `WAHA_API_KEY` and `WAHA_BASE_URL` stay on `whatsapp-worker` and
+reach `api`; `WAHA_API_KEY` stays on `whatsapp-worker` and `waha-harness`,
+`WAHA_BASE_URL` stays on `whatsapp-worker`, and `WAHA_WEBHOOK_URL` stays on
 `waha-harness` until Anvil confirms a cache/probe design. Gate 3A stays dark:
 `KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only, no embedding provider calls.
 
@@ -138,11 +139,13 @@ project, and host ports `23000` (web), `28080` (api), `25432` (postgres),
 `ALULUM_ACCEPT_PROJECT` and `ALULUM_ACCEPT_{WEB,API,PG,REDIS,WAHA_CONTROL}_PORT`;
 the script rejects the persistent project name and default persistent ports.
 It overrides the in-container `BETTER_AUTH_URL`/`AUTH_JWT_ISSUER`/
-`CORS_ALLOWED_ORIGINS` for the disposable web origin, uses the guarded
-fresh-volume rule (`ACCEPT_RESET=1` only for this acceptance project), and
-stops the stack unless `KEEP=1`. It never starts, resets, or inspects the
-persistent `alulum-local-core` containers/volumes; legacy containers/volumes
-and the optional real-WAHA volume are never touched.
+`CORS_ALLOWED_ORIGINS` for the disposable web origin, re-asserts its
+disposable `ALULUM_LOCAL_*` interpolation after sourcing `.env.local`, rejects
+`WAHA_BASE_URL`/`WAHA_WEBHOOK_URL` values that are not the local harness
+endpoints, uses the guarded fresh-volume rule (`ACCEPT_RESET=1` only for this
+acceptance project), and stops the stack unless `KEEP=1`. It never starts,
+resets, or inspects the persistent `alulum-local-core` containers/volumes;
+legacy containers/volumes and the optional real-WAHA volume are never touched.
 
 ## Gate 3A embedding worker and deterministic harness
 

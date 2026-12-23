@@ -1,8 +1,8 @@
 SHELL := /bin/bash
 PROJECT := alulum-local-core
 A38_OVERRIDE := $(if $(filter 1,$(KNOWLEDGE_A38)),-f deployments/compose/docker-compose.a38.yml)
-COMPOSE := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE) --env-file .env.local
-COMPOSE_NO_ENV := docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE)
+COMPOSE := ALULUM_LOCAL_PROJECT=$(PROJECT) docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE) --env-file .env.local
+COMPOSE_NO_ENV := ALULUM_LOCAL_PROJECT=$(PROJECT) docker compose --project-name $(PROJECT) -f deployments/compose/docker-compose.yml $(A38_OVERRIDE)
 VOLUMES := alulum-local-core-pgdata alulum-local-core-redisdata alulum-local-core-agentdata alulum-local-core-knowledgedata alulum-local-core-wahasessiondata
 # Start only services whose optional binaries exist in this checkout; the
 # Compose definitions stay complete for rendered static checks and integrated
@@ -22,9 +22,10 @@ local-config:
 
 local-project-check:
 	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }
-	@actual="$$(COMPOSE_PROJECT_NAME=hostile $(COMPOSE) config --format json | jq -r '.name')"; \
-	[ "$$actual" = "$(PROJECT)" ] || { echo "hostile COMPOSE_PROJECT_NAME redirected the project to '$$actual'" >&2; exit 1; }; \
-	echo "ok: --project-name keeps project $(PROJECT) with COMPOSE_PROJECT_NAME=hostile"
+	@actual="$$(COMPOSE_PROJECT_NAME=hostile ALULUM_LOCAL_PROJECT=hostile $(COMPOSE) config --format json | jq -r '.name')"; \
+	[ "$$actual" = "$(PROJECT)" ] || { echo "hostile COMPOSE_PROJECT_NAME/ALULUM_LOCAL_PROJECT redirected the project to '$$actual'" >&2; exit 1; }; \
+	COMPOSE_PROJECT_NAME=hostile ALULUM_LOCAL_PROJECT=hostile $(COMPOSE) config --format json | jq -e --arg project "$(PROJECT)" '.name == $$project and .networks.internal.name == ($$project + "-internal") and .volumes.pgdata.name == ($$project + "-pgdata") and .volumes.redisdata.name == ($$project + "-redisdata") and .volumes.agentdata.name == ($$project + "-agentdata") and .volumes.knowledgedata.name == ($$project + "-knowledgedata")' >/dev/null || { echo "hostile COMPOSE_PROJECT_NAME/ALULUM_LOCAL_PROJECT changed rendered resource names" >&2; exit 1; }; \
+	echo "ok: --project-name and ALULUM_LOCAL_PROJECT pin project $(PROJECT) resources under hostile env"
 
 local-up:
 	@test -f .env.local || { echo "missing .env.local: run 'make local-config' first" >&2; exit 1; }

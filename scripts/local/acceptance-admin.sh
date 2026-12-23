@@ -15,6 +15,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 ENV_FILE="$ROOT/.env.local"
+GUARD_ONLY="${ACCEPT_ADMIN_GUARD_ONLY:-0}"
+REDIS_STOPPED=0
 PROJECT="${ALULUM_ACCEPT_PROJECT:-alulum-local-core-accept}"
 WEB_PORT="${ALULUM_ACCEPT_WEB_PORT:-23000}"
 API_PORT="${ALULUM_ACCEPT_API_PORT:-28080}"
@@ -27,7 +29,7 @@ WAHA_CONTROL_PORT="${ALULUM_ACCEPT_WAHA_CONTROL_PORT:-28081}"
   || { echo "ALULUM_ACCEPT_PROJECT must not be the persistent alulum-local-core project" >&2; exit 2; }
 for name in WEB_PORT API_PORT PG_PORT REDIS_PORT WAHA_CONTROL_PORT; do
   value="${!name}"
-  [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1 ] && [ "$value" -le 65535 ] \
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] && [ "$value" -ge 1 ] && [ "$value" -le 65535 ] \
     || { echo "invalid $name: '$value'" >&2; exit 2; }
 done
 PORTS=("$WEB_PORT" "$API_PORT" "$PG_PORT" "$REDIS_PORT" "$WAHA_CONTROL_PORT")
@@ -95,14 +97,20 @@ WAHA_CONTACT="628222222221@c.us"
 UNIT_ID="21000000-0000-4000-8000-000000000001"
 
 # Integration gate: do not start Docker or claim E2E before all owners' pieces
-# exist in this checkout. Static file checks only.
-if [ ! -f "$ROOT/services/api/migrations/000016_human_takeover_admin_read.up.sql" ] \
-  || [ ! -f "$ROOT/services/api/cmd/whatsapp-worker/main.go" ] \
-  || ! grep -q 'admin/monitoring/snapshot' "$ROOT/services/api/internal/httpapi/router.go" 2>/dev/null \
-  || ! grep -Eq 'admin.*conversations' "$ROOT/apps/web/lib/bff/policy.ts" 2>/dev/null \
-  || ! grep -Eq 'admin.*monitoring' "$ROOT/apps/web/lib/bff/policy.ts" 2>/dev/null; then
-  echo "SKIP: deterministic takeover/admin acceptance awaits integrated Anvil migration 000016, admin/monitoring routes, and Forge BFF allowlist"
-  exit 0
+# exist in this checkout. Static file checks only, keyed on migration content
+# and exact route/allowlist entries rather than a specific migration filename.
+if [ "$GUARD_ONLY" != "1" ]; then
+  if [ ! -d "$ROOT/services/api/migrations" ] \
+    || ! grep -Rq --include='*.up.sql' -F 'ADD COLUMN handling_mode' "$ROOT/services/api/migrations" 2>/dev/null \
+    || ! grep -Rq --include='*.up.sql' -F 'CREATE TABLE admin_idempotency_records' "$ROOT/services/api/migrations" 2>/dev/null \
+    || [ ! -f "$ROOT/services/api/cmd/whatsapp-worker/main.go" ] \
+    || ! grep -Fq 'v1.GET("/admin/conversations"' "$ROOT/services/api/internal/httpapi/router.go" 2>/dev/null \
+    || ! grep -Fq 'v1.GET("/admin/monitoring/snapshot"' "$ROOT/services/api/internal/httpapi/router.go" 2>/dev/null \
+    || ! grep -Fq 'admin\/conversations' "$ROOT/apps/web/lib/bff/policy.ts" 2>/dev/null \
+    || ! grep -Fq 'admin\/monitoring\/snapshot' "$ROOT/apps/web/lib/bff/policy.ts" 2>/dev/null; then
+    echo "SKIP: deterministic takeover/admin acceptance awaits integrated Anvil migration content, admin/monitoring routes, and Forge BFF allowlist"
+    exit 0
+  fi
 fi
 
 TMP="$(mktemp -d)"
@@ -130,8 +138,11 @@ legacy_state() {
 
 cleanup() {
   local code=$?
-  if [ "$KEEP" != "1" ]; then
-    "${COMPOSE[@]}" down --remove-orphans >/dev/null 2>&1 || true
+  if [ "$REDIS_STOPPED" = "1" ] && [ "$KEEP" = "1" ]; then
+    ALULUM_LOCAL_PROJECT="$PROJECT" "${COMPOSE[@]}" start redis >/dev/null 2>&1 || true
+  fi
+  if [ "$GUARD_ONLY" != "1" ] && [ "$KEEP" != "1" ]; then
+    ALULUM_LOCAL_PROJECT="$PROJECT" "${COMPOSE[@]}" down --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$TMP"
   exit "$code"
@@ -337,7 +348,7 @@ bff_status() {
 
 assert_no_secrets_in_file() {
   local file=$1 label=$2 name value
-  for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD AUTH_BOOTSTRAP_PASSWORD LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN VOYAGE_API_KEY NEURALWATT_API_KEY; do
+  for name in BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN POSTGRES_PASSWORD DATABASE_URL AUTH_BOOTSTRAP_PASSWORD AUTH_BOOTSTRAP_TOKEN_EXPECTED AUTH_BOOTSTRAP_TOKEN_SUPPLIED LOCAL_SEED_STAFF_PASSWORD LOCAL_SEED_ADMIN_PASSWORD WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_CONTROL_TOKEN VOYAGE_API_KEY NEURALWATT_API_KEY; do
     value="${!name:-}"
     [ -n "$value" ] || continue
     if grep -Fq -- "$value" "$file"; then
@@ -360,6 +371,29 @@ set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+# Re-assert disposable interpolation after sourcing the owner env file: a
+# stray ALULUM_LOCAL_* entry in .env.local must not redirect Compose project,
+# ports, volumes, or cleanup to the persistent stack.
+export ALULUM_LOCAL_PROJECT="$PROJECT"
+export ALULUM_LOCAL_WEB_PORT="$WEB_PORT"
+export ALULUM_LOCAL_API_PORT="$API_PORT"
+export ALULUM_LOCAL_PG_PORT="$PG_PORT"
+export ALULUM_LOCAL_REDIS_PORT="$REDIS_PORT"
+export ALULUM_LOCAL_WAHA_CONTROL_PORT="$WAHA_CONTROL_PORT"
+WAHA_BASE_URL="${WAHA_BASE_URL:-http://waha-harness:3000}"
+WAHA_WEBHOOK_URL="${WAHA_WEBHOOK_URL:-http://api:8080/webhooks/whatsapp}"
+[ "$WAHA_BASE_URL" = "http://waha-harness:3000" ] \
+  || fail "WAHA_BASE_URL must be http://waha-harness:3000 for deterministic acceptance; refusing live/custom WAHA base URL"
+[ "$WAHA_WEBHOOK_URL" = "http://api:8080/webhooks/whatsapp" ] \
+  || fail "WAHA_WEBHOOK_URL must be http://api:8080/webhooks/whatsapp for deterministic acceptance; refusing custom webhook URL"
+export WAHA_BASE_URL WAHA_WEBHOOK_URL
+MONITORING_QUEUE_AGE_WARN_SECONDS="${MONITORING_QUEUE_AGE_WARN_SECONDS:-300}"
+MONITORING_WAHA_STALE_SECONDS="${MONITORING_WAHA_STALE_SECONDS:-120}"
+[[ "$MONITORING_QUEUE_AGE_WARN_SECONDS" =~ ^[1-9][0-9]*$ ]] \
+  || fail "MONITORING_QUEUE_AGE_WARN_SECONDS must be a positive integer"
+[[ "$MONITORING_WAHA_STALE_SECONDS" =~ ^[1-9][0-9]*$ ]] \
+  || fail "MONITORING_WAHA_STALE_SECONDS must be a positive integer"
+export MONITORING_QUEUE_AGE_WARN_SECONDS MONITORING_WAHA_STALE_SECONDS
 BETTER_AUTH_URL="$WEB_ORIGIN"
 AUTH_JWT_ISSUER="$WEB_ORIGIN"
 CORS_ALLOWED_ORIGINS="$WEB_ORIGIN"
@@ -391,7 +425,9 @@ fi
 pass "optional real-WAHA session volume absent"
 "${COMPOSE[@]}" config --quiet || fail "compose config is invalid"
 jq -e --arg project "$PROJECT" --arg web "$WEB_PORT" --arg api "$API_PORT" \
-  --arg pg "$PG_PORT" --arg redis "$REDIS_PORT" --arg waha "$WAHA_CONTROL_PORT" '
+  --arg pg "$PG_PORT" --arg redis "$REDIS_PORT" --arg waha "$WAHA_CONTROL_PORT" \
+  --arg queueWarn "$MONITORING_QUEUE_AGE_WARN_SECONDS" \
+  --arg wahaStale "$MONITORING_WAHA_STALE_SECONDS" '
   .name == $project and
   .networks.internal.name == ($project + "-internal") and
   .volumes.pgdata.name == ($project + "-pgdata") and
@@ -413,16 +449,30 @@ jq -e --arg project "$PROJECT" --arg web "$WEB_PORT" --arg api "$API_PORT" \
   ((.services["waha-harness"].ports[0].published | tostring) == $waha) and
   (.services["agent-runtime"].command | index("/test-e2e/deterministic_adk.py") != null) and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
-  (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS != "") and
-  (.services.api.environment.MONITORING_WAHA_STALE_SECONDS != "") and
+  (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS == $queueWarn) and
+  (.services.api.environment.MONITORING_WAHA_STALE_SECONDS == $wahaStale) and
   (.services.api.environment.CORS_ALLOWED_ORIGINS == ("http://localhost:" + $web)) and
   (.services.web.environment.BETTER_AUTH_URL == ("http://localhost:" + $web)) and
   ((.services.api.environment | has("WAHA_API_KEY")) | not) and
   ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
-  ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0)
+  ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+  (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha-harness:3000") and
+  (.services["waha-harness"].environment.WAHA_WEBHOOK_URL == "http://api:8080/webhooks/whatsapp")
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "takeover/admin disposable compose shape drifted (project/ports/volumes, embedding OFF, FTS-only, WAHA isolation, deterministic ADK required)"
-pass "compose renders disposable project/ports/volumes with deterministic ADK + WAHA override, embedding OFF, and WAHA isolation"
+  || fail "takeover/admin disposable compose shape drifted (project/ports/volumes, embedding OFF, FTS-only, WAHA isolation, monitoring thresholds, deterministic ADK required)"
+pass "compose renders disposable project/ports/volumes with deterministic ADK + harness-locked WAHA, embedding OFF, and monitoring thresholds"
+"${COMPOSE[@]}" config > "$TMP/rendered.yml"
+for name in "${LEGACY_VOLUMES[@]}"; do
+  if grep -Fq -- "$name" "$TMP/rendered.yml"; then
+    fail "rendered config references legacy volume $name"
+  fi
+done
+pass "rendered config references no legacy volume"
+if [ "$GUARD_ONLY" = "1" ]; then
+  evidence "takeover-admin=guard-only"
+  echo "PASS: takeover-admin acceptance guard checks"
+  exit 0
+fi
 
 existing=0
 for volume in "${PROJECT_VOLUMES[@]}"; do
@@ -488,11 +538,12 @@ pass "API/ADK/web liveness and readiness endpoints pass on existing paths"
 curl -fsS -o /dev/null --max-time 3 -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
   "$CONTROL_URL/__control/state" || fail "waha harness control did not become ready"
 control_reset
+channel_before="$(psql_scalar "SELECT extract(epoch FROM updated_at)::text FROM channels WHERE key = 'whatsapp'")"
 emit_session evt-admin-session-working-1 WORKING
 emit_assert accepted
-wait_sql_for "whatsapp channel active after session WORKING" "active" 15 \
-  "SELECT status FROM channels WHERE key = 'whatsapp'"
-pass "deterministic WAHA harness session WORKING marks channel active"
+wait_sql_for "whatsapp channel refreshed active after session WORKING" "active/refreshed" 15 \
+  "SELECT status || '/' || CASE WHEN extract(epoch FROM updated_at) > $channel_before THEN 'refreshed' ELSE 'unchanged' END FROM channels WHERE key = 'whatsapp'"
+pass "deterministic WAHA harness session WORKING updates the WAHA channel to active"
 
 # 2. Seed sign-in: admin (unit-scoped administrator) with real TOTP enrollment,
 # and authorized_staff for unit-scoped conversation creation.
@@ -595,14 +646,13 @@ WEB_REPLY_ID="$(jq -r '.data.id // empty' "$TMP/web-reply.json")"
 [[ "$WEB_REPLY_ID" =~ ^[0-9a-f-]{36}$ ]] || fail "web staff reply returned no message UUID"
 jq -e '
   .data.sender_type == "admin" and
-  .data.status == "sent" and .data.delivery == null
+  .data.status == "sent" and
+  (.data | has("delivery")) and .data.delivery == null
 ' "$TMP/web-reply.json" >/dev/null || fail "web staff reply response semantics drifted"
 [ "$(psql_scalar "SELECT count(*) FROM messages WHERE id = '$WEB_REPLY_ID' AND sender_type = 'admin' AND sender_user_id = '$ADMIN_USER_ID' AND status = 'sent'")" = "1" ] \
   || fail "web staff reply sender/status was not persisted as admin sent"
 [ "$(psql_scalar "SELECT count(*) FROM message_outbox WHERE message_id = '$WEB_REPLY_ID'")" = "0" ] \
   || fail "web staff reply created a WAHA outbox row"
-[ "$(psql_scalar "SELECT count(*) FROM messages WHERE id = '$WEB_REPLY_ID' AND sender_type = 'admin' AND sender_user_id = '$ADMIN_USER_ID' AND status = 'sent'")" = "1" ] \
-  || fail "web staff reply was not persisted as admin sent message"
 
 bff_status "$TMP/web-reply-replay.json" -D "$TMP/web-reply-replay.headers" -b "$ADMIN_COOKIE" \
   -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WEB_CONV_ID/messages" \
@@ -620,8 +670,10 @@ status="$(bff_status "$TMP/web-return.json" -b "$ADMIN_COOKIE" \
   -H 'Idempotency-Key: acceptance-admin-return-web-1' \
   --data '{"expected_handling_revision":2}')"
 [ "$status" = "200" ] || fail "web return-to-ai returned HTTP $status: $(jq -c '.error // {}' "$TMP/web-return.json")"
-jq -e '.data.handling_mode == "ai" and .data.assigned_user_id == null and .data.handling_revision == 3' \
-  "$TMP/web-return.json" >/dev/null || fail "web return-to-ai response semantics drifted"
+jq -e '
+  .data.handling_mode == "ai" and (.data | has("assigned_user_id")) and
+  .data.assigned_user_id == null and .data.handling_revision == 3
+' "$TMP/web-return.json" >/dev/null || fail "web return-to-ai response semantics drifted"
 evidence "web_human_flow=ok"
 evidence "web_staff_reply_delivery=null"
 pass "web AI -> human takeover -> staff reply delivery null with replay -> return-to-ai"
@@ -723,8 +775,10 @@ status="$(bff_status "$TMP/waha-return.json" -b "$ADMIN_COOKIE" \
   -H 'Idempotency-Key: acceptance-admin-return-wa-1' \
   --data '{"expected_handling_revision":2}')"
 [ "$status" = "200" ] || fail "WAHA return-to-ai returned HTTP $status: $(jq -c '.error // {}' "$TMP/waha-return.json")"
-jq -e '.data.handling_mode == "ai" and .data.assigned_user_id == null and .data.handling_revision == 3' \
-  "$TMP/waha-return.json" >/dev/null || fail "WAHA return-to-ai response semantics drifted"
+jq -e '
+  .data.handling_mode == "ai" and (.data | has("assigned_user_id")) and
+  .data.assigned_user_id == null and .data.handling_revision == 3
+' "$TMP/waha-return.json" >/dev/null || fail "WAHA return-to-ai response semantics drifted"
 outbound_before_return="$(outbound_count)"
 runs_before_return="$(psql_scalar "SELECT count(*) FROM agent_runs")"
 sleep 1
@@ -741,16 +795,21 @@ pass "WAHA human staff reply/outbox/ACK, idempotent replay, return-to-AI, and ne
 
 # 7. Monitoring snapshot: healthy, stale (cached observation backdated),
 # partial (Redis down), degraded (WAHA disconnected).
+channel_before="$(psql_scalar "SELECT extract(epoch FROM updated_at)::text FROM channels WHERE key = 'whatsapp'")"
 emit_session evt-admin-session-working-3 WORKING
 emit_assert accepted
-wait_sql_for "whatsapp channel active before monitoring snapshot" "active" 15 \
-  "SELECT status FROM channels WHERE key = 'whatsapp'"
+wait_sql_for "whatsapp channel refreshed active before monitoring snapshot" "active/refreshed" 15 \
+  "SELECT status || '/' || CASE WHEN extract(epoch FROM updated_at) > $channel_before THEN 'refreshed' ELSE 'unchanged' END FROM channels WHERE key = 'whatsapp'"
 status="$(bff_status "$TMP/snapshot-ok.json" -b "$ADMIN_COOKIE" \
   "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "monitoring snapshot returned HTTP $status"
-jq -e '
+jq -e --argjson stale "$MONITORING_WAHA_STALE_SECONDS" '
+  .data.status == "ok" and
   .data.components.postgres.status == "ok" and
   .data.components.redis.status == "ok" and
+  .data.components.waha.status == "ok" and
+  .data.components.waha.session_status == "connected" and
+  .data.components.waha.stale_after_seconds == $stale and
   .data.components.embedding.status == "disabled" and
   .data.components.embedding.enabled == false and
   .data.components.embedding.mode == "fts_only"
@@ -771,26 +830,30 @@ SQL
 status="$(bff_status "$TMP/snapshot-stale.json" -b "$ADMIN_COOKIE" \
   "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "stale monitoring snapshot returned HTTP $status"
-jq -e '
+jq -e --argjson stale "$MONITORING_WAHA_STALE_SECONDS" '
   .data.components.waha.status == "stale" and
-  .data.components.waha.stale_after_seconds > 0 and
+  .data.components.waha.stale_after_seconds == $stale and
   .data.components.embedding.status == "disabled"
 ' "$TMP/snapshot-stale.json" >/dev/null || fail "stale monitoring snapshot semantics drifted"
+stale_channel_before="$(psql_scalar "SELECT extract(epoch FROM updated_at)::text FROM channels WHERE key = 'whatsapp'")"
 emit_session evt-admin-session-working-3b WORKING
 emit_assert accepted
-wait_sql_for "whatsapp channel refreshed after stale fixture" "active" 15 \
-  "SELECT status FROM channels WHERE key = 'whatsapp'"
+wait_sql_for "whatsapp channel refreshed after stale fixture" "active/refreshed" 15 \
+  "SELECT status || '/' || CASE WHEN extract(epoch FROM updated_at) > $stale_channel_before THEN 'refreshed' ELSE 'unchanged' END FROM channels WHERE key = 'whatsapp'"
 evidence "monitoring_snapshot_stale=ok"
 
 "${COMPOSE[@]}" stop redis >/dev/null
+REDIS_STOPPED=1
 status="$(bff_status "$TMP/snapshot-partial.json" -b "$ADMIN_COOKIE" \
   "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 "${COMPOSE[@]}" start redis >/dev/null
+REDIS_STOPPED=0
 wait_service_healthy redis
 [ "$status" = "200" ] || fail "partial monitoring snapshot returned HTTP $status"
-jq -e '
+jq -e --argjson stale "$MONITORING_WAHA_STALE_SECONDS" '
   .data.status == "partial" and
   .data.components.redis.status == "unavailable" and
+  .data.components.waha.stale_after_seconds == $stale and
   .data.components.embedding.status == "disabled"
 ' "$TMP/snapshot-partial.json" >/dev/null || fail "partial monitoring snapshot semantics drifted"
 wait_http "$API_ORIGIN/health/ready" "API readiness after Redis restore"
@@ -803,10 +866,11 @@ wait_sql_for "whatsapp channel disconnected before degraded snapshot" "disconnec
 status="$(bff_status "$TMP/snapshot-degraded.json" -b "$ADMIN_COOKIE" \
   "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
 [ "$status" = "200" ] || fail "degraded monitoring snapshot returned HTTP $status"
-jq -e '
+jq -e --argjson stale "$MONITORING_WAHA_STALE_SECONDS" '
   .data.status == "degraded" and
   .data.components.waha.status == "degraded" and
   .data.components.waha.session_status == "disconnected" and
+  .data.components.waha.stale_after_seconds == $stale and
   .data.components.embedding.status == "disabled"
 ' "$TMP/snapshot-degraded.json" >/dev/null || fail "degraded monitoring snapshot semantics drifted"
 emit_session evt-admin-session-working-4 WORKING
