@@ -22,10 +22,10 @@ func TestSnapshotUnavailableWithoutDatabase(t *testing.T) {
 	}
 }
 
-func TestProbeWAHAStates(t *testing.T) {
+func TestProbeWAHAUnconfiguredAndMissingDB(t *testing.T) {
 	now := time.Now().UTC()
 
-	unconfigured := testService(false).probeWAHA(now)
+	unconfigured := testService(false).probeWAHA(context.Background(), now)
 	if unconfigured.Status != "not_configured" || unconfigured.ErrorCode == nil || *unconfigured.ErrorCode != "WAHA_NOT_CONFIGURED" {
 		t.Fatalf("unconfigured WAHA = %+v", unconfigured)
 	}
@@ -33,33 +33,51 @@ func TestProbeWAHAStates(t *testing.T) {
 		t.Fatalf("default stale seconds = %d, want 120", unconfigured.StaleAfterSeconds)
 	}
 
-	configured := testService(true)
-	if got := configured.probeWAHA(now); got.Status != "unavailable" || got.ErrorCode == nil || *got.ErrorCode != "WAHA_STATUS_UNAVAILABLE" {
-		t.Fatalf("unobserved WAHA = %+v", got)
+	configured := NewService(nil, nil, Config{WAHAConfigured: true, WAHAStaleSeconds: 5 * time.Second})
+	if got := configured.probeWAHA(context.Background(), now); got.Status != "unavailable" ||
+		got.ErrorCode == nil || *got.ErrorCode != "WAHA_STATUS_UNAVAILABLE" || got.StaleAfterSeconds != 5 {
+		t.Fatalf("configured WAHA without DB = %+v", got)
+	}
+	for _, test := range []struct{ input, want string }{
+		{"active", "connected"},
+		{"disconnected", "disconnected"},
+		{"inactive", "disconnected"},
+		{"garbage", "unknown"},
+		{"", "unknown"},
+	} {
+		if got := wahaSessionStatus(test.input); got != test.want {
+			t.Fatalf("wahaSessionStatus(%q) = %q, want %q", test.input, got, test.want)
+		}
 	}
 
-	configured.RecordWAHAObservation("connected")
-	if got := configured.probeWAHA(now); got.Status != "ok" || got.SessionStatus != "connected" || got.ErrorCode != nil {
-		t.Fatalf("connected WAHA = %+v", got)
-	}
-	configured.RecordWAHAObservation("disconnected")
-	if got := configured.probeWAHA(now); got.Status != "degraded" || got.SessionStatus != "disconnected" {
-		t.Fatalf("disconnected WAHA = %+v", got)
-	}
-	configured.RecordWAHAObservation("garbage")
-	if got := configured.probeWAHA(now); got.SessionStatus != "unknown" {
-		t.Fatalf("unknown WAHA status = %q", got.SessionStatus)
-	}
-
-	configured.RecordWAHAObservation("connected")
-	if got := configured.probeWAHA(now.Add(3 * time.Minute)); got.Status != "stale" {
-		t.Fatalf("stale WAHA = %+v", got)
-	}
-
-	custom := NewService(nil, nil, Config{WAHAConfigured: true, WAHAStaleSeconds: 5 * time.Second})
-	custom.RecordWAHAObservation("connected")
-	if got := custom.probeWAHA(now.Add(6 * time.Second)); got.Status != "stale" || got.StaleAfterSeconds != 5 {
-		t.Fatalf("custom stale WAHA = %+v", got)
+	observed := now.Add(-30 * time.Second)
+	for _, test := range []struct {
+		name       string
+		staleAfter time.Duration
+		status     string
+		observedAt time.Time
+		wantStatus string
+		wantCode   string
+	}{
+		{"connected", 120 * time.Second, "connected", observed, "ok", ""},
+		{"disconnected", 120 * time.Second, "disconnected", observed, "degraded", ""},
+		{"unknown", 120 * time.Second, "unknown", observed, "unavailable", "WAHA_STATUS_UNAVAILABLE"},
+		{"stale", 120 * time.Second, "connected", now.Add(-3 * time.Minute), "stale", ""},
+		{"custom stale", 5 * time.Second, "connected", now.Add(-6 * time.Second), "stale", ""},
+	} {
+		got := wahaObservedComponent(now, test.staleAfter, test.status, test.observedAt)
+		if got.Status != test.wantStatus {
+			t.Fatalf("%s WAHA status = %+v, want %s", test.name, got, test.wantStatus)
+		}
+		if test.wantCode == "" && got.ErrorCode != nil {
+			t.Fatalf("%s WAHA error = %v, want nil", test.name, *got.ErrorCode)
+		}
+		if test.wantCode != "" && (got.ErrorCode == nil || *got.ErrorCode != test.wantCode) {
+			t.Fatalf("%s WAHA error = %v, want %s", test.name, got.ErrorCode, test.wantCode)
+		}
+		if got.StaleAfterSeconds != max(1, int(test.staleAfter.Seconds())) {
+			t.Fatalf("%s stale_after_seconds = %d", test.name, got.StaleAfterSeconds)
+		}
 	}
 }
 

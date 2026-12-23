@@ -194,15 +194,36 @@ func seedMonitoringFixture(t *testing.T, db *gorm.DB) (provider, model, channelK
 	return provider, model, channelKey
 }
 
+func restoreWhatsAppChannel(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var original struct {
+		Status string
+	}
+	if err := db.Raw(`
+		SELECT status FROM channels
+		WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'`).Scan(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	if original.Status == "" {
+		t.Fatal("whatsapp waha channel was not seeded")
+	}
+	mustExec(t, db, `UPDATE channels SET status = 'active'
+		WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'`)
+	t.Cleanup(func() {
+		_ = db.Exec(`UPDATE channels SET status = ?
+			WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'`, original.Status).Error
+	})
+}
+
 func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	db := monitoringIntegrationDB(t)
+	restoreWhatsAppChannel(t, db)
 	okRedis := pingFunc(func(context.Context) error { return nil })
 	service := NewService(db, okRedis, Config{
 		WAHAConfigured:      true,
 		AgentRuntimeEnabled: true,
 		EmbeddingEnabled:    true,
 	})
-	service.RecordWAHAObservation("connected")
 
 	ctx := context.Background()
 	before, err := service.Snapshot(ctx)
@@ -225,7 +246,8 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	if after.Components.Redis.Status != "ok" || after.Components.Redis.ErrorCode != nil {
 		t.Fatalf("redis component = %+v", after.Components.Redis)
 	}
-	if after.Components.WAHA.Status != "ok" || after.Components.WAHA.SessionStatus != "connected" {
+	if after.Components.WAHA.Status != "ok" || after.Components.WAHA.SessionStatus != "connected" ||
+		after.Components.WAHA.ObservedAt == nil || after.Components.WAHA.ErrorCode != nil {
 		t.Fatalf("waha component = %+v", after.Components.WAHA)
 	}
 	if after.Components.Embedding.Status != "disabled" || after.Components.Embedding.Enabled || after.Components.Embedding.Mode != "fts_only" {
@@ -338,6 +360,36 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	}
 	if after.DurationMS < 0 || after.GeneratedAt.IsZero() {
 		t.Fatalf("snapshot metadata = generated_at=%v duration_ms=%d", after.GeneratedAt, after.DurationMS)
+	}
+}
+
+func TestMonitoringWAHAObservedFromChannelStatus(t *testing.T) {
+	db := monitoringIntegrationDB(t)
+	restoreWhatsAppChannel(t, db)
+	service := NewService(db, pingFunc(func(context.Context) error { return nil }), Config{WAHAConfigured: true})
+
+	connected, err := service.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot active channel: %v", err)
+	}
+	if connected.Components.WAHA.Status != "ok" || connected.Components.WAHA.SessionStatus != "connected" ||
+		connected.Components.WAHA.ObservedAt == nil || connected.Components.WAHA.ErrorCode != nil {
+		t.Fatalf("active channel WAHA = %+v", connected.Components.WAHA)
+	}
+
+	mustExec(t, db, `UPDATE channels SET status = 'disconnected'
+		WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'`)
+	disconnected, err := service.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot disconnected channel: %v", err)
+	}
+	if disconnected.Components.WAHA.Status != "degraded" ||
+		disconnected.Components.WAHA.SessionStatus != "disconnected" ||
+		disconnected.Components.WAHA.ErrorCode != nil {
+		t.Fatalf("disconnected channel WAHA = %+v", disconnected.Components.WAHA)
+	}
+	if disconnected.Components.Channel.Status != "degraded" {
+		t.Fatalf("channel component = %+v, want degraded", disconnected.Components.Channel)
 	}
 }
 

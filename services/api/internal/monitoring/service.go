@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -47,10 +46,6 @@ type Service struct {
 	agentRuntimeConfigured bool
 	embeddingEnabled       bool
 	logger                 *slog.Logger
-
-	mu                sync.RWMutex
-	wahaObservedAt    *time.Time
-	wahaSessionStatus string
 }
 
 func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
@@ -74,24 +69,7 @@ func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
 		db: db, redis: redis, queueWarn: queueWarn, wahaStale: wahaStale, attentionAfter: attentionAfter,
 		wahaConfigured: cfg.WAHAConfigured, agentRuntimeConfigured: cfg.AgentRuntimeEnabled,
 		embeddingEnabled: cfg.EmbeddingEnabled, logger: logger,
-		wahaSessionStatus: "unknown",
 	}
-}
-
-// RecordWAHAObservation stores the latest observed WAHA session state in memory
-// so the monitoring snapshot uses cached data and never calls WAHA itself.
-func (s *Service) RecordWAHAObservation(status string) {
-	if s == nil {
-		return
-	}
-	if status != "connected" && status != "disconnected" {
-		status = "unknown"
-	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	s.wahaObservedAt = &now
-	s.wahaSessionStatus = status
-	s.mu.Unlock()
 }
 
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
@@ -111,7 +89,7 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	components.Postgres = pg
 	components.Redis = s.probeRedis(ctx)
-	components.WAHA = s.probeWAHA(generatedAt)
+	components.WAHA = s.probeWAHA(ctx, generatedAt)
 	components.Queues = s.probeQueues(ctx, generatedAt)
 	components.AgentRuns = s.probeAgentRuns(ctx, generatedAt)
 	components.KnowledgeAttention = s.probeKnowledgeAttention(ctx, generatedAt)
@@ -178,7 +156,18 @@ func (s *Service) probeRedis(ctx context.Context) RedisComponent {
 	return RedisComponent{Status: "ok", CheckedAt: checkedAt, LatencyMS: latency, ErrorCode: nil}
 }
 
-func (s *Service) probeWAHA(now time.Time) WAHAComponent {
+func wahaSessionStatus(channelStatus string) string {
+	switch channelStatus {
+	case "active":
+		return "connected"
+	case "disconnected", "inactive":
+		return "disconnected"
+	default:
+		return "unknown"
+	}
+}
+
+func (s *Service) probeWAHA(ctx context.Context, now time.Time) WAHAComponent {
 	staleSeconds := max(1, int(s.wahaStale.Seconds()))
 	component := WAHAComponent{
 		Status: "not_configured", CheckedAt: now, ObservedAt: nil,
@@ -187,31 +176,43 @@ func (s *Service) probeWAHA(now time.Time) WAHAComponent {
 	if !s.wahaConfigured {
 		return component
 	}
-	s.mu.RLock()
-	observedAt := s.wahaObservedAt
-	sessionStatus := s.wahaSessionStatus
-	s.mu.RUnlock()
-	if sessionStatus != "connected" && sessionStatus != "disconnected" {
-		sessionStatus = "unknown"
-	}
-	component.SessionStatus = sessionStatus
-	if observedAt == nil {
-		component.Status = "unavailable"
-		component.ErrorCode = ptr("WAHA_STATUS_UNAVAILABLE")
+	component.Status = "unavailable"
+	component.ErrorCode = ptr("WAHA_STATUS_UNAVAILABLE")
+	if s.db == nil {
 		return component
 	}
+	var row struct {
+		Status    string
+		UpdatedAt time.Time
+	}
+	err := withQueryTimeout(ctx, s.db, func(tx *gorm.DB) error {
+		return tx.Raw(`
+			SELECT status, updated_at
+			FROM channels
+			WHERE key = 'whatsapp' AND type = 'whatsapp' AND provider = 'waha'
+			LIMIT 1`).Scan(&row).Error
+	})
+	if err != nil || row.Status == "" {
+		return component
+	}
+	return wahaObservedComponent(now, s.wahaStale, wahaSessionStatus(row.Status), row.UpdatedAt)
+}
+
+func wahaObservedComponent(now time.Time, staleAfter time.Duration, sessionStatus string, observedAt time.Time) WAHAComponent {
 	observed := observedAt.UTC()
-	component.ObservedAt = &observed
-	component.ErrorCode = nil
+	component := WAHAComponent{
+		Status: "unavailable", CheckedAt: now, ObservedAt: &observed,
+		StaleAfterSeconds: max(1, int(staleAfter.Seconds())), SessionStatus: sessionStatus,
+		ErrorCode: nil,
+	}
 	switch {
-	case now.Sub(observed) > s.wahaStale:
+	case now.Sub(observed) > staleAfter:
 		component.Status = "stale"
 	case sessionStatus == "disconnected":
 		component.Status = "degraded"
 	case sessionStatus == "connected":
 		component.Status = "ok"
 	default:
-		component.Status = "unavailable"
 		component.ErrorCode = ptr("WAHA_STATUS_UNAVAILABLE")
 	}
 	return component
