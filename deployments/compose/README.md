@@ -16,6 +16,7 @@ make local-status
 make local-logs
 make local-test     # fresh volumes required; KEEP=1 to leave running
 make local-waha-test  # explicit test-only deterministic WAHA acceptance
+bash scripts/local/acceptance-admin.sh  # test-only takeover/admin/monitoring; SKIP until DLV-08/09 integrates
 make local-embed ARGS='status'  # explicit Gate 3A admin CLI (requires integrated Anvil binaries)
 make local-embedding-test  # explicit test-only embedding hook; SKIP until Anvil binaries integrate
 make local-down     # preserves named volumes
@@ -30,11 +31,19 @@ pins `--project-name alulum-local-core`, checks the Compose project label and
 name prefix, and removes only the four core project volumes plus the optional
 real-WAHA session volume when it exists and carries the project label.
 
-Project: `alulum-local-core`. Network: `alulum-local-core-internal`.
+Default project: `alulum-local-core`. Network: `alulum-local-core-internal`.
 Core volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
 `alulum-local-core-agentdata`, `alulum-local-core-knowledgedata`.
 Optional real-WAHA volume (defined only in `docker-compose.waha.yml`):
 `alulum-local-core-wahasessiondata`.
+The Compose definitions accept `ALULUM_LOCAL_PROJECT` (default
+`alulum-local-core`), `ALULUM_LOCAL_PG_PORT` (`55432`), `ALULUM_LOCAL_REDIS_PORT`
+(`56379`), `ALULUM_LOCAL_API_PORT` (`18080`), `ALULUM_LOCAL_WEB_PORT` (`13000`),
+`ALULUM_LOCAL_WAHA_CONTROL_PORT` (`18081`), and
+`ALULUM_LOCAL_WAHA_REAL_PORT` (`18082`) so acceptance can run a disposable stack
+with prefixed volume/network/image names without colliding with the persistent
+default stack. Defaults and Makefile-pinned `--project-name alulum-local-core`
+remain unchanged.
 
 ## Knowledge worker and shared storage
 
@@ -81,6 +90,62 @@ API stack for cache/readiness but is not required for knowledge ingestion.
 The ADK `agent-runtime`, provider settings, Gate 3A, embeddings, and retrieval
 behavior are unchanged in the default mode: `KNOWLEDGE_EMBEDDING_ENABLED` is
 `false`, so retrieval remains FTS-only and no provider is called.
+
+## Takeover/admin and monitoring local acceptance
+
+DLV-08/09 keeps the existing health and readiness paths (`api` `/health/live` and
+`/health/ready`, web `/api/health`, ADK `/health/live` and `/health/ready`), ports,
+and services. Forge's UI/BFF needs no new environment variables, ports, or health
+routes. The API keeps WAHA isolation: only `WAHA_WEBHOOK_SECRET` and `WAHA_SESSION`
+reach `api`; `WAHA_API_KEY` stays on `whatsapp-worker` and `waha-harness`,
+`WAHA_BASE_URL` stays on `whatsapp-worker`, and `WAHA_WEBHOOK_URL` stays on
+`waha-harness` until Anvil confirms a cache/probe design. Gate 3A stays dark:
+`KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only, no embedding provider calls.
+
+The deterministic WAHA harness also exposes read-only WAHA-shaped
+`GET /api/sessions` and `GET /api/sessions/{session}` with `X-Api-Key` auth and
+the current session status. It is test-only and never talks to a live WAHA.
+
+Monitoring thresholds are non-secret API-only settings with defaults
+`MONITORING_QUEUE_AGE_WARN_SECONDS=300` and `MONITORING_WAHA_STALE_SECONDS=120`.
+Compose supplies `${VAR:-default}` values and `scripts/local/generate-env.sh`
+adds missing defaults to fresh or existing `.env.local` without overwriting
+owner values. No monitoring variable is passed to `web`, workers, harnesses, or
+`agent-runtime`.
+
+`bash scripts/local/acceptance-admin.sh` is gated on the
+integrated DLV-08/09 migration `000016`, admin/monitoring Go routes, Forge BFF
+allowlist, and Anvil `whatsapp-worker`. Before integration it prints `SKIP` and
+exits 0, so no E2E claim is made. Once integrated it uses base Compose plus
+`docker-compose.waha-test.yml` and checks:
+
+- existing API/ADK/web liveness and readiness bodies;
+- `local-admin` real TOTP enrollment and required admin/monitoring permissions;
+- web AI -> human takeover -> web staff reply (`delivery: null`) and idempotent
+  replay -> return-to-AI;
+- unresolved-unit WAHA conversation fixture with deterministic AI reply;
+- human-mode WAHA inbound fixture (SQL test state) persisted with inbound job
+  `skipped`/`HUMAN_MODE`, no AI run, no outbox, no reply;
+- WhatsApp staff reply outbox -> fake WAHA send/delivery ACK/idempotent replay,
+  return-to-AI without old-message replay, and a new AI reply;
+- monitoring snapshot healthy, stale on a backdated channel observation, partial
+  on Redis stop, and degraded on WAHA disconnect; embedding reports disabled/FTS-only;
+  secret/content log scans.
+
+`acceptance-admin.sh` is isolated from the persistent local stack by default:
+project `alulum-local-core-accept`, volumes/network/images prefixed with that
+project, and host ports `23000` (web), `28080` (api), `25432` (postgres),
+`26379` (redis), and `28081` (WAHA control). Override with
+`ALULUM_ACCEPT_PROJECT` and `ALULUM_ACCEPT_{WEB,API,PG,REDIS,WAHA_CONTROL}_PORT`;
+the script rejects the persistent project name and default persistent ports.
+It overrides the in-container `BETTER_AUTH_URL`/`AUTH_JWT_ISSUER`/
+`CORS_ALLOWED_ORIGINS` for the disposable web origin, re-asserts its
+disposable `ALULUM_LOCAL_*` interpolation after sourcing `.env.local`, rejects
+`WAHA_BASE_URL`/`WAHA_WEBHOOK_URL` values that are not the local harness
+endpoints, uses the guarded fresh-volume rule (`ACCEPT_RESET=1` only for this
+acceptance project), and stops the stack unless `KEEP=1`. It never starts,
+resets, or inspects the persistent `alulum-local-core` containers/volumes;
+legacy containers/volumes and the optional real-WAHA volume are never touched.
 
 ## Gate 3A embedding worker and deterministic harness
 

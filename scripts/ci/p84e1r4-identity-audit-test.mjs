@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 
 import pg from "../../apps/web/node_modules/pg/lib/index.js";
@@ -19,6 +19,20 @@ const bootstrapScript = `${webRoot}/scripts/bootstrap-super-admin.ts`;
 const recoveryScript = `${webRoot}/scripts/recover-super-admin-mfa.ts`;
 const reconcileScript = `${webRoot}/scripts/auth-reconcile.ts`;
 const auditReconcileScript = `${webRoot}/scripts/auth-audit-reconcile.ts`;
+const migrationVersions = readdirSync(`${apiRoot}/migrations`)
+  .map((name) => /^(\d+)_.*\.up\.sql$/u.exec(name))
+  .filter(Boolean)
+  .map((match) => Number.parseInt(match[1], 10));
+assert.ok(migrationVersions.length > 0, "expected SQL migration files");
+const latestMigrationVersion = Math.max(...migrationVersions);
+const rollbackTargetVersion = 9;
+const rollbackMigrationSteps = migrationVersions.filter(
+  (version) => version > rollbackTargetVersion,
+).length;
+assert.ok(
+  rollbackMigrationSteps > 0,
+  `expected migrations above version ${rollbackTargetVersion}`,
+);
 const pool = new Pool({ connectionString: databaseURL });
 const baseEnvironment = process.env;
 let scenarios = 0;
@@ -1814,7 +1828,7 @@ try {
   const eventsBefore = (await queryOne(
     "SELECT count(*)::int AS count FROM security_audit_events",
   )).count;
-  await runMigration(databaseURL, "down", 6);
+  await runMigration(databaseURL, "down", rollbackMigrationSteps);
   assert.deepEqual(
     await queryOne("SELECT version, dirty FROM schema_migrations"),
     { version: "9", dirty: false },
@@ -1852,7 +1866,7 @@ try {
   await runMigration(databaseURL, "up");
   assert.deepEqual(
     await queryOne("SELECT version, dirty FROM schema_migrations"),
-    { version: "15", dirty: false },
+    { version: String(latestMigrationVersion), dirty: false },
   );
   pass();
 
@@ -1868,7 +1882,7 @@ try {
   const emptyURL = new URL(databaseURL);
   emptyURL.pathname = `/${emptyDatabase}`;
   await runMigration(emptyURL.toString(), "up");
-  await runMigration(emptyURL.toString(), "down", 6);
+  await runMigration(emptyURL.toString(), "down", rollbackMigrationSteps);
   const emptyPool = new Pool({ connectionString: emptyURL.toString() });
   try {
     assert.equal(
