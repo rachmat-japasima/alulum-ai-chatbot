@@ -1,0 +1,13 @@
+{
+  "data": {
+    "conversation_id": "23000000-0000-4000-8000-000000000003",
+    "education_unit_id": "21000000-0000-4000-8000-000000000001",
+    "unit_state": "resolved",
+    "handling_revision": 2,
+    "updated_at": "2026-12-23T08:00:00.000Z"
+  },
+  "meta": {
+    "request_id": "req-5",
+    "trace_id": "00000000000000000000000000000000"
+  }
+}

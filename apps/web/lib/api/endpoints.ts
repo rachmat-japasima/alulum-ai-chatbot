@@ -12,6 +12,30 @@ export const endpoints = {
   executions: {
     detail: (id: string) => `/ai/runs/${encodeURIComponent(id)}`,
   },
+  admin: {
+    conversations: "/admin/conversations",
+    conversation: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}`,
+    conversationMessages: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}/messages`,
+    takeover: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}/takeover`,
+    reassign: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}/reassign`,
+    returnToAi: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}/return-to-ai`,
+    assignUnit: (id: string) =>
+      `/admin/conversations/${encodeURIComponent(id)}/unit`,
+    users: "/admin/users",
+    user: (id: string) => `/admin/users/${encodeURIComponent(id)}`,
+    assignments: (id: string) =>
+      `/admin/users/${encodeURIComponent(id)}/assignments`,
+    assignment: (userId: string, assignmentId: string) =>
+      `/admin/users/${encodeURIComponent(userId)}/assignments/${encodeURIComponent(assignmentId)}`,
+    accessCatalog: "/admin/access-catalog",
+    auditEvents: "/admin/audit-events",
+    monitoringSnapshot: "/admin/monitoring/snapshot",
+  },
   knowledge: {
     intakePolicy: "/knowledge/intake-policy",
     intakeLookup: (idempotencyKey: string) =>

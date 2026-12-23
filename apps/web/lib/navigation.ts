@@ -16,6 +16,8 @@ export type NavItem = {
   icon: NavIcon;
   /** null = visible to any authenticated user. */
   permission: Permission | null;
+  /** Requires a system-scoped role holding the permission. */
+  systemScope?: boolean;
 };
 
 export const navigation: NavItem[] = [
@@ -30,6 +32,12 @@ export const navigation: NavItem[] = [
     label: "Percakapan",
     icon: "conversations",
     permission: "conversations.read",
+  },
+  {
+    href: "/admin/conversations",
+    label: "Kotak Masuk",
+    icon: "conversations",
+    permission: "conversations.admin_read",
   },
   {
     href: "/knowledge",
@@ -48,6 +56,7 @@ export const navigation: NavItem[] = [
     label: "Pengguna & Peran",
     icon: "users",
     permission: "users.read",
+    systemScope: true,
   },
   {
     href: "/ai",
@@ -71,8 +80,21 @@ export const navigation: NavItem[] = [
 
 export function visibleNavigation(
   permissions: readonly Permission[],
+  roles?: ReadonlyArray<{
+    scope_type: string;
+    permissions: readonly string[];
+  }>,
 ): NavItem[] {
-  return navigation.filter(
-    (item) => item.permission === null || permissions.includes(item.permission),
-  );
+  return navigation.filter((item) => {
+    if (item.permission === null) return true;
+    if (!permissions.includes(item.permission)) return false;
+    if (item.systemScope && roles) {
+      return roles.some(
+        (role) =>
+          role.scope_type === "system" &&
+          role.permissions.includes(item.permission as string),
+      );
+    }
+    return true;
+  });
 }

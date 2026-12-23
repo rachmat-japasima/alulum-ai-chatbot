@@ -1,0 +1,48 @@
+{
+  "data": {
+    "roles": [
+      {
+        "key": "super_admin",
+        "name": "Super Admin",
+        "description": "Administrator sistem",
+        "is_system": true,
+        "permissions": [
+          "users.read",
+          "users.manage",
+          "roles.manage",
+          "audit.read",
+          "monitoring.read",
+          "conversations.admin_read"
+        ]
+      },
+      {
+        "key": "authorized_staff",
+        "name": "Authorized Staff",
+        "description": "Staf percakapan",
+        "is_system": true,
+        "permissions": [
+          "conversations.admin_read",
+          "conversations.admin_reply"
+        ]
+      }
+    ],
+    "permissions": [
+      {
+        "key": "users.read",
+        "resource": "users",
+        "action": "read",
+        "description": "Melihat pengguna"
+      },
+      {
+        "key": "conversations.admin_read",
+        "resource": "conversations",
+        "action": "admin_read",
+        "description": "Melihat inbox unit"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req-7",
+    "trace_id": "00000000000000000000000000000000"
+  }
+}

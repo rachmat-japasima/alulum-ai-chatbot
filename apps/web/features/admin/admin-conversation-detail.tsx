@@ -1,0 +1,760 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Bot,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Send,
+  User,
+  UserCheck,
+} from "lucide-react";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  Callout,
+  ConversationStatusBadge,
+  ModeBadge,
+  SkeletonRows,
+} from "@/components/admin-status";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  adminErrorMessage,
+  assignConversationUnit,
+  getAdminConversation,
+  listAdminMessages,
+  newIdempotencyKey,
+  reassignConversation,
+  returnConversationToAi,
+  sendStaffReply,
+  takeoverConversation,
+  type AdminConversationDetail,
+  type AdminMessage,
+  type AdminMessageDelivery,
+} from "@/lib/api/admin.ts";
+import { apiFetch } from "@/lib/api/client.ts";
+import {
+  formatDateTime,
+  parseEducationUnitsPage,
+  type EducationUnit,
+} from "@/lib/api/conversations.ts";
+import { cn } from "@/lib/utils";
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+function deliveryLabel(
+  message: AdminMessage,
+): { label: string; tone: "muted" | "success" | "warning" | "danger" } | null {
+  if (message.sender_type !== "admin" && message.sender_type !== "agent") return null;
+  const delivery: AdminMessageDelivery | null = message.delivery;
+  if (!delivery) {
+    return message.sender_type === "admin" && message.status === "sent"
+      ? { label: "Tersimpan", tone: "success" }
+      : null;
+  }
+  switch (delivery.status) {
+    case "queued":
+      return { label: "Menunggu antrean", tone: "warning" };
+    case "processing":
+      return { label: "Mengirim", tone: "warning" };
+    case "sent":
+      return { label: "Terkirim", tone: "success" };
+    case "delivered":
+      return { label: "Terkirim ke WhatsApp", tone: "success" };
+    case "read":
+      return { label: "Dibaca", tone: "success" };
+    case "cancelled":
+      return { label: "Dibatalkan", tone: "muted" };
+    case "failed":
+      return { label: `Gagal dikirim${delivery.error_code ? ` · ${delivery.error_code}` : ""}`, tone: "danger" };
+  }
+}
+
+function DeliveryStatus({ message }: { message: AdminMessage }) {
+  const delivery = deliveryLabel(message);
+  if (!delivery) return null;
+  const Icon =
+    delivery.tone === "success"
+      ? CheckCircle2
+      : delivery.tone === "danger"
+        ? AlertCircle
+        : Clock;
+  return (
+    <span
+      className={cn(
+        "mt-1 flex items-center gap-1 text-[11px]",
+        delivery.tone === "success"
+          ? "text-success"
+          : delivery.tone === "danger"
+            ? "text-destructive"
+            : "text-muted-foreground",
+      )}
+    >
+      <Icon className="size-3" aria-hidden />
+      {delivery.label}
+    </span>
+  );
+}
+
+function EvidenceList({ message }: { message: AdminMessage }) {
+  const evidence = message.metadata.evidence;
+  if (!Array.isArray(evidence)) return null;
+  const titles = evidence
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    .map((item) => (typeof item.document_title === "string" ? item.document_title : null))
+    .filter((item): item is string => Boolean(item));
+  if (titles.length === 0) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 border-t border-current/10 pt-1.5 text-[11px] text-muted-foreground">
+      {titles.map((title, index) => (
+        <li key={`${title}-${index}`} className="flex items-center gap-1">
+          <FileText className="size-3" aria-hidden />
+          {title}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MessageRow({
+  message,
+  currentUserId,
+}: {
+  message: AdminMessage;
+  currentUserId: string;
+}) {
+  if (message.direction === "internal") return null;
+  const isContact = message.sender_type === "contact";
+  const isAdmin = message.sender_type === "admin";
+  const isAgent = message.sender_type === "agent";
+  if (!isContact && !isAdmin && !isAgent) return null;
+
+  return (
+    <article
+      className={cn("flex flex-col", isContact ? "items-start" : "items-end")}
+      aria-label={isContact ? "Pesan pelanggan" : isAdmin ? "Pesan staf" : "Pesan asisten AI"}
+    >
+      <div
+        className={cn(
+          "max-w-[88%] rounded-xl px-3.5 py-2.5 text-sm",
+          isContact
+            ? "bg-muted text-foreground"
+            : isAdmin
+              ? "border border-primary/30 bg-primary/5 text-card-foreground"
+              : "border border-info/30 bg-info/10 text-card-foreground",
+        )}
+      >
+        {message.content}
+        <EvidenceList message={message} />
+      </div>
+      <div
+        className={cn(
+          "mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground",
+          isContact ? "" : "justify-end",
+        )}
+      >
+        {isContact ? (
+          <><User className="size-3" aria-hidden /> Pelanggan</>
+        ) : isAdmin ? (
+          <><UserCheck className="size-3" aria-hidden /> Staf · {message.sender_user?.id === currentUserId ? "Anda" : message.sender_user?.display_name ?? "Staf"}</>
+        ) : (
+          <><Bot className="size-3" aria-hidden /> AI</>
+        )}
+        <span>· {formatDateTime(message.created_at)}</span>
+      </div>
+      <DeliveryStatus message={message} />
+    </article>
+  );
+}
+
+type PendingAction = "takeover" | "reassign" | "return" | "unit" | "reply" | null;
+
+export function AdminConversationDetailView({
+  id,
+  currentUserId,
+  canTakeover,
+  canReassign,
+  canReturn,
+  canReply,
+  canAssignUnit,
+}: {
+  id: string;
+  currentUserId: string;
+  canTakeover: boolean;
+  canReassign: boolean;
+  canReturn: boolean;
+  canReply: boolean;
+  canAssignUnit: boolean;
+}) {
+  const [detail, setDetail] = useState<AdminConversationDetail | null>(null);
+  const [messages, setMessages] = useState<AdminMessage[]>([]);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState<PendingAction>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [replyText, setReplyText] = useState("");
+  const [replyError, setReplyError] = useState<string | null>(null);
+  const [replyKeyState, setReplyKeyState] = useState<{ key: string; text: string } | null>(null);
+
+  const [reassignOpen, setReassignOpen] = useState(false);
+  const [reassignUserId, setReassignUserId] = useState("");
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [unitOpen, setUnitOpen] = useState(false);
+  const [unitId, setUnitId] = useState("");
+  const [units, setUnits] = useState<EducationUnit[]>([]);
+  const [unitsLoading, setUnitsLoading] = useState(false);
+  const [unitsError, setUnitsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      setActionError(null);
+      setMessagesError(null);
+      try {
+        const nextDetail = await getAdminConversation(id);
+        if (!active) return;
+        setDetail(nextDetail);
+        try {
+          const all: AdminMessage[] = [];
+          let offset = 0;
+          for (let page = 0; page < 10; page += 1) {
+            const result = await listAdminMessages(id, { limit: 100, offset });
+            if (!active) return;
+            all.push(...result.items);
+            offset += result.items.length;
+            if (result.items.length < 100 || offset >= result.pagination.total) break;
+          }
+          if (active) setMessages(all);
+        } catch (caught) {
+          if (active) setMessagesError(adminErrorMessage(caught));
+        }
+      } catch (caught) {
+        if (active) setError(adminErrorMessage(caught));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [id, reload]);
+
+  const unitName =
+    detail?.unit_state === "unresolved"
+      ? "Unit belum terdeteksi"
+      : units.find((entry) => entry.id === detail?.education_unit_id)?.name ??
+        detail?.education_unit_id ??
+        "Unit tidak tersedia";
+
+  useEffect(() => {
+    if (!detail || detail.unit_state !== "unresolved" || units.length > 0) return;
+    let active = true;
+    apiFetch<unknown>("/education-units?status=active&limit=100&offset=0")
+      .then((body) => {
+        if (active) setUnits(parseEducationUnitsPage(body).units);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [detail, units.length]);
+
+  async function runAction(
+    kind: Exclude<PendingAction, "reply" | null>,
+    action: () => Promise<string | null>,
+  ) {
+    setPending(kind);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const message = await action();
+      setReassignOpen(false);
+      setReturnOpen(false);
+      setUnitOpen(false);
+      setReload((value) => value + 1);
+      if (message) setNotice(message);
+    } catch (caught) {
+      setActionError(adminErrorMessage(caught));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function onTakeover() {
+    if (!detail) return;
+    await runAction("takeover", async () => {
+      const result = await takeoverConversation(
+        id,
+        { expected_handling_revision: detail.handling_revision },
+        newIdempotencyKey(),
+      );
+      return result.data.changed
+        ? "Takeover berhasil. Mode manusia aktif dan AI dijeda."
+        : "Anda sudah menangani percakapan ini.";
+    });
+  }
+
+  async function onReassign() {
+    if (!detail) return;
+    const assignee = reassignUserId.trim();
+    if (!UUID_PATTERN.test(assignee)) {
+      setActionError("ID staf tujuan harus UUID yang valid.");
+      return;
+    }
+    await runAction("reassign", async () => {
+      await reassignConversation(
+        id,
+        { expected_handling_revision: detail.handling_revision, assignee_user_id: assignee },
+        newIdempotencyKey(),
+      );
+      setReassignUserId("");
+      return "Reassign berhasil. Assignee diperbarui dan dicatat di audit.";
+    });
+  }
+
+  async function onReturnToAi() {
+    if (!detail) return;
+    await runAction("return", async () => {
+      await returnConversationToAi(
+        id,
+        { expected_handling_revision: detail.handling_revision },
+        newIdempotencyKey(),
+      );
+      return "Percakapan dikembalikan ke AI. Pesan lama tidak dijawab otomatis.";
+    });
+  }
+
+  async function openUnitDialog() {
+    setUnitOpen(true);
+    setUnitsError(null);
+    if (units.length > 0) return;
+    setUnitsLoading(true);
+    try {
+      const body = await apiFetch<unknown>("/education-units?status=active&limit=100&offset=0");
+      const parsed = parseEducationUnitsPage(body).units;
+      setUnits(parsed);
+      setUnitId(parsed[0]?.id ?? "");
+    } catch (caught) {
+      setUnitsError(adminErrorMessage(caught));
+    } finally {
+      setUnitsLoading(false);
+    }
+  }
+
+  async function onAssignUnit() {
+    if (!detail) return;
+    if (!UUID_PATTERN.test(unitId)) {
+      setActionError("Pilih unit pendidikan yang valid.");
+      return;
+    }
+    await runAction("unit", async () => {
+      await assignConversationUnit(
+        id,
+        { expected_handling_revision: detail.handling_revision, education_unit_id: unitId },
+        newIdempotencyKey(),
+      );
+      return "Unit percakapan berhasil ditetapkan.";
+    });
+  }
+
+  async function onSendReply(retry = false) {
+    if (!detail) return;
+    const text = replyText.trim();
+    if (!text) return;
+    const sameText = replyKeyState?.text === text;
+    const key = retry && sameText ? replyKeyState.key : newIdempotencyKey();
+    if (!sameText) setReplyKeyState({ key, text });
+    setPending("reply");
+    setReplyError(null);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const result = await sendStaffReply(id, { message: text }, key);
+      setMessages((current) =>
+        current.some((message) => message.id === result.data.id)
+          ? current
+          : [...current, result.data],
+      );
+      setReplyText("");
+      setReplyKeyState(null);
+      setNotice(
+        result.replayed
+          ? "Balasan sebelumnya sudah tersimpan (idempotency replay)."
+          : result.data.delivery
+            ? "Balasan masuk antrean pengiriman WhatsApp."
+            : "Balasan staf tersimpan di riwayat percakapan.",
+      );
+      setReload((value) => value + 1);
+    } catch (caught) {
+      setReplyError(adminErrorMessage(caught));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <BackLink />
+        <SkeletonRows rows={4} />
+      </div>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <div className="space-y-4">
+        <BackLink />
+        <Callout
+          tone="danger"
+          action={
+            <Button variant="outline" className="h-11" onClick={() => setReload((value) => value + 1)}>
+              Coba lagi
+            </Button>
+          }
+        >
+          {error ?? "Percakapan tidak dapat dimuat."}
+        </Callout>
+      </div>
+    );
+  }
+
+  const isHuman = detail.handling_mode === "human";
+  const canTakeoverNow = canTakeover && (!isHuman || !detail.assigned_user_id);
+
+  return (
+    <div className="space-y-4">
+      <BackLink />
+
+      <Card>
+        <CardContent className="space-y-4 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                  {detail.title}
+                </h1>
+                <ConversationStatusBadge status={detail.status} />
+                <ModeBadge mode={detail.handling_mode} />
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {detail.channel.type === "whatsapp" ? "WhatsApp" : "Web"} ·{" "}
+                {unitName} · Aktivitas terakhir{" "}
+                {formatDateTime(detail.last_message_at ?? detail.created_at)}
+              </p>
+            </div>
+            <Button variant="outline" className="h-11" onClick={() => setReload((value) => value + 1)}>
+              Muat ulang
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3">
+            <ModeBadge mode={detail.handling_mode} />
+            <span className="text-sm text-muted-foreground">
+              {detail.assignee
+                ? `Assignee: ${detail.assignee.display_name}`
+                : "Belum ditugaskan"}
+            </span>
+            <div className="ml-auto flex flex-wrap gap-2">
+              {canTakeoverNow ? (
+                <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null}>
+                  <UserCheck aria-hidden />
+                  Ambil alih
+                </Button>
+              ) : null}
+              {isHuman && canReassign ? (
+                <Button variant="outline" className="h-11" onClick={() => setReassignOpen(true)} disabled={pending !== null}>
+                  Reassign
+                </Button>
+              ) : null}
+              {isHuman && canReturn ? (
+                <Button variant="outline" className="h-11" onClick={() => setReturnOpen(true)} disabled={pending !== null}>
+                  Kembalikan ke AI
+                </Button>
+              ) : null}
+              {detail.unit_state === "unresolved" && canAssignUnit ? (
+                <Button variant="outline" className="h-11" onClick={() => void openUnitDialog()} disabled={pending !== null}>
+                  Tetapkan unit
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {detail.unit_state === "unresolved" ? (
+            <Callout tone="warning">
+              Unit belum terdeteksi. Percakapan WAHA ini terlihat untuk cakupan
+              all_units/system; tetapkan unit agar staf unit dapat mengoperasikannya.
+            </Callout>
+          ) : null}
+
+          {notice ? <Callout tone="success">{notice}</Callout> : null}
+          {actionError ? <Callout tone="danger">{actionError}</Callout> : null}
+          {!isHuman ? (
+            <Callout tone="info">
+              AI aktif — staf dapat mengambil alih. Selama mode AI, balasan otomatis
+              berjalan; ambil alih untuk menghentikan balasan AI yang belum terkirim.
+            </Callout>
+          ) : (
+            <Callout tone="warning">
+              AI dijeda — mode manusia aktif. Pesan masuk tetap disimpan, tetapi
+              tidak memicu balasan AI. Hanya pesan baru setelah dikembalikan ke AI
+              yang diproses AI.
+            </Callout>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <Card className="flex min-h-[28rem] min-w-0 flex-col">
+          <div className="border-b px-4 py-3 text-sm font-semibold">Riwayat pesan</div>
+          <div
+            role="log"
+            aria-live="polite"
+            aria-label="Riwayat pesan percakapan"
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+          >
+            {messages.length === 0 ? (
+              <EmptyState
+                title="Belum ada pesan"
+                description="Riwayat pesan percakapan ini masih kosong."
+              />
+            ) : (
+              messages.map((message) => (
+                <MessageRow key={message.id} message={message} currentUserId={currentUserId} />
+              ))
+            )}
+          </div>
+
+          {messagesError ? (
+            <div className="border-t p-3">
+              <Callout tone="warning">Sebagian data gagal dimuat: {messagesError}</Callout>
+            </div>
+          ) : null}
+
+          <div className="border-t p-3">
+            {isHuman ? (
+              canReply ? (
+                <form
+                  className="space-y-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void onSendReply(false);
+                  }}
+                >
+                  <label htmlFor="staff-reply" className="sr-only">
+                    Tulis balasan sebagai staf
+                  </label>
+                  <Textarea
+                    id="staff-reply"
+                    value={replyText}
+                    onChange={(event) => {
+                      setReplyText(event.target.value);
+                      setReplyKeyState(null);
+                      setReplyError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        void onSendReply(false);
+                      }
+                    }}
+                    rows={2}
+                    placeholder="Tulis balasan sebagai staf..."
+                    disabled={pending === "reply"}
+                    className="min-h-11 resize-y"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] text-muted-foreground">
+                      {detail.channel.type === "whatsapp"
+                        ? "Balasan tampil sebagai admin dan dikirim lewat WhatsApp."
+                        : "Balasan staf tersimpan di riwayat; tidak ada pengiriman WAHA."}
+                    </p>
+                    <Button
+                      type="submit"
+                      className="h-11"
+                      disabled={!replyText.trim() || pending !== null}
+                    >
+                      <Send aria-hidden />
+                      {pending === "reply" ? "Mengirim..." : "Kirim balasan"}
+                    </Button>
+                  </div>
+                  {replyError ? (
+                    <Callout
+                      tone="danger"
+                      action={
+                        replyText.trim() ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-11"
+                            onClick={() => void onSendReply(true)}
+                            disabled={pending !== null}
+                          >
+                            Kirim ulang
+                          </Button>
+                        ) : undefined
+                      }
+                    >
+                      {replyError}
+                    </Callout>
+                  ) : null}
+                </form>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Anda tidak memiliki izin membalas percakapan ini.
+                </p>
+              )
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Ambil alih untuk membalas sebagai staf</p>
+                  <p className="text-xs text-muted-foreground">
+                    Balasan staf hanya tersedia saat mode manusia. Mode AI aktif berhenti setelah takeover efektif.
+                  </p>
+                </div>
+                {canTakeover ? (
+                  <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null}>
+                    <UserCheck aria-hidden />
+                    Ambil alih
+                  </Button>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <Card className="h-fit">
+          <CardContent className="space-y-4 p-4">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Penanganan
+              </p>
+              <div className="mt-2">
+                <ModeBadge mode={detail.handling_mode} />
+              </div>
+            </div>
+            <div className="space-y-2 border-t pt-3 text-sm">
+              <InfoRow label="Assignee" value={detail.assignee?.display_name ?? "Belum ditugaskan"} />
+              <InfoRow label="Kanal" value={detail.channel.type === "whatsapp" ? "WhatsApp" : "Web"} />
+              <InfoRow label="Unit" value={unitName} />
+              <InfoRow label="Owner" value={detail.owner?.display_name ?? "—"} />
+              <InfoRow label="Dibuat" value={formatDateTime(detail.created_at)} />
+              <InfoRow label="Aktivitas terakhir" value={formatDateTime(detail.last_message_at ?? detail.created_at)} />
+            </div>
+            <div className="border-t pt-3 text-xs leading-relaxed text-muted-foreground">
+              Pesan yang masuk selama AI dijeda tidak dijawab otomatis saat
+              dikembalikan ke AI. Hanya pesan baru setelah mode AI yang diproses AI.
+              Perubahan mode dan assignee tercatat di log audit.
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <ConfirmDialog
+        open={reassignOpen}
+        title="Reassign percakapan"
+        description="Pilih staf aktif yang memiliki cakupan unit dan izin membalas. Assignee bukan kunci eksklusif balasan."
+        confirmLabel="Reassign"
+        pending={pending === "reassign"}
+        onConfirm={() => void onReassign()}
+        onClose={() => {
+          if (pending !== "reassign") setReassignOpen(false);
+        }}
+      >
+        <label htmlFor="reassign-user" className="block space-y-1.5 text-sm font-medium">
+          <span>ID pengguna staf tujuan (UUID)</span>
+          <Input
+            id="reassign-user"
+            value={reassignUserId}
+            onChange={(event) => setReassignUserId(event.target.value)}
+            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            disabled={pending === "reassign"}
+            className="h-11"
+          />
+        </label>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={returnOpen}
+        title="Kembalikan ke AI?"
+        description="Mode manusia berakhir dan assignee dikosongkan. Pesan lama tidak dijawab otomatis; hanya pesan baru setelah mode AI yang diproses AI."
+        confirmLabel="Kembalikan ke AI"
+        pending={pending === "return"}
+        onConfirm={() => void onReturnToAi()}
+        onClose={() => {
+          if (pending !== "return") setReturnOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={unitOpen}
+        title="Tetapkan unit percakapan"
+        description="Hanya untuk percakapan yang unitnya belum terdeteksi. Setelah ditetapkan, staf unit tersebut dapat melihat dan menangani percakapan."
+        confirmLabel="Tetapkan unit"
+        pending={pending === "unit"}
+        onConfirm={() => void onAssignUnit()}
+        onClose={() => {
+          if (pending !== "unit") setUnitOpen(false);
+        }}
+      >
+        {unitsLoading ? (
+          <p className="text-sm text-muted-foreground">Memuat unit...</p>
+        ) : unitsError ? (
+          <Callout tone="danger">{unitsError}</Callout>
+        ) : (
+          <label htmlFor="assign-unit-id" className="block space-y-1.5 text-sm font-medium">
+            <span>Unit pendidikan</span>
+            <select
+              id="assign-unit-id"
+              value={unitId}
+              onChange={(event) => setUnitId(event.target.value)}
+              disabled={pending === "unit"}
+              className="flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {units.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function InfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-right font-medium">{value}</span>
+    </div>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link
+      href="/admin/conversations"
+      className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-11")}
+    >
+      <ArrowLeft aria-hidden />
+      Kembali ke Kotak Masuk
+    </Link>
+  );
+}

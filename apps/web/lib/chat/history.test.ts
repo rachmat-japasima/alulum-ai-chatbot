@@ -149,3 +149,23 @@ test("terminal execution states and safe messages", () => {
     /gagal/,
   );
 });
+
+
+test("owner history marks admin replies as staff instead of assistant", () => {
+  const [mapped] = historyToUIMessages([
+    message({
+      id: "staff-1",
+      direction: "outbound",
+      sender_type: "admin",
+      sender_user_id: "user-1",
+      sender_user: { id: "user-1", display_name: "Staff Unit A" },
+      content: "Balasan staf",
+    }),
+  ]);
+  assert.ok(mapped);
+  assert.equal(mapped.role, "assistant");
+  const staff = mapped.parts.find((part) => part.type === "data-staff");
+  assert.ok(staff);
+  assert.equal(staff.data.sender_name, "Staff Unit A");
+  assert.equal(staff.data.sender_user_id, "user-1");
+});

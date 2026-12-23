@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Chat } from "@/features/chat/chat";
 import { RefreshButton } from "@/features/conversations/refresh-button";
+import { Callout, ModeBadge } from "@/components/admin-status";
 import {
   ConversationApiError,
   conversationActivityAt,
@@ -91,13 +92,22 @@ async function ConversationDetail({ id }: { id: string }) {
             {formatDateTime(conversationActivityAt(conversation))}
           </p>
         </div>
-        <Badge
-          variant={conversationStatusVariant(conversation.status)}
-          className="ml-auto"
-        >
-          {conversationStatusLabel(conversation.status)}
-        </Badge>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {conversation.handling_mode ? (
+            <ModeBadge mode={conversation.handling_mode} />
+          ) : null}
+          <Badge variant={conversationStatusVariant(conversation.status)}>
+            {conversationStatusLabel(conversation.status)}
+          </Badge>
+        </div>
       </div>
+
+      {conversation.handling_mode === "human" ? (
+        <Callout tone="warning">
+          AI dijeda — mode manusia aktif. Pesan Anda tetap disimpan, tetapi tidak
+          memicu balasan AI selama staf menangani percakapan ini.
+        </Callout>
+      ) : null}
 
       <div className="h-[calc(100dvh-16rem)] min-h-[28rem]">
         <Chat conversationId={conversation.id} initialMessages={[]} />
