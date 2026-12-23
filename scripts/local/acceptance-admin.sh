@@ -705,7 +705,7 @@ PROVIDER_ID="$(harness_state | jq -r '.outboundCalls[-1].providerMessageId // em
 emit_ack evt-admin-waha-ack-device "$PROVIDER_ID" DEVICE
 emit_assert accepted
 wait_sql_for "WhatsApp staff reply DEVICE ACK delivered" "delivered" 15 \
-  "SELECT status FROM message_deliveries WHERE provider_message_id = '$PROVIDER_ID'"
+  "SELECT d.status FROM message_deliveries d JOIN message_outbox o ON o.id = d.outbox_id WHERE o.message_id = '$WA_REPLY_ID' ORDER BY d.attempted_at DESC, d.id DESC LIMIT 1"
 
 bff_status "$TMP/waha-reply-replay.json" -D "$TMP/waha-reply-replay.headers" -b "$ADMIN_COOKIE" \
   -X POST "$WEB_ORIGIN/api/v1/admin/conversations/$WAHA_CONV_ID/messages" \
