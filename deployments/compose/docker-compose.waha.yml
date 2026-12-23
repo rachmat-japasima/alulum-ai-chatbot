@@ -17,7 +17,7 @@ services:
       WHATSAPP_HOOK_EVENTS: "message,message.ack,session.status"
       WHATSAPP_HOOK_HMAC_KEY: ${WAHA_WEBHOOK_SECRET}
     ports:
-      - "127.0.0.1:18082:3000"
+      - "127.0.0.1:${ALULUM_LOCAL_WAHA_REAL_PORT:-18082}:3000"
     volumes:
       - wahasessiondata:/app/.sessions
     healthcheck:
@@ -35,4 +35,4 @@ services:
 
 volumes:
   wahasessiondata:
-    name: alulum-local-core-wahasessiondata
+    name: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-wahasessiondata"
