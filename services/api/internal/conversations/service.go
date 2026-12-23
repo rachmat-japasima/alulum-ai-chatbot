@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 )
 
 const (
@@ -41,6 +42,14 @@ type Service struct {
 	shuttingDown   bool
 	activeRuns     map[uuid.UUID]context.CancelFunc
 	activeWG       sync.WaitGroup
+	audit          *audit.Service
+	runControl     RunControl
+}
+
+// RunControl issues best-effort cancellation to the agent runtime for a run
+// fenced by an admin handling transition. Failures must not fail the committed transition.
+type RunControl interface {
+	Cancel(context.Context, string) (agent_gateway.ControlSnapshot, error)
 }
 
 func NewService(store Store, runtime Runtime, runtimeTimeout time.Duration) *Service {
@@ -52,6 +61,7 @@ type ServiceOptions struct {
 	LeaseDuration     time.Duration
 	HeartbeatInterval time.Duration
 	DetachedExecution bool
+	RunControl        RunControl
 }
 
 func NewServiceWithOptions(store Store, runtime Runtime, options ServiceOptions) *Service {
@@ -70,6 +80,7 @@ func NewServiceWithOptions(store Store, runtime Runtime, options ServiceOptions)
 		leaseDuration: options.LeaseDuration, heartbeat: options.HeartbeatInterval,
 		detached:   options.DetachedExecution,
 		instanceID: uuid.NewString(), activeRuns: make(map[uuid.UUID]context.CancelFunc),
+		runControl: options.RunControl,
 	}
 }
 
@@ -118,9 +129,6 @@ func (s *Service) Submit(ctx context.Context, principal access.Principal, params
 	if err != nil {
 		return Submission{}, err
 	}
-	if s.runtime == nil {
-		return Submission{}, ErrRuntimeUnavailable
-	}
 	if !validIdempotencyKey(params.IdempotencyKey) {
 		return Submission{}, fmt.Errorf("%w: expected 1 to %d characters matching [A-Za-z0-9._:-]", ErrInvalidIdempotencyKey, maxIdempotencyKeyLen)
 	}
@@ -142,6 +150,28 @@ func (s *Service) Submit(ctx context.Context, principal access.Principal, params
 	fingerprint, err := submissionFingerprint(principal.UserID, params.ConversationID, conversation.EducationUnitID, validatedScope, params.RetryOfRunID, content, s.runtimeTimeout)
 	if err != nil {
 		return Submission{}, err
+	}
+	// Human handling mode persists the inbound message without requiring the
+	// agent runtime or creating an execution. Probe it before rejecting a nil
+	// runtime so human conversations keep working when AI is disabled.
+	if humanStore, ok := s.store.(HumanSubmitStore); ok {
+		human, isHuman, err := humanStore.SubmitHumanMessage(ctx, HumanSubmitParams{
+			ConversationID:     params.ConversationID,
+			OwnerUserID:        principal.UserID,
+			Content:            content,
+			IdempotencyKey:     params.IdempotencyKey,
+			RequestFingerprint: fingerprint,
+			RetryOfRunID:       params.RetryOfRunID,
+		})
+		if err != nil {
+			return Submission{}, err
+		}
+		if isHuman {
+			return Submission{Human: human}, nil
+		}
+	}
+	if s.runtime == nil {
+		return Submission{}, ErrRuntimeUnavailable
 	}
 	submission, err := s.store.StartExecution(ctx, StartExecutionParams{
 		ConversationID:     params.ConversationID,

@@ -78,6 +78,8 @@ type Config struct {
 	NeuralWattAPIBaseURL               string
 	WAHAWebhookSecret                  string
 	WAHASession                        string
+	MonitoringQueueAgeWarnSeconds      time.Duration
+	MonitoringWahaStaleSeconds         time.Duration
 }
 
 func Load() (Config, error) {
@@ -128,6 +130,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", 15*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.MonitoringQueueAgeWarnSeconds, err = durationEnv("MONITORING_QUEUE_AGE_WARN_SECONDS", 300*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.MonitoringWahaStaleSeconds, err = durationEnv("MONITORING_WAHA_STALE_SECONDS", 120*time.Second); err != nil {
 		return Config{}, err
 	}
 	if cfg.JWKSHTTPTimeout, err = durationEnv("AUTH_JWKS_HTTP_TIMEOUT", 3*time.Second); err != nil {

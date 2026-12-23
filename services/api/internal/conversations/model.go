@@ -31,6 +31,8 @@ var (
 	ErrEmptyResponse         = errors.New("agent returned no user-visible response")
 	ErrResponseTooLarge      = errors.New("agent response exceeded the persistence limit")
 	ErrValidation            = errors.New("conversation input is invalid")
+	ErrHandlingFenced        = errors.New("execution was fenced by conversation handling takeover")
+	ErrHandlingModeConflict  = errors.New("conversation is in human handling mode")
 )
 
 type ActiveExecutionError struct {
@@ -46,14 +48,17 @@ func (e *ActiveExecutionError) Unwrap() error {
 }
 
 type Conversation struct {
-	ID              uuid.UUID  `json:"id"`
-	OwnerUserID     uuid.UUID  `json:"owner_user_id"`
-	EducationUnitID uuid.UUID  `json:"education_unit_id"`
-	Title           string     `json:"title"`
-	Status          string     `json:"status"`
-	LastMessageAt   *time.Time `json:"last_message_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID               uuid.UUID  `json:"id"`
+	OwnerUserID      uuid.UUID  `json:"owner_user_id"`
+	EducationUnitID  uuid.UUID  `json:"education_unit_id"`
+	Title            string     `json:"title"`
+	Status           string     `json:"status"`
+	LastMessageAt    *time.Time `json:"last_message_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	HandlingMode     string     `json:"handling_mode,omitempty"`
+	AssignedUserID   *uuid.UUID `json:"assigned_user_id,omitempty"`
+	HandlingRevision int64      `json:"handling_revision,omitempty"`
 }
 
 type Message struct {
@@ -66,6 +71,13 @@ type Message struct {
 	Status         string          `json:"status"`
 	Metadata       json.RawMessage `json:"metadata"`
 	CreatedAt      time.Time       `json:"created_at"`
+	SenderUserID   *uuid.UUID      `json:"sender_user_id,omitempty"`
+	SenderUser     *UserRef        `json:"sender_user,omitempty"`
+}
+
+type UserRef struct {
+	ID          uuid.UUID `json:"id"`
+	DisplayName string    `json:"display_name"`
 }
 
 type Execution struct {
@@ -106,9 +118,26 @@ type ExistingExecution struct {
 	RequestFingerprint string
 }
 
+type HumanSubmission struct {
+	MessageID      uuid.UUID
+	ConversationID uuid.UUID
+	CreatedAt      time.Time
+	Existing       bool
+}
+
 type Submission struct {
 	Pending  *PendingExecution
 	Existing *ExistingExecution
+	Human    *HumanSubmission
+}
+
+type HumanSubmitParams struct {
+	ConversationID     uuid.UUID
+	OwnerUserID        uuid.UUID
+	Content            string
+	IdempotencyKey     string
+	RequestFingerprint string
+	RetryOfRunID       *uuid.UUID
 }
 
 type SubmitMessageParams struct {
@@ -228,6 +257,10 @@ type RecoveryStore interface {
 	RecordRecoveryAction(ctx context.Context, params RecoveryActionParams) error
 }
 
+type HumanSubmitStore interface {
+	SubmitHumanMessage(ctx context.Context, params HumanSubmitParams) (*HumanSubmission, bool, error)
+}
+
 type Runtime interface {
 	Stream(ctx context.Context, request agent_gateway.ExecutionRequest, receive func(agent_gateway.Event) error) error
 }
@@ -243,6 +276,10 @@ func (c *Conversation) normalizeTimes() {
 
 func (m *Message) normalizeTimes() {
 	m.CreatedAt = m.CreatedAt.UTC()
+}
+
+func (h *HumanSubmission) normalizeTimes() {
+	h.CreatedAt = h.CreatedAt.UTC()
 }
 
 func (e *Execution) normalizeTimes() {

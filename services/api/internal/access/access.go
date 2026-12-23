@@ -65,6 +65,15 @@ func (p Principal) PermissionSet() []string {
 	return permissions
 }
 
+func (p Principal) HasPermission(permission string) bool {
+	for _, assignment := range p.Assignments {
+		if contains(assignment.Permissions, permission) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p Principal) AllowsSystem(permission string) bool {
 	for _, assignment := range p.Assignments {
 		if assignment.Scope.Type == ScopeSystem && contains(assignment.Permissions, permission) {
@@ -80,7 +89,7 @@ func (p Principal) AllowsUnit(permission string, unitID uuid.UUID) bool {
 			continue
 		}
 		switch assignment.Scope.Type {
-		case ScopeAllUnits:
+		case ScopeSystem, ScopeAllUnits:
 			return true
 		case ScopeSelectedUnits, ScopeUnit:
 			if containsUUID(assignment.Scope.EducationUnitIDs, unitID) {
@@ -100,7 +109,7 @@ func (p Principal) AuthorizedUnits(permission string) (all bool, unitIDs []uuid.
 			continue
 		}
 		switch assignment.Scope.Type {
-		case ScopeAllUnits:
+		case ScopeSystem, ScopeAllUnits:
 			return true, nil
 		case ScopeSelectedUnits, ScopeUnit:
 			for _, unitID := range assignment.Scope.EducationUnitIDs {

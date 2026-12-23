@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/adminusers"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
@@ -21,6 +22,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/httpapi"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/monitoring"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	redisplatform "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/recovery"
@@ -106,9 +108,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	conversationService := conversations.NewServiceWithOptions(
 		conversations.NewPostgresStore(db.DB), agentRuntime, conversations.ServiceOptions{
 			RuntimeTimeout: cfg.AgentTimeout, LeaseDuration: cfg.AgentLease, HeartbeatInterval: cfg.AgentHeartbeat,
-			DetachedExecution: agentClient != nil,
+			DetachedExecution: agentClient != nil, RunControl: agentClient,
 		},
 	)
+	conversationService.SetAuditRecorder(auditService)
 	var recoveryWorker *recovery.Worker
 	if agentClient != nil {
 		recoveryWorker, err = recovery.New(conversations.NewPostgresStore(db.DB), agentClient, recovery.Config{
@@ -140,17 +143,27 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Providers:        embeddingProviders,
 	})
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Logger:                logger,
-		Environment:           cfg.Environment,
-		AllowedOrigins:        cfg.CORSAllowedOrigins,
-		Authenticator:         authenticator,
-		Education:             education.NewService(education.NewPostgresRepository(db.DB)),
-		Conversations:         conversationService,
-		Knowledge:             knowledgeService,
-		StaffInvitations:      staffinvitation.NewService(db.DB, auditService),
-		AuthRecovery:          authrecovery.NewService(db.DB, auditService),
-		Audit:                 auditService,
-		StaffAdmin:            staffadmin.NewService(db.DB, auditService),
+		Logger:           logger,
+		Environment:      cfg.Environment,
+		AllowedOrigins:   cfg.CORSAllowedOrigins,
+		Authenticator:    authenticator,
+		Education:        education.NewService(education.NewPostgresRepository(db.DB)),
+		Conversations:    conversationService,
+		Knowledge:        knowledgeService,
+		StaffInvitations: staffinvitation.NewService(db.DB, auditService),
+		AuthRecovery:     authrecovery.NewService(db.DB, auditService),
+		Audit:            auditService,
+		StaffAdmin:       staffadmin.NewService(db.DB, auditService),
+		AdminUsers:       adminusers.NewService(db.DB, auditService),
+		Monitoring: monitoring.NewService(db.DB, redisClient, monitoring.Config{
+			QueueAgeWarnSeconds: cfg.MonitoringQueueAgeWarnSeconds,
+			WAHAStaleSeconds:    cfg.MonitoringWahaStaleSeconds,
+			JobAttentionAfter:   cfg.KnowledgeJobAttentionAfter,
+			WAHAConfigured:      cfg.WAHAWebhookSecret != "",
+			AgentRuntimeEnabled: cfg.AgentRuntimeURL != "",
+			EmbeddingEnabled:    cfg.KnowledgeEmbeddingEnabled,
+			Logger:              logger,
+		}),
 		KnowledgeIntake:       intakeService,
 		ObjectStore:           objectStore,
 		KnowledgeServiceToken: cfg.KnowledgeServiceToken,

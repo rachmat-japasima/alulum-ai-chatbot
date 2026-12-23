@@ -259,6 +259,29 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 			if job.ID == uuid.Nil {
 				continue
 			}
+			var conversation struct {
+				ID               uuid.UUID
+				HandlingMode     string
+				HandlingRevision int64
+			}
+			if err := tx.Raw(`
+				SELECT id, COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
+				FROM conversations WHERE id = ? FOR UPDATE`, job.ConversationID).Scan(&conversation).Error; err != nil {
+				return fmt.Errorf("lock inbound conversation: %w", err)
+			}
+			if conversation.ID == uuid.Nil {
+				return fmt.Errorf("inbound conversation %s not found", job.ConversationID)
+			}
+			if conversation.HandlingMode == "human" {
+				if err := tx.Exec(`
+					UPDATE whatsapp_inbound_jobs
+					SET status = 'skipped', skip_reason = 'HUMAN_MODE',
+						lease_owner = NULL, lease_expires_at = NULL
+					WHERE id = ?`, job.ID).Error; err != nil {
+					return fmt.Errorf("skip inbound job in human mode: %w", err)
+				}
+				continue
+			}
 			runID := uuid.New()
 			traceID, err := randomTraceID()
 			if err != nil {
@@ -270,12 +293,12 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 				INSERT INTO agent_runs (
 					id, conversation_id, trigger_message_id, status, request_id, trace_id,
 					tool_policy, metadata, started_at, lease_owner, lease_expires_at, heartbeat_at,
-					runtime_deadline_at, fencing_generation, dispatch_state, recovery_state
+					runtime_deadline_at, fencing_generation, dispatch_state, recovery_state, handling_revision
 				)
-				VALUES (?, ?, ?, 'running', ?, ?, ?::jsonb, ?::jsonb, now(), ?, ?, now(), ?, ?, 'prepared', 'normal')`,
+				VALUES (?, ?, ?, 'running', ?, ?, ?::jsonb, ?::jsonb, now(), ?, ?, now(), ?, ?, 'prepared', 'normal', ?)`,
 				runID, job.ConversationID, job.MessageID, runID.String(), traceID,
 				string(policy), string(metadata), job.LeaseOwner, leaseExpires, now.Add(w.config.RuntimeTimeout),
-				job.FencingGeneration,
+				job.FencingGeneration, conversation.HandlingRevision,
 			).Error; err != nil {
 				return fmt.Errorf("create inbound agent run: %w", err)
 			}

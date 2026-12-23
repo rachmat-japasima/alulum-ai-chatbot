@@ -332,6 +332,13 @@ func (d *OutboxDispatcher) claim(ctx context.Context) ([]OutboxAttempt, error) {
 }
 
 func (d *OutboxDispatcher) dispatch(ctx context.Context, attempt OutboxAttempt) error {
+	fenced, err := d.fenceBeforeSend(ctx, attempt)
+	if err != nil {
+		return err
+	}
+	if fenced {
+		return nil
+	}
 	if strings.TrimSpace(attempt.Recipient) == "" || strings.TrimSpace(attempt.Text) == "" {
 		return d.finishRejected(ctx, attempt, CodeDeliveryRejected)
 	}
@@ -361,6 +368,56 @@ func (d *OutboxDispatcher) dispatch(ctx context.Context, attempt OutboxAttempt) 
 		return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, map[string]any{"reason": "shutdown"})
 	}
 	return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, nil)
+}
+
+func (d *OutboxDispatcher) fenceBeforeSend(ctx context.Context, attempt OutboxAttempt) (bool, error) {
+	fenced := false
+	err := d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			Status            string
+			FencingGeneration int64
+			LeaseOwner        *string
+			SenderType        string
+			HandlingMode      string
+			HandlingRevision  int64
+			RunRevision       *int64
+		}
+		if err := tx.Raw(`
+			SELECT o.status, o.fencing_generation, o.lease_owner,
+				m.sender_type, COALESCE(c.handling_mode, 'ai') AS handling_mode,
+				c.handling_revision, runs.handling_revision AS run_revision
+			FROM message_outbox AS o
+			JOIN messages AS m ON m.id = o.message_id
+			JOIN conversations AS c ON c.id = m.conversation_id
+			LEFT JOIN agent_runs AS runs ON runs.id = m.agent_run_id
+			WHERE o.id = ? FOR UPDATE OF o, m, c`,
+			attempt.ID).Scan(&row).Error; err != nil {
+			return fmt.Errorf("load outbox fence state: %w", err)
+		}
+		if row.Status != "processing" || row.FencingGeneration != attempt.FencingGeneration ||
+			row.LeaseOwner == nil || *row.LeaseOwner != attempt.LeaseOwner {
+			return ErrOutboxLeaseLost
+		}
+		if row.SenderType != "agent" {
+			return nil
+		}
+		if row.HandlingMode == "ai" && (row.RunRevision == nil || *row.RunRevision == row.HandlingRevision) {
+			return nil
+		}
+		if err := tx.Exec(`
+			UPDATE message_outbox
+			SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL
+			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+			attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner).Error; err != nil {
+			return fmt.Errorf("cancel fenced outbox row: %w", err)
+		}
+		fenced = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return fenced, nil
 }
 
 func (d *OutboxDispatcher) finishSent(ctx context.Context, attempt OutboxAttempt, result SendTextResult) error {

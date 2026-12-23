@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/adminusers"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/authrecovery"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/monitoring"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
@@ -47,6 +49,8 @@ type Dependencies struct {
 	AuthRecovery          *authrecovery.Service
 	Audit                 *audit.Service
 	StaffAdmin            *staffadmin.Service
+	AdminUsers            *adminusers.Service
+	Monitoring            *monitoring.Service
 	KnowledgeIntake       knowledgeIntake
 	ObjectStore           knowledge.ObjectStore
 	KnowledgeServiceToken string
@@ -76,7 +80,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.Redis))
 
-	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
 	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
 	router.POST("/webhooks/whatsapp", handlers.whatsappWebhook)
 	router.POST("/api/v1/auth/onboarding/complete", requirePendingOnboarding(deps.Authenticator, deps.Logger), handlers.completeOnboarding)
@@ -99,6 +103,22 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		v1.POST("/auth/recovery/mfa", handlers.prepareMFARecovery)
 		v1.POST("/auth/recovery/mfa/:id/transition", handlers.transitionMFARecovery)
 		v1.POST("/staff/:id/status", handlers.setStaffStatus)
+		v1.GET("/admin/conversations", handlers.listAdminConversations)
+		v1.GET("/admin/conversations/assignees", handlers.listAdminConversationAssignees)
+		v1.GET("/admin/conversations/:id", handlers.getAdminConversation)
+		v1.GET("/admin/conversations/:id/messages", handlers.listAdminConversationMessages)
+		v1.POST("/admin/conversations/:id/messages", handlers.adminReplyConversation)
+		v1.POST("/admin/conversations/:id/takeover", handlers.takeoverConversation)
+		v1.POST("/admin/conversations/:id/reassign", handlers.reassignConversation)
+		v1.POST("/admin/conversations/:id/return-to-ai", handlers.returnConversationToAI)
+		v1.POST("/admin/conversations/:id/unit", handlers.assignConversationUnit)
+		v1.GET("/admin/users", handlers.listAdminUsers)
+		v1.GET("/admin/users/:id", handlers.getAdminUser)
+		v1.POST("/admin/users/:id/assignments", handlers.createAdminAssignment)
+		v1.PATCH("/admin/users/:id/assignments/:assignment_id", handlers.updateAdminAssignment)
+		v1.GET("/admin/access-catalog", handlers.accessCatalog)
+		v1.GET("/admin/audit-events", handlers.listAuditEvents)
+		v1.GET("/admin/monitoring/snapshot", handlers.monitoringSnapshot)
 		v1.GET("/knowledge/intake-policy", intakeHandlers.intakePolicy)
 		v1.GET("/knowledge/intake-requests/:idempotency_key", intakeHandlers.intakeLookup)
 		v1.POST("/knowledge/documents",

@@ -16,6 +16,10 @@ type Event struct {
 	ActorUserID      *uuid.UUID
 	ActorAuthSubject *uuid.UUID
 	OrganizationID   *uuid.UUID
+	EducationUnitID  *uuid.UUID
+	ResourceType     string
+	ResourceID       string
+	FailureCode      string
 	SubjectHash      string
 	IPHash           string
 	RequestID        string
@@ -28,6 +32,15 @@ type Service struct{ db *gorm.DB }
 var sensitiveAuditKey = regexp.MustCompile(`(?i)(password|passcode|token|secret|backup.?code|totp|cookie|authorization|credential|identity.?assertion)`)
 
 func NewService(db *gorm.DB) *Service { return &Service{db: db} }
+
+func (s *Service) DB() *gorm.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
+func RedactMetadata(value any) any { return redactMetadata(value, 0) }
 
 func (s *Service) Record(ctx context.Context, event Event) error {
 	if s == nil || s.db == nil {
@@ -47,10 +60,12 @@ func (s *Service) RecordTx(tx *gorm.DB, event Event) error {
 	return tx.Exec(`
 		INSERT INTO security_audit_events (
 			event_type, outcome, actor_user_id, actor_auth_subject,
-			organization_id, subject_hash, ip_hash, request_id, trace_id, metadata
-		) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?::jsonb)
+			organization_id, education_unit_id, resource_type, resource_id, failure_code,
+			subject_hash, ip_hash, request_id, trace_id, metadata
+		) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?::jsonb)
 	`, event.Type, event.Outcome, event.ActorUserID, event.ActorAuthSubject,
-		event.OrganizationID, event.SubjectHash, event.IPHash, event.RequestID,
+		event.OrganizationID, event.EducationUnitID, event.ResourceType, event.ResourceID, event.FailureCode,
+		event.SubjectHash, event.IPHash, event.RequestID,
 		event.TraceID, string(metadata)).Error
 }
 
