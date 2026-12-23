@@ -639,6 +639,7 @@ func (s *Service) CreateAssignment(ctx context.Context, principal access.Princip
 			if err := json.Unmarshal(record.ResponseBody, &result); err != nil {
 				return fmt.Errorf("%w: invalid idempotency snapshot", ErrUnavailable)
 			}
+			result.EducationUnitIDs = canonicalUUIDs(result.EducationUnitIDs)
 			result.CreatedAt = result.CreatedAt.UTC()
 			result.UpdatedAt = result.UpdatedAt.UTC()
 			replayed = true
@@ -758,7 +759,8 @@ func (s *Service) CreateAssignment(ctx context.Context, principal access.Princip
 }
 
 func canonicalUUIDs(units []uuid.UUID) []uuid.UUID {
-	sorted := append([]uuid.UUID(nil), units...)
+	sorted := make([]uuid.UUID, len(units))
+	copy(sorted, units)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
 	return sorted
 }
@@ -819,6 +821,7 @@ func (s *Service) UpdateAssignment(ctx context.Context, principal access.Princip
 			if err := json.Unmarshal(record.ResponseBody, &result); err != nil {
 				return fmt.Errorf("%w: invalid idempotency snapshot", ErrUnavailable)
 			}
+			result.EducationUnitIDs = canonicalUUIDs(result.EducationUnitIDs)
 			result.CreatedAt = result.CreatedAt.UTC()
 			result.UpdatedAt = result.UpdatedAt.UTC()
 			replayed = true

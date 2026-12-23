@@ -1,9 +1,11 @@
 package adminusers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -331,6 +333,117 @@ func TestAdminUsersPostgresAssignmentLifecycle(t *testing.T) {
 		if !actions[want] {
 			t.Fatalf("missing audit action %s in %+v", want, actions)
 		}
+	}
+}
+
+func assertEmptyEducationUnitIDsJSON(t *testing.T, label string, assignment Assignment) {
+	t.Helper()
+	raw, err := json.Marshal(assignment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		EducationUnitIDs json.RawMessage `json:"education_unit_ids"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.EducationUnitIDs) != "[]" {
+		t.Fatalf("%s education_unit_ids JSON = %s, want []; raw=%s", label, got.EducationUnitIDs, raw)
+	}
+}
+
+func TestAdminUsersPostgresAssignmentEmptyUnitArrayJSON(t *testing.T) {
+	f := newAdminUsersFixture(t)
+	ctx := t.Context()
+	service := NewService(f.db, audit.NewService(f.db))
+	adminPrincipal := f.principal(t, f.admin)
+
+	allUnits, replayed, err := service.CreateAssignment(ctx, adminPrincipal, f.target, CreateAssignmentRequest{
+		RoleKey: "authorized_staff", ScopeType: "all_units",
+	}, "json-create-all-units")
+	if err != nil || replayed || allUnits.ScopeType != "all_units" || allUnits.EducationUnitIDs == nil {
+		t.Fatalf("create all_units=%+v replayed=%v err=%v", allUnits, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "create all_units", allUnits)
+	allUnitsReplay, replayed, err := service.CreateAssignment(ctx, adminPrincipal, f.target, CreateAssignmentRequest{
+		RoleKey: "authorized_staff", ScopeType: "all_units",
+	}, "json-create-all-units")
+	if err != nil || !replayed || allUnitsReplay.EducationUnitIDs == nil {
+		t.Fatalf("replay all_units=%+v replayed=%v err=%v", allUnitsReplay, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "create all_units replay", allUnitsReplay)
+
+	system, replayed, err := service.CreateAssignment(ctx, adminPrincipal, f.other, CreateAssignmentRequest{
+		RoleKey: "super_admin", ScopeType: "system",
+	}, "json-create-system")
+	if err != nil || replayed || system.ScopeType != "system" || system.EducationUnitIDs == nil {
+		t.Fatalf("create system=%+v replayed=%v err=%v", system, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "create system", system)
+	systemReplay, replayed, err := service.CreateAssignment(ctx, adminPrincipal, f.other, CreateAssignmentRequest{
+		RoleKey: "super_admin", ScopeType: "system",
+	}, "json-create-system")
+	if err != nil || !replayed || systemReplay.EducationUnitIDs == nil {
+		t.Fatalf("replay system=%+v replayed=%v err=%v", systemReplay, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "create system replay", systemReplay)
+
+	updated, replayed, err := service.UpdateAssignment(ctx, adminPrincipal, f.target, allUnits.ID, UpdateAssignmentRequest{
+		ExpectedRevision: 1, ScopeType: ptr("unit"), EducationUnitIDs: &[]uuid.UUID{f.unitA},
+	}, "json-update-unit")
+	if err != nil || replayed || len(updated.EducationUnitIDs) != 1 || updated.EducationUnitIDs[0] != f.unitA {
+		t.Fatalf("update unit=%+v replayed=%v err=%v", updated, replayed, err)
+	}
+	backToAll, replayed, err := service.UpdateAssignment(ctx, adminPrincipal, f.target, allUnits.ID, UpdateAssignmentRequest{
+		ExpectedRevision: 2, ScopeType: ptr("all_units"), EducationUnitIDs: &[]uuid.UUID{},
+	}, "json-update-all-units")
+	if err != nil || replayed || backToAll.ScopeType != "all_units" || backToAll.EducationUnitIDs == nil {
+		t.Fatalf("update all_units=%+v replayed=%v err=%v", backToAll, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "update all_units", backToAll)
+	backReplay, replayed, err := service.UpdateAssignment(ctx, adminPrincipal, f.target, allUnits.ID, UpdateAssignmentRequest{
+		ExpectedRevision: 2, ScopeType: ptr("all_units"), EducationUnitIDs: &[]uuid.UUID{},
+	}, "json-update-all-units")
+	if err != nil || !replayed || backReplay.EducationUnitIDs == nil {
+		t.Fatalf("update all_units replay=%+v replayed=%v err=%v", backReplay, replayed, err)
+	}
+	assertEmptyEducationUnitIDsJSON(t, "update all_units replay", backReplay)
+
+	detail, err := service.GetUser(ctx, adminPrincipal, f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detailRaw, _ := json.Marshal(detail)
+	if strings.Contains(string(detailRaw), `"education_unit_ids":null`) {
+		t.Fatalf("detail contains null education_unit_ids: %s", detailRaw)
+	}
+	for _, assignment := range detail.Assignments {
+		if len(assignment.EducationUnitIDs) == 0 {
+			assertEmptyEducationUnitIDsJSON(t, "read detail", assignment)
+		}
+	}
+	users, _, err := service.ListUsers(ctx, adminPrincipal, UserFilter{}, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listRaw, _ := json.Marshal(users)
+	if strings.Contains(string(listRaw), `"education_unit_ids":null`) {
+		t.Fatalf("list contains null education_unit_ids: %s", listRaw)
+	}
+	foundSystem := false
+	for _, user := range users {
+		for _, assignment := range user.Assignments {
+			if user.ID == f.other && assignment.ID == system.ID && assignment.ScopeType == "system" {
+				foundSystem = true
+			}
+			if len(assignment.EducationUnitIDs) == 0 {
+				assertEmptyEducationUnitIDsJSON(t, "read list", assignment)
+			}
+		}
+	}
+	if !foundSystem {
+		t.Fatalf("system assignment missing from list: %s", listRaw)
 	}
 }
 
