@@ -96,6 +96,8 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	components.Provider = s.probeProvider(ctx, generatedAt)
 	components.Channel = s.probeChannels(ctx, generatedAt)
 	// Gate 3A parked: embedding stays disabled/FTS-only regardless of the flag.
+	// Monitoring coverage is intentionally org-scoped (single-organization
+	// limitation): probes answer for the configured deployment, not per org.
 	components.Embedding = EmbeddingComponent{
 		Status: "disabled", Enabled: false, Mode: "fts_only", CheckedAt: generatedAt,
 	}

@@ -2854,7 +2854,7 @@ paths:
         - Admin Monitoring
       operationId: getAdminMonitoringSnapshot
       summary: Get a cheap operational monitoring snapshot
-      description: "Requires active `monitoring.read` assignment (Gate 3 D4 recommended: any active monitoring.read, including unit-scoped administrator, sees this org-level read-only snapshot; no PII, message content, or secrets). Read-only; no LLM, provider, or WAHA send calls. Bounded probes with one 2s handler deadline, PostgreSQL queries with <=1s statement timeout, Redis PING <=250ms, cached/bounded WAHA observation. Returns 200 with component-level degraded/stale/unavailable statuses (partial snapshot) when non-DB components fail; returns 503 MONITORING_UNAVAILABLE only when PostgreSQL itself is unavailable. Embedding is reported as disabled/fts_only while KNOWLEDGE_EMBEDDING_ENABLED=false. Cache-Control: no-store via BFF."
+      description: "Requires active `monitoring.read` assignment (Gate 3 D4 recommended: any active monitoring.read, including unit-scoped administrator, sees this org-level read-only snapshot; no PII, message content, or secrets). Read-only; no LLM, provider, or WAHA send calls. Bounded probes with one 2s handler deadline, PostgreSQL queries with <=1s statement timeout, Redis PING <=250ms, cached/bounded WAHA observation. Returns 200 with component-level degraded/stale/unavailable statuses (partial snapshot) when non-DB components fail; returns 503 MONITORING_UNAVAILABLE only when PostgreSQL itself is unavailable. Embedding is reported as disabled/fts_only while KNOWLEDGE_EMBEDDING_ENABLED=false. Single-organization limitation: probes describe the configured deployment and are not partitioned per organization. Cache-Control: no-store via BFF."
       responses:
         '200':
           description: Monitoring snapshot
@@ -5404,6 +5404,7 @@ components:
         - disabled
     MonitoringSnapshot:
       type: object
+      description: "Operational snapshot for the configured deployment. Single-organization limitation: probes are deployment-level and not partitioned per organization; embedding is reported disabled/fts_only while parked."
       additionalProperties: false
       required:
         - generated_at
