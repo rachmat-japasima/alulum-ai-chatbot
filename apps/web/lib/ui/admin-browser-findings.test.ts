@@ -46,7 +46,22 @@ test("D4 owner staff label uses existing primary token", async () => {
   assert.doesNotMatch(source, /<p className="mb-1 text-\[11px\] font-medium text-muted-foreground">/u);
 });
 
-test("D2 warning-strong/destructive-strong tokens remain absent until owner approval", async () => {
-  const source = await readFile(join(webRoot, "app", "globals.css"), "utf8");
-  assert.doesNotMatch(source, /--warning-strong|--destructive-strong/u);
+test("D2 approved warning-strong and destructive-strong tokens are mapped and used", async () => {
+  const css = await readFile(join(webRoot, "app", "globals.css"), "utf8");
+  assert.match(css, /--color-warning-strong: var\(--warning-strong\)/u);
+  assert.match(css, /--color-destructive-strong: var\(--destructive-strong\)/u);
+  assert.match(css, /--warning-strong: #8a5700/u);
+  assert.match(css, /--warning-strong: #e8b56a/u);
+  assert.match(css, /--destructive-strong: #bb0916/u);
+  assert.match(css, /--destructive-strong: #f08b88/u);
+  assert.doesNotMatch(css, /--muted-strong/u);
+
+  const status = await readFile(join(webRoot, "components", "admin-status.tsx"), "utf8");
+  assert.match(status, /warning: "border-warning\/40 bg-warning\/10 text-warning-strong"/u);
+  assert.match(status, /danger: "border-destructive\/30 bg-destructive\/10 text-destructive-strong"/u);
+
+  const chat = await readFile(ownerChat, "utf8");
+  assert.match(chat, /className="flex items-start gap-1\.5 text-xs text-warning-strong"/u);
+  assert.match(chat, /className="border-t bg-warning\/10 px-4 py-2 text-xs text-warning-strong"/u);
+  assert.doesNotMatch(chat, /text-xs text-warning"/u);
 });

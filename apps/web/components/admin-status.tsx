@@ -122,9 +122,9 @@ export function Callout({
 }) {
   const styles = {
     info: "border-info/30 bg-info/10 text-info",
-    warning: "border-warning/40 bg-warning/10 text-warning",
+    warning: "border-warning/40 bg-warning/10 text-warning-strong",
     success: "border-success/30 bg-success/10 text-success",
-    danger: "border-destructive/30 bg-destructive/10 text-destructive",
+    danger: "border-destructive/30 bg-destructive/10 text-destructive-strong",
   }[tone];
   return (
     <div
