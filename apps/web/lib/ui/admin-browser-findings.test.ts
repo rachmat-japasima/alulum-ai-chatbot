@@ -10,10 +10,10 @@ const userAccessDetail = join(webRoot, "features", "admin", "user-access-detail.
 const usersAccess = join(webRoot, "features", "admin", "users-access.tsx");
 const ownerChat = join(webRoot, "features", "chat", "chat.tsx");
 
-test("monitoring card grid stays two columns at 1024 and only expands at xl", async () => {
+test("monitoring card grid is single column below lg, two at 1024, three at xl", async () => {
   const source = await readFile(monitoringView, "utf8");
-  assert.match(source, /grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3/u);
-  assert.doesNotMatch(source, /lg:grid-cols-3/u);
+  assert.match(source, /grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3/u);
+  assert.doesNotMatch(source, /sm:grid-cols-2|lg:grid-cols-3/u);
   assert.match(source, /<Card className="min-w-0">/u);
 });
 

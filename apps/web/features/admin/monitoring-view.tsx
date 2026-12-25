@@ -107,7 +107,7 @@ export function MonitoringView() {
         </span>
       </Callout>
 
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <MonitoringCard
           icon={<Database className="size-4" aria-hidden />}
           title="PostgreSQL"
