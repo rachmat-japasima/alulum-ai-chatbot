@@ -140,23 +140,52 @@ func (w *InboundWorker) ProcessOnce(ctx context.Context) (int, error) {
 
 func (w *InboundWorker) SweepExpired(ctx context.Context) error {
 	return w.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var jobs []struct {
-			InboundJob
-			RunStatus *string
+		// Conversation-row-first: discover expired jobs, lock their
+		// conversations in sorted order (SKIP LOCKED), then lock and settle
+		// each job. Takeover always locks the conversation before jobs, so
+		// this cannot deadlock with it.
+		var candidates []struct {
+			ID             uuid.UUID
+			ConversationID uuid.UUID
 		}
 		if err := tx.Raw(`
-			SELECT job.id, job.webhook_event_id, job.message_id, job.conversation_id,
-				COALESCE(job.agent_run_id, '00000000-0000-0000-0000-000000000000'::uuid) AS agent_run_id,
-				job.attempts, job.max_attempts, job.fencing_generation, job.lease_owner,
-				runs.status AS run_status
-			FROM whatsapp_inbound_jobs AS job
-			LEFT JOIN agent_runs AS runs ON runs.id = job.agent_run_id
-			WHERE job.status = 'leased' AND job.lease_expires_at IS NOT NULL AND job.lease_expires_at <= now()
-			ORDER BY job.lease_expires_at, job.id
-			FOR UPDATE OF job SKIP LOCKED`).Scan(&jobs).Error; err != nil {
+			SELECT id, conversation_id
+			FROM whatsapp_inbound_jobs
+			WHERE status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now()
+			ORDER BY lease_expires_at, id`).Scan(&candidates).Error; err != nil {
 			return fmt.Errorf("select expired inbound leases: %w", err)
 		}
-		for _, expired := range jobs {
+		conversationIDs := make([]uuid.UUID, 0, len(candidates))
+		for _, candidate := range candidates {
+			conversationIDs = append(conversationIDs, candidate.ConversationID)
+		}
+		locked, err := lockConversations(tx, conversationIDs)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range candidates {
+			if !locked[candidate.ConversationID] {
+				continue
+			}
+			var expired struct {
+				InboundJob
+				RunStatus *string
+			}
+			if err := tx.Raw(`
+				SELECT job.id, job.webhook_event_id, job.message_id, job.conversation_id,
+					COALESCE(job.agent_run_id, '00000000-0000-0000-0000-000000000000'::uuid) AS agent_run_id,
+					job.attempts, job.max_attempts, job.fencing_generation, job.lease_owner,
+					runs.status AS run_status
+				FROM whatsapp_inbound_jobs AS job
+				LEFT JOIN agent_runs AS runs ON runs.id = job.agent_run_id
+				WHERE job.id = ? AND job.status = 'leased'
+				  AND job.lease_expires_at IS NOT NULL AND job.lease_expires_at <= now()
+				FOR UPDATE OF job`, candidate.ID).Scan(&expired).Error; err != nil {
+				return fmt.Errorf("lock expired inbound lease: %w", err)
+			}
+			if expired.ID == uuid.Nil {
+				continue
+			}
 			job := expired.InboundJob
 			if expired.RunStatus != nil && *expired.RunStatus == "completed" {
 				if err := tx.Exec(`
@@ -212,52 +241,33 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 	claimed := make([]InboundJob, 0, w.config.Batch)
 	now := time.Now().UTC()
 	leaseExpires := now.Add(w.config.Lease)
+	candidateLimit := w.config.Batch * 8
+	if candidateLimit < 32 {
+		candidateLimit = 32
+	}
 	err := w.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var idValues []string
+		// Conversation-row-first: discover candidate conversations without
+		// locking, lock each conversation with SKIP LOCKED, then claim at most
+		// one eligible job for that conversation. Concurrent workers and
+		// takeover thus pick disjoint conversations and never lock jobs first.
+		var conversationValues []string
 		if err := tx.Raw(`
-			SELECT job.id
+			SELECT job.conversation_id
 			FROM whatsapp_inbound_jobs AS job
 			WHERE job.status = 'queued' AND job.available_at <= now()
-		  AND job.attempts < LEAST(job.max_attempts, ?)
-		  AND NOT EXISTS (
-				SELECT 1 FROM whatsapp_inbound_jobs AS earlier
-				WHERE earlier.conversation_id = job.conversation_id
-				  AND earlier.status IN ('queued', 'leased')
-				  AND (earlier.created_at < job.created_at
-					OR (earlier.created_at = job.created_at AND earlier.id < job.id))
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM agent_runs AS runs
-				WHERE runs.conversation_id = job.conversation_id
-				  AND runs.status IN ('queued', 'running')
-			  )
-			ORDER BY job.created_at, job.id
-			LIMIT ?
-			FOR UPDATE OF job SKIP LOCKED`, w.config.MaxAttempts, w.config.Batch).Scan(&idValues).Error; err != nil {
-			return fmt.Errorf("select queued inbound jobs: %w", err)
+			  AND job.attempts < LEAST(job.max_attempts, ?)
+			GROUP BY job.conversation_id
+			ORDER BY MIN(job.created_at), MIN(job.id::text)
+			LIMIT ?`, w.config.MaxAttempts, candidateLimit).Scan(&conversationValues).Error; err != nil {
+			return fmt.Errorf("select queued inbound conversations: %w", err)
 		}
-		for _, idValue := range idValues {
-			id, err := uuid.Parse(idValue)
+		for _, conversationValue := range conversationValues {
+			if len(claimed) >= w.config.Batch {
+				break
+			}
+			conversationID, err := uuid.Parse(conversationValue)
 			if err != nil {
-				return fmt.Errorf("parse queued inbound job id: %w", err)
-			}
-			var job InboundJob
-			if err := tx.Raw(`
-				UPDATE whatsapp_inbound_jobs AS job
-				SET status = 'leased', lease_owner = ?, lease_expires_at = ?,
-					fencing_generation = job.fencing_generation + 1, attempts = job.attempts + 1,
-					max_attempts = LEAST(job.max_attempts, ?)
-				FROM messages AS message
-				WHERE job.id = ? AND job.status = 'queued' AND job.available_at <= now()
-				  AND message.id = job.message_id
-				RETURNING job.id, job.webhook_event_id, job.message_id, job.conversation_id,
-					job.attempts, job.max_attempts, job.fencing_generation, job.lease_owner,
-					message.content`,
-				w.config.Owner, leaseExpires, w.config.MaxAttempts, id).Scan(&job).Error; err != nil {
-				return fmt.Errorf("claim inbound job: %w", err)
-			}
-			if job.ID == uuid.Nil {
-				continue
+				return fmt.Errorf("parse inbound conversation id: %w", err)
 			}
 			var conversation struct {
 				ID               uuid.UUID
@@ -266,53 +276,111 @@ func (w *InboundWorker) claim(ctx context.Context) ([]InboundJob, error) {
 			}
 			if err := tx.Raw(`
 				SELECT id, COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
-				FROM conversations WHERE id = ? FOR UPDATE`, job.ConversationID).Scan(&conversation).Error; err != nil {
+				FROM conversations WHERE id = ? FOR UPDATE SKIP LOCKED`,
+				conversationID).Scan(&conversation).Error; err != nil {
 				return fmt.Errorf("lock inbound conversation: %w", err)
 			}
 			if conversation.ID == uuid.Nil {
-				return fmt.Errorf("inbound conversation %s not found", job.ConversationID)
-			}
-			if conversation.HandlingMode == "human" {
-				if err := tx.Exec(`
-					UPDATE whatsapp_inbound_jobs
-					SET status = 'skipped', skip_reason = 'HUMAN_MODE',
-						lease_owner = NULL, lease_expires_at = NULL
-					WHERE id = ?`, job.ID).Error; err != nil {
-					return fmt.Errorf("skip inbound job in human mode: %w", err)
-				}
 				continue
 			}
-			runID := uuid.New()
-			traceID, err := randomTraceID()
-			if err != nil {
-				return err
+			for len(claimed) < w.config.Batch {
+				var idValue string
+				if err := tx.Raw(`
+					SELECT job.id
+					FROM whatsapp_inbound_jobs AS job
+					WHERE job.conversation_id = ? AND job.status = 'queued' AND job.available_at <= now()
+					  AND job.attempts < LEAST(job.max_attempts, ?)
+					  AND NOT EXISTS (
+							SELECT 1 FROM whatsapp_inbound_jobs AS earlier
+							WHERE earlier.conversation_id = job.conversation_id
+							  AND earlier.status IN ('queued', 'leased')
+							  AND (earlier.created_at < job.created_at
+								OR (earlier.created_at = job.created_at AND earlier.id < job.id))
+					  )
+					  AND NOT EXISTS (
+							SELECT 1 FROM agent_runs AS runs
+							WHERE runs.conversation_id = job.conversation_id
+							  AND runs.status IN ('queued', 'running')
+					  )
+					ORDER BY job.created_at, job.id
+					LIMIT 1
+					FOR UPDATE OF job`,
+					conversationID, w.config.MaxAttempts).Scan(&idValue).Error; err != nil {
+					return fmt.Errorf("select queued inbound job: %w", err)
+				}
+				if idValue == "" {
+					break
+				}
+				id, err := uuid.Parse(idValue)
+				if err != nil {
+					return fmt.Errorf("parse queued inbound job id: %w", err)
+				}
+				var job InboundJob
+				if err := tx.Raw(`
+					UPDATE whatsapp_inbound_jobs AS job
+					SET status = 'leased', lease_owner = ?, lease_expires_at = ?,
+						fencing_generation = job.fencing_generation + 1, attempts = job.attempts + 1,
+						max_attempts = LEAST(job.max_attempts, ?)
+					FROM messages AS message
+					WHERE job.id = ? AND job.status = 'queued' AND job.available_at <= now()
+					  AND message.id = job.message_id
+					RETURNING job.id, job.webhook_event_id, job.message_id, job.conversation_id,
+						job.attempts, job.max_attempts, job.fencing_generation, job.lease_owner,
+						message.content`,
+					w.config.Owner, leaseExpires, w.config.MaxAttempts, id).Scan(&job).Error; err != nil {
+					return fmt.Errorf("claim inbound job: %w", err)
+				}
+				if job.ID == uuid.Nil {
+					break
+				}
+				if conversation.HandlingMode == "human" {
+					if err := tx.Exec(`
+						UPDATE whatsapp_inbound_jobs
+						SET status = 'skipped', skip_reason = 'HUMAN_MODE',
+							lease_owner = NULL, lease_expires_at = NULL
+						WHERE id = ?`, job.ID).Error; err != nil {
+						return fmt.Errorf("skip inbound job in human mode: %w", err)
+					}
+					if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", job.MessageID).Error; err != nil {
+						return fmt.Errorf("fail skipped inbound message: %w", err)
+					}
+					continue
+				}
+				runID := uuid.New()
+				traceID, err := randomTraceID()
+				if err != nil {
+					return err
+				}
+				policy, _ := json.Marshal(map[string]any{"allowed_tools": allowedWhatsAppTools})
+				metadata := inboundRunMetadata(nil, nil)
+				if err := tx.Exec(`
+					INSERT INTO agent_runs (
+						id, conversation_id, trigger_message_id, status, request_id, trace_id,
+						tool_policy, metadata, started_at, lease_owner, lease_expires_at, heartbeat_at,
+						runtime_deadline_at, fencing_generation, dispatch_state, recovery_state, handling_revision
+					)
+					VALUES (?, ?, ?, 'running', ?, ?, ?::jsonb, ?::jsonb, now(), ?, ?, now(), ?, ?, 'prepared', 'normal', ?)`,
+					runID, job.ConversationID, job.MessageID, runID.String(), traceID,
+					string(policy), string(metadata), job.LeaseOwner, leaseExpires, now.Add(w.config.RuntimeTimeout),
+					job.FencingGeneration, conversation.HandlingRevision,
+				).Error; err != nil {
+					return fmt.Errorf("create inbound agent run: %w", err)
+				}
+				if err := tx.Exec(`
+					UPDATE whatsapp_inbound_jobs SET agent_run_id = ? WHERE id = ?`, runID, job.ID).Error; err != nil {
+					return fmt.Errorf("link inbound agent run: %w", err)
+				}
+				if err := tx.Exec(`
+					UPDATE messages SET status = 'processing' WHERE id = ? AND status = 'queued'`, job.MessageID).Error; err != nil {
+					return fmt.Errorf("mark inbound message processing: %w", err)
+				}
+				job.AgentRunID = runID
+				job.TraceID = traceID
+				claimed = append(claimed, job)
+				// A newly leased job is an active earlier job for this
+				// conversation, so no further job can be eligible.
+				break
 			}
-			policy, _ := json.Marshal(map[string]any{"allowed_tools": allowedWhatsAppTools})
-			metadata := inboundRunMetadata(nil, nil)
-			if err := tx.Exec(`
-				INSERT INTO agent_runs (
-					id, conversation_id, trigger_message_id, status, request_id, trace_id,
-					tool_policy, metadata, started_at, lease_owner, lease_expires_at, heartbeat_at,
-					runtime_deadline_at, fencing_generation, dispatch_state, recovery_state, handling_revision
-				)
-				VALUES (?, ?, ?, 'running', ?, ?, ?::jsonb, ?::jsonb, now(), ?, ?, now(), ?, ?, 'prepared', 'normal', ?)`,
-				runID, job.ConversationID, job.MessageID, runID.String(), traceID,
-				string(policy), string(metadata), job.LeaseOwner, leaseExpires, now.Add(w.config.RuntimeTimeout),
-				job.FencingGeneration, conversation.HandlingRevision,
-			).Error; err != nil {
-				return fmt.Errorf("create inbound agent run: %w", err)
-			}
-			if err := tx.Exec(`
-				UPDATE whatsapp_inbound_jobs SET agent_run_id = ? WHERE id = ?`, runID, job.ID).Error; err != nil {
-				return fmt.Errorf("link inbound agent run: %w", err)
-			}
-			if err := tx.Exec(`
-				UPDATE messages SET status = 'processing' WHERE id = ? AND status = 'queued'`, job.MessageID).Error; err != nil {
-				return fmt.Errorf("mark inbound message processing: %w", err)
-			}
-			job.AgentRunID = runID
-			job.TraceID = traceID
-			claimed = append(claimed, job)
 		}
 		return nil
 	})
@@ -538,6 +606,9 @@ func (w *InboundWorker) heartbeat(ctx context.Context, job InboundJob, cancel co
 func (s *PostgresStore) RenewInboundLease(ctx context.Context, job InboundJob, lease time.Duration) error {
 	expiresAt := time.Now().UTC().Add(lease)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockJobConversation(tx, job.ID); err != nil {
+			return err
+		}
 		var renewed struct {
 			ID uuid.UUID
 		}
@@ -569,6 +640,9 @@ func (s *PostgresStore) RenewInboundLease(ctx context.Context, job InboundJob, l
 
 func (s *PostgresStore) FinishInboundJobFailure(ctx context.Context, job InboundJob, errorCode string, retry bool, retryInterval time.Duration) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockJobConversation(tx, job.ID); err != nil {
+			return err
+		}
 		var updated *gorm.DB
 		if retry {
 			updated = tx.Exec(`
@@ -604,6 +678,9 @@ func (s *PostgresStore) FinishInboundJobFailure(ctx context.Context, job Inbound
 
 func (s *PostgresStore) ReleaseInboundJob(ctx context.Context, job InboundJob) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockJobConversation(tx, job.ID); err != nil {
+			return err
+		}
 		var updated struct {
 			MessageID uuid.UUID
 		}
@@ -625,6 +702,33 @@ func (s *PostgresStore) ReleaseInboundJob(ctx context.Context, job InboundJob) e
 		}
 		return nil
 	})
+}
+
+// lockJobConversation resolves the job's immutable conversation id without
+// locking, then locks the conversation row first (conversation-row-first lock
+// order shared with takeover and outbox workers). A caller-supplied stale
+// job id maps to a lease-lost error.
+func lockJobConversation(tx *gorm.DB, jobID uuid.UUID) error {
+	var claimed struct {
+		ConversationID uuid.UUID
+	}
+	if err := tx.Raw(`SELECT conversation_id FROM whatsapp_inbound_jobs WHERE id = ?`, jobID).Scan(&claimed).Error; err != nil {
+		return fmt.Errorf("resolve inbound job conversation: %w", err)
+	}
+	conversationID := claimed.ConversationID
+	if conversationID == uuid.Nil {
+		return ErrInboundLeaseLost
+	}
+	var locked struct {
+		ID uuid.UUID
+	}
+	if err := tx.Raw(`SELECT id FROM conversations WHERE id = ? FOR UPDATE`, conversationID).Scan(&locked).Error; err != nil {
+		return fmt.Errorf("lock inbound job conversation: %w", err)
+	}
+	if locked.ID == uuid.Nil {
+		return ErrInboundLeaseLost
+	}
+	return nil
 }
 
 func randomTraceID() (string, error) {

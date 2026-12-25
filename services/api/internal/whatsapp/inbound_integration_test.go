@@ -147,6 +147,10 @@ func TestIntegrationInboundWorkerSkipsHumanModeJob(t *testing.T) {
 	if count := env.count(`SELECT count(*) FROM messages WHERE id = ? AND direction = 'inbound'`, messageID); count != 1 {
 		t.Fatalf("human-mode inbound message lost: %d", count)
 	}
+	var messageStatus string
+	if err := env.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+		t.Fatalf("human-mode skipped inbound message status=%q err=%v", messageStatus, err)
+	}
 }
 
 func TestIntegrationInboundWorkerCompletesMessageAndQueuesOutbox(t *testing.T) {
