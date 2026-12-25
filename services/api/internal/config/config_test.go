@@ -332,3 +332,33 @@ func TestWorkerConfigEnvParsingAndBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestMonitoringThresholdConfiguration(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://user:password@localhost:5432/alulum")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("AUTH_DEV_BEARER_TOKEN", "")
+	t.Setenv("AGENT_RUNTIME_URL", "")
+	t.Setenv("MONITORING_QUEUE_AGE_WARN_SECONDS", "")
+	t.Setenv("MONITORING_WAHA_STALE_SECONDS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MonitoringQueueAgeWarnSeconds != 300*time.Second || cfg.MonitoringWahaStaleSeconds != 120*time.Second {
+		t.Fatalf("unexpected monitoring defaults: queue=%v waha=%v", cfg.MonitoringQueueAgeWarnSeconds, cfg.MonitoringWahaStaleSeconds)
+	}
+	t.Setenv("MONITORING_QUEUE_AGE_WARN_SECONDS", "90s")
+	t.Setenv("MONITORING_WAHA_STALE_SECONDS", "45s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MonitoringQueueAgeWarnSeconds != 90*time.Second || cfg.MonitoringWahaStaleSeconds != 45*time.Second {
+		t.Fatalf("unexpected monitoring values: queue=%v waha=%v", cfg.MonitoringQueueAgeWarnSeconds, cfg.MonitoringWahaStaleSeconds)
+	}
+	t.Setenv("MONITORING_WAHA_STALE_SECONDS", "-1s")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MONITORING_WAHA_STALE_SECONDS") {
+		t.Fatalf("expected monitoring stale bound error, got %v", err)
+	}
+}

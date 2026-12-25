@@ -127,8 +127,46 @@ func (s *Service) SetStatus(ctx context.Context, principal access.Principal, tar
 		if status == "inactive" {
 			assignmentStatus = "inactive"
 		}
-		if err := tx.Table("user_role_assignments").Where("user_id = ?", targetID).Update("status", assignmentStatus).Error; err != nil {
+		if err := tx.Table("user_role_assignments").Where("user_id = ? AND organization_id = ?", targetID, principal.OrganizationID).Updates(map[string]any{
+			"status":   assignmentStatus,
+			"revision": gorm.Expr("revision + 1"),
+		}).Error; err != nil {
 			return err
+		}
+		if status == "inactive" {
+			var conversations []struct {
+				ID              uuid.UUID
+				EducationUnitID *uuid.UUID
+			}
+			if err := tx.Raw(`
+				SELECT id, education_unit_id FROM conversations
+				WHERE assigned_user_id = ? AND handling_mode = 'human'
+				FOR UPDATE`, targetID).Scan(&conversations).Error; err != nil {
+				return fmt.Errorf("load assigned conversations: %w", err)
+			}
+			for _, conversation := range conversations {
+				if err := tx.Exec(`
+					UPDATE conversations
+					SET assigned_user_id = NULL, handling_revision = handling_revision + 1, updated_at = now()
+					WHERE id = ?`, conversation.ID).Error; err != nil {
+					return fmt.Errorf("release conversation assignee: %w", err)
+				}
+				actorID := principal.UserID
+				orgID := principal.OrganizationID
+				if err := s.audit.RecordTx(tx, audit.Event{
+					Type: "conversation.assignee_released", Outcome: "success",
+					ActorUserID: &actorID, OrganizationID: &orgID,
+					EducationUnitID: conversation.EducationUnitID,
+					ResourceType:    "conversation", ResourceID: conversation.ID.String(),
+					Metadata: map[string]any{
+						"conversation_id":           conversation.ID.String(),
+						"previous_assignee_user_id": targetID.String(),
+						"reason":                    "staff_deactivated",
+					},
+				}); err != nil {
+					return fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
+				}
+			}
 		}
 		result = Result{UserID: targetID, AuthUserID: target.AuthUserID, Email: target.Email, Status: status}
 		if s.audit != nil {
@@ -142,7 +180,7 @@ func (s *Service) SetStatus(ctx context.Context, principal access.Principal, tar
 				Type: eventType, Outcome: "success", ActorUserID: &actorID,
 				OrganizationID: &orgID, Metadata: map[string]any{"target_user_id": targetID.String()},
 			}); err != nil {
-				return err
+				return fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
 			}
 		}
 		return nil

@@ -716,3 +716,57 @@ func TestIntegrationOutboxConcurrentDispatchOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationOutboxFenceCancelsMessageAndSkipsProvider(t *testing.T) {
+	env := newWhatsappIntegrationEnv(t)
+	messageID, outboxID, address := env.insertOutbound(t, "fenced outbox body")
+	var conversationID uuid.UUID
+	var row struct {
+		ConversationID uuid.UUID
+	}
+	if err := env.client.DB.Raw(`SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	conversationID = row.ConversationID
+	if err := env.client.DB.Exec(`
+		UPDATE conversations SET handling_mode = 'human', handling_revision = 2 WHERE id = ?`, conversationID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := env.client.DB.Exec(`
+		UPDATE message_outbox
+		SET status = 'processing', lease_owner = 'worker-fence', lease_expires_at = now() + interval '1 minute',
+			fencing_generation = 1, attempts = 1
+		WHERE id = ?`, outboxID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var providerCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
+		_, _ = io.WriteString(w, `{"id":"should-not-send"}`)
+	}))
+	defer server.Close()
+	client, err := NewWAHAClient(server.URL, "waha-secret-key", "default", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher, err := NewOutboxDispatcher(env.store, client, testOutboxConfig("worker-fence-f6"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.dispatch(context.Background(), OutboxAttempt{
+		ID: outboxID, MessageID: messageID, IdempotencyKey: "fenced-outbox:" + outboxID.String(),
+		Recipient: address, Text: "fenced outbox body", Attempts: 1, FencingGeneration: 1, LeaseOwner: "worker-fence",
+	}); err != nil {
+		t.Fatalf("fenced dispatch: %v", err)
+	}
+	if providerCalls.Load() != 0 {
+		t.Fatalf("fenced outbox invoked provider %d times", providerCalls.Load())
+	}
+	var outboxStatus, messageStatus string
+	if err := env.client.DB.Raw(`SELECT status FROM message_outbox WHERE id = ?`, outboxID).Scan(&outboxStatus).Error; err != nil || outboxStatus != "cancelled" {
+		t.Fatalf("fenced outbox status=%q err=%v", outboxStatus, err)
+	}
+	if err := env.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+		t.Fatalf("fenced outbox message status=%q err=%v", messageStatus, err)
+	}
+}

@@ -322,3 +322,116 @@ func TestPostgresRetryDuringRecoveryKeepsOneInboundMessage(t *testing.T) {
 		t.Fatalf("recovery retry invoked or duplicated input: inbound=%d runtime_calls=%d", inbound, runtime.calls.Load())
 	}
 }
+
+func TestPostgresFencedTerminalPathsSettleInboundMessageAndJob(t *testing.T) {
+	seedInboundJob := func(t *testing.T, environment *idempotencyEnvironment, runID, messageID, conversationID uuid.UUID) uuid.UUID {
+		t.Helper()
+		webhookID, jobID := uuid.New(), uuid.New()
+		if err := environment.client.DB.Exec(`INSERT INTO webhook_events (id, provider, provider_event_id, signature_valid, status)
+			VALUES (?, 'waha', ?, true, 'processed')`, webhookID, "fence-hook-"+webhookID.String()).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := environment.client.DB.Exec(`INSERT INTO whatsapp_inbound_jobs (id, webhook_event_id, message_id, conversation_id, agent_run_id, status)
+			VALUES (?, ?, ?, ?, ?, 'leased')`, jobID, webhookID, messageID, conversationID, runID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return jobID
+	}
+	assertSettled := func(t *testing.T, environment *idempotencyEnvironment, runID, messageID, jobID uuid.UUID) {
+		t.Helper()
+		var run struct {
+			Status      string
+			FailureCode *string
+		}
+		if err := environment.client.DB.Raw(`SELECT status, failure_code FROM agent_runs WHERE id = ?`, runID).Scan(&run).Error; err != nil ||
+			run.Status != "cancelled" || run.FailureCode == nil || *run.FailureCode != "HANDLING_TAKEOVER" {
+			t.Fatalf("fenced run=%+v err=%v", run, err)
+		}
+		var messageStatus string
+		if err := environment.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+			t.Fatalf("fenced message=%q err=%v", messageStatus, err)
+		}
+		var job struct {
+			Status        string
+			LastErrorCode *string
+		}
+		if err := environment.client.DB.Raw(`SELECT status, last_error_code FROM whatsapp_inbound_jobs WHERE id = ?`, jobID).Scan(&job).Error; err != nil ||
+			job.Status != "cancelled" || job.LastErrorCode == nil || *job.LastErrorCode != "HANDLING_TAKEOVER" {
+			t.Fatalf("fenced job=%+v err=%v", job, err)
+		}
+	}
+	prepare := func(t *testing.T) (*idempotencyEnvironment, PendingExecution) {
+		t.Helper()
+		environment := newIdempotencyEnvironment(t)
+		service := environment.service(&countingRuntime{})
+		pending := *environment.submit(t, service, "fence-settle-"+uuid.NewString(), "question", nil).Pending
+		if _, err := environment.store.ClaimRunning(context.Background(), ClaimRunningParams{
+			RunID: pending.RunID, OwnerID: "owner-a",
+			LeaseExpiresAt: time.Now().UTC().Add(time.Minute), Deadline: time.Now().UTC().Add(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return environment, pending
+	}
+
+	t.Run("complete execution fence", func(t *testing.T) {
+		environment, pending := prepare(t)
+		jobID := seedInboundJob(t, environment, pending.RunID, pending.InputMessageID, pending.ConversationID)
+		if err := environment.client.DB.Exec(`UPDATE conversations SET handling_mode = 'human', handling_revision = 2 WHERE id = ?`, pending.ConversationID).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Reload generation/owner set by ClaimRunning.
+		var lease struct {
+			FencingGeneration int64
+			LeaseOwner        *string
+		}
+		if err := environment.client.DB.Raw(`SELECT fencing_generation, lease_owner FROM agent_runs WHERE id = ?`, pending.RunID).Scan(&lease).Error; err != nil || lease.LeaseOwner == nil {
+			t.Fatalf("lease=%+v err=%v", lease, err)
+		}
+		if _, err := environment.store.CompleteExecution(context.Background(), CompleteExecutionParams{
+			RunID: pending.RunID, InputMessageID: pending.InputMessageID, ConversationID: pending.ConversationID,
+			Content: "fenced output", Metadata: []byte(`{}`), FencingGeneration: lease.FencingGeneration, OwnerID: *lease.LeaseOwner,
+		}); !errors.Is(err, ErrHandlingFenced) {
+			t.Fatalf("complete fence err=%v", err)
+		}
+		assertSettled(t, environment, pending.RunID, pending.InputMessageID, jobID)
+	})
+
+	t.Run("fail execution fence", func(t *testing.T) {
+		environment, pending := prepare(t)
+		jobID := seedInboundJob(t, environment, pending.RunID, pending.InputMessageID, pending.ConversationID)
+		if err := environment.client.DB.Exec(`UPDATE conversations SET handling_mode = 'human', handling_revision = 2 WHERE id = ?`, pending.ConversationID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var lease struct {
+			FencingGeneration int64
+			LeaseOwner        *string
+		}
+		if err := environment.client.DB.Raw(`SELECT fencing_generation, lease_owner FROM agent_runs WHERE id = ?`, pending.RunID).Scan(&lease).Error; err != nil || lease.LeaseOwner == nil {
+			t.Fatalf("lease=%+v err=%v", lease, err)
+		}
+		if err := environment.store.FailExecution(context.Background(), FailExecutionParams{
+			RunID: pending.RunID, InputMessageID: pending.InputMessageID, ConversationID: pending.ConversationID,
+			Status: ExecutionFailed, ErrorCode: "RUNTIME_FAILED", Metadata: []byte(`{}`),
+			FencingGeneration: lease.FencingGeneration, OwnerID: *lease.LeaseOwner,
+		}); !errors.Is(err, ErrHandlingFenced) {
+			t.Fatalf("fail fence err=%v", err)
+		}
+		assertSettled(t, environment, pending.RunID, pending.InputMessageID, jobID)
+	})
+
+	t.Run("claim expired runs fence", func(t *testing.T) {
+		environment, pending := prepare(t)
+		jobID := seedInboundJob(t, environment, pending.RunID, pending.InputMessageID, pending.ConversationID)
+		if err := environment.client.DB.Exec(`UPDATE conversations SET handling_mode = 'human', handling_revision = 2 WHERE id = ?`, pending.ConversationID).Error; err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := environment.store.ClaimExpiredRuns(context.Background(), ClaimExpiredParams{
+			OwnerID: "owner-b", LeaseExpiresAt: time.Now().UTC().Add(time.Minute), Limit: 20,
+		})
+		if err != nil || len(claimed) != 0 {
+			t.Fatalf("fenced recovery claims=%+v err=%v", claimed, err)
+		}
+		assertSettled(t, environment, pending.RunID, pending.InputMessageID, jobID)
+	})
+}

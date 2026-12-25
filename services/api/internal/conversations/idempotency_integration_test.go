@@ -476,3 +476,82 @@ func TestPostgresInvalidRetryReference(t *testing.T) {
 }
 
 func ptrUUID(value uuid.UUID) *uuid.UUID { return &value }
+
+func TestPostgresHumanColonIdempotencyKeyAndCrossModeReplay(t *testing.T) {
+	environment := newIdempotencyEnvironment(t)
+	ctx := context.Background()
+	setMode := func(mode string, revision int64) {
+		t.Helper()
+		if err := environment.client.DB.Exec(`
+			UPDATE conversations SET handling_mode = ?, handling_revision = ? WHERE id = ?`,
+			mode, revision, environment.conversation.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit := func(service *Service, key, content string) (Submission, error) {
+		return service.Submit(ctx, environment.principal, SubmitMessageParams{
+			ConversationID: environment.conversation.ID, Content: content, IdempotencyKey: key, TraceID: "cross-mode-trace",
+		})
+	}
+
+	// F2: human-mode idempotency keys may contain colons; the conversation
+	// event CHECK must accept them while conversation-wide replay remains exact.
+	setMode("human", 2)
+	human, err := submit(environment.service(nil), "human:colon:key", "human colon payload")
+	if err != nil || human.Human == nil || human.Human.Existing || human.Pending != nil || human.Existing != nil {
+		t.Fatalf("human colon submit=%+v err=%v", human, err)
+	}
+	if runs, messages := environment.counts(t); runs != 0 || messages != 1 {
+		t.Fatalf("human colon counts runs=%d messages=%d", runs, messages)
+	}
+	humanReplay, err := submit(environment.service(nil), "human:colon:key", "human colon payload")
+	if err != nil || humanReplay.Human == nil || !humanReplay.Human.Existing || humanReplay.Human.MessageID != human.Human.MessageID {
+		t.Fatalf("human colon replay=%+v err=%v", humanReplay, err)
+	}
+	if _, err := submit(environment.service(nil), "human:colon:key", "changed payload"); !errors.Is(err, ErrIdempotencyKeyReused) {
+		t.Fatalf("human colon key reuse err=%v", err)
+	}
+	var humanEvents int64
+	if err := environment.client.DB.Raw(`
+		SELECT count(*) FROM conversation_events
+		WHERE conversation_id = ? AND event_type = 'human_inbound' AND idempotency_key = ?`,
+		environment.conversation.ID, "human:colon:key").Scan(&humanEvents).Error; err != nil || humanEvents != 1 {
+		t.Fatalf("human_inbound event count=%d err=%v", humanEvents, err)
+	}
+
+	// F3: a human-mode submission replayed after returning to AI mode resolves
+	// the persisted inbound event without invoking the runtime or creating runs.
+	setMode("ai", 3)
+	humanReplayInAI, err := submit(environment.service(nil), "human:colon:key", "human colon payload")
+	if err != nil || humanReplayInAI.Human == nil || !humanReplayInAI.Human.Existing || humanReplayInAI.Human.MessageID != human.Human.MessageID {
+		t.Fatalf("human replay in ai mode=%+v err=%v", humanReplayInAI, err)
+	}
+	if _, err := submit(environment.service(nil), "human:colon:key", "changed after ai"); !errors.Is(err, ErrIdempotencyKeyReused) {
+		t.Fatalf("human key reuse in ai mode err=%v", err)
+	}
+	if runs, messages := environment.counts(t); runs != 0 || messages != 1 {
+		t.Fatalf("human replay in ai mode mutated counts runs=%d messages=%d", runs, messages)
+	}
+
+	ai, err := submit(environment.service(&countingRuntime{}), "ai:cross:key", "ai cross payload")
+	if err != nil || ai.Pending == nil || ai.Existing != nil || ai.Human != nil {
+		t.Fatalf("ai submit=%+v err=%v", ai, err)
+	}
+	if runs, messages := environment.counts(t); runs != 1 || messages != 2 {
+		t.Fatalf("ai submit counts runs=%d messages=%d", runs, messages)
+	}
+
+	// An AI-mode submission replayed after takeover to human mode resolves the
+	// persisted run snapshot instead of writing another human inbound message.
+	setMode("human", 4)
+	aiReplayInHuman, err := submit(environment.service(nil), "ai:cross:key", "ai cross payload")
+	if err != nil || aiReplayInHuman.Existing == nil || aiReplayInHuman.Existing.Execution.ID != ai.Pending.RunID || aiReplayInHuman.Pending != nil || aiReplayInHuman.Human != nil {
+		t.Fatalf("ai replay in human mode=%+v err=%v", aiReplayInHuman, err)
+	}
+	if _, err := submit(environment.service(nil), "ai:cross:key", "changed after takeover"); !errors.Is(err, ErrIdempotencyKeyReused) {
+		t.Fatalf("ai key reuse in human mode err=%v", err)
+	}
+	if runs, messages := environment.counts(t); runs != 1 || messages != 2 {
+		t.Fatalf("ai replay in human mode mutated counts runs=%d messages=%d", runs, messages)
+	}
+}

@@ -11,13 +11,13 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -232,19 +232,30 @@ func (d *OutboxDispatcher) ProcessOnce(ctx context.Context) (int, error) {
 // ambiguous; they are never reclaimed or resent.
 func (d *OutboxDispatcher) SweepExpired(ctx context.Context) error {
 	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var candidateValues []string
-		if err := tx.Table("message_outbox").
-			Select("id").
-			Where("status = 'processing' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now()").
-			Order("lease_expires_at, id").
-			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Scan(&candidateValues).Error; err != nil {
+		var candidates []struct {
+			ID             uuid.UUID
+			MessageID      uuid.UUID
+			ConversationID uuid.UUID
+		}
+		if err := tx.Raw(`
+			SELECT o.id, o.message_id, m.conversation_id
+			FROM message_outbox AS o
+			JOIN messages AS m ON m.id = o.message_id
+			WHERE o.status = 'processing' AND o.lease_expires_at IS NOT NULL AND o.lease_expires_at <= now()
+			ORDER BY o.lease_expires_at, o.id`).Scan(&candidates).Error; err != nil {
 			return fmt.Errorf("select expired outbox leases: %w", err)
 		}
-		for _, idValue := range candidateValues {
-			id, err := uuid.Parse(idValue)
-			if err != nil {
-				return fmt.Errorf("parse expired outbox id: %w", err)
+		conversationIDs := make([]uuid.UUID, 0, len(candidates))
+		for _, candidate := range candidates {
+			conversationIDs = append(conversationIDs, candidate.ConversationID)
+		}
+		locked, err := lockConversations(tx, conversationIDs)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range candidates {
+			if !locked[candidate.ConversationID] {
+				continue
 			}
 			var row struct {
 				MessageID uuid.UUID
@@ -253,13 +264,13 @@ func (d *OutboxDispatcher) SweepExpired(ctx context.Context) error {
 				UPDATE message_outbox
 				SET status = 'dead_lettered', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
 				WHERE id = ? AND status = 'processing' AND lease_expires_at <= now()
-				RETURNING message_id`, CodeDeliveryAmbiguous, id).Scan(&row).Error; err != nil {
+				RETURNING message_id`, CodeDeliveryAmbiguous, candidate.ID).Scan(&row).Error; err != nil {
 				return fmt.Errorf("expire outbox lease: %w", err)
 			}
 			if row.MessageID == uuid.Nil {
 				continue
 			}
-			if err := insertFailedDelivery(tx, id, nil, CodeDeliveryAmbiguous, map[string]any{"reason": "lease_expired"}); err != nil {
+			if err := insertFailedDelivery(tx, candidate.ID, nil, CodeDeliveryAmbiguous, map[string]any{"reason": "lease_expired"}); err != nil {
 				return err
 			}
 			if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", row.MessageID).Error; err != nil {
@@ -274,54 +285,97 @@ func (d *OutboxDispatcher) claim(ctx context.Context) ([]OutboxAttempt, error) {
 	attempts := make([]OutboxAttempt, 0, d.config.Batch)
 	now := time.Now().UTC()
 	leaseExpires := now.Add(d.config.Lease)
+	candidateLimit := d.config.Batch * 8
+	if candidateLimit < 32 {
+		candidateLimit = 32
+	}
 	err := d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var idValues []string
-		if err := tx.Table("message_outbox").
-			Select("id").
-			Where("status = 'pending' AND available_at <= now()").
-			Order("available_at, id").
-			Limit(d.config.Batch).
-			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Scan(&idValues).Error; err != nil {
-			return fmt.Errorf("select pending outbox rows: %w", err)
+		// Conversation-row-first: discover candidate conversations without
+		// locking, then lock each conversation with SKIP LOCKED before claiming
+		// its outbox rows. Concurrent workers therefore pick disjoint
+		// conversations and never lock outbox rows before their conversation.
+		var conversationValues []string
+		if err := tx.Raw(`
+			SELECT m.conversation_id
+			FROM message_outbox AS o
+			JOIN messages AS m ON m.id = o.message_id
+			WHERE o.status = 'pending' AND o.available_at <= now()
+			GROUP BY m.conversation_id
+			ORDER BY MIN(o.available_at), MIN(o.id::text)
+			LIMIT ?`, candidateLimit).Scan(&conversationValues).Error; err != nil {
+			return fmt.Errorf("select pending outbox conversations: %w", err)
 		}
-		for _, idValue := range idValues {
-			id, err := uuid.Parse(idValue)
-			if err != nil {
-				return fmt.Errorf("parse pending outbox id: %w", err)
+		for _, conversationValue := range conversationValues {
+			if len(attempts) >= d.config.Batch {
+				break
 			}
-			var row struct {
-				ID                uuid.UUID
-				MessageID         uuid.UUID
-				IdempotencyKey    string
-				Payload           []byte
-				Attempts          int
-				FencingGeneration int64
-				LeaseOwner        string
+			conversationID, err := uuid.Parse(conversationValue)
+			if err != nil {
+				return fmt.Errorf("parse outbox conversation id: %w", err)
+			}
+			var locked struct {
+				ID uuid.UUID
 			}
 			if err := tx.Raw(`
-				UPDATE message_outbox
-				SET status = 'processing', lease_owner = ?, lease_expires_at = ?,
-					fencing_generation = fencing_generation + 1, attempts = attempts + 1
-				WHERE id = ? AND status = 'pending' AND available_at <= now()
-				RETURNING id, message_id, idempotency_key, payload, attempts, fencing_generation, lease_owner`,
-				d.config.Owner, leaseExpires, id).Scan(&row).Error; err != nil {
-				return fmt.Errorf("claim outbox row: %w", err)
+				SELECT id FROM conversations WHERE id = ? FOR UPDATE SKIP LOCKED`,
+				conversationID).Scan(&locked).Error; err != nil {
+				return fmt.Errorf("lock outbox conversation: %w", err)
 			}
-			if row.ID == uuid.Nil {
+			if locked.ID == uuid.Nil {
 				continue
 			}
-			var payload struct {
-				Recipient string `json:"recipient"`
-				Text      string `json:"text"`
+			for len(attempts) < d.config.Batch {
+				var idValue string
+				if err := tx.Raw(`
+					SELECT o.id
+					FROM message_outbox AS o
+					JOIN messages AS m ON m.id = o.message_id
+					WHERE m.conversation_id = ? AND o.status = 'pending' AND o.available_at <= now()
+					ORDER BY o.available_at, o.id
+					LIMIT 1
+					FOR UPDATE OF o`, conversationID).Scan(&idValue).Error; err != nil {
+					return fmt.Errorf("select pending outbox row: %w", err)
+				}
+				if idValue == "" {
+					break
+				}
+				id, err := uuid.Parse(idValue)
+				if err != nil {
+					return fmt.Errorf("parse pending outbox id: %w", err)
+				}
+				var row struct {
+					ID                uuid.UUID
+					MessageID         uuid.UUID
+					IdempotencyKey    string
+					Payload           []byte
+					Attempts          int
+					FencingGeneration int64
+					LeaseOwner        string
+				}
+				if err := tx.Raw(`
+					UPDATE message_outbox
+					SET status = 'processing', lease_owner = ?, lease_expires_at = ?,
+						fencing_generation = fencing_generation + 1, attempts = attempts + 1
+					WHERE id = ? AND status = 'pending' AND available_at <= now()
+					RETURNING id, message_id, idempotency_key, payload, attempts, fencing_generation, lease_owner`,
+					d.config.Owner, leaseExpires, id).Scan(&row).Error; err != nil {
+					return fmt.Errorf("claim outbox row: %w", err)
+				}
+				if row.ID == uuid.Nil {
+					continue
+				}
+				var payload struct {
+					Recipient string `json:"recipient"`
+					Text      string `json:"text"`
+				}
+				_ = json.Unmarshal(row.Payload, &payload)
+				attempts = append(attempts, OutboxAttempt{
+					ID: row.ID, MessageID: row.MessageID, IdempotencyKey: row.IdempotencyKey,
+					Recipient: payload.Recipient, Text: payload.Text,
+					Attempts: row.Attempts, FencingGeneration: row.FencingGeneration,
+					LeaseOwner: row.LeaseOwner,
+				})
 			}
-			_ = json.Unmarshal(row.Payload, &payload)
-			attempts = append(attempts, OutboxAttempt{
-				ID: row.ID, MessageID: row.MessageID, IdempotencyKey: row.IdempotencyKey,
-				Recipient: payload.Recipient, Text: payload.Text,
-				Attempts: row.Attempts, FencingGeneration: row.FencingGeneration,
-				LeaseOwner: row.LeaseOwner,
-			})
 		}
 		return nil
 	})
@@ -332,159 +386,322 @@ func (d *OutboxDispatcher) claim(ctx context.Context) ([]OutboxAttempt, error) {
 }
 
 func (d *OutboxDispatcher) dispatch(ctx context.Context, attempt OutboxAttempt) error {
+	conversationID, err := d.conversationIDForMessage(ctx, attempt.MessageID)
+	if err != nil {
+		return err
+	}
+	if conversationID == uuid.Nil {
+		return ErrOutboxLeaseLost
+	}
+	// Hold the conversation row lock across fence check, provider call, and
+	// terminal state write so takeover cannot commit between fence and send.
+	// The transaction context is detached from shutdown cancellation so an
+	// already-started provider send always persists its outcome.
+	txCtx, txCancel := context.WithTimeout(context.WithoutCancel(ctx), d.config.RequestTimeout+10*time.Second)
+	defer txCancel()
+	tx := d.store.db.WithContext(txCtx).Begin()
+	if tx.Error != nil {
+		return fmt.Errorf("begin outbox dispatch: %w", tx.Error)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback().Error
+		}
+	}()
+	var locked struct {
+		ID uuid.UUID
+	}
+	if err := tx.Raw(`SELECT id FROM conversations WHERE id = ? FOR UPDATE`, conversationID).Scan(&locked).Error; err != nil {
+		return fmt.Errorf("lock outbox conversation: %w", err)
+	}
+	if locked.ID == uuid.Nil {
+		return ErrOutboxLeaseLost
+	}
+	fenced, err := d.fenceBeforeSendTx(tx, attempt)
+	if err != nil {
+		return err
+	}
+	if fenced {
+		if err := tx.Commit().Error; err != nil {
+			return fmt.Errorf("commit fenced outbox: %w", err)
+		}
+		committed = true
+		return nil
+	}
 	if strings.TrimSpace(attempt.Recipient) == "" || strings.TrimSpace(attempt.Text) == "" {
-		return d.finishRejected(ctx, attempt, CodeDeliveryRejected)
+		if err := d.finishRejectedTx(tx, attempt, CodeDeliveryRejected); err != nil {
+			return err
+		}
+		return commitOutboxTx(tx, &committed)
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, d.config.RequestTimeout)
-	defer cancel()
-	result, err := d.client.SendText(requestCtx, attempt.Recipient, attempt.Text)
-	resultCtx, resultCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer resultCancel()
-	if err == nil {
-		return d.finishSent(resultCtx, attempt, result)
+	result, sendErr := d.client.SendText(requestCtx, attempt.Recipient, attempt.Text)
+	cancel()
+	var finishErr error
+	if sendErr == nil {
+		finishErr = d.finishSentTx(tx, attempt, result)
+	} else {
+		var sendError *SendError
+		switch {
+		case !errors.As(sendErr, &sendError):
+			finishErr = d.finishAmbiguousTx(tx, attempt, CodeDeliveryAmbiguous, map[string]any{"reason": "unclassified_send_error"})
+		case sendError.StatusCode == http.StatusTooManyRequests || sendError.StatusCode == http.StatusServiceUnavailable:
+			finishErr = d.finishRetryTx(tx, attempt, CodeDeliveryRetryable, map[string]any{"http_status": sendError.StatusCode})
+		case sendError.StatusCode == http.StatusBadRequest || sendError.StatusCode == http.StatusUnauthorized ||
+			sendError.StatusCode == http.StatusForbidden || sendError.StatusCode == http.StatusNotFound ||
+			sendError.StatusCode == http.StatusUnprocessableEntity:
+			finishErr = d.finishRejectedTx(tx, attempt, CodeDeliveryRejected)
+		case sendError.Wrote || sendError.StatusCode != 0:
+			finishErr = d.finishAmbiguousTx(tx, attempt, CodeDeliveryAmbiguous, map[string]any{"http_status": sendError.StatusCode})
+		case ctx.Err() != nil:
+			finishErr = d.finishRetryTx(tx, attempt, CodeDeliveryRetryable, map[string]any{"reason": "shutdown"})
+		default:
+			finishErr = d.finishRetryTx(tx, attempt, CodeDeliveryRetryable, nil)
+		}
 	}
-	var sendErr *SendError
-	if !errors.As(err, &sendErr) {
-		return d.finishAmbiguous(resultCtx, attempt, CodeDeliveryAmbiguous, map[string]any{"reason": "unclassified_send_error"})
+	if finishErr != nil {
+		return finishErr
 	}
-	if sendErr.StatusCode == http.StatusTooManyRequests || sendErr.StatusCode == http.StatusServiceUnavailable {
-		return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, map[string]any{"http_status": sendErr.StatusCode})
+	return commitOutboxTx(tx, &committed)
+}
+
+func commitOutboxTx(tx *gorm.DB, committed *bool) error {
+	if err := tx.Commit().Error; err != nil {
+		return fmt.Errorf("commit outbox outcome: %w", err)
 	}
-	switch sendErr.StatusCode {
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
-		return d.finishRejected(resultCtx, attempt, CodeDeliveryRejected)
+	*committed = true
+	return nil
+}
+
+func (d *OutboxDispatcher) conversationIDForMessage(ctx context.Context, messageID uuid.UUID) (uuid.UUID, error) {
+	var row struct {
+		ConversationID uuid.UUID
 	}
-	if sendErr.Wrote || sendErr.StatusCode != 0 {
-		return d.finishAmbiguous(resultCtx, attempt, CodeDeliveryAmbiguous, map[string]any{"http_status": sendErr.StatusCode})
+	if err := d.store.db.WithContext(ctx).Raw(`
+		SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&row).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("resolve outbox conversation: %w", err)
 	}
-	if ctx.Err() != nil {
-		return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, map[string]any{"reason": "shutdown"})
+	return row.ConversationID, nil
+}
+
+func lockConversations(tx *gorm.DB, values []uuid.UUID) (map[uuid.UUID]bool, error) {
+	unique := make(map[uuid.UUID]struct{}, len(values))
+	for _, value := range values {
+		if value != uuid.Nil {
+			unique[value] = struct{}{}
+		}
 	}
-	return d.finishRetry(resultCtx, attempt, CodeDeliveryRetryable, nil)
+	ids := make([]uuid.UUID, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	locked := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		var row struct {
+			ID uuid.UUID
+		}
+		if err := tx.Raw(`
+			SELECT id FROM conversations WHERE id = ? FOR UPDATE SKIP LOCKED`, id).Scan(&row).Error; err != nil {
+			return nil, fmt.Errorf("lock conversation: %w", err)
+		}
+		if row.ID != uuid.Nil {
+			locked[id] = true
+		}
+	}
+	return locked, nil
+}
+
+func (d *OutboxDispatcher) withAttemptTx(ctx context.Context, attempt OutboxAttempt, fn func(tx *gorm.DB) error) error {
+	conversationID, err := d.conversationIDForMessage(ctx, attempt.MessageID)
+	if err != nil {
+		return err
+	}
+	if conversationID == uuid.Nil {
+		return ErrOutboxLeaseLost
+	}
+	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked struct {
+			ID uuid.UUID
+		}
+		if err := tx.Raw(`SELECT id FROM conversations WHERE id = ? FOR UPDATE`, conversationID).Scan(&locked).Error; err != nil {
+			return fmt.Errorf("lock outbox conversation: %w", err)
+		}
+		if locked.ID == uuid.Nil {
+			return ErrOutboxLeaseLost
+		}
+		return fn(tx)
+	})
+}
+
+func (d *OutboxDispatcher) fenceBeforeSendTx(tx *gorm.DB, attempt OutboxAttempt) (bool, error) {
+	fenced := false
+	var row struct {
+		Status            string
+		FencingGeneration int64
+		LeaseOwner        *string
+		SenderType        string
+		HandlingMode      string
+		HandlingRevision  int64
+		RunRevision       *int64
+	}
+	if err := tx.Raw(`
+		SELECT o.status, o.fencing_generation, o.lease_owner,
+			m.sender_type, COALESCE(c.handling_mode, 'ai') AS handling_mode,
+			c.handling_revision, runs.handling_revision AS run_revision
+		FROM message_outbox AS o
+		JOIN messages AS m ON m.id = o.message_id
+		JOIN conversations AS c ON c.id = m.conversation_id
+		LEFT JOIN agent_runs AS runs ON runs.id = m.agent_run_id
+		WHERE o.id = ? FOR UPDATE OF o, m`,
+		attempt.ID).Scan(&row).Error; err != nil {
+		return false, fmt.Errorf("load outbox fence state: %w", err)
+	}
+	if row.Status != "processing" || row.FencingGeneration != attempt.FencingGeneration ||
+		row.LeaseOwner == nil || *row.LeaseOwner != attempt.LeaseOwner {
+		return false, ErrOutboxLeaseLost
+	}
+	if row.SenderType != "agent" {
+		return false, nil
+	}
+	if row.HandlingMode == "ai" && (row.RunRevision == nil || *row.RunRevision == row.HandlingRevision) {
+		return false, nil
+	}
+	if err := tx.Exec(`
+		UPDATE message_outbox
+		SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+		attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner).Error; err != nil {
+		return false, fmt.Errorf("cancel fenced outbox row: %w", err)
+	}
+	if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
+		return false, fmt.Errorf("fail fenced outbox message: %w", err)
+	}
+	fenced = true
+	return fenced, nil
 }
 
 func (d *OutboxDispatcher) finishSent(ctx context.Context, attempt OutboxAttempt, result SendTextResult) error {
-	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		updated := tx.Exec(`
-			UPDATE message_outbox
-			SET status = 'sent', lease_owner = NULL, lease_expires_at = NULL, last_error = NULL
-			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
-			attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
-		if updated.Error != nil {
-			return fmt.Errorf("mark outbox sent: %w", updated.Error)
-		}
-		if updated.RowsAffected != 1 {
-			return ErrOutboxLeaseLost
-		}
-		var providerID *string
-		if result.ProviderMessageID != "" {
-			value := result.ProviderMessageID
-			providerID = &value
-		}
-		providerResponse := map[string]any{"status": DeliveryAccepted}
-		if providerID != nil {
-			providerResponse["provider_message_id"] = *providerID
-		}
-		encoded, _ := json.Marshal(providerResponse)
-		if err := tx.Exec(`
-			INSERT INTO message_deliveries (outbox_id, provider_message_id, status, provider_response)
-			VALUES (?, ?, 'accepted', ?::jsonb)`,
-			attempt.ID, providerID, string(encoded)).Error; err != nil {
-			return fmt.Errorf("persist accepted delivery: %w", err)
-		}
-		if err := tx.Exec(`
-			UPDATE messages SET status = 'sent', provider_message_id = COALESCE(?, provider_message_id)
-			WHERE id = ?`, providerID, attempt.MessageID).Error; err != nil {
-			return fmt.Errorf("mark outbound message sent: %w", err)
-		}
-		return nil
+	return d.withAttemptTx(ctx, attempt, func(tx *gorm.DB) error {
+		return d.finishSentTx(tx, attempt, result)
 	})
 }
 
-func (d *OutboxDispatcher) finishRejected(ctx context.Context, attempt OutboxAttempt, code string) error {
-	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		updated := tx.Exec(`
-			UPDATE message_outbox
-			SET status = 'failed', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
-			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
-			code, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
-		if updated.Error != nil {
-			return fmt.Errorf("mark outbox rejected: %w", updated.Error)
-		}
-		if updated.RowsAffected != 1 {
-			return ErrOutboxLeaseLost
-		}
-		if err := insertFailedDelivery(tx, attempt.ID, nil, code, nil); err != nil {
-			return err
-		}
-		if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
-			return fmt.Errorf("fail outbound message: %w", err)
-		}
-		return nil
-	})
+func (d *OutboxDispatcher) finishSentTx(tx *gorm.DB, attempt OutboxAttempt, result SendTextResult) error {
+	updated := tx.Exec(`
+		UPDATE message_outbox
+		SET status = 'sent', lease_owner = NULL, lease_expires_at = NULL, last_error = NULL
+		WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+		attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	if updated.Error != nil {
+		return fmt.Errorf("mark outbox sent: %w", updated.Error)
+	}
+	if updated.RowsAffected != 1 {
+		return ErrOutboxLeaseLost
+	}
+	var providerID *string
+	if result.ProviderMessageID != "" {
+		value := result.ProviderMessageID
+		providerID = &value
+	}
+	providerResponse := map[string]any{"status": DeliveryAccepted}
+	if providerID != nil {
+		providerResponse["provider_message_id"] = *providerID
+	}
+	encoded, _ := json.Marshal(providerResponse)
+	if err := tx.Exec(`
+		INSERT INTO message_deliveries (outbox_id, provider_message_id, status, provider_response)
+		VALUES (?, ?, 'accepted', ?::jsonb)`,
+		attempt.ID, providerID, string(encoded)).Error; err != nil {
+		return fmt.Errorf("persist accepted delivery: %w", err)
+	}
+	if err := tx.Exec(`
+		UPDATE messages SET status = 'sent', provider_message_id = COALESCE(?, provider_message_id)
+		WHERE id = ?`, providerID, attempt.MessageID).Error; err != nil {
+		return fmt.Errorf("mark outbound message sent: %w", err)
+	}
+	return nil
 }
 
-func (d *OutboxDispatcher) finishAmbiguous(ctx context.Context, attempt OutboxAttempt, code string, details map[string]any) error {
-	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		updated := tx.Exec(`
-			UPDATE message_outbox
-			SET status = 'dead_lettered', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
-			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
-			code, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
-		if updated.Error != nil {
-			return fmt.Errorf("mark outbox ambiguous: %w", updated.Error)
-		}
-		if updated.RowsAffected != 1 {
-			return ErrOutboxLeaseLost
-		}
-		if err := insertFailedDelivery(tx, attempt.ID, nil, code, details); err != nil {
-			return err
-		}
-		if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
-			return fmt.Errorf("fail ambiguous outbound message: %w", err)
-		}
-		return nil
-	})
+func (d *OutboxDispatcher) finishRejectedTx(tx *gorm.DB, attempt OutboxAttempt, code string) error {
+	updated := tx.Exec(`
+		UPDATE message_outbox
+		SET status = 'failed', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+		code, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	if updated.Error != nil {
+		return fmt.Errorf("mark outbox rejected: %w", updated.Error)
+	}
+	if updated.RowsAffected != 1 {
+		return ErrOutboxLeaseLost
+	}
+	if err := insertFailedDelivery(tx, attempt.ID, nil, code, nil); err != nil {
+		return err
+	}
+	if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
+		return fmt.Errorf("fail outbound message: %w", err)
+	}
+	return nil
 }
 
-func (d *OutboxDispatcher) finishRetry(ctx context.Context, attempt OutboxAttempt, code string, details map[string]any) error {
+func (d *OutboxDispatcher) finishAmbiguousTx(tx *gorm.DB, attempt OutboxAttempt, code string, details map[string]any) error {
+	updated := tx.Exec(`
+		UPDATE message_outbox
+		SET status = 'dead_lettered', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+		code, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	if updated.Error != nil {
+		return fmt.Errorf("mark outbox ambiguous: %w", updated.Error)
+	}
+	if updated.RowsAffected != 1 {
+		return ErrOutboxLeaseLost
+	}
+	if err := insertFailedDelivery(tx, attempt.ID, nil, code, details); err != nil {
+		return err
+	}
+	if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
+		return fmt.Errorf("fail ambiguous outbound message: %w", err)
+	}
+	return nil
+}
+
+func (d *OutboxDispatcher) finishRetryTx(tx *gorm.DB, attempt OutboxAttempt, code string, details map[string]any) error {
 	exhausted := attempt.Attempts >= d.config.MaxAttempts
 	lastError := code
 	if exhausted {
 		lastError = CodeDeliveryRetryExhausted
 	}
 	availableAt := time.Now().UTC().Add(retryBackoff(attempt.Attempts, d.config.RetryInterval))
-	return d.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var updated *gorm.DB
-		if exhausted {
-			updated = tx.Exec(`
-				UPDATE message_outbox
-				SET status = 'dead_lettered', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
-				WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
-				lastError, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
-		} else {
-			updated = tx.Exec(`
-				UPDATE message_outbox
-				SET status = 'pending', available_at = ?, last_error = ?, lease_owner = NULL, lease_expires_at = NULL
-				WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
-				availableAt, lastError, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	var updated *gorm.DB
+	if exhausted {
+		updated = tx.Exec(`
+			UPDATE message_outbox
+			SET status = 'dead_lettered', last_error = ?, lease_owner = NULL, lease_expires_at = NULL
+			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+			lastError, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	} else {
+		updated = tx.Exec(`
+			UPDATE message_outbox
+			SET status = 'pending', available_at = ?, last_error = ?, lease_owner = NULL, lease_expires_at = NULL
+			WHERE id = ? AND status = 'processing' AND fencing_generation = ? AND lease_owner = ?`,
+			availableAt, lastError, attempt.ID, attempt.FencingGeneration, attempt.LeaseOwner)
+	}
+	if updated.Error != nil {
+		return fmt.Errorf("schedule outbox retry: %w", updated.Error)
+	}
+	if updated.RowsAffected != 1 {
+		return ErrOutboxLeaseLost
+	}
+	if err := insertFailedDelivery(tx, attempt.ID, nil, code, details); err != nil {
+		return err
+	}
+	if exhausted {
+		if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
+			return fmt.Errorf("fail exhausted outbound message: %w", err)
 		}
-		if updated.Error != nil {
-			return fmt.Errorf("schedule outbox retry: %w", updated.Error)
-		}
-		if updated.RowsAffected != 1 {
-			return ErrOutboxLeaseLost
-		}
-		if err := insertFailedDelivery(tx, attempt.ID, nil, code, details); err != nil {
-			return err
-		}
-		if exhausted {
-			if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", attempt.MessageID).Error; err != nil {
-				return fmt.Errorf("fail exhausted outbound message: %w", err)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func insertFailedDelivery(tx *gorm.DB, outboxID uuid.UUID, providerMessageID *string, code string, details map[string]any) error {

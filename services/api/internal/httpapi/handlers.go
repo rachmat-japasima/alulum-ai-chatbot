@@ -13,12 +13,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/adminusers"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/authrecovery"
 	conversationapp "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/education"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/monitoring"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffinvitation"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
@@ -32,6 +34,8 @@ type handlers struct {
 	authRecovery      *authrecovery.Service
 	audit             *audit.Service
 	staffAdmin        *staffadmin.Service
+	adminUsers        *adminusers.Service
+	monitoring        *monitoring.Service
 	whatsappIngestor  whatsapp.Ingestor
 	wahaWebhookSecret string
 	wahaSession       string
@@ -235,6 +239,10 @@ func (h handlers) streamConversationMessage(c *gin.Context) {
 		h.replayExistingSubmission(c, submission.Existing)
 		return
 	}
+	if submission.Human != nil {
+		h.streamHumanSubmission(c, submission.Human)
+		return
+	}
 	if submission.Pending == nil {
 		_ = c.Error(errors.New("message submission returned without an execution"))
 		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "An internal error occurred.", nil)
@@ -254,6 +262,56 @@ func (h handlers) streamConversationMessage(c *gin.Context) {
 			_ = c.Error(err)
 		}
 	}
+}
+
+func (h handlers) streamHumanSubmission(c *gin.Context, human *conversationapp.HumanSubmission) {
+	c.Header("X-Conversation-ID", human.ConversationID.String())
+	if human.Existing {
+		c.Header("X-Idempotency-Replay", "true")
+	}
+	flusher, ok := beginHumanEventStream(c, human.ConversationID)
+	if !ok {
+		return
+	}
+	handlingData, err := json.Marshal(map[string]any{
+		"mode":            "human",
+		"conversation_id": human.ConversationID,
+		"message_id":      human.MessageID,
+	})
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	events := []agent_gateway.FrontendEvent{
+		{Type: "start"},
+		{Type: "data-handling", ID: "handling-" + human.MessageID.String(), Data: handlingData},
+		{Type: "finish"},
+	}
+	for _, event := range events {
+		if err := writeFrontendEvent(c, flusher, event); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
+}
+
+func beginHumanEventStream(c *gin.Context, conversationID uuid.UUID) (http.Flusher, bool) {
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		_ = c.Error(errors.New("streaming response writer is unavailable"))
+		writeError(c, http.StatusInternalServerError, "STREAMING_UNAVAILABLE", "Streaming is unavailable.", nil)
+		return nil, false
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache, no-transform")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Header("X-Vercel-AI-UI-Message-Stream", "v1")
+	c.Header("X-Conversation-ID", conversationID.String())
+	c.Status(http.StatusOK)
+	c.Writer.WriteHeaderNow()
+	flusher.Flush()
+	return flusher, true
 }
 
 func (h handlers) replayExistingSubmission(c *gin.Context, existing *conversationapp.ExistingExecution) {
@@ -445,6 +503,10 @@ func (h handlers) writeConversationError(c *gin.Context, err error) bool {
 		writeError(c, http.StatusUnprocessableEntity, "INVALID_RETRY_REFERENCE", "retry_of_run_id must identify a prior failed, cancelled, or timed-out execution in this conversation.", nil)
 	case errors.Is(err, conversationapp.ErrInvalidTransition):
 		writeError(c, http.StatusConflict, "INVALID_EXECUTION_STATE", "The execution is not in a valid state for this action.", nil)
+	case errors.Is(err, conversationapp.ErrHandlingModeConflict):
+		writeError(c, http.StatusConflict, "HANDLING_MODE_CONFLICT", "The conversation is in human handling mode.", nil)
+	case errors.Is(err, conversationapp.ErrHandlingFenced):
+		writeError(c, http.StatusConflict, "HANDLING_MODE_CONFLICT", "The execution was fenced by a conversation handling change.", nil)
 	case errors.Is(err, conversationapp.ErrRuntimeUnavailable):
 		writeError(c, http.StatusServiceUnavailable, "AGENT_RUNTIME_UNAVAILABLE", "The agent runtime is not configured.", nil)
 	case errors.Is(err, conversationapp.ErrShuttingDown):

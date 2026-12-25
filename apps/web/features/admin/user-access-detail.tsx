@@ -54,6 +54,7 @@ export function UserAccessDetailView({
   const [units, setUnits] = useState<EducationUnit[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -130,6 +131,12 @@ export function UserAccessDetailView({
         <UserStatusBadge status={user.status} />
       </div>
 
+      {notice ? (
+        <Callout tone="success" action={<Button variant="outline" className="h-11" onClick={() => setNotice(null)}>Tutup</Button>}>
+          {notice}
+        </Callout>
+      ) : null}
+
       {!canManage ? (
         <Callout tone="warning">
           Anda tidak memiliki izin users.manage/roles.manage. Halaman ini hanya
@@ -181,6 +188,7 @@ export function UserAccessDetailView({
                     catalog={catalog}
                     units={units}
                     onSaved={() => setReload((value) => value + 1)}
+                    onNotice={setNotice}
                   />
                 ) : null}
               </div>
@@ -196,6 +204,7 @@ export function UserAccessDetailView({
                 catalog={catalog}
                 units={units}
                 onSaved={() => setReload((value) => value + 1)}
+                onNotice={setNotice}
               />
             </div>
           ) : null}
@@ -230,12 +239,14 @@ function AssignmentForm({
   catalog,
   units,
   onSaved,
+  onNotice: setNoticeParent,
 }: {
   userId: string;
   assignment: AdminAssignment | null;
   catalog: AccessCatalog | null;
   units: EducationUnit[];
   onSaved: () => void;
+  onNotice: (message: string | null) => void;
 }) {
   const [roleKey, setRoleKey] = useState("");
   const [scopeType, setScopeType] = useState<AssignmentScopeType>(
@@ -246,11 +257,10 @@ function AssignmentForm({
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   function resetKey() {
     setIdempotencyKey(null);
-    setNotice(null);
+    setNoticeParent(null);
   }
 
   function toggleUnit(id: string) {
@@ -264,7 +274,7 @@ function AssignmentForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setNotice(null);
+    setNoticeParent(null);
     if (scopeType === "selected_units" && unitIds.length === 0) {
       setError("Minimal satu unit harus dipilih untuk cakupan selected_units.");
       return;
@@ -295,14 +305,14 @@ function AssignmentForm({
           },
           key,
         );
-        setNotice("Assignment diperbarui dan dicatat di audit.");
+        setNoticeParent("Assignment diperbarui dan dicatat di audit.");
       } else {
         await createAssignment(
           userId,
           { role_key: roleKey, scope_type: scopeType, education_unit_ids: scopedUnits },
           key,
         );
-        setNotice("Assignment dibuat dan dicatat di audit.");
+        setNoticeParent("Assignment dibuat dan dicatat di audit.");
       }
       setIdempotencyKey(null);
       onSaved();
@@ -407,7 +417,6 @@ function AssignmentForm({
       ) : null}
 
       {error ? <Callout tone="danger">{error}</Callout> : null}
-      {notice ? <Callout tone="success">{notice}</Callout> : null}
 
       <Button type="submit" className="h-11" disabled={pending || (!assignment && !roleKey)}>
         <Check aria-hidden />

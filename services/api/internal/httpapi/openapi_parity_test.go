@@ -214,9 +214,9 @@ func parseOpenAPISpec(path string) (map[string]struct{}, []string, error) {
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 
 		if index := strings.Index(line, "$ref: "); index >= 0 {
-			ref := strings.Trim(strings.TrimSpace(line[index+len("$ref: "):]), `"`)
+			ref := strings.Trim(strings.TrimSpace(line[index+len("$ref: "):]), `"'`)
 			if fields := strings.Fields(ref); len(fields) > 0 {
-				ref = strings.Trim(fields[0], `"`)
+				ref = strings.Trim(fields[0], `"'`)
 			}
 			if strings.HasPrefix(ref, "#/components/") {
 				componentRefs[strings.TrimPrefix(ref, "#/components/")] = struct{}{}

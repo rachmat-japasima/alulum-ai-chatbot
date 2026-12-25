@@ -106,6 +106,53 @@ func (e *whatsappIntegrationEnv) inboundMessage(t *testing.T, address, body stri
 	return event.ID, message.ID, message.ConversationID, jobID, address
 }
 
+func TestIntegrationInboundWorkerSkipsHumanModeJob(t *testing.T) {
+	env := newWhatsappIntegrationEnv(t)
+	_, messageID, conversationID, jobID, _ := env.inboundMessage(t, "", "Pertanyaan mode manusia")
+	if err := env.client.DB.Exec(`
+		UPDATE conversations SET handling_mode = 'human', handling_revision = 2 WHERE id = ?`, conversationID).Error; err != nil {
+		t.Fatal(err)
+	}
+	runtime := completingWhatsAppRuntime("tidak boleh dipanggil")
+	worker, err := NewInboundWorker(env.store, runtime, testInboundConfig("worker-human-mode"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := worker.ProcessOnce(context.Background())
+	if err != nil || processed != 0 {
+		t.Fatalf("processed=%d err=%v", processed, err)
+	}
+	if len(runtime.snapshot()) != 0 {
+		t.Fatalf("human-mode inbound invoked runtime: %d", len(runtime.snapshot()))
+	}
+	var job struct {
+		Status         string
+		SkipReason     *string
+		LeaseOwner     *string
+		LeaseExpiresAt *time.Time
+		AgentRunID     *uuid.UUID
+	}
+	if err := env.client.DB.Raw(`
+		SELECT status, skip_reason, lease_owner, lease_expires_at, agent_run_id
+		FROM whatsapp_inbound_jobs WHERE id = ?`, jobID).Scan(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "skipped" || job.SkipReason == nil || *job.SkipReason != "HUMAN_MODE" ||
+		job.LeaseOwner != nil || job.LeaseExpiresAt != nil || job.AgentRunID != nil {
+		t.Fatalf("unexpected human-mode job: %+v", job)
+	}
+	if count := env.count(`SELECT count(*) FROM agent_runs WHERE conversation_id = ?`, conversationID); count != 0 {
+		t.Fatalf("human-mode inbound created %d runs", count)
+	}
+	if count := env.count(`SELECT count(*) FROM messages WHERE id = ? AND direction = 'inbound'`, messageID); count != 1 {
+		t.Fatalf("human-mode inbound message lost: %d", count)
+	}
+	var messageStatus string
+	if err := env.client.DB.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+		t.Fatalf("human-mode skipped inbound message status=%q err=%v", messageStatus, err)
+	}
+}
+
 func TestIntegrationInboundWorkerCompletesMessageAndQueuesOutbox(t *testing.T) {
 	env := newWhatsappIntegrationEnv(t)
 	_, messageID, conversationID, jobID, address := env.inboundMessage(t, "", "Pertanyaan wali")

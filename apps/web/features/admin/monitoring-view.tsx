@@ -107,7 +107,7 @@ export function MonitoringView() {
         </span>
       </Callout>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <MonitoringCard
           icon={<Database className="size-4" aria-hidden />}
           title="PostgreSQL"
@@ -289,21 +289,21 @@ function MonitoringCard({
   note?: string;
 }) {
   return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-2 space-y-0">
-        <div className="flex min-w-0 items-start gap-3">
+    <Card className="min-w-0">
+      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
             {icon}
           </div>
           <div className="min-w-0">
-            <CardTitle className="text-sm">{title}</CardTitle>
+            <CardTitle className="break-words text-sm">{title}</CardTitle>
             <p className="text-xs text-muted-foreground">{hint}</p>
           </div>
         </div>
-        {badge}
+        <div className="shrink-0">{badge}</div>
       </CardHeader>
       <CardContent className="space-y-2">
-        <p className="text-sm font-medium">{metric}</p>
+        <p className="text-sm font-medium break-words">{metric}</p>
         <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
           <Activity className="size-3" aria-hidden />
           Diperiksa {formatDateTime(checkedAt)} WIB
@@ -318,7 +318,7 @@ function MonitoringCard({
             {errorCode}
           </p>
         ) : null}
-        {note ? <p className="text-xs leading-relaxed text-muted-foreground">{note}</p> : null}
+        {note ? <p className="text-xs leading-relaxed text-muted-foreground break-words">{note}</p> : null}
       </CardContent>
     </Card>
   );

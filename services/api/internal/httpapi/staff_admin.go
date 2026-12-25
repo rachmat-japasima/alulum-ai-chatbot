@@ -29,6 +29,8 @@ func (h handlers) setStaffStatus(c *gin.Context) {
 			writeError(c, http.StatusBadRequest, "INVALID_STAFF_TARGET", "The staff target is invalid.", nil)
 		case errors.Is(err, staffadmin.ErrLastSuperAdmin):
 			writeError(c, http.StatusConflict, "LAST_SUPER_ADMIN", "The last active Super Admin cannot be deactivated.", nil)
+		case errors.Is(err, staffadmin.ErrAuditUnavailable):
+			writeError(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Security auditing is unavailable.", nil)
 		default:
 			_ = c.Error(err)
 			writeError(c, http.StatusServiceUnavailable, "STAFF_ADMIN_UNAVAILABLE", "Staff administration is unavailable.", nil)

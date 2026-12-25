@@ -49,7 +49,8 @@ func (s *PostgresStore) CreateConversation(ctx context.Context, ownerUserID, edu
 	err = s.db.WithContext(ctx).Raw(`
 		INSERT INTO conversations (channel_id, owner_user_id, education_unit_id, title)
 		VALUES (?, ?, ?, ?)
-		RETURNING id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at`, channelID, ownerUserID, educationUnitID, title).
+		RETURNING id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at,
+			COALESCE(handling_mode, 'ai') AS handling_mode, assigned_user_id, handling_revision`, channelID, ownerUserID, educationUnitID, title).
 		Scan(&conversation).Error
 	if err != nil {
 		return Conversation{}, fmt.Errorf("create conversation: %w", err)
@@ -61,7 +62,8 @@ func (s *PostgresStore) CreateConversation(ctx context.Context, ownerUserID, edu
 func (s *PostgresStore) GetConversation(ctx context.Context, conversationID, ownerUserID uuid.UUID) (Conversation, error) {
 	var conversation Conversation
 	err := s.db.WithContext(ctx).Raw(`
-		SELECT id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at
+		SELECT id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at,
+			COALESCE(handling_mode, 'ai') AS handling_mode, assigned_user_id, handling_revision
 		FROM conversations
 		WHERE id = ? AND owner_user_id = ? AND education_unit_id IS NOT NULL`, conversationID, ownerUserID).
 		Scan(&conversation).Error
@@ -93,7 +95,7 @@ func (s *PostgresStore) ListConversations(ctx context.Context, ownerUserID uuid.
 	}
 	items := make([]Conversation, 0)
 	if err := base().
-		Select("id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at").
+		Select("id, owner_user_id, education_unit_id, title, status, last_message_at, created_at, updated_at, COALESCE(handling_mode, 'ai') AS handling_mode, assigned_user_id, handling_revision").
 		Order("COALESCE(last_message_at, created_at) DESC, id DESC").
 		Limit(limit).Offset(offset).Scan(&items).Error; err != nil {
 		return nil, 0, fmt.Errorf("list conversations: %w", err)
@@ -112,30 +114,59 @@ func (s *PostgresStore) ListMessages(ctx context.Context, conversationID uuid.UU
 	if err := base().Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("count messages: %w", err)
 	}
-	items := make([]Message, 0)
-	if err := base().
-		Select("id, conversation_id, direction, sender_type, content_type, content, status, metadata, created_at").
-		Order("created_at, id").
-		Limit(limit).Offset(offset).Scan(&items).Error; err != nil {
+	var rows []struct {
+		ID             uuid.UUID
+		ConversationID uuid.UUID
+		Direction      string
+		SenderType     string
+		ContentType    string
+		Content        string
+		Status         string
+		Metadata       []byte
+		CreatedAt      time.Time
+		SenderUserID   *uuid.UUID
+		SenderDisplay  *string
+	}
+	if err := s.db.WithContext(ctx).Table("messages AS m").
+		Select(`m.id, m.conversation_id, m.direction, m.sender_type, m.content_type, m.content, m.status,
+			m.metadata, m.created_at, m.sender_user_id, u.display_name AS sender_display`).
+		Joins("LEFT JOIN users AS u ON u.id = m.sender_user_id").
+		Where("m.conversation_id = ?", conversationID).
+		Order("m.created_at ASC, m.id ASC").
+		Limit(limit).Offset(offset).Scan(&rows).Error; err != nil {
 		return nil, 0, fmt.Errorf("list messages: %w", err)
 	}
-	for index := range items {
-		items[index].normalizeTimes()
+	items := make([]Message, 0, len(rows))
+	for _, row := range rows {
+		message := Message{
+			ID: row.ID, ConversationID: row.ConversationID, Direction: row.Direction,
+			SenderType: row.SenderType, ContentType: row.ContentType, Content: row.Content,
+			Status: row.Status, Metadata: row.Metadata, CreatedAt: row.CreatedAt, SenderUserID: row.SenderUserID,
+		}
+		if row.SenderUserID != nil && row.SenderDisplay != nil {
+			message.SenderUser = &UserRef{ID: *row.SenderUserID, DisplayName: *row.SenderDisplay}
+		}
+		message.normalizeTimes()
+		items = append(items, message)
 	}
 	return items, total, nil
 }
 
 func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutionParams) (Submission, error) {
 	var submission Submission
+	var humanConflict bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var conversation struct {
-			ID              uuid.UUID
-			ChannelID       uuid.UUID
-			EducationUnitID uuid.UUID
-			Status          string
+			ID               uuid.UUID
+			ChannelID        uuid.UUID
+			EducationUnitID  uuid.UUID
+			Status           string
+			HandlingMode     string
+			HandlingRevision int64
 		}
 		err := tx.Raw(`
-			SELECT id, channel_id, education_unit_id, status
+			SELECT id, channel_id, education_unit_id, status,
+				COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
 			FROM conversations
 			WHERE id = ? AND owner_user_id = ?
 			FOR UPDATE`, params.ConversationID, params.OwnerUserID).Scan(&conversation).Error
@@ -157,6 +188,31 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 				return ErrIdempotencyKeyReused
 			}
 			submission.Existing = existing
+			return nil
+		}
+		humanExisting, humanConflictFound, err := loadHumanSubmissionEvent(tx, params.ConversationID, params.IdempotencyKey, params.RequestFingerprint)
+		if err != nil {
+			return err
+		}
+		if humanConflictFound {
+			humanConflict = true
+			return nil
+		}
+		if humanExisting != nil {
+			submission.Human = humanExisting
+			return nil
+		}
+		if conversation.HandlingMode == "human" {
+			human, conflict, err := persistHumanSubmission(tx, params.ConversationID, conversation.ChannelID, params.Content,
+				params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				humanConflict = true
+				return nil
+			}
+			submission.Human = human
 			return nil
 		}
 		var retryTrigger struct {
@@ -226,11 +282,12 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 			INSERT INTO agent_runs (
 				id, conversation_id, trigger_message_id, request_id, trace_id, status,
 				tool_policy, idempotency_key, request_fingerprint, retry_of_run_id,
-				lease_expires_at, dispatch_state, recovery_state
+				lease_expires_at, dispatch_state, recovery_state, handling_revision
 			)
-			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb, ?, ?, ?, ?, 'prepared', 'normal')`,
+			VALUES (?, ?, ?, ?, ?, 'queued', ?::jsonb, ?, ?, ?, ?, 'prepared', 'normal', ?)`,
 			runID, params.ConversationID, messageID, runID.String(), params.TraceID,
 			string(policy), params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID, leaseExpiresAt,
+			conversation.HandlingRevision,
 		).Error; err != nil {
 			return fmt.Errorf("persist queued execution: %w", err)
 		}
@@ -244,7 +301,169 @@ func (s *PostgresStore) StartExecution(ctx context.Context, params StartExecutio
 	if err != nil {
 		return Submission{}, err
 	}
+	if humanConflict {
+		return Submission{}, ErrHandlingModeConflict
+	}
 	return submission, nil
+}
+
+// SubmitHumanMessage resolves conversation-wide idempotency and persists an
+// owner web inbound message while the conversation is in human handling mode.
+// The bool reports whether the request was handled; false leaves state
+// untouched so the caller can fall back to the AI path.
+func (s *PostgresStore) SubmitHumanMessage(ctx context.Context, params HumanSubmitParams) (Submission, bool, error) {
+	var submission Submission
+	var handled bool
+	var humanConflict bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var conversation struct {
+			ID              uuid.UUID
+			ChannelID       uuid.UUID
+			EducationUnitID uuid.UUID
+			Status          string
+			HandlingMode    string
+		}
+		if err := tx.Raw(`
+			SELECT id, channel_id, education_unit_id, status, COALESCE(handling_mode, 'ai') AS handling_mode
+			FROM conversations
+			WHERE id = ? AND owner_user_id = ?
+			FOR UPDATE`, params.ConversationID, params.OwnerUserID).Scan(&conversation).Error; err != nil {
+			return fmt.Errorf("lock conversation: %w", err)
+		}
+		if conversation.ID == uuid.Nil {
+			return ErrNotFound
+		}
+		if conversation.Status != "active" {
+			return ErrInvalidTransition
+		}
+		existing, err := loadExistingExecution(tx, params.ConversationID, conversation.EducationUnitID, params.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if existing.RequestFingerprint != params.RequestFingerprint {
+				return ErrIdempotencyKeyReused
+			}
+			submission.Existing = existing
+			handled = true
+			return nil
+		}
+		humanExisting, conflict, err := loadHumanSubmissionEvent(tx, params.ConversationID, params.IdempotencyKey, params.RequestFingerprint)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			humanConflict = true
+			handled = true
+			return nil
+		}
+		if humanExisting != nil {
+			submission.Human = humanExisting
+			handled = true
+			return nil
+		}
+		if conversation.HandlingMode != "human" {
+			return nil
+		}
+		handled = true
+		result, conflict, err := persistHumanSubmission(tx, params.ConversationID, conversation.ChannelID, params.Content,
+			params.IdempotencyKey, params.RequestFingerprint, params.RetryOfRunID)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			humanConflict = true
+			return nil
+		}
+		submission.Human = result
+		return nil
+	})
+	if err != nil {
+		return Submission{}, false, err
+	}
+	if humanConflict {
+		return Submission{}, handled, ErrHandlingModeConflict
+	}
+	return submission, handled, nil
+}
+
+func loadHumanSubmissionEvent(tx *gorm.DB, conversationID uuid.UUID, idempotencyKey, fingerprint string) (*HumanSubmission, bool, error) {
+	var existing struct {
+		Fingerprint string
+		Payload     []byte
+	}
+	if err := tx.Raw(`
+		SELECT request_fingerprint AS fingerprint, payload
+		FROM conversation_events
+		WHERE conversation_id = ? AND event_type = 'human_inbound'
+		  AND actor_user_id IS NULL AND idempotency_key = ?`,
+		conversationID, idempotencyKey).Scan(&existing).Error; err != nil {
+		return nil, false, fmt.Errorf("load human inbound idempotency record: %w", err)
+	}
+	if existing.Fingerprint == "" {
+		return nil, false, nil
+	}
+	if existing.Fingerprint != fingerprint {
+		return nil, false, ErrIdempotencyKeyReused
+	}
+	var payload struct {
+		ConversationID uuid.UUID `json:"conversation_id"`
+		MessageID      uuid.UUID `json:"message_id"`
+		CreatedAt      time.Time `json:"created_at"`
+		Conflict       bool      `json:"conflict"`
+	}
+	if err := json.Unmarshal(existing.Payload, &payload); err != nil {
+		return nil, false, fmt.Errorf("decode human inbound event: %w", err)
+	}
+	if payload.Conflict {
+		return nil, true, nil
+	}
+	submission := &HumanSubmission{ConversationID: payload.ConversationID, MessageID: payload.MessageID, CreatedAt: payload.CreatedAt, Existing: true}
+	submission.normalizeTimes()
+	return submission, false, nil
+}
+
+// persistHumanSubmission reports conflict separately from error so the caller
+// commits the persisted inbound message before returning HANDLING_MODE_CONFLICT.
+func persistHumanSubmission(tx *gorm.DB, conversationID, channelID uuid.UUID, content, idempotencyKey, fingerprint string, retryOfRunID *uuid.UUID) (*HumanSubmission, bool, error) {
+	existing, conflict, err := loadHumanSubmissionEvent(tx, conversationID, idempotencyKey, fingerprint)
+	if err != nil {
+		return nil, false, err
+	}
+	if existing != nil || conflict {
+		return existing, conflict, nil
+	}
+	var message struct {
+		ID        uuid.UUID
+		CreatedAt time.Time
+	}
+	status := "received"
+	if err := tx.Raw(`
+		INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content, status)
+		VALUES (?, ?, ?, 'inbound', 'contact', ?, ?)
+		RETURNING id, created_at`, uuid.New(), conversationID, channelID, content, status).Scan(&message).Error; err != nil {
+		return nil, false, fmt.Errorf("persist human inbound message: %w", err)
+	}
+	if err := tx.Exec("UPDATE conversations SET last_message_at = ? WHERE id = ?", message.CreatedAt, conversationID).Error; err != nil {
+		return nil, false, fmt.Errorf("update conversation activity: %w", err)
+	}
+	conflict = retryOfRunID != nil
+	payload, _ := json.Marshal(map[string]any{
+		"conversation_id": conversationID, "message_id": message.ID,
+		"created_at": message.CreatedAt, "conflict": conflict,
+	})
+	if err := tx.Exec(`
+		INSERT INTO conversation_events (conversation_id, event_type, payload, idempotency_key, request_fingerprint)
+		VALUES (?, 'human_inbound', ?::jsonb, ?, ?)`,
+		conversationID, string(payload), idempotencyKey, fingerprint).Error; err != nil {
+		return nil, false, fmt.Errorf("record human inbound event: %w", err)
+	}
+	if conflict {
+		return nil, true, nil
+	}
+	submission := &HumanSubmission{ConversationID: conversationID, MessageID: message.ID, CreatedAt: message.CreatedAt}
+	submission.normalizeTimes()
+	return submission, false, nil
 }
 
 func loadExistingExecution(tx *gorm.DB, conversationID, educationUnitID uuid.UUID, idempotencyKey string) (*ExistingExecution, error) {
@@ -292,26 +511,84 @@ func loadExistingExecution(tx *gorm.DB, conversationID, educationUnitID uuid.UUI
 }
 
 func (s *PostgresStore) ClaimRunning(ctx context.Context, params ClaimRunningParams) (RunLease, error) {
-	var generation int64
-	err := s.db.WithContext(ctx).Raw(`
-		UPDATE agent_runs
-		SET status = 'running', started_at = COALESCE(started_at, now()),
-			lease_owner = ?, lease_expires_at = ?, heartbeat_at = now(),
-			runtime_deadline_at = ?, fencing_generation = fencing_generation + 1,
-			dispatch_state = 'dispatched', recovery_state = 'normal'
-		WHERE id = ? AND status = 'queued' AND lease_owner IS NULL
-		RETURNING fencing_generation`, params.OwnerID, params.LeaseExpiresAt, params.Deadline, params.RunID).
-		Scan(&generation).Error
+	var lease RunLease
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock order is conversation row first everywhere: resolve the immutable
+		// conversation id without locking, lock the conversation, then the run.
+		var claimed struct {
+			ConversationID uuid.UUID
+		}
+		if err := tx.Raw(`
+			SELECT conversation_id FROM agent_runs WHERE id = ?`, params.RunID).Scan(&claimed).Error; err != nil {
+			return fmt.Errorf("resolve execution conversation for claim: %w", err)
+		}
+		conversationID := claimed.ConversationID
+		if conversationID == uuid.Nil {
+			return ErrLeaseLost
+		}
+		var conversation struct {
+			ID               uuid.UUID
+			HandlingMode     string
+			HandlingRevision int64
+		}
+		if err := tx.Raw(`
+			SELECT id, COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
+			FROM conversations WHERE id = ? FOR UPDATE`, conversationID).Scan(&conversation).Error; err != nil {
+			return fmt.Errorf("lock conversation for claim: %w", err)
+		}
+		if conversation.ID == uuid.Nil {
+			return ErrLeaseLost
+		}
+		var run struct {
+			ConversationID   uuid.UUID
+			Status           string
+			HandlingRevision int64
+			LeaseOwner       *string
+		}
+		if err := tx.Raw(`
+			SELECT conversation_id, status, handling_revision, lease_owner
+			FROM agent_runs WHERE id = ? FOR UPDATE`, params.RunID).Scan(&run).Error; err != nil {
+			return fmt.Errorf("lock execution for claim: %w", err)
+		}
+		if run.Status == "" || run.Status != "queued" || run.LeaseOwner != nil {
+			return ErrLeaseLost
+		}
+		if conversation.HandlingMode != "ai" || run.HandlingRevision != conversation.HandlingRevision {
+			if err := tx.Exec(`
+				UPDATE agent_runs
+				SET status = 'cancelled', failure_code = 'HANDLING_TAKEOVER', completed_at = now(),
+					dispatch_state = 'closed', recovery_state = 'normal',
+					lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+				WHERE id = ? AND status = 'queued'`, params.RunID).Error; err != nil {
+				return fmt.Errorf("fence queued execution: %w", err)
+			}
+			return ErrHandlingFenced
+		}
+		var generation int64
+		if err := tx.Raw(`
+			UPDATE agent_runs
+			SET status = 'running', started_at = COALESCE(started_at, now()),
+				lease_owner = ?, lease_expires_at = ?, heartbeat_at = now(),
+				runtime_deadline_at = ?, fencing_generation = fencing_generation + 1,
+				dispatch_state = 'dispatched', recovery_state = 'normal'
+			WHERE id = ? AND status = 'queued' AND lease_owner IS NULL
+			RETURNING fencing_generation`, params.OwnerID, params.LeaseExpiresAt, params.Deadline, params.RunID).
+			Scan(&generation).Error; err != nil {
+			return fmt.Errorf("claim execution ownership: %w", err)
+		}
+		if generation == 0 {
+			return ErrLeaseLost
+		}
+		lease = RunLease{
+			RunID: params.RunID, OwnerID: params.OwnerID, Generation: generation,
+			ExpiresAt: params.LeaseExpiresAt, Deadline: params.Deadline,
+		}
+		return nil
+	})
 	if err != nil {
-		return RunLease{}, fmt.Errorf("claim execution ownership: %w", err)
+		return RunLease{}, err
 	}
-	if generation == 0 {
-		return RunLease{}, ErrLeaseLost
-	}
-	return RunLease{
-		RunID: params.RunID, OwnerID: params.OwnerID, Generation: generation,
-		ExpiresAt: params.LeaseExpiresAt, Deadline: params.Deadline,
-	}, nil
+	return lease, nil
 }
 
 func (s *PostgresStore) RenewLease(ctx context.Context, runID uuid.UUID, generation int64, ownerID string, expiresAt time.Time) error {
@@ -388,7 +665,51 @@ func (s *PostgresStore) AppendRunEvent(ctx context.Context, params AppendRunEven
 
 func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteExecutionParams) (Message, error) {
 	var output Message
+	fenced := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var conversation struct {
+			HandlingMode     string
+			HandlingRevision int64
+		}
+		if err := tx.Raw(`
+			SELECT COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
+			FROM conversations WHERE id = ? FOR UPDATE`, params.ConversationID).Scan(&conversation).Error; err != nil {
+			return fmt.Errorf("lock conversation for completion: %w", err)
+		}
+		if conversation.HandlingMode == "" {
+			return ErrNotFound
+		}
+		var run struct {
+			Status            string
+			HandlingRevision  int64
+			FencingGeneration int64
+			LeaseOwner        *string
+		}
+		if err := tx.Raw(`
+			SELECT status, handling_revision, fencing_generation, lease_owner
+			FROM agent_runs WHERE id = ? AND conversation_id = ? FOR UPDATE`,
+			params.RunID, params.ConversationID).Scan(&run).Error; err != nil {
+			return fmt.Errorf("lock execution for completion: %w", err)
+		}
+		if run.Status == "" || run.Status != "running" || run.FencingGeneration != params.FencingGeneration ||
+			run.LeaseOwner == nil || *run.LeaseOwner != params.OwnerID {
+			return ErrLeaseLost
+		}
+		if conversation.HandlingMode != "ai" || run.HandlingRevision != conversation.HandlingRevision {
+			if err := tx.Exec(`
+				UPDATE agent_runs
+				SET status = 'cancelled', failure_code = 'HANDLING_TAKEOVER', completed_at = now(),
+					dispatch_state = 'closed', recovery_state = 'normal',
+					lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+				WHERE id = ? AND status = 'running'`, params.RunID).Error; err != nil {
+				return fmt.Errorf("fence execution completion: %w", err)
+			}
+			if err := settleFencedInbound(tx, params.RunID, params.InputMessageID); err != nil {
+				return err
+			}
+			fenced = true
+			return nil
+		}
 		result := tx.Exec(`
 			UPDATE agent_runs
 			SET status = 'completed', completed_at = now(), metadata = ?::jsonb,
@@ -477,6 +798,9 @@ func (s *PostgresStore) CompleteExecution(ctx context.Context, params CompleteEx
 	if err != nil {
 		return Message{}, err
 	}
+	if fenced {
+		return Message{}, ErrHandlingFenced
+	}
 	output.normalizeTimes()
 	return output, nil
 }
@@ -485,7 +809,45 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 	if !IsTerminal(params.Status) {
 		return ErrInvalidTransition
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	fenced := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var conversation struct {
+			HandlingMode     string
+			HandlingRevision int64
+		}
+		if err := tx.Raw(`
+			SELECT COALESCE(handling_mode, 'ai') AS handling_mode, handling_revision
+			FROM conversations WHERE id = ? FOR UPDATE`, params.ConversationID).Scan(&conversation).Error; err != nil {
+			return fmt.Errorf("lock conversation for failure: %w", err)
+		}
+		var run struct {
+			Status            string
+			HandlingRevision  int64
+			FencingGeneration int64
+			LeaseOwner        *string
+		}
+		if err := tx.Raw(`
+			SELECT status, handling_revision, fencing_generation, lease_owner
+			FROM agent_runs WHERE id = ? AND conversation_id = ? FOR UPDATE`,
+			params.RunID, params.ConversationID).Scan(&run).Error; err != nil {
+			return fmt.Errorf("lock execution for failure: %w", err)
+		}
+		if run.Status == "" || (run.Status != "queued" && run.Status != "running") ||
+			run.FencingGeneration != params.FencingGeneration || run.LeaseOwner == nil || *run.LeaseOwner != params.OwnerID {
+			return ErrLeaseLost
+		}
+		status := string(params.Status)
+		errorCode := params.ErrorCode
+		partial := params.PartialContent
+		if conversation.HandlingMode != "ai" || run.HandlingRevision != conversation.HandlingRevision {
+			status = string(ExecutionCancelled)
+			errorCode = "HANDLING_TAKEOVER"
+			partial = ""
+			fenced = true
+			params.Status = ExecutionCancelled
+			params.ErrorCode = "HANDLING_TAKEOVER"
+			params.PartialContent = ""
+		}
 		result := tx.Exec(`
 			UPDATE agent_runs
 			SET status = ?, failure_code = ?, completed_at = now(), metadata = ?::jsonb,
@@ -495,7 +857,7 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 				lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
 			WHERE id = ? AND status IN ('queued', 'running')
 			  AND fencing_generation = ? AND lease_owner = ?`,
-			string(params.Status), params.ErrorCode, stringOrEmptyObject(params.Metadata),
+			status, errorCode, stringOrEmptyObject(params.Metadata),
 			params.ExternalRunID, params.SessionID, params.RunID,
 			params.FencingGeneration, params.OwnerID)
 		if result.Error != nil {
@@ -509,7 +871,12 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 				return fmt.Errorf("fail inbound message: %w", err)
 			}
 		}
-		if params.PartialContent == "" {
+		if fenced {
+			if err := cancelInboundJobForFencedRun(tx, params.RunID); err != nil {
+				return err
+			}
+		}
+		if partial == "" {
 			if params.RecoveryAction != nil {
 				return insertRecoveryAction(tx, *params.RecoveryAction)
 			}
@@ -521,7 +888,7 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 			SELECT ?, channel_id, 'outbound', 'agent', ?, 'failed', ?, ?::jsonb
 			FROM conversations WHERE id = ?
 			RETURNING created_at`,
-			params.ConversationID, params.PartialContent, params.RunID, stringOrEmptyObject(params.Metadata), params.ConversationID,
+			params.ConversationID, partial, params.RunID, stringOrEmptyObject(params.Metadata), params.ConversationID,
 		).Scan(&createdAt).Error; err != nil {
 			return fmt.Errorf("persist partial assistant message: %w", err)
 		}
@@ -533,6 +900,13 @@ func (s *PostgresStore) FailExecution(ctx context.Context, params FailExecutionP
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if fenced {
+		return ErrHandlingFenced
+	}
+	return nil
 }
 
 func (s *PostgresStore) ClaimExpiredRuns(ctx context.Context, params ClaimExpiredParams) ([]RecoveryRun, error) {
@@ -544,16 +918,75 @@ func (s *PostgresStore) ClaimExpiredRuns(ctx context.Context, params ClaimExpire
 	}
 	claimed := make([]RecoveryRun, 0)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Conversation-row-first: discover candidate conversations, lock them in
+		// stable order, then mutate their runs/messages/inbound jobs.
+		var candidateConversations []string
+		if err := tx.Raw(`
+			SELECT c.id
+			FROM conversations AS c
+			WHERE EXISTS (
+				SELECT 1 FROM agent_runs AS runs
+				WHERE runs.conversation_id = c.id AND runs.status IN ('queued', 'running')
+				  AND (
+				    COALESCE(c.handling_mode, 'ai') <> 'ai' OR runs.handling_revision <> c.handling_revision
+				    OR (runs.lease_expires_at IS NOT NULL AND runs.lease_expires_at <= now()
+				        AND runs.recovery_state <> 'manual')
+				  )
+			)
+			ORDER BY c.id`).Scan(&candidateConversations).Error; err != nil {
+			return fmt.Errorf("select recovery conversations: %w", err)
+		}
+		for _, idValue := range candidateConversations {
+			id, err := uuid.Parse(idValue)
+			if err != nil {
+				return fmt.Errorf("parse recovery conversation id: %w", err)
+			}
+			var locked struct {
+				ID uuid.UUID
+			}
+			if err := tx.Raw(`SELECT id FROM conversations WHERE id = ? FOR UPDATE`, id).Scan(&locked).Error; err != nil {
+				return fmt.Errorf("lock recovery conversation: %w", err)
+			}
+		}
+		if err := tx.Exec(`
+			WITH fenced AS (
+				UPDATE agent_runs AS runs
+				SET status = 'cancelled', failure_code = 'HANDLING_TAKEOVER', completed_at = now(),
+					dispatch_state = 'closed', recovery_state = 'normal',
+					lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+				FROM conversations AS c
+				WHERE c.id = runs.conversation_id
+				  AND runs.status IN ('queued', 'running')
+				  AND (COALESCE(c.handling_mode, 'ai') <> 'ai' OR runs.handling_revision <> c.handling_revision)
+				RETURNING runs.id, runs.trigger_message_id
+			), failed_messages AS (
+				UPDATE messages SET status = 'failed'
+				WHERE id IN (
+					SELECT trigger_message_id FROM fenced
+					WHERE trigger_message_id IS NOT NULL
+					  AND trigger_message_id <> '00000000-0000-0000-0000-000000000000'::uuid
+				)
+			), cancelled_jobs AS (
+				UPDATE whatsapp_inbound_jobs
+				SET status = 'cancelled', last_error_code = 'HANDLING_TAKEOVER',
+					lease_owner = NULL, lease_expires_at = NULL
+				WHERE agent_run_id IN (SELECT id FROM fenced) AND status IN ('queued', 'leased')
+			)
+			SELECT count(*) FROM fenced`).Error; err != nil {
+			return fmt.Errorf("fence expired executions: %w", err)
+		}
 		var candidates []struct {
 			ID     uuid.UUID
 			Status string
 		}
-		if err := tx.Table("agent_runs").
-			Select("id, status").
-			Where("status IN ?", []string{"queued", "running"}).
-			Where("lease_expires_at IS NOT NULL AND lease_expires_at <= now()").
-			Where("recovery_state <> 'manual'").
-			Order("lease_expires_at, id").
+		if err := tx.Table("agent_runs AS runs").
+			Select("runs.id, runs.status").
+			Joins("JOIN conversations AS c ON c.id = runs.conversation_id").
+			Where("runs.status IN ?", []string{"queued", "running"}).
+			Where("COALESCE(c.handling_mode, 'ai') = 'ai' AND runs.handling_revision = c.handling_revision").
+			Where("runs.lease_expires_at IS NOT NULL AND runs.lease_expires_at <= now()").
+			Where("runs.recovery_state <> 'manual'").
+			Order("runs.lease_expires_at, runs.id").
 			Limit(params.Limit).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Scan(&candidates).Error; err != nil {
@@ -612,11 +1045,33 @@ func (s *PostgresStore) ClaimExpiredRuns(ctx context.Context, params ClaimExpire
 
 func (s *PostgresStore) ScheduleRecoveryRetry(ctx context.Context, runID uuid.UUID, generation int64, ownerID string, expiresAt time.Time, action RecoveryActionParams) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var claimed struct {
+			ConversationID uuid.UUID
+		}
+		if err := tx.Raw(`SELECT conversation_id FROM agent_runs WHERE id = ?`, runID).Scan(&claimed).Error; err != nil {
+			return fmt.Errorf("resolve recovery conversation: %w", err)
+		}
+		conversationID := claimed.ConversationID
+		if conversationID == uuid.Nil {
+			return ErrLeaseLost
+		}
+		var locked struct {
+			ID uuid.UUID
+		}
+		if err := tx.Raw(`SELECT id FROM conversations WHERE id = ? FOR UPDATE`, conversationID).Scan(&locked).Error; err != nil {
+			return fmt.Errorf("lock recovery conversation: %w", err)
+		}
+		if locked.ID == uuid.Nil {
+			return ErrLeaseLost
+		}
 		result := tx.Exec(`
-			UPDATE agent_runs
+			UPDATE agent_runs AS runs
 			SET lease_expires_at = ?, heartbeat_at = now(), recovery_state = 'awaiting_runtime'
-			WHERE id = ? AND status IN ('queued', 'running')
-			  AND fencing_generation = ? AND lease_owner = ?`,
+			FROM conversations AS c
+			WHERE c.id = runs.conversation_id
+			  AND runs.id = ? AND runs.status IN ('queued', 'running')
+			  AND runs.fencing_generation = ? AND runs.lease_owner = ?
+			  AND COALESCE(c.handling_mode, 'ai') = 'ai' AND runs.handling_revision = c.handling_revision`,
 			expiresAt, runID, generation, ownerID)
 		if result.Error != nil {
 			return fmt.Errorf("schedule recovery retry: %w", result.Error)
@@ -660,6 +1115,26 @@ func insertRecoveryAction(tx *gorm.DB, params RecoveryActionParams) error {
 		params.ObservedState, params.Outcome, details,
 	).Error; err != nil {
 		return fmt.Errorf("record recovery action: %w", err)
+	}
+	return nil
+}
+
+func settleFencedInbound(tx *gorm.DB, runID, inputMessageID uuid.UUID) error {
+	if inputMessageID != uuid.Nil {
+		if err := tx.Exec("UPDATE messages SET status = 'failed' WHERE id = ?", inputMessageID).Error; err != nil {
+			return fmt.Errorf("fail fenced inbound message: %w", err)
+		}
+	}
+	return cancelInboundJobForFencedRun(tx, runID)
+}
+
+func cancelInboundJobForFencedRun(tx *gorm.DB, runID uuid.UUID) error {
+	if err := tx.Exec(`
+		UPDATE whatsapp_inbound_jobs
+		SET status = 'cancelled', last_error_code = 'HANDLING_TAKEOVER',
+			lease_owner = NULL, lease_expires_at = NULL
+		WHERE agent_run_id = ? AND status IN ('queued', 'leased')`, runID).Error; err != nil {
+		return fmt.Errorf("cancel fenced inbound job: %w", err)
 	}
 	return nil
 }

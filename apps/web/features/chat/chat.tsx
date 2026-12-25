@@ -206,7 +206,7 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
         )}
       >
         {isStaff ? (
-          <p className="mb-1 text-[11px] font-medium text-muted-foreground">
+          <p className="mb-1 text-[11px] font-medium text-primary">
             Staf{staffPart?.data.sender_name ? ` · ${staffPart.data.sender_name}` : ""}
           </p>
         ) : null}
@@ -227,7 +227,7 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
             return (
               <p
                 key={`handling-${index}`}
-                className="flex items-start gap-1.5 text-xs text-warning"
+                className="flex items-start gap-1.5 text-xs text-warning-strong"
               >
                 <Bot className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                 Mode manusia aktif — pesan tersimpan, AI dijeda.
@@ -672,7 +672,7 @@ export function Chat({
       {handlingNotice ? (
         <p
           role="status"
-          className="border-t bg-warning/10 px-4 py-2 text-xs text-warning"
+          className="border-t bg-warning/10 px-4 py-2 text-xs text-warning-strong"
         >
           {handlingNotice}
         </p>
