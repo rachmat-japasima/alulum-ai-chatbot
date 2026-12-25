@@ -2,7 +2,10 @@ package monitoring
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"testing"
 	"time"
@@ -10,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	platformredis "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/redis"
-	"gorm.io/driver/postgres"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations"
 	"gorm.io/gorm"
 )
 
@@ -20,16 +23,61 @@ func monitoringIntegrationDB(t *testing.T) *gorm.DB {
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	db, err := gorm.Open(postgres.Open(url), &gorm.Config{})
+	ctx := context.Background()
+	admin, err := database.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqlDB, err := db.DB()
+	schemaName := fmt.Sprintf("monitoring_%d", time.Now().UnixNano())
+	if _, err := admin.SQL.ExecContext(ctx, "CREATE SCHEMA "+schemaName); err != nil {
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	client, err := database.Open(ctx, url)
+	if err != nil {
+		_, _ = admin.SQL.ExecContext(ctx, "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	client.SQL.SetMaxOpenConns(1)
+	client.SQL.SetMaxIdleConns(1)
+	if _, err := client.SQL.ExecContext(ctx, "SET search_path TO "+schemaName+", public"); err != nil {
+		_ = client.Close()
+		_, _ = admin.SQL.ExecContext(ctx, "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_, _ = admin.SQL.ExecContext(context.Background(), "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+	})
+	applyMonitoringMigrations(t, client.SQL)
+	return client.DB
+}
+
+func applyMonitoringMigrations(t *testing.T, db *sql.DB) {
+	t.Helper()
+	latest, err := migrations.LatestVersion()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	return db
+	for version := int64(1); version <= latest; version++ {
+		matches, err := fs.Glob(migrations.Files, fmt.Sprintf("%06d_*.up.sql", version))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) != 1 {
+			t.Fatalf("found %d up migration files for version %d", len(matches), version)
+		}
+		body, err := fs.ReadFile(migrations.Files, matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(context.Background(), string(body)); err != nil {
+			t.Fatalf("apply migration %d: %v", version, err)
+		}
+	}
 }
 
 func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
