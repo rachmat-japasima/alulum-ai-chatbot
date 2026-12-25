@@ -378,6 +378,8 @@ jobs:
           grep -q '^WHATSAPP_WORKER_RETRY_INTERVAL=5s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_MAX_ATTEMPTS=5$' "$tmp/.env.local"
+          grep -q '^MONITORING_QUEUE_AGE_WARN_SECONDS=300$' "$tmp/.env.local"
+          grep -q '^MONITORING_WAHA_STALE_SECONDS=120$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_EMBEDDING_ENABLED=false$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT=10s$' "$tmp/.env.local"
@@ -402,14 +404,17 @@ jobs:
           bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-idempotent.log"
           [ "$(sha256sum "$tmp/.env.local" | awk '{print $1}')" = "$sha_before" ]
           grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' | grep -v '^WAHA_CONTROL_TOKEN=' \
-            | grep -v '^KNOWLEDGE_EMBEDDING_INTERVAL=' | grep -v '^VOYAGE_API_BASE_URL=' | grep -v '^NEURALWATT_API_BASE_URL=' > "$tmp/.env.upgrade"
-          printf 'CUSTOM_PRESERVE=keep\nNEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt\n' >> "$tmp/.env.upgrade"
+            | grep -v '^KNOWLEDGE_EMBEDDING_INTERVAL=' | grep -v '^VOYAGE_API_BASE_URL=' | grep -v '^NEURALWATT_API_BASE_URL=' \
+            | grep -v '^MONITORING_QUEUE_AGE_WARN_SECONDS=' | grep -v '^MONITORING_WAHA_STALE_SECONDS=' > "$tmp/.env.upgrade"
+          printf 'CUSTOM_PRESERVE=keep\nNEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt\nMONITORING_WAHA_STALE_SECONDS=75\n' >> "$tmp/.env.upgrade"
           chmod 644 "$tmp/.env.upgrade"
           mv "$tmp/.env.upgrade" "$tmp/.env.local"
           bash "$tmp/scripts/local/generate-env.sh" > "$tmp/gen-upgrade.log"
           [ "$(stat -c '%a' "$tmp/.env.local")" = "600" ]
           grep -q '^WAHA_HTTP_TIMEOUT=10s$' "$tmp/.env.local"
           grep -q '^CUSTOM_PRESERVE=keep$' "$tmp/.env.local"
+          grep -q '^MONITORING_QUEUE_AGE_WARN_SECONDS=300$' "$tmp/.env.local"
+          grep -q '^MONITORING_WAHA_STALE_SECONDS=75$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_EMBEDDING_INTERVAL=2s$' "$tmp/.env.local"
           grep -q '^VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage$' "$tmp/.env.local"
           grep -q '^NEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt$' "$tmp/.env.local"
@@ -427,6 +432,33 @@ jobs:
             echo "generate-env accepted a literal generated placeholder" >&2
             exit 1
           fi
+      - name: Verify takeover/admin acceptance guards reject live WAHA and ignore local override env
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          backup="$(mktemp)"
+          cp .env.local "$backup"
+          trap 'cp "$backup" .env.local; rm -f "$backup"' EXIT
+          for override in \
+            'WAHA_BASE_URL=https://live-waha.invalid' \
+            'WAHA_WEBHOOK_URL=https://live-waha.invalid/webhooks/whatsapp' \
+            'MONITORING_WAHA_STALE_SECONDS=not-a-number'; do
+            cp "$backup" .env.local
+            printf '\n%s\n' "$override" >> .env.local
+            name="${override%%=*}"
+            if ACCEPT_ADMIN_GUARD_ONLY=1 bash scripts/local/acceptance-admin.sh \
+              > "$EVIDENCE_DIR/admin-guard-${name}.log" 2>&1; then
+              echo "acceptance-admin accepted unsafe override: $name" >&2
+              exit 1
+            fi
+            grep -Fq "$name" "$EVIDENCE_DIR/admin-guard-${name}.log"
+          done
+          cp "$backup" .env.local
+          printf '\nALULUM_LOCAL_PROJECT=hostile\nALULUM_LOCAL_WEB_PORT=13000\n' >> .env.local
+          ACCEPT_ADMIN_GUARD_ONLY=1 bash scripts/local/acceptance-admin.sh \
+            > "$EVIDENCE_DIR/admin-guard-disposable-env.log" 2>&1
+          grep -Fq 'PASS: takeover-admin acceptance guard checks' \
+            "$EVIDENCE_DIR/admin-guard-disposable-env.log"
       - name: Validate rendered Compose shape
         run: |
           mkdir -p "$EVIDENCE_DIR"
@@ -509,6 +541,11 @@ jobs:
             (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
             (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
             (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+            (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS == "300") and
+            (.services.api.environment.MONITORING_WAHA_STALE_SECONDS == "120") and
+            (["MONITORING_QUEUE_AGE_WARN_SECONDS", "MONITORING_WAHA_STALE_SECONDS"] as $mon |
+              ["web", "knowledge-worker", "whatsapp-worker", "waha-harness", "embedding-harness", "agent-runtime"] | all(. as $svc |
+                $mon | all(. as $key | (($root.services[$svc].environment | has($key)) | not)))) and
             (.services.api.environment.KNOWLEDGE_EMBEDDING_VECTOR_BUDGET == "2s") and
             (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT == "10s") and
             (.services.api.environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
@@ -584,6 +621,8 @@ jobs:
             ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
             ((.services.api.environment | has("WAHA_API_KEY")) | not) and
             ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
+            (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS == "300") and
+            (.services.api.environment.MONITORING_WAHA_STALE_SECONDS == "120") and
             (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
             (.services["waha-harness"].ports[0].published == "18081")
           ' /tmp/waha-test-compose.json
@@ -618,8 +657,8 @@ jobs:
             ((.services["whatsapp-worker"].ports // []) | length == 0) and
             (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"])
           ' /tmp/waha-real-compose.json
-      - name: Prove hostile COMPOSE_PROJECT_NAME cannot redirect
-        run: COMPOSE_PROJECT_NAME=hostile make local-project-check
+      - name: Prove hostile COMPOSE_PROJECT_NAME and ALULUM_LOCAL_PROJECT cannot redirect
+        run: COMPOSE_PROJECT_NAME=hostile ALULUM_LOCAL_PROJECT=hostile make local-project-check
       - name: Reject unsafe reset without confirmation
         run: |
           set -euo pipefail
@@ -654,6 +693,8 @@ jobs:
           else
             echo "SKIP: deterministic WAHA acceptance awaits integrated services/api/cmd/whatsapp-worker (Anvil DLV-07)"
           fi
+      - name: Run deterministic takeover/admin acceptance when integrated
+        run: ACCEPT_RESET=1 bash scripts/local/acceptance-admin.sh
       - name: Prove positive guarded reset is project-scoped
         run: bash scripts/local/reset-acceptance.sh
       - name: Upload local-stack evidence

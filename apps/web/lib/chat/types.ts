@@ -20,5 +20,14 @@ export type AlulumMessage = UIMessage<
   {
     status: { message: string };
     sources: { sources: AgentSource[] };
+    staff: {
+      sender_user_id: string | null;
+      sender_name: string | null;
+    };
+    handling: {
+      mode: "human";
+      conversation_id: string;
+      message_id: string;
+    };
   }
 >;

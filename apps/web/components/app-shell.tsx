@@ -39,7 +39,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const items = visibleNavigation(session.permissions);
+  const items = visibleNavigation(session.permissions, session.roles);
   const activeHref = activeHrefFor(pathname, items);
   const [menuOpen, setMenuOpen] = useState(false);
 

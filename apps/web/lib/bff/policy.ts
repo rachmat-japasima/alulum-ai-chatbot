@@ -17,6 +17,7 @@ export const KNOWLEDGE_BFF_TIMEOUT_MS = 125_000;
  * streaming caps; `source` is a raw-byte GET.
  */
 export type BFFRouteKind = "plain" | "upload" | "extraction" | "source" | "lookup";
+const ADMIN_IDEMPOTENCY_KEY = new RegExp(`^${IDEMPOTENCY_KEY}$`, "u");
 
 const ROUTES: Array<{
   method: string;
@@ -76,7 +77,35 @@ const ROUTES: Array<{
     method: "POST",
     pattern: new RegExp(`^/api/v1/knowledge/documents/${UUID}/archive$`, "u"),
   },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/conversations$/u },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/conversations\/assignees$/u },
+  { method: "GET", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}$`, "u") },
+  { method: "GET", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/messages$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/messages$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/takeover$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/reassign$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/return-to-ai$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/conversations/${UUID}/unit$`, "u") },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/users$/u },
+  { method: "GET", pattern: new RegExp(`^/api/v1/admin/users/${UUID}$`, "u") },
+  { method: "POST", pattern: new RegExp(`^/api/v1/admin/users/${UUID}/assignments$`, "u") },
+  { method: "PATCH", pattern: new RegExp(`^/api/v1/admin/users/${UUID}/assignments/${UUID}$`, "u") },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/access-catalog$/u },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/audit-events$/u },
+  { method: "GET", pattern: /^\/api\/v1\/admin\/monitoring\/snapshot$/u },
 ];
+
+export function isValidAdminIdempotencyKey(value: string | null): boolean {
+  return value !== null && ADMIN_IDEMPOTENCY_KEY.test(value);
+}
+
+export function requiresAdminIdempotencyKey(method: string, pathname: string): boolean {
+  return (
+    method !== "GET" &&
+    method !== "HEAD" &&
+    /^\/api\/v1\/admin\/(?:conversations\/|users\/)/u.test(pathname)
+  );
+}
 
 export function isAllowedBFFRoute(method: string, pathname: string): boolean {
   return ROUTES.some(

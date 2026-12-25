@@ -1,0 +1,72 @@
+{
+  "data": [
+    {
+      "id": "25000000-0000-4000-8000-000000000001",
+      "conversation_id": "23000000-0000-4000-8000-000000000002",
+      "direction": "inbound",
+      "sender_type": "contact",
+      "content_type": "text",
+      "content": "Berapa biaya semester?",
+      "status": "received",
+      "metadata": {},
+      "created_at": "2026-12-23T08:00:00.000Z",
+      "sender_user": null,
+      "delivery": null
+    },
+    {
+      "id": "25000000-0000-4000-8000-000000000002",
+      "conversation_id": "23000000-0000-4000-8000-000000000002",
+      "direction": "outbound",
+      "sender_type": "agent",
+      "content_type": "text",
+      "content": "Biaya tersedia di brosur.",
+      "status": "delivered",
+      "metadata": {
+        "evidence": [
+          {
+            "source_id": "doc-1",
+            "document_title": "Brosur PPDB"
+          }
+        ]
+      },
+      "created_at": "2026-12-23T08:00:00.000Z",
+      "sender_user": null,
+      "delivery": {
+        "status": "delivered",
+        "attempts": 1,
+        "last_attempt_at": "2026-12-23T08:00:00.000Z",
+        "error_code": null
+      }
+    },
+    {
+      "id": "25000000-0000-4000-8000-000000000003",
+      "conversation_id": "23000000-0000-4000-8000-000000000002",
+      "direction": "outbound",
+      "sender_type": "admin",
+      "content_type": "text",
+      "content": "Terima kasih, kami bantu cek.",
+      "status": "queued",
+      "metadata": {},
+      "created_at": "2026-12-23T08:00:00.000Z",
+      "sender_user": {
+        "id": "20000000-0000-4000-8000-000000000001",
+        "display_name": "Staff Unit A"
+      },
+      "delivery": {
+        "status": "queued",
+        "attempts": 0,
+        "last_attempt_at": null,
+        "error_code": null
+      }
+    }
+  ],
+  "meta": {
+    "request_id": "req-3",
+    "trace_id": "00000000000000000000000000000000",
+    "pagination": {
+      "limit": 100,
+      "offset": 0,
+      "total": 3
+    }
+  }
+}

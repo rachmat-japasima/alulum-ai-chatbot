@@ -5,6 +5,8 @@ import {
   isTrustedBFFMutation,
   isValidKnowledgeUploadAttempt,
   knowledgeLookupQueryError,
+  isValidAdminIdempotencyKey,
+  requiresAdminIdempotencyKey,
 } from "./policy.ts";
 
 const REQUEST_HEADERS = [
@@ -185,6 +187,18 @@ export async function forwardWithDependencies(
     return jsonError(request, 415, "UNSUPPORTED_MEDIA_TYPE", "JSON content is required.", {
       allowed_types: ["application/json"],
     });
+  }
+
+  if (requiresAdminIdempotencyKey(request.method, requestURL.pathname)) {
+    const key = request.headers.get("idempotency-key");
+    if (!isValidAdminIdempotencyKey(key)) {
+      return jsonError(
+        request,
+        400,
+        "INVALID_IDEMPOTENCY_KEY",
+        "Idempotency-Key must match ^[A-Za-z0-9._-]{1,128}$.",
+      );
+    }
   }
 
   if (kind === "lookup") {

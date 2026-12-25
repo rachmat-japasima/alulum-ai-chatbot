@@ -12,6 +12,7 @@ import {
   Send,
   Square,
   User,
+  UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,6 +27,7 @@ import {
 } from "@/lib/chat/api";
 import {
   ActiveExecutionError,
+  ChatApiError,
   IdempotencyKeyReusedError,
   isRetryableChatError,
   mapStreamErrorText,
@@ -143,10 +145,16 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
   if (message.role === "system") return null;
 
   const isUser = message.role === "user";
+  const staffPart = message.parts.find((part) => part.type === "data-staff");
+  const isStaff = staffPart !== undefined;
+  const alignEnd = isUser || isStaff;
+  const hasText = message.parts.some((part) => part.type === "text" && part.text.trim() !== "");
+  const hasHandling = message.parts.some((part) => part.type === "data-handling");
   const hasContent = message.parts.some(
     (part) =>
       part.type === "text" ||
       part.type === "data-status" ||
+      part.type === "data-handling" ||
       part.type === "data-sources" ||
       part.type === "source-url" ||
       part.type === "source-document",
@@ -156,19 +164,35 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
 
   return (
     <article
-      className={cn("flex gap-2.5", isUser ? "flex-row-reverse" : "flex-row")}
-      aria-label={isUser ? "Pesan Anda" : "Pesan asisten"}
+      className={cn("flex gap-2.5", alignEnd ? "flex-row-reverse" : "flex-row")}
+      aria-label={
+        isUser
+          ? "Pesan Anda"
+          : isStaff
+            ? "Pesan staf"
+            : hasHandling && !hasText
+              ? "Status mode manusia"
+              : "Pesan asisten"
+      }
     >
       <div
         className={cn(
           "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
           isUser
             ? "bg-primary text-primary-foreground"
-            : "bg-muted text-muted-foreground",
+            : isStaff
+              ? "bg-primary/10 text-primary"
+              : "bg-muted text-muted-foreground",
         )}
         aria-hidden
       >
-        {isUser ? <User className="size-4" /> : <Bot className="size-4" />}
+        {isUser ? (
+          <User className="size-4" />
+        ) : isStaff ? (
+          <UserCheck className="size-4" />
+        ) : (
+          <Bot className="size-4" />
+        )}
       </div>
 
       <div
@@ -176,9 +200,16 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
           "min-w-0 max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm",
           isUser
             ? "bg-primary text-primary-foreground"
-            : "border bg-card text-card-foreground",
+            : isStaff
+              ? "border border-primary/30 bg-primary/5 text-card-foreground"
+              : "border bg-card text-card-foreground",
         )}
       >
+        {isStaff ? (
+          <p className="mb-1 text-[11px] font-medium text-muted-foreground">
+            Staf{staffPart?.data.sender_name ? ` · ${staffPart.data.sender_name}` : ""}
+          </p>
+        ) : null}
         {message.parts.map((part, index) => {
           if (part.type === "data-status") {
             return (
@@ -188,6 +219,18 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
               >
                 <Loader2 className="size-3.5 animate-spin" aria-hidden />
                 {part.data.message}
+              </p>
+            );
+          }
+
+          if (part.type === "data-handling") {
+            return (
+              <p
+                key={`handling-${index}`}
+                className="flex items-start gap-1.5 text-xs text-warning"
+              >
+                <Bot className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                Mode manusia aktif — pesan tersimpan, AI dijeda.
               </p>
             );
           }
@@ -240,6 +283,7 @@ export function Chat({
   const [activity, setActivity] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryMode, setRetryMode] = useState<RetryMode>(null);
+  const [handlingNotice, setHandlingNotice] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<RecoveryRecord | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -310,6 +354,11 @@ export function Chat({
     transport,
     onData: (part) => {
       if (part.type === "data-status") setActivity(part.data.message);
+      if (part.type === "data-handling") {
+        setHandlingNotice(
+          "Mode manusia aktif — pesan tersimpan, AI dijeda. Staf akan membalas dari kotak masuk.",
+        );
+      }
     },
     onFinish: (event) => {
       sendingRef.current = false;
@@ -366,6 +415,16 @@ export function Chat({
         terminalErrorRef.current = null;
         setActionError(safeChatErrorMessage(error));
         setRetryMode(null);
+        return;
+      }
+
+      if (error instanceof ChatApiError && error.code === "HANDLING_MODE_CONFLICT") {
+        tracker.markTerminalError();
+        clearRecovery(storage, conversationId);
+        setActionError(safeChatErrorMessage(error));
+        setRetryMode(null);
+        // The server still persists the inbound message before returning 409.
+        void refreshHistoryRef.current();
         return;
       }
 
@@ -514,6 +573,7 @@ export function Chat({
     historyGuard.invalidate();
     terminalErrorRef.current = null;
     setInput("");
+    setHandlingNotice(null);
     setActionError(null);
     setRetryMode(null);
     setActivity(null);
@@ -608,6 +668,15 @@ export function Chat({
         ) : null}
         <div />
       </div>
+
+      {handlingNotice ? (
+        <p
+          role="status"
+          className="border-t bg-warning/10 px-4 py-2 text-xs text-warning"
+        >
+          {handlingNotice}
+        </p>
+      ) : null}
 
       {actionError ? (
         <div

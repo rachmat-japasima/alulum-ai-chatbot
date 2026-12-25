@@ -13,6 +13,7 @@ import {
 } from "./policy.ts";
 
 const document = "22222222-2222-4222-8222-222222222222";
+const adminUser = "20000000-0000-4000-8000-000000000001";
 const version = "33333333-3333-4333-8333-333333333333";
 
 const OPERATIONS: Array<{ method: string; path: string }> = [
@@ -219,5 +220,45 @@ test("BFF mutation requires exact same-origin browser metadata", () => {
   } finally {
     if (previous === undefined) delete process.env.BETTER_AUTH_URL;
     else process.env.BETTER_AUTH_URL = previous;
+  }
+});
+
+
+const ADMIN_OPERATIONS: Array<{ method: string; path: string }> = [
+  { method: "GET", path: "/api/v1/admin/conversations" },
+  { method: "GET", path: "/api/v1/admin/conversations/assignees" },
+  { method: "GET", path: `/api/v1/admin/conversations/${document}` },
+  { method: "GET", path: `/api/v1/admin/conversations/${document}/messages` },
+  { method: "POST", path: `/api/v1/admin/conversations/${document}/messages` },
+  { method: "POST", path: `/api/v1/admin/conversations/${document}/takeover` },
+  { method: "POST", path: `/api/v1/admin/conversations/${document}/reassign` },
+  { method: "POST", path: `/api/v1/admin/conversations/${document}/return-to-ai` },
+  { method: "POST", path: `/api/v1/admin/conversations/${document}/unit` },
+  { method: "GET", path: "/api/v1/admin/users" },
+  { method: "GET", path: `/api/v1/admin/users/${adminUser}` },
+  { method: "POST", path: `/api/v1/admin/users/${adminUser}/assignments` },
+  { method: "PATCH", path: `/api/v1/admin/users/${adminUser}/assignments/${document}` },
+  { method: "GET", path: "/api/v1/admin/access-catalog" },
+  { method: "GET", path: "/api/v1/admin/audit-events" },
+  { method: "GET", path: "/api/v1/admin/monitoring/snapshot" },
+];
+
+test("BFF allowlist covers exactly the 16 approved admin operations", () => {
+  for (const operation of ADMIN_OPERATIONS) {
+    assert.equal(isAllowedBFFRoute(operation.method, operation.path), true, `${operation.method} ${operation.path}`);
+  }
+  const rejected = [
+    ["GET", "/api/v1/admin"],
+    ["GET", "/api/v1/admin/"],
+    ["GET", `/api/v1/admin/conversations/${document}/`],
+    ["GET", "/api/v1/admin/conversations/not-a-uuid"],
+    ["GET", `/api/v1/admin/users/${"A".repeat(36)}`],
+    ["POST", "/api/v1/admin/conversations/assignees"],
+    ["GET", "/api/v1/admin/conversations/assignees/"],
+    ["PUT", `/api/v1/admin/conversations/${document}/messages`],
+    ["DELETE", `/api/v1/admin/users/${adminUser}/assignments/${document}`],
+  ] as const;
+  for (const [method, path] of rejected) {
+    assert.equal(isAllowedBFFRoute(method, path), false, `${method} ${path}`);
   }
 });

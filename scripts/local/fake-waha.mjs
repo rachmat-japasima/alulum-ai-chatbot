@@ -370,10 +370,52 @@ async function handleSendText(req, res) {
   }
 }
 
+function apiKeyAuthorized(req) {
+  const header = req.headers["x-api-key"];
+  const provided = Array.isArray(header) ? "" : header ?? "";
+  return Boolean(provided) && safeEqual(provided, API_KEY);
+}
+
+function handleSessionStatus(req, res, sessionName) {
+  if (!apiKeyAuthorized(req)) {
+    state.apiKeyRejections += 1;
+    safeLog("session_rejected", { outcome: "unauthorized" });
+    sendJson(res, 401, { error: "unauthorized" });
+    return;
+  }
+  if (sessionName !== null && sessionName !== SESSION) {
+    sendJson(res, 404, { error: "not-found" });
+    return;
+  }
+  const session = { name: SESSION, status: state.session.status };
+  safeLog("session_read", { status: state.session.status });
+  sendJson(res, 200, sessionName === null ? [session] : session);
+}
+
 async function handleApi(req, res) {
   const url = new URL(req.url ?? "/", "http://localhost");
   if ((url.pathname === "/health" || url.pathname === "/ping") && req.method === "GET") {
     sendJson(res, 200, { status: "ok" });
+    return;
+  }
+  if ((url.pathname === "/api/sessions" || url.pathname === "/api/sessions/") && req.method === "GET") {
+    handleSessionStatus(req, res, null);
+    return;
+  }
+  if (url.pathname.startsWith("/api/sessions/") && req.method === "GET") {
+    const encoded = url.pathname.slice("/api/sessions/".length);
+    let sessionName;
+    try {
+      sessionName = decodeURIComponent(encoded);
+    } catch {
+      sendJson(res, 400, { error: "invalid-request" });
+      return;
+    }
+    if (!sessionName || sessionName.includes("/")) {
+      sendJson(res, 404, { error: "not-found" });
+      return;
+    }
+    handleSessionStatus(req, res, sessionName);
     return;
   }
   if (url.pathname === "/api/sendText") {
@@ -540,13 +582,22 @@ async function handleControl(req, res) {
   }
 }
 
-const apiServer = http.createServer((req, res) => {
+// Keep idle HTTP/1.1 connections alive longer than the default 5s so a
+// keep-alive reuse race cannot turn the next outbox send into a spurious
+// ambiguous write in deterministic acceptance runs. Set all HTTP timeouts
+// consistently at construction so headers/request budgets do not undercut
+// the keep-alive window.
+const serverOptions = {
+  keepAliveTimeout: 300_000,
+  headersTimeout: 300_000,
+  requestTimeout: 305_000,
+};
+const apiServer = http.createServer(serverOptions, (req, res) => {
   handleApi(req, res).catch(() => {
     if (!res.headersSent) sendJson(res, 500, { error: "internal-error" });
   });
 });
-
-const controlServer = http.createServer((req, res) => {
+const controlServer = http.createServer(serverOptions, (req, res) => {
   handleControl(req, res).catch(() => {
     if (!res.headersSent) sendJson(res, 500, { error: "internal-error" });
   });

@@ -369,6 +369,8 @@ jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg cont
   ((.services["whatsapp-worker"].ports // []) | length == 0) and
   ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
   (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
+  (.services.api.environment.MONITORING_QUEUE_AGE_WARN_SECONDS != "") and
+  (.services.api.environment.MONITORING_WAHA_STALE_SECONDS != "") and
   ((.services.api.environment | has("WAHA_API_KEY")) | not) and
   ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
   (.services["waha-harness"].ports[0].host_ip == "127.0.0.1") and
@@ -377,7 +379,8 @@ jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg cont
   (.services["waha-harness"].environment.WAHA_CONTROL_TOKEN != "") and
   ((.services.api.environment | has("WAHA_CONTROL_TOKEN")) | not) and
   ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
-  ((.services.web.environment | has("WAHA_CONTROL_TOKEN")) | not)
+  ((.services.web.environment | has("WAHA_CONTROL_TOKEN")) | not) and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false")
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "WAHA test override shape drifted from the deterministic contract"
 pass "WAHA test override mounts deterministic ADK/contracts read-only and applies exact worker overrides"
@@ -424,8 +427,30 @@ fi
 for service in migrate auth-migrate seed; do
   assert_job_success "$service"
 done
+wait_http http://127.0.0.1:18080/health/live "API /health/live"
+curl -fsS http://127.0.0.1:18080/health/live | jq -e '.status == "ok"' >/dev/null \
+  || fail "API /health/live body drifted"
 wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
-curl -fsS http://127.0.0.1:18080/health/ready >/dev/null
+curl -fsS http://127.0.0.1:18080/health/ready | jq -e '.status == "ready"' >/dev/null \
+  || fail "API /health/ready body drifted"
+wait_http http://127.0.0.1:13000/api/health "web /api/health"
+curl -fsS http://127.0.0.1:13000/api/health | jq -e '.status == "ok"' >/dev/null \
+  || fail "web /api/health body drifted"
+"${COMPOSE[@]}" exec -T agent-runtime python -c \
+  'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/live", timeout=3).read().decode())' \
+  > "$TMP/adk-live.json"
+jq -e '.status == "ok" and .service == "agent-runtime"' "$TMP/adk-live.json" >/dev/null \
+  || fail "ADK /health/live body drifted"
+"${COMPOSE[@]}" exec -T agent-runtime python -c \
+  'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/ready", timeout=3).read().decode())' \
+  > "$TMP/adk-ready.json"
+jq -e '.status == "ready"' "$TMP/adk-ready.json" >/dev/null \
+  || fail "ADK /health/ready body drifted"
+evidence "health_live=ok"
+evidence "health_ready_api=ok"
+evidence "health_ready_web=ok"
+evidence "health_ready_adk=ok"
+pass "API/ADK/web liveness and readiness endpoints pass"
 for _ in $(seq 1 90); do
   if curl -fsS -o /dev/null --max-time 3 -H "X-WAHA-Control-Token: $CONTROL_TOKEN" \
     "$CONTROL_URL/__control/state" 2>/dev/null; then
@@ -891,6 +916,37 @@ emit_assert accepted
 [ "$(harness_state | jq -r '.session.status')" = "STOPPED" ] \
   || fail "harness session status is not STOPPED"
 evidence "waha_session_status=pass"
+
+# Read-only session status API (WAHA shape) for monitoring/cached-health
+# consumers; API-key protected like real WAHA and never exposes secrets.
+SESSION_API="$("${COMPOSE[@]}" exec -T waha-harness node -e '
+  const key = process.env.WAHA_API_KEY;
+  const session = process.env.WAHA_SESSION;
+  (async () => {
+    const base = "http://127.0.0.1:3000/api/sessions";
+    const listRes = await fetch(base, { headers: { "X-Api-Key": key } });
+    const list = await listRes.json();
+    const getRes = await fetch(`${base}/${encodeURIComponent(session)}`, { headers: { "X-Api-Key": key } });
+    const get = await getRes.json();
+    const wrongRes = await fetch(base, { headers: { "X-Api-Key": "wrong" } });
+    await wrongRes.text();
+    console.log(JSON.stringify({
+      listStatus: listRes.status,
+      list,
+      getStatus: getRes.status,
+      get,
+      wrongStatus: wrongRes.status,
+    }));
+  })().catch(() => process.exit(1));
+')"
+jq -e --arg session "$WAHA_SESSION" '
+  .listStatus == 200 and (.list | length) == 1 and
+  .list[0].name == $session and .list[0].status == "STOPPED" and
+  .getStatus == 200 and .get.name == $session and .get.status == "STOPPED" and
+  .wrongStatus == 401
+' <<< "$SESSION_API" >/dev/null || fail "WAHA session status API shape/auth drifted"
+evidence "waha_session_status_api=ok"
+pass "WAHA-compatible session status API returns current state and rejects wrong key"
 
 harness_state > "$TMP/harness-state-final.json"
 jq -e 'keys == ["apiKeyRejections", "fixturesDelivered", "inboundMessages", "outbound", "outboundCalls", "sequenceRemaining", "session"]' \

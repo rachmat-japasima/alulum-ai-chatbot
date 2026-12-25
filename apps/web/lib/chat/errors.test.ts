@@ -146,3 +146,18 @@ test("network and 5xx failures are retryable, 4xx are not", async () => {
   );
   assert.equal(isRetryableChatError(clientError), false);
 });
+
+
+test("HANDLING_MODE_CONFLICT is a safe non-retryable conflict", async () => {
+  const error = await toChatError(
+    jsonResponse(409, {
+      error: {
+        code: "HANDLING_MODE_CONFLICT",
+        message: "The conversation is in human handling mode.",
+        request_id: "req-3",
+      },
+    }),
+  );
+  assert.equal(isRetryableChatError(error), false);
+  assert.match(safeChatErrorMessage(error), /Mode manusia aktif/);
+});

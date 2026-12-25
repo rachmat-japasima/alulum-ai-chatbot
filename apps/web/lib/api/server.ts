@@ -13,6 +13,25 @@ import {
   type EducationUnit,
 } from "./conversations.ts";
 import { fetchUpstreamJson } from "./upstream.ts";
+import {
+  parseAccessCatalogBody,
+  parseAdminConversationDetailBody,
+  parseAdminConversationPageBody,
+  parseAdminMessagePageBody,
+  parseAdminUserDetailBody,
+  parseAdminUserPageBody,
+  parseAuditEventPageBody,
+  parseMonitoringSnapshotBody,
+  type AccessCatalog,
+  type AdminConversationDetail,
+  type AdminConversationSummary,
+  type AdminMessage,
+  type AdminUserDetail,
+  type AdminUserSummary,
+  type AuditEvent,
+  type MonitoringSnapshot,
+  type PageMeta,
+} from "./admin.ts";
 
 /**
  * Server-side reads of the Go API using the short-lived identity assertion.
@@ -110,4 +129,56 @@ export async function listEducationUnits(): Promise<EducationUnitList> {
     UNIT_PAGE_SIZE,
     MAX_UNIT_PAGES,
   );
+}
+
+export async function listAdminConversations(params: {
+  limit: number;
+  offset: number;
+  mode?: string;
+  assignee?: string;
+  status?: string;
+  unit?: string;
+}): Promise<{ items: AdminConversationSummary[]; pagination: PageMeta }> {
+  const search = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
+  for (const key of ["mode", "assignee", "status", "unit"] as const) {
+    if (params[key]) search.set(key, params[key] as string);
+  }
+  return parseAdminConversationPageBody(await upstreamGet(`/admin/conversations?${search.toString()}`));
+}
+
+export async function getAdminConversation(id: string): Promise<AdminConversationDetail> {
+  return parseAdminConversationDetailBody(await upstreamGet(`/admin/conversations/${encodeURIComponent(id)}`));
+}
+
+export async function listAdminMessages(id: string, params: { limit: number; offset: number }): Promise<{ items: AdminMessage[]; pagination: PageMeta }> {
+  const search = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
+  return parseAdminMessagePageBody(await upstreamGet(`/admin/conversations/${encodeURIComponent(id)}/messages?${search.toString()}`));
+}
+
+export async function listAdminUsers(params: { limit: number; offset: number; status?: string; role?: string; unit?: string }): Promise<{ items: AdminUserSummary[]; pagination: PageMeta }> {
+  const search = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
+  for (const key of ["status", "role", "unit"] as const) {
+    if (params[key]) search.set(key, params[key] as string);
+  }
+  return parseAdminUserPageBody(await upstreamGet(`/admin/users?${search.toString()}`));
+}
+
+export async function getAdminUser(id: string): Promise<AdminUserDetail> {
+  return parseAdminUserDetailBody(await upstreamGet(`/admin/users/${encodeURIComponent(id)}`));
+}
+
+export async function getAccessCatalog(): Promise<AccessCatalog> {
+  return parseAccessCatalogBody(await upstreamGet("/admin/access-catalog"));
+}
+
+export async function listAuditEvents(params: { limit: number; offset: number; unit?: string; actor_user_id?: string; action?: string; resource_type?: string; resource_id?: string; from?: string; to?: string; outcome?: string }): Promise<{ items: AuditEvent[]; pagination: PageMeta }> {
+  const search = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
+  for (const key of ["unit", "actor_user_id", "action", "resource_type", "resource_id", "from", "to", "outcome"] as const) {
+    if (params[key]) search.set(key, params[key] as string);
+  }
+  return parseAuditEventPageBody(await upstreamGet(`/admin/audit-events?${search.toString()}`));
+}
+
+export async function getMonitoringSnapshot(): Promise<MonitoringSnapshot> {
+  return parseMonitoringSnapshotBody(await upstreamGet("/admin/monitoring/snapshot"));
 }
