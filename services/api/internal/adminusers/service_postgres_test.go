@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/audit"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/staffadmin"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -333,6 +334,40 @@ func TestAdminUsersPostgresAssignmentLifecycle(t *testing.T) {
 		if !actions[want] {
 			t.Fatalf("missing audit action %s in %+v", want, actions)
 		}
+	}
+}
+
+func TestAssignmentRevisionInvalidatedByStaffDeactivation(t *testing.T) {
+	f := newAdminUsersFixture(t)
+	ctx := t.Context()
+	auditService := audit.NewService(f.db)
+	service := NewService(f.db, auditService)
+	adminPrincipal := f.principal(t, f.admin)
+
+	created, replayed, err := service.CreateAssignment(ctx, adminPrincipal, f.target, CreateAssignmentRequest{
+		RoleKey: "authorized_staff", ScopeType: "selected_units", EducationUnitIDs: []uuid.UUID{f.unitA},
+	}, "create-before-status")
+	if err != nil || replayed || created.Revision != 1 {
+		t.Fatalf("create created=%+v replayed=%v err=%v", created, replayed, err)
+	}
+	if _, err := staffadmin.NewService(f.db, auditService).SetStatus(ctx, adminPrincipal, f.target, "inactive"); err != nil {
+		t.Fatalf("deactivate target: %v", err)
+	}
+	var deactivated struct {
+		Status   string
+		Revision int64
+	}
+	if err := f.db.Raw(`SELECT status, revision FROM user_role_assignments WHERE id = ?`, created.ID).Scan(&deactivated).Error; err != nil {
+		t.Fatal(err)
+	}
+	if deactivated.Status != "inactive" || deactivated.Revision != 2 {
+		t.Fatalf("deactivated assignment=%+v", deactivated)
+	}
+	var conflict *AccessRevisionConflictError
+	if _, _, err := service.UpdateAssignment(ctx, adminPrincipal, f.target, created.ID, UpdateAssignmentRequest{
+		ExpectedRevision: 1, Status: ptr("active"),
+	}, "stale-after-deactivate"); !errors.As(err, &conflict) || conflict.Expected != 1 || conflict.Current != 2 {
+		t.Fatalf("stale assignment update after deactivation err=%v", err)
 	}
 }
 

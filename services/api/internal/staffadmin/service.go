@@ -127,7 +127,10 @@ func (s *Service) SetStatus(ctx context.Context, principal access.Principal, tar
 		if status == "inactive" {
 			assignmentStatus = "inactive"
 		}
-		if err := tx.Table("user_role_assignments").Where("user_id = ? AND organization_id = ?", targetID, principal.OrganizationID).Update("status", assignmentStatus).Error; err != nil {
+		if err := tx.Table("user_role_assignments").Where("user_id = ? AND organization_id = ?", targetID, principal.OrganizationID).Updates(map[string]any{
+			"status":   assignmentStatus,
+			"revision": gorm.Expr("revision + 1"),
+		}).Error; err != nil {
 			return err
 		}
 		if status == "inactive" {
