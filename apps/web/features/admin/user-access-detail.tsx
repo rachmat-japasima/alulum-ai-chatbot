@@ -28,6 +28,11 @@ import {
   parseEducationUnitsPage,
   type EducationUnit,
 } from "@/lib/api/conversations.ts";
+import {
+  accessNoticeFor,
+  updateAccessNotice,
+  type AccessNotice,
+} from "@/lib/ui/access-notice.ts";
 
 function scopeLabel(scope: AssignmentScopeType): string {
   switch (scope) {
@@ -54,7 +59,7 @@ export function UserAccessDetailView({
   const [units, setUnits] = useState<EducationUnit[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<AccessNotice | null>(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -115,6 +120,15 @@ export function UserAccessDetailView({
   }
 
   const unitNames = new Map(units.map((entry) => [entry.id, entry.name]));
+  const noticeMessage = accessNoticeFor(notice, userId);
+
+  function scopedNotice(source: string) {
+    return (message: string | null) => {
+      setNotice((current) =>
+        updateAccessNotice(current, { userId, source, message }),
+      );
+    };
+  }
 
   return (
     <div className="space-y-5">
@@ -131,9 +145,9 @@ export function UserAccessDetailView({
         <UserStatusBadge status={user.status} />
       </div>
 
-      {notice ? (
+      {noticeMessage ? (
         <Callout tone="success" action={<Button variant="outline" className="h-11" onClick={() => setNotice(null)}>Tutup</Button>}>
-          {notice}
+          {noticeMessage}
         </Callout>
       ) : null}
 
@@ -188,7 +202,7 @@ export function UserAccessDetailView({
                     catalog={catalog}
                     units={units}
                     onSaved={() => setReload((value) => value + 1)}
-                    onNotice={setNotice}
+                    onNotice={scopedNotice(assignment.id)}
                   />
                 ) : null}
               </div>
@@ -204,7 +218,7 @@ export function UserAccessDetailView({
                 catalog={catalog}
                 units={units}
                 onSaved={() => setReload((value) => value + 1)}
-                onNotice={setNotice}
+                onNotice={scopedNotice("new-assignment")}
               />
             </div>
           ) : null}

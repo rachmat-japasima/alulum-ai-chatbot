@@ -9,6 +9,16 @@ const monitoringView = join(webRoot, "features", "admin", "monitoring-view.tsx")
 const userAccessDetail = join(webRoot, "features", "admin", "user-access-detail.tsx");
 const usersAccess = join(webRoot, "features", "admin", "users-access.tsx");
 const ownerChat = join(webRoot, "features", "chat", "chat.tsx");
+const adminStatus = join(webRoot, "components", "admin-status.tsx");
+const userDetailPage = join(webRoot, "app", "(dashboard)", "users", "[id]", "page.tsx");
+
+function section(source: string, start: string, end: string): string {
+  const startIndex = source.indexOf(start);
+  const endIndex = source.indexOf(end, startIndex + start.length);
+  assert.ok(startIndex >= 0, `missing ${start}`);
+  assert.ok(endIndex > startIndex, `missing ${end}`);
+  return source.slice(startIndex, endIndex);
+}
 
 test("monitoring card grid is single column below lg, two at 1024, three at xl", async () => {
   const source = await readFile(monitoringView, "utf8");
@@ -19,10 +29,60 @@ test("monitoring card grid is single column below lg, two at 1024, three at xl",
 
 test("assignment success notice lives in the parent so reload keeps it visible", async () => {
   const source = await readFile(userAccessDetail, "utf8");
-  assert.match(source, /const \[notice, setNotice\] = useState<string \| null>\(null\)/u);
+  assert.match(source, /const \[notice, setNotice\] = useState<AccessNotice \| null>\(null\)/u);
   assert.match(source, /setNoticeParent\("Assignment diperbarui dan dicatat di audit\."\)/u);
-  assert.match(source, /onNotice=\{setNotice\}/u);
-  assert.match(source, /role="status"|tone="success"[\s\S]*?\{notice\}/u);
+  assert.match(source, /setNoticeParent\("Assignment dibuat dan dicatat di audit\."\)/u);
+
+  const noticeCallout = section(source, "{noticeMessage ? (", "{!canManage ? (");
+  assert.match(noticeCallout, /<Callout tone="success"/u);
+  assert.match(noticeCallout, /\{noticeMessage\}/u);
+  assert.equal(noticeCallout.match(/tone=/gu)?.length, 1);
+});
+
+test("success Callout provides the status role separately from the notice markup", async () => {
+  const source = await readFile(adminStatus, "utf8");
+  const callout = section(source, "export function Callout(", "export function SkeletonRows");
+  assert.match(callout, /success: "border-success\/30 bg-success\/10 text-success"/u);
+  assert.match(callout, /role=\{tone === "danger" \|\| tone === "warning" \? "alert" : "status"\}/u);
+  assert.match(callout, /<div className="min-w-0 flex-1 leading-relaxed">\{children\}<\/div>/u);
+});
+
+test("M2 parent notice is tied to the active userId and resets when the active user changes", async () => {
+  const source = await readFile(userAccessDetail, "utf8");
+  const page = await readFile(userDetailPage, "utf8");
+  assert.match(source, /const noticeMessage = accessNoticeFor\(notice, userId\);/u);
+  assert.match(page, /<UserAccessDetailView key=\{id\} userId=\{id\} canManage=\{canManage\} \/>/u);
+  assert.match(
+    source,
+    /function scopedNotice\(source: string\)[\s\S]*?updateAccessNotice\(current, \{ userId, source, message \}\)/u,
+  );
+});
+
+test("M2 each assignment form owns its notice scope so one form cannot clear another's notice", async () => {
+  const source = await readFile(userAccessDetail, "utf8");
+  assert.match(source, /onNotice=\{scopedNotice\(assignment\.id\)\}/u);
+  assert.match(source, /onNotice=\{scopedNotice\("new-assignment"\)\}/u);
+  assert.doesNotMatch(source, /onNotice=\{setNotice\}/u);
+
+  const form = section(source, "function AssignmentForm(", "function AccountStatusForm(");
+  const resetKey = section(form, "function resetKey", "function toggleUnit");
+  assert.match(resetKey, /setNoticeParent\(null\);/u);
+  assert.doesNotMatch(resetKey, /setNotice\(/u);
+
+  const submit = section(form, "async function submit(event: FormEvent)", "return (");
+  assert.match(submit, /setNoticeParent\(null\);/u);
+  assert.doesNotMatch(submit, /setNotice\(/u);
+});
+
+test("M1 chat action error uses the approved destructive-strong token", async () => {
+  const source = await readFile(ownerChat, "utf8");
+  const actionError = section(source, "{actionError ? (", "<form");
+  assert.match(actionError, /role="alert"/u);
+  assert.match(
+    actionError,
+    /bg-destructive\/5 px-4 py-2 text-sm text-destructive-strong"/u,
+  );
+  assert.doesNotMatch(actionError, /text-destructive(?!-strong)/u);
 });
 
 
