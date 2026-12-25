@@ -25,7 +25,7 @@ export default async function UserDetailPage({
     hasSystemScopedPermission(session, "roles.manage");
   return (
     <PermissionGate permission="users.read" systemAdmin>
-      <UserAccessDetailView userId={id} canManage={canManage} />
+      <UserAccessDetailView key={id} userId={id} canManage={canManage} />
     </PermissionGate>
   );
 }

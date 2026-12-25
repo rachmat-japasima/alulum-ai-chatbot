@@ -681,7 +681,7 @@ export function Chat({
       {actionError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2 border-t bg-destructive/5 px-4 py-2 text-sm text-destructive"
+          className="flex flex-wrap items-center gap-2 border-t bg-destructive/5 px-4 py-2 text-sm text-destructive-strong"
         >
           <AlertCircle className="size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{actionError}</span>
