@@ -258,7 +258,7 @@ type RecoveryStore interface {
 }
 
 type HumanSubmitStore interface {
-	SubmitHumanMessage(ctx context.Context, params HumanSubmitParams) (*HumanSubmission, bool, error)
+	SubmitHumanMessage(ctx context.Context, params HumanSubmitParams) (Submission, bool, error)
 }
 
 type Runtime interface {

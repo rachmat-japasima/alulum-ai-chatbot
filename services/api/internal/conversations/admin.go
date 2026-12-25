@@ -316,10 +316,11 @@ func (s *Service) Takeover(ctx context.Context, principal access.Principal, conv
 	}
 	fp := adminFingerprint(struct {
 		Operation    string    `json:"operation"`
+		Actor        uuid.UUID `json:"actor_user_id"`
 		Conversation uuid.UUID `json:"conversation_id"`
 		Expected     int64     `json:"expected_handling_revision"`
 		Assignee     uuid.UUID `json:"assignee_user_id"`
-	}{"takeover", conversationID, expected, *assignee})
+	}{"takeover", principal.UserID, conversationID, expected, *assignee})
 	result, err := store.TakeoverConversation(ctx, principal, HandlingMutationParams{ConversationID: conversationID, ExpectedRevision: expected, AssigneeUserID: assignee, IdempotencyKey: key, RequestFingerprint: fp}, s.audit)
 	if err != nil {
 		return ConversationHandling{}, err
@@ -348,10 +349,11 @@ func (s *Service) Reassign(ctx context.Context, principal access.Principal, conv
 	}
 	fp := adminFingerprint(struct {
 		Operation    string    `json:"operation"`
+		Actor        uuid.UUID `json:"actor_user_id"`
 		Conversation uuid.UUID `json:"conversation_id"`
 		Expected     int64     `json:"expected_handling_revision"`
 		Assignee     uuid.UUID `json:"assignee_user_id"`
-	}{"reassign", conversationID, expected, assignee})
+	}{"reassign", principal.UserID, conversationID, expected, assignee})
 	return store.ReassignConversation(ctx, principal, HandlingMutationParams{ConversationID: conversationID, ExpectedRevision: expected, AssigneeUserID: &assignee, IdempotencyKey: key, RequestFingerprint: fp}, s.audit)
 }
 
@@ -371,9 +373,10 @@ func (s *Service) ReturnToAI(ctx context.Context, principal access.Principal, co
 	}
 	fp := adminFingerprint(struct {
 		Operation    string    `json:"operation"`
+		Actor        uuid.UUID `json:"actor_user_id"`
 		Conversation uuid.UUID `json:"conversation_id"`
 		Expected     int64     `json:"expected_handling_revision"`
-	}{"return-to-ai", conversationID, expected})
+	}{"return-to-ai", principal.UserID, conversationID, expected})
 	return store.ReturnConversationToAI(ctx, principal, HandlingMutationParams{ConversationID: conversationID, ExpectedRevision: expected, IdempotencyKey: key, RequestFingerprint: fp}, s.audit)
 }
 
@@ -398,10 +401,11 @@ func (s *Service) AssignUnit(ctx context.Context, principal access.Principal, co
 	}
 	fp := adminFingerprint(struct {
 		Operation    string    `json:"operation"`
+		Actor        uuid.UUID `json:"actor_user_id"`
 		Conversation uuid.UUID `json:"conversation_id"`
 		Expected     int64     `json:"expected_handling_revision"`
 		Unit         uuid.UUID `json:"education_unit_id"`
-	}{"assign-unit", conversationID, expected, unitID})
+	}{"assign-unit", principal.UserID, conversationID, expected, unitID})
 	return store.AssignConversationUnit(ctx, principal, AssignUnitParams{ConversationID: conversationID, ExpectedRevision: expected, EducationUnitID: unitID, IdempotencyKey: key, RequestFingerprint: fp}, s.audit)
 }
 
@@ -425,8 +429,9 @@ func (s *Service) StaffReply(ctx context.Context, principal access.Principal, co
 	}
 	fp := adminFingerprint(struct {
 		Operation    string    `json:"operation"`
+		Actor        uuid.UUID `json:"actor_user_id"`
 		Conversation uuid.UUID `json:"conversation_id"`
 		Message      string    `json:"message"`
-	}{"staff-reply", conversationID, message})
+	}{"staff-reply", principal.UserID, conversationID, message})
 	return store.StaffReplyConversation(ctx, principal, StaffReplyParams{ConversationID: conversationID, Message: message, IdempotencyKey: key, RequestFingerprint: fp}, s.audit)
 }

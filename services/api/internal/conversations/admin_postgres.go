@@ -504,15 +504,15 @@ func lockConversation(tx *gorm.DB, conversationID uuid.UUID) (lockedConversation
 	return c, nil
 }
 
-func replayEvent(tx *gorm.DB, conversationID uuid.UUID, eventType, key, fingerprint string, target any) (bool, error) {
+func replayEvent(tx *gorm.DB, conversationID, actor uuid.UUID, eventType, key, fingerprint string, target any) (bool, error) {
 	var row struct {
 		Fingerprint string
 		Payload     []byte
 	}
 	if err := tx.Raw(`
 		SELECT request_fingerprint AS fingerprint, payload FROM conversation_events
-		WHERE conversation_id = ? AND event_type = ? AND idempotency_key = ?`,
-		conversationID, eventType, key).Scan(&row).Error; err != nil {
+		WHERE conversation_id = ? AND event_type = ? AND actor_user_id = ? AND idempotency_key = ?`,
+		conversationID, eventType, actor, key).Scan(&row).Error; err != nil {
 		return false, fmt.Errorf("load conversation idempotency record: %w", err)
 	}
 	if row.Fingerprint == "" {
@@ -675,7 +675,7 @@ func (s *PostgresStore) TakeoverConversation(ctx context.Context, principal acce
 			return err
 		}
 		var replay ConversationHandling
-		found, err := replayEvent(tx, params.ConversationID, "takeover", params.IdempotencyKey, params.RequestFingerprint, &replay)
+		found, err := replayEvent(tx, params.ConversationID, principal.UserID, "takeover", params.IdempotencyKey, params.RequestFingerprint, &replay)
 		if err != nil {
 			return err
 		}
@@ -788,26 +788,47 @@ func (s *PostgresStore) TakeoverConversation(ctx context.Context, principal acce
 				}
 			}
 			if err := tx.Exec(`
-				UPDATE agent_runs
-				SET status = 'cancelled', failure_code = 'HANDLING_TAKEOVER', completed_at = now(),
-					dispatch_state = 'closed', recovery_state = 'normal',
-					lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
-				WHERE conversation_id = ? AND status = 'queued'`, c.ID).Error; err != nil {
+				WITH cancelled_runs AS (
+					UPDATE agent_runs
+					SET status = 'cancelled', failure_code = 'HANDLING_TAKEOVER', completed_at = now(),
+						dispatch_state = 'closed', recovery_state = 'normal',
+						lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+					WHERE conversation_id = ? AND status = 'queued'
+					RETURNING trigger_message_id
+				)
+				UPDATE messages
+				SET status = 'failed'
+				WHERE id IN (SELECT trigger_message_id FROM cancelled_runs WHERE trigger_message_id IS NOT NULL)`, c.ID).Error; err != nil {
 				return fmt.Errorf("cancel queued executions: %w", err)
 			}
+			// Cancel pending and processing agent outbox rows and settle their
+			// linked messages. Processing rows are fenced by the dispatcher's
+			// fence check once it acquires the conversation row lock.
 			if err := tx.Exec(`
-				UPDATE message_outbox AS o
-				SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL
-				FROM messages AS m
-				WHERE m.id = o.message_id AND m.conversation_id = ?
-				  AND m.sender_type = 'agent' AND o.status = 'pending'`, c.ID).Error; err != nil {
-				return fmt.Errorf("cancel pending ai outbox: %w", err)
+				WITH cancelled AS (
+					UPDATE message_outbox AS o
+					SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL
+					FROM messages AS m
+					WHERE m.id = o.message_id AND m.conversation_id = ?
+					  AND m.sender_type = 'agent' AND o.status IN ('pending', 'processing')
+					RETURNING o.message_id
+				)
+				UPDATE messages
+				SET status = 'failed'
+				WHERE id IN (SELECT message_id FROM cancelled)`, c.ID).Error; err != nil {
+				return fmt.Errorf("cancel ai outbox: %w", err)
 			}
 			if err := tx.Exec(`
-				UPDATE whatsapp_inbound_jobs
-				SET status = 'skipped', skip_reason = 'HANDLING_TAKEOVER',
-					lease_owner = NULL, lease_expires_at = NULL
-				WHERE conversation_id = ? AND status = 'queued'`, c.ID).Error; err != nil {
+				WITH skipped AS (
+					UPDATE whatsapp_inbound_jobs
+					SET status = 'skipped', skip_reason = 'HANDLING_TAKEOVER',
+						lease_owner = NULL, lease_expires_at = NULL
+					WHERE conversation_id = ? AND status = 'queued'
+					RETURNING message_id
+				)
+				UPDATE messages
+				SET status = 'failed'
+				WHERE id IN (SELECT message_id FROM skipped)`, c.ID).Error; err != nil {
 				return fmt.Errorf("skip queued inbound jobs: %w", err)
 			}
 			if err := writeAudit(tx, recorder, actorAuditEvent(principal, "conversation.taken_over", "conversation", c.ID.String(), c.EducationUnitID, map[string]any{
@@ -845,7 +866,7 @@ func (s *PostgresStore) ReassignConversation(ctx context.Context, principal acce
 			return err
 		}
 		var replay ConversationHandling
-		found, err := replayEvent(tx, params.ConversationID, "reassigned", params.IdempotencyKey, params.RequestFingerprint, &replay)
+		found, err := replayEvent(tx, params.ConversationID, principal.UserID, "reassigned", params.IdempotencyKey, params.RequestFingerprint, &replay)
 		if err != nil {
 			return err
 		}
@@ -926,7 +947,7 @@ func (s *PostgresStore) ReturnConversationToAI(ctx context.Context, principal ac
 			return err
 		}
 		var replay ConversationHandling
-		found, err := replayEvent(tx, params.ConversationID, "returned_to_ai", params.IdempotencyKey, params.RequestFingerprint, &replay)
+		found, err := replayEvent(tx, params.ConversationID, principal.UserID, "returned_to_ai", params.IdempotencyKey, params.RequestFingerprint, &replay)
 		if err != nil {
 			return err
 		}
@@ -996,7 +1017,7 @@ func (s *PostgresStore) AssignConversationUnit(ctx context.Context, principal ac
 			return err
 		}
 		var replay ConversationUnitAssignment
-		found, err := replayEvent(tx, params.ConversationID, "unit_assigned", params.IdempotencyKey, params.RequestFingerprint, &replay)
+		found, err := replayEvent(tx, params.ConversationID, principal.UserID, "unit_assigned", params.IdempotencyKey, params.RequestFingerprint, &replay)
 		if err != nil {
 			return err
 		}
@@ -1061,7 +1082,7 @@ func (s *PostgresStore) StaffReplyConversation(ctx context.Context, principal ac
 			return err
 		}
 		var replay AdminMessage
-		found, err := replayEvent(tx, params.ConversationID, "staff_reply", params.IdempotencyKey, params.RequestFingerprint, &replay)
+		found, err := replayEvent(tx, params.ConversationID, principal.UserID, "staff_reply", params.IdempotencyKey, params.RequestFingerprint, &replay)
 		if err != nil {
 			return err
 		}
@@ -1127,7 +1148,7 @@ func (s *PostgresStore) StaffReplyConversation(ctx context.Context, principal ac
 			if err := tx.Exec(`
 				INSERT INTO message_outbox (id, message_id, idempotency_key, payload, status)
 				VALUES (?, ?, ?, ?::jsonb, 'pending')`,
-				outboxIDValue, messageID, "admin-reply:"+c.ID.String()+":"+params.IdempotencyKey, string(payload)).Error; err != nil {
+				outboxIDValue, messageID, "admin-reply:"+principal.UserID.String()+":"+c.ID.String()+":"+params.IdempotencyKey, string(payload)).Error; err != nil {
 				return fmt.Errorf("queue staff reply outbox: %w", err)
 			}
 			outboxID = &outboxIDValue

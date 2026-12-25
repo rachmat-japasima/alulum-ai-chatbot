@@ -1,10 +1,12 @@
 package conversations
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,6 +152,13 @@ func newAdminConvFixture(t *testing.T) *adminConvFixture {
 	f.audit = audit.NewService(db)
 	f.service.SetAuditRecorder(f.audit)
 	f.access = access.NewService(access.NewPostgresRepository(db))
+	t.Cleanup(func() {
+		for _, channelID := range []uuid.UUID{f.webChannel, f.waChannel} {
+			_ = f.db.Exec(`DELETE FROM conversations WHERE channel_id = ?`, channelID).Error
+			_ = f.db.Exec(`DELETE FROM contacts WHERE channel_id = ?`, channelID).Error
+			_ = f.db.Exec(`DELETE FROM channels WHERE id = ?`, channelID).Error
+		}
+	})
 	return f
 }
 
@@ -270,18 +279,34 @@ func TestAdminConversationsPostgresTransitionsReplayAndFencing(t *testing.T) {
 	running := uuid.New()
 	queued := uuid.New()
 	agentMessage := uuid.New()
+	processingAgentMessage := uuid.New()
 	if err := f.db.Exec(`INSERT INTO agent_runs (id, conversation_id, request_id, trace_id, status)
 		VALUES (?, ?, ?, 'trace-run', 'running')`,
 		running, f.aiWeb, running.String()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Exec(`INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content_type, content, status)
-		VALUES (?, ?, ?, 'outbound', 'agent', 'text', 'pending ai reply', 'queued')`, agentMessage, f.aiWeb, f.webChannel).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Exec(`INSERT INTO message_outbox (message_id, idempotency_key, payload, status)
-		VALUES (?, ?, ?::jsonb, 'pending')`, agentMessage, "ai-reply-"+agentMessage.String(), `{"text":"pending ai reply"}`).Error; err != nil {
-		t.Fatal(err)
+	for _, row := range []struct {
+		id, content, status string
+	}{
+		{agentMessage.String(), "pending ai reply", "pending"},
+		{processingAgentMessage.String(), "processing ai reply", "processing"},
+	} {
+		if err := f.db.Exec(`INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content_type, content, status)
+			VALUES (?, ?, ?, 'outbound', 'agent', 'text', ?, 'queued')`, row.id, f.aiWeb, f.webChannel, row.content).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.status == "pending" {
+			if err := f.db.Exec(`INSERT INTO message_outbox (message_id, idempotency_key, payload, status)
+				VALUES (?, ?, ?::jsonb, 'pending')`, row.id, "ai-reply-"+row.id, `{"text":"pending ai reply"}`).Error; err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := f.db.Exec(`INSERT INTO message_outbox (message_id, idempotency_key, payload, status, lease_owner, lease_expires_at, fencing_generation)
+			VALUES (?, ?, ?::jsonb, 'processing', 'worker-reserved', now() + interval '1 minute', 1)`,
+			row.id, "ai-reply-"+row.id, `{"text":"processing ai reply"}`).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	takeover, err := f.service.Takeover(ctx, staffA, f.aiWeb, 1, nil, "tk-1")
@@ -298,9 +323,15 @@ func TestAdminConversationsPostgresTransitionsReplayAndFencing(t *testing.T) {
 	if runState.Status != "running" {
 		t.Fatalf("running run should await completion fence: %+v", runState)
 	}
-	var outboxStatus string
-	if err := f.db.Raw(`SELECT o.status FROM message_outbox o JOIN messages m ON m.id = o.message_id WHERE m.id = ?`, agentMessage).Scan(&outboxStatus).Error; err != nil || outboxStatus != "cancelled" {
-		t.Fatalf("pending outbox status=%q err=%v", outboxStatus, err)
+	for _, messageID := range []uuid.UUID{agentMessage, processingAgentMessage} {
+		var outboxStatus string
+		if err := f.db.Raw(`SELECT o.status FROM message_outbox o JOIN messages m ON m.id = o.message_id WHERE m.id = ?`, messageID).Scan(&outboxStatus).Error; err != nil || outboxStatus != "cancelled" {
+			t.Fatalf("message %s outbox status=%q err=%v", messageID, outboxStatus, err)
+		}
+		var messageStatus string
+		if err := f.db.Raw(`SELECT status FROM messages WHERE id = ?`, messageID).Scan(&messageStatus).Error; err != nil || messageStatus != "failed" {
+			t.Fatalf("cancelled outbox message %s status=%q err=%v", messageID, messageStatus, err)
+		}
 	}
 	events := f.auditActions(t, f.aiWeb)
 	if len(events) != 1 || events[0].Action != "conversation.taken_over" || events[0].EducationUnitID == nil || *events[0].EducationUnitID != f.unitA {
@@ -361,6 +392,10 @@ func TestAdminConversationsPostgresTransitionsReplayAndFencing(t *testing.T) {
 	var assistantCount int64
 	if err := f.db.Raw(`SELECT count(*) FROM messages WHERE conversation_id = ? AND sender_type = 'agent' AND content = 'late ai reply'`, f.aiWeb).Scan(&assistantCount).Error; err != nil || assistantCount != 0 {
 		t.Fatalf("late assistant message count=%d err=%v", assistantCount, err)
+	}
+	var fencedInputStatus string
+	if err := f.db.Raw(`SELECT status FROM messages WHERE id = ?`, inputMessageID).Scan(&fencedInputStatus).Error; err != nil || fencedInputStatus != "failed" {
+		t.Fatalf("fenced input message status=%q err=%v", fencedInputStatus, err)
 	}
 
 	// Owner human-mode send persists inbound only, creates no AI run/outbox.
@@ -461,8 +496,26 @@ func TestAdminConversationsPostgresTransitionsReplayAndFencing(t *testing.T) {
 	}
 
 	// Super-admin takeover of unit B AI cancels a queued run and fences it.
-	if err := f.db.Exec(`INSERT INTO agent_runs (id, conversation_id, request_id, trace_id, status)
-		VALUES (?, ?, ?, 'trace-queued', 'queued')`, queued, f.aiWAUnitB, queued.String()).Error; err != nil {
+	queuedTrigger := uuid.New()
+	if err := f.db.Exec(`INSERT INTO messages (id, conversation_id, channel_id, direction, sender_type, content_type, content, status)
+		VALUES (?, ?, ?, 'inbound', 'contact', 'text', 'queued question', 'queued')`,
+		queuedTrigger, f.aiWAUnitB, f.waChannel).Error; err != nil {
+		t.Fatal(err)
+	}
+	webhookEventID, inboundJobID := uuid.New(), uuid.New()
+	if err := f.db.Exec(`INSERT INTO webhook_events (id, provider, provider_event_id, signature_valid, status)
+		VALUES (?, 'waha', ?, true, 'processed')`,
+		webhookEventID, "queued-hook-"+webhookEventID.String()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO whatsapp_inbound_jobs (id, webhook_event_id, message_id, conversation_id, status)
+		VALUES (?, ?, ?, ?, 'queued')`,
+		inboundJobID, webhookEventID, queuedTrigger, f.aiWAUnitB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO agent_runs (id, conversation_id, trigger_message_id, request_id, trace_id, status)
+		VALUES (?, ?, ?, ?, 'trace-queued', 'queued')`,
+		queued, f.aiWAUnitB, queuedTrigger, queued.String()).Error; err != nil {
 		t.Fatal(err)
 	}
 	takeoverB, err := f.service.Takeover(ctx, super, f.aiWAUnitB, 1, nil, "tk-unit-b")
@@ -478,6 +531,77 @@ func TestAdminConversationsPostgresTransitionsReplayAndFencing(t *testing.T) {
 	}
 	if queuedState.Status != "cancelled" || queuedState.FailureCode == nil || *queuedState.FailureCode != "HANDLING_TAKEOVER" {
 		t.Fatalf("queued run not cancelled: %+v", queuedState)
+	}
+	var queuedTriggerState, inboundJobState struct {
+		Status     string
+		SkipReason *string
+	}
+	if err := f.db.Raw(`SELECT status FROM messages WHERE id = ?`, queuedTrigger).Scan(&queuedTriggerState).Error; err != nil || queuedTriggerState.Status != "failed" {
+		t.Fatalf("takeover trigger message=%+v err=%v", queuedTriggerState, err)
+	}
+	if err := f.db.Raw(`SELECT status, skip_reason FROM whatsapp_inbound_jobs WHERE id = ?`, inboundJobID).Scan(&inboundJobState).Error; err != nil ||
+		inboundJobState.Status != "skipped" || inboundJobState.SkipReason == nil || *inboundJobState.SkipReason != "HANDLING_TAKEOVER" {
+		t.Fatalf("takeover inbound job=%+v err=%v", inboundJobState, err)
+	}
+}
+
+func TestAdminConversationTakeoverRaceWithClaimRunning(t *testing.T) {
+	for iteration := 0; iteration < 5; iteration++ {
+		f := newAdminConvFixture(t)
+		ctx := context.Background()
+		staffA := f.principal(t, f.staffA)
+		conversationID, runID := uuid.New(), uuid.New()
+		if err := f.db.Exec(`
+			INSERT INTO conversations (id, channel_id, contact_id, status, education_unit_id, owner_user_id, title, handling_mode, handling_revision)
+			VALUES (?, ?, ?, 'active', ?, ?, 'race claim conversation', 'ai', 1)`,
+			conversationID, f.webChannel, f.webContact, f.unitA, f.owner).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Exec(`
+			INSERT INTO agent_runs (id, conversation_id, request_id, trace_id, status, handling_revision)
+			VALUES (?, ?, ?, 'trace-race', 'queued', 1)`,
+			runID, conversationID, runID.String()).Error; err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		takeoverErr := make(chan error, 1)
+		claimErr := make(chan error, 1)
+		var wait sync.WaitGroup
+		wait.Add(2)
+		go func() {
+			defer wait.Done()
+			<-start
+			_, err := f.service.Takeover(ctx, staffA, conversationID, 1, nil, "race-claim-running")
+			takeoverErr <- err
+		}()
+		go func() {
+			defer wait.Done()
+			<-start
+			_, err := f.store.ClaimRunning(ctx, ClaimRunningParams{
+				RunID: runID, OwnerID: "race-claim-owner",
+				LeaseExpiresAt: time.Now().UTC().Add(time.Minute), Deadline: time.Now().UTC().Add(time.Minute),
+			})
+			claimErr <- err
+		}()
+		close(start)
+		wait.Wait()
+		if err := <-takeoverErr; err != nil {
+			t.Fatalf("iteration %d takeover: %v", iteration, err)
+		}
+		err := <-claimErr
+		if err != nil && !errors.Is(err, ErrHandlingFenced) && !errors.Is(err, ErrLeaseLost) {
+			t.Fatalf("iteration %d claim: %v", iteration, err)
+		}
+		var runStatus string
+		if err := f.db.Raw(`SELECT status FROM agent_runs WHERE id = ?`, runID).Scan(&runStatus).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err == nil && runStatus != "running" {
+			t.Fatalf("iteration %d claimed run status=%q", iteration, runStatus)
+		}
+		if err != nil && runStatus != "cancelled" {
+			t.Fatalf("iteration %d fenced run status=%q", iteration, runStatus)
+		}
 	}
 }
 
@@ -522,7 +646,7 @@ func TestAdminStaffReplyPostgresWebAndWhatsApp(t *testing.T) {
 	if err := f.db.Raw(`SELECT id, idempotency_key, payload, status FROM message_outbox WHERE message_id = ?`, waReply.ID).Scan(&outbox).Error; err != nil {
 		t.Fatal(err)
 	}
-	if outbox.IdempotencyKey != "admin-reply:"+f.humanWA.String()+":sr-wa" || outbox.Status != "pending" {
+	if outbox.IdempotencyKey != "admin-reply:"+f.staffA.String()+":"+f.humanWA.String()+":sr-wa" || outbox.Status != "pending" {
 		t.Fatalf("wa outbox mismatch: %+v", outbox)
 	}
 	var payload map[string]string
@@ -567,6 +691,44 @@ func TestAdminStaffReplyPostgresWebAndWhatsApp(t *testing.T) {
 	messages, _, err = f.service.AdminMessages(ctx, staffA, f.humanWA, 50, 0)
 	if err != nil || messages[0].Delivery == nil || messages[0].Delivery.ErrorCode != nil {
 		t.Fatalf("raw error leaked: %+v err=%v", messages[0].Delivery, err)
+	}
+}
+
+func TestAdminStaffReplyPostgresActorScopedIdempotency(t *testing.T) {
+	f := newAdminConvFixture(t)
+	ctx := t.Context()
+	staffA := f.principal(t, f.staffA)
+	staffB := f.principal(t, f.staffB)
+
+	replyA, err := f.service.StaffReply(ctx, staffA, f.humanWA, "shared key reply", "sr-shared-actor")
+	if err != nil || replyA.Replayed || replyA.Status != "queued" {
+		t.Fatalf("staffA reply=%+v err=%v", replyA, err)
+	}
+	replyB, err := f.service.StaffReply(ctx, staffB, f.humanWA, "shared key reply", "sr-shared-actor")
+	if err != nil || replyB.Replayed || replyB.ID == replyA.ID || replyB.SenderUser == nil || replyB.SenderUser.ID != f.staffB {
+		t.Fatalf("staffB reply=%+v err=%v", replyB, err)
+	}
+	replayA, err := f.service.StaffReply(ctx, staffA, f.humanWA, "shared key reply", "sr-shared-actor")
+	if err != nil || !replayA.Replayed || replayA.ID != replyA.ID {
+		t.Fatalf("staffA replay=%+v err=%v", replayA, err)
+	}
+	var outboxKeys []string
+	if err := f.db.Raw(`
+		SELECT idempotency_key FROM message_outbox
+		WHERE message_id IN (?, ?) ORDER BY idempotency_key`, replyA.ID, replyB.ID).Scan(&outboxKeys).Error; err != nil {
+		t.Fatal(err)
+	}
+	keyA := "admin-reply:" + f.staffA.String() + ":" + f.humanWA.String() + ":sr-shared-actor"
+	keyB := "admin-reply:" + f.staffB.String() + ":" + f.humanWA.String() + ":sr-shared-actor"
+	if len(outboxKeys) != 2 || !((outboxKeys[0] == keyA && outboxKeys[1] == keyB) || (outboxKeys[0] == keyB && outboxKeys[1] == keyA)) {
+		t.Fatalf("actor-scoped outbox keys=%v", outboxKeys)
+	}
+	var eventCount int64
+	if err := f.db.Raw(`
+		SELECT count(*) FROM conversation_events
+		WHERE conversation_id = ? AND event_type = 'staff_reply' AND idempotency_key = ?`,
+		f.humanWA, "sr-shared-actor").Scan(&eventCount).Error; err != nil || eventCount != 2 {
+		t.Fatalf("actor-scoped staff_reply events=%d err=%v", eventCount, err)
 	}
 }
 

@@ -42,14 +42,14 @@ ALTER TABLE conversation_events
         OR (idempotency_key IS NOT NULL AND request_fingerprint IS NOT NULL)
     ),
     ADD CONSTRAINT conversation_events_idempotency_key_format CHECK (
-        idempotency_key IS NULL OR idempotency_key ~ '^[A-Za-z0-9._-]{1,128}$'
+        idempotency_key IS NULL OR idempotency_key ~ '^[A-Za-z0-9._:-]{1,128}$'
     ),
     ADD CONSTRAINT conversation_events_request_fingerprint_format CHECK (
         request_fingerprint IS NULL OR request_fingerprint ~ '^[0-9a-f]{64}$'
     );
 
 CREATE UNIQUE INDEX conversation_events_idempotency_uidx
-    ON conversation_events (conversation_id, event_type, idempotency_key)
+    ON conversation_events (conversation_id, event_type, actor_user_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 
 ALTER TABLE security_audit_events

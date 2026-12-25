@@ -152,10 +152,11 @@ func (s *Service) Submit(ctx context.Context, principal access.Principal, params
 		return Submission{}, err
 	}
 	// Human handling mode persists the inbound message without requiring the
-	// agent runtime or creating an execution. Probe it before rejecting a nil
-	// runtime so human conversations keep working when AI is disabled.
+	// agent runtime or creating an execution. The probe also resolves
+	// conversation-wide idempotency replays across mode switches, so run it
+	// before rejecting a nil runtime.
 	if humanStore, ok := s.store.(HumanSubmitStore); ok {
-		human, isHuman, err := humanStore.SubmitHumanMessage(ctx, HumanSubmitParams{
+		submission, handled, err := humanStore.SubmitHumanMessage(ctx, HumanSubmitParams{
 			ConversationID:     params.ConversationID,
 			OwnerUserID:        principal.UserID,
 			Content:            content,
@@ -166,8 +167,8 @@ func (s *Service) Submit(ctx context.Context, principal access.Principal, params
 		if err != nil {
 			return Submission{}, err
 		}
-		if isHuman {
-			return Submission{Human: human}, nil
+		if handled {
+			return submission, nil
 		}
 	}
 	if s.runtime == nil {
