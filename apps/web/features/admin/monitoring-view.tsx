@@ -290,17 +290,17 @@ function MonitoringCard({
 }) {
   return (
     <Card className="min-w-0">
-      <CardHeader className="flex-row items-start justify-between gap-2 space-y-0">
-        <div className="flex min-w-0 items-start gap-3">
+      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
             {icon}
           </div>
           <div className="min-w-0">
-            <CardTitle className="text-sm">{title}</CardTitle>
+            <CardTitle className="break-words text-sm">{title}</CardTitle>
             <p className="text-xs text-muted-foreground">{hint}</p>
           </div>
         </div>
-        {badge}
+        <div className="shrink-0">{badge}</div>
       </CardHeader>
       <CardContent className="space-y-2">
         <p className="text-sm font-medium break-words">{metric}</p>

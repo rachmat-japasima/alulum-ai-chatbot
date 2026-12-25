@@ -206,7 +206,7 @@ function MessageBubble({ message }: { message: AlulumMessage }) {
         )}
       >
         {isStaff ? (
-          <p className="mb-1 text-[11px] font-medium text-muted-foreground">
+          <p className="mb-1 text-[11px] font-medium text-primary">
             Staf{staffPart?.data.sender_name ? ` · ${staffPart.data.sender_name}` : ""}
           </p>
         ) : null}

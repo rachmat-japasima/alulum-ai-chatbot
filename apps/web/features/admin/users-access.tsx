@@ -321,7 +321,7 @@ export function UsersAccess({ canManage }: { canManage: boolean }) {
                         className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-xs"
                       >
                         <span className="font-medium">{assignment.role_key}</span>
-                        <span className="text-muted-foreground">{scopeLabel(assignment)}</span>
+                        <span className="text-secondary-foreground">{scopeLabel(assignment)}</span>
                         {assignment.status === "inactive" ? (
                           <span className="text-destructive">(nonaktif)</span>
                         ) : null}
