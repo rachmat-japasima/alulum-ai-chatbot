@@ -728,8 +728,14 @@ try {
   await waitForProcessBoundary(
     recoveryScript,
     recoveryEnvironment(crashOperationID, secondEmail),
-    async () =>
-      (await credentialHash(secondAuth.id)) !== beforeCrash,
+    async () => {
+      if ((await credentialHash(secondAuth.id)) === beforeCrash) return false;
+      const binding = await queryOne(
+        "SELECT state FROM auth_recovery_actions WHERE operation_id = $1",
+        [crashOperationID],
+      );
+      return binding?.state === "credential_cleared";
+    },
   );
   await pool.query("DROP TRIGGER IF EXISTS p84e1r4_slow_user_update ON users");
   await pool.query("DROP FUNCTION IF EXISTS p84e1r4_slow_user_update()");
