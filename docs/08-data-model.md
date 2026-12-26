@@ -1,6 +1,6 @@
 # 08 — Data Model (Logical)
 
-Dokumen ini mendefinisikan domain dan entitas logis. Skema knowledge v1 diimplementasikan melalui migration `services/api/migrations/000001_initial_schema.up.sql`, `000012_knowledge_intake.up.sql`, `000013_knowledge_version_notes.up.sql`, dan `000015_knowledge_embeddings.up.sql` (embedding gelap Gate 3A).
+Dokumen ini mendefinisikan domain dan entitas logis. Skema knowledge v1 diimplementasikan melalui migration `services/api/migrations/000001_initial_schema.up.sql`, `000012_knowledge_intake.up.sql`, `000013_knowledge_version_notes.up.sql`, dan `000015_knowledge_embeddings.up.sql` (embedding gelap Gate 3A yang sudah di-merge dan tetap disabled; owner event `e5508` memarkir hybrid/evaluation, FTS-only aktif, tanpa panggilan provider/evaluasi lanjutan atau final 62-row test).
 
 ## 1. Authentication and authorization
 
@@ -151,7 +151,9 @@ Reservasi in-progress commit terpisah; update ke completed, baris dokumen/versi,
 - `review_count` (version detail): total tidak terbatas via `count(*) OVER ()`; UI dapat menampilkan "N total, terbaru 100".
 - `last_review` tetap review terbaru atau null dan sama dengan `reviews[0]` bila ada.
 
-### 4.8 `embedding_configs`, `knowledge_chunk_embeddings`, dan `knowledge_embedding_jobs` (Gate 3A)
+### 4.8 `embedding_configs`, `knowledge_chunk_embeddings`, dan `knowledge_embedding_jobs` (Gate 3A — parked)
+
+> Status historis/diparkir (owner event `e5508`): migration `000015` tetap diterapkan tanpa syarat sebagai dark storage dengan seed profile `candidate` saja. Retrieval aktif FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; hanya worker embedding dan retrieval hybrid yang di-gate oleh flag itu, sedangkan `evaluate-corpus` di-gate oleh `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true` dan `APP_ENV` non-produksi. Hybrid/evaluation diparkir, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Aktivasi produksi tetap diparkir.
 
 Perubahan migration `000015_knowledge_embeddings`:
 
@@ -190,8 +192,8 @@ Credential provider harus dienkripsi atau disimpan melalui secret management; ja
 
 PostgreSQL menjadi source of truth. Redis dapat menyimpan cache, lock, debounce, dan ephemeral state. Redis restart tidak boleh menghilangkan conversation history. Ingestion knowledge tidak membutuhkan Redis.
 
-## 8. Embedding data (Gate 3A — implementasi gelap)
+## 8. Embedding data (Gate 3A — parked; historical dark schema reference)
 
-Provider/model/dimensi embedding sudah ditetapkan (Voyage `voyage-4-lite` primary dan NeuralWatt `qwen3-embedding-8b` fallback, keduanya 1024 dimensi; `voyage-4` evaluation) dan migration `000015` menambahkan tabel serta index di bagian 4.8. Default runtime tetap gelap: `KNOWLEDGE_EMBEDDING_ENABLED=false`, profile seed masih `candidate`, dan retrieval tetap FTS-only sampai aktivasi/cutover disetujui owner secara terpisah.
+Provider/model/dimensi embedding historis (Voyage `voyage-4-lite` primary dan NeuralWatt `qwen3-embedding-8b` fallback, keduanya 1024 dimensi; `voyage-4` evaluation) dan migration `000015` menambahkan tabel serta index di bagian 4.8. Owner event `e5508` memarkir Gate 3A hybrid/evaluation: runtime tetap gelap dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`, profile seed tetap `candidate`, retrieval aktif FTS-only, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Aktivasi produksi/cutover tetap diparkir.
 
 Jangan mencampur embedding dari provider/model/dimensi/adapter_version berbeda dalam satu profile atau query tanpa pemisahan dan re-index.
