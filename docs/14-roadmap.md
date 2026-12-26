@@ -96,10 +96,12 @@ Exit criteria: production acceptance checklist passed.
 
 - Specialist multi-agent.
 - Department routing.
-- Human handover/unified inbox.
+- Unified multi-channel inbox.
 - Admission/PPDB workflows.
 - Academic and student service modules.
 - Additional integrations.
 - Advanced reporting and analytics.
 
 Future features require separate requirements and acceptance criteria before implementation.
+
+> Human takeover dan return-to-AI bukan future phase: keduanya termasuk scope MVP sesuai keputusan owner D-03 dan sudah diimplementasikan secara deterministik; unified multi-channel inbox tetap future.
