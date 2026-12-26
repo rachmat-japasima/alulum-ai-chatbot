@@ -75,7 +75,7 @@ There are two distinct coverage sources, and they must not be conflated:
 | `administrator` (unit scope) | Intended admin identity, but **login/MFA precondition gap** (3.4) | Login with TOTP; inbox/detail/monitoring/audit; forbidden `/users` | Needs MFA per `services/api/internal/auth/jwt_authenticator.go` (`principalRequiresMFA`: `super_admin`, `administrator`) |
 | `authorized_staff` (unit scope) | Default `staff-a@alulum.test` is seeded as `e2e_staff`, not `authorized_staff` (see 3.4) | Login without MFA; forbidden `/monitoring`, `/audit`, `/users` | Migration `000016` grants `authorized_staff` admin conversation permissions (`admin_read`, `takeover`, `reassign`, `return_to_ai`, `admin_reply`; not `assign_unit`) — this is not covered in either suite |
 | Unauthenticated / forbidden redirects | Not covered | Permission-denied pages for staff/admin `/users` | No unauthenticated redirect or access-denied page assertions in admin suite |
-| Mock-based positive identity (`e2e_staff`) | `apps/web/e2e/setup.ts` seeds `staff-a`/`staff-b` with `e2e_staff` permissions: `conversations.create/read/reply`, `education_units.read`, `knowledge.read/create/review/publish` — **lacks** `conversations.admin_read`, `monitoring.read`, `audit.read` | Not used | Default `E2E_ADMIN_EMAIL` therefore cannot pass `PermissionGate` on admin pages without a disposable test fixture |
+| Mock-based positive identity (`e2e_staff`) | `apps/web/e2e/setup.ts` seeds `staff-a`/`staff-b` with `e2e_staff` permissions: `conversations.create/read/reply`, `education_units.read`, `knowledge.read/create/review/publish` — **lacks** `conversations.admin_read`, `conversations.admin_reply`, `conversations.reassign`, `conversations.return_to_ai`, `monitoring.read`, `audit.read` | Not used | Default `E2E_ADMIN_EMAIL` therefore cannot pass `PermissionGate` on admin pages without a disposable test fixture |
 
 ### 2.3 Viewports, engines, states, and a11y
 
@@ -141,7 +141,7 @@ export EVIDENCE_DIR=/tmp/gate6-ws7-admin-evidence   # unique dir outside repo/ho
 make local-config   # writes mode-600 .env.local; never commit, copy to evidence, or print secrets
 ```
 
-Build the web/API/tool images from the exact candidate tree before starting, so an older local image tag cannot be reused:
+Build the web/API/tool images from the exact candidate tree before starting, so an older local image tag cannot be reused. Images are project-scoped (`${ALULUM_LOCAL_PROJECT}-api:local`, `-web:local`, `-web-tools:local`), so building under the unique disposable project name ensures every service starts from the candidate tree. `web-tools` is an image anchor (`x-web-tools-image`), not a Compose service; building `auth-migrate` builds that `tools` target, and `seed`/harnesses reuse the same `web-tools` image:
 
 ```bash
 ALULUM_LOCAL_PROJECT="$ALULUM_ACCEPT_PROJECT" \
@@ -153,7 +153,7 @@ ALULUM_LOCAL_WAHA_CONTROL_PORT="$ALULUM_ACCEPT_WAHA_CONTROL_PORT" \
 docker compose --project-name "$ALULUM_ACCEPT_PROJECT" \
   -f deployments/compose/docker-compose.yml \
   -f deployments/compose/docker-compose.waha-test.yml \
-  --env-file .env.local build api web web-tools
+  --env-file .env.local build api web auth-migrate
 ```
 
 Start the disposable stack and run the deterministic API-level baseline (it protects the persistent stack via project/port/volume guards, seeds local identities, enrolls admin TOTP for its API checks, and leaves the stack running when `KEEP=1`):
@@ -171,13 +171,29 @@ The spec reads `PLAYWRIGHT_BASE_URL`, `E2E_STAFF_PASSWORD` (used as the password
 
 Facts established from the tree:
 
-- `/admin/conversations` requires `conversations.admin_read`; `/monitoring` requires `monitoring.read`; `/audit` requires `audit.read` (via `PermissionGate`).
+- `/admin/conversations` requires `conversations.admin_read`; the detail page renders reply/reassign/return-to-AI controls gated by `conversations.admin_reply`, `conversations.reassign`, and `conversations.return_to_ai` (`apps/web/app/(dashboard)/admin/conversations/[id]/page.tsx`); `/monitoring` requires `monitoring.read`; `/audit` requires `audit.read` (via `PermissionGate`).
 - Roles `administrator` and `super_admin` require MFA (`principalRequiresMFA` in `services/api/internal/auth/jwt_authenticator.go`); login redirects to `/login/two-factor` (enrolled) or `/login/mfa-setup` (not enrolled). The committed login helper therefore cannot complete login as those roles.
-- `apps/web/e2e/setup.ts` (`npm run e2e:seed`) creates `staff-a@alulum.test` with role `e2e_staff`, which does **not** grant `conversations.admin_read`, `monitoring.read`, or `audit.read`; using the default identity would hit `Akses ditolak`.
+- `apps/web/e2e/setup.ts` (`npm run e2e:seed`) creates `staff-a@alulum.test` with role `e2e_staff`, which does **not** grant the admin permissions above (`conversations.admin_read`, `conversations.admin_reply`, `conversations.reassign`, `conversations.return_to_ai`, `monitoring.read`, `audit.read`); using the default identity would hit `Akses ditolak` or render without the action controls.
 
 Choose one of these during the exact-candidate run (record which one in the evidence record):
 
-1. **Approved TOTP-capable harness (reproduces #383 level):** run the owner-approved matrix harness against the disposable stack using the real `administrator` identity, resetting/enrolling MFA through the UI in the disposable project only. Keep any TOTP secret/enrollment JSON and `storageState` in mode-600 temp files outside evidence, and delete them before finishing. The #383 harness is not committed; it must be supplied/approved for the candidate.
+1. **Approved TOTP-capable harness (reproduces #383 level):** run the owner-approved matrix harness against the disposable stack using the real `administrator` identity. Note that after `scripts/local/acceptance-admin.sh` finishes, admin MFA is already enabled and its enrollment secret has been deleted, so reset MFA state in the **disposable project Postgres only** first (pattern from `apps/web/lib/auth/recovery.ts:102-109`), then enroll through `/login/mfa-setup` UI in the disposable stack and verify TOTP. Reset SQL (substitute the disposable admin email; never run against persistent/production DBs):
+
+   ```sql
+   DELETE FROM auth.session
+   WHERE "userId" = (
+     SELECT id FROM auth."user" WHERE lower(email) = lower('<local-admin-email>')
+   );
+   DELETE FROM auth."twoFactor"
+   WHERE "userId" = (
+     SELECT id FROM auth."user" WHERE lower(email) = lower('<local-admin-email>')
+   );
+   UPDATE auth."user"
+   SET "twoFactorEnabled" = false, "updatedAt" = now()
+   WHERE lower(email) = lower('<local-admin-email>');
+   ```
+
+   Before running, confirm the target container is the disposable project's `postgres` (e.g. `docker compose --project-name "$ALULUM_ACCEPT_PROJECT" ... exec -T postgres psql ...`) and record the fixture reset. Keep any TOTP secret/enrollment JSON and `storageState` in mode-600 temp files outside evidence, and delete them before finishing. The #383 harness is not committed; it must be supplied/approved for the candidate.
 2. **Disposable test-only identity for the committed suite:** against the **disposable project DB only**, seed `staff-a@alulum.test` via `npm run e2e:seed` (with host-reachable `AUTH_DATABASE_URL` pointing to the disposable Postgres port and candidate `.env.local` auth settings; do not print secrets) and grant the required permissions to the test-only role, for example:
 
    ```sql
@@ -185,18 +201,26 @@ Choose one of these during the exact-candidate run (record which one in the evid
    SELECT r.id, p.id
    FROM roles r
    JOIN permissions p
-     ON p.key IN ('conversations.admin_read', 'monitoring.read', 'audit.read')
+     ON p.key IN (
+       'conversations.admin_read',
+       'conversations.admin_reply',
+       'conversations.reassign',
+       'conversations.return_to_ai',
+       'monitoring.read',
+       'audit.read'
+     )
    WHERE r.key = 'e2e_staff'
    ON CONFLICT DO NOTHING;
    ```
 
-   Run the SQL via `docker compose --project-name "$ALULUM_ACCEPT_PROJECT" ... exec -T postgres psql -U <user> -d <db>` on the disposable project only. Then run the committed suite with `E2E_ADMIN_EMAIL=staff-a@alulum.test` and `E2E_STAFF_PASSWORD=<disposable e2e password>`. Record this fixture deviation. It changes only disposable test data, not app code or RBAC.
+   `conversations.admin_read`, `conversations.admin_reply`, `conversations.reassign`, and `conversations.return_to_ai` are required for the committed detail-page controls (`apps/web/app/(dashboard)/admin/conversations/[id]/page.tsx:26-29`); `conversations.takeover` and `conversations.assign_unit` are optional and needed only if the chosen scope exercises takeover/assign-unit. Run the SQL via `docker compose --project-name "$ALULUM_ACCEPT_PROJECT" ... exec -T postgres psql -U <user> -d <db>` on the disposable project only. Then run the committed suite with `E2E_ADMIN_EMAIL=staff-a@alulum.test` and `E2E_STAFF_PASSWORD=<disposable e2e password>`. Record this fixture deviation. It changes only disposable test data, not app code or RBAC.
 
 This identity/tooling gap is a known prerequisite; closing it in code (TOTP login helper, axe/screenshots, CI job) is a follow-up, not part of this docs-only task.
 
 ### 3.5 Run the committed admin suite (exact candidate)
 
 ```bash
+mkdir -p "$EVIDENCE_DIR/committed"
 cd apps/web
 PLAYWRIGHT_BASE_URL="http://localhost:${ALULUM_ACCEPT_WEB_PORT}" \
 E2E_ADMIN_EMAIL="staff-a@alulum.test" \
