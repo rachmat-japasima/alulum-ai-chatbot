@@ -6,7 +6,7 @@
 **Gate status:** Gate 4 (push/PR), Gate 5 (merge), and Gate 6 (deploy) remain **CLOSED / NOT APPROVED**.
 **Exact candidate SHA:** `<FINAL_CANDIDATE_SHA>` — **not frozen at time of writing (2026-12-27)**. Do not fill this with an earlier commit. The base of this document branch (`4a736102b575afb8f64533751fbe240b48161d0a`, WS6 head) is **not** a release candidate.
 **Related inputs:** `/tmp/item382-gate6-blocker-plan-20261226.md` sections WS7 and D7; item #391 done-means; owner decisions D1–D11 accepted 2026-12-26.
-**Related WS7 documents (separate branches, pending merge in final candidate):** `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (Anvil) and `deployments/production/RELEASE-ACCEPTANCE.md` (Rig). If those files are not present in the current checkout, treat them as cross-WS7 references pending merge.
+**Related WS7 documents (merged to master):** `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (Anvil, merged via PR #32 `d06ac91`) and `deployments/production/RELEASE-ACCEPTANCE.md` (Rig, merged via PR #35 `9762155`). Both files are present in the current checkout.
 
 ---
 
@@ -371,7 +371,7 @@ Copy this block into the exact-candidate evidence record (or link a sanitized Ma
 
 ## 6. Written waiver template (D7)
 
-> A waiver cannot silently cover untested production claims. It must be signed by the owner and recorded with the Gate 6 review package (link it from `deployments/production/RELEASE-ACCEPTANCE.md`, pending merge). Gate 6 remains closed until separate owner approval.
+> A waiver cannot silently cover untested production claims. It must be signed by the owner and recorded with the Gate 6 review package (link it from `deployments/production/RELEASE-ACCEPTANCE.md`, merged via PR #35 `9762155`). Gate 6 remains closed until separate owner approval.
 
 ```markdown
 # Gate 6 WS7 — Written Waiver: Admin Browser/A11y (D7)
@@ -450,6 +450,6 @@ Mark one decision per row before a WS7 admin browser/a11y run or waiver is recor
 | 5 | Executor and observer | Names/roles; local approved runner; who reviews artifacts; where evidence is stored/retained (sanitized, outside repo/home) | **Needs owner input** |
 | 6 | Identity/harness approach | (a) Approved TOTP-capable harness with real `administrator` identity; (b) disposable test-only identity/role SQL fixture for committed suite (record deviation); (c) waive the committed-suite rerun and rely on expanded harness | **Needs owner decision** |
 | 7 | Hosted runner addition (follow-up) | Whether to add admin browser/a11y suite + TOTP-capable login + axe/screenshots to CI later; note hosted CI currently does not run it and any CI change is separate code work, not part of this docs-only task | **Recommendation only; not implemented** |
-| 8 | Waiver record placement | If waived, sign section 6 and link from Gate 6 release acceptance package (`deployments/production/RELEASE-ACCEPTANCE.md`, pending merge) | **Pending if waiver chosen** |
+| 8 | Waiver record placement | If waived, sign section 6 and link from Gate 6 release acceptance package (`deployments/production/RELEASE-ACCEPTANCE.md`, merged via PR #35 `9762155`) | **Pending if waiver chosen** |
 
 **Current claim:** none. Gate 6 remains **CLOSED / NOT APPROVED**, no exact-candidate browser/a11y evidence exists yet, and historical #383 / `acdea8f` evidence is recorded only as history.
