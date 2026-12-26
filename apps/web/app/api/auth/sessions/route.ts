@@ -109,11 +109,12 @@ export async function DELETE(request: Request): Promise<Response> {
         headers: request.headers,
         body: { token: target.token },
       });
+      // Raw auth session_id is intentionally omitted from application logs;
+      // durable security audit records session target metadata separately.
       console.info(
         JSON.stringify({
           event: "authentication_session_revoked",
           auth_subject: current.user.id,
-          session_id: sessionID,
         }),
       );
       return new Response(null, {
