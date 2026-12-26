@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Static validation for the production deployment manifest and Caddy proxy.
+# Uses explicit dummy local values only; never contacts production or prints
+# rendered environment values. Safe to run before owner activation.
+set -euo pipefail
+umask 077
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMPOSE_FILE="$ROOT/deployments/production/docker-compose.yml"
+CADDYFILE="$ROOT/deployments/production/Caddyfile"
+ENV_EXAMPLE="$ROOT/deployments/production/.env.example"
+RELEASE_WORKFLOW="$ROOT/.github/workflows/production-release.yml"
+CADDY_VALIDATOR_IMAGE="${CADDY_VALIDATOR_IMAGE:-caddy:2-alpine}"
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+for f in "$COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$RELEASE_WORKFLOW"; do
+  [ -f "$f" ] || fail "missing required file: $f"
+done
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+ENV_FILE="$TMP/dummy.env"
+RENDERED="$TMP/compose.json"
+RENDERED_ALL="$TMP/compose-all.json"
+chmod 700 "$TMP"
+
+DUMMY_DIGEST="$(printf 'a%.0s' {1..64})"
+cat > "$ENV_FILE" <<EOF
+PRODUCTION_PROJECT=dummy-production
+PRODUCTION_HOSTNAME=app.dummy.invalid
+BETTER_AUTH_URL=https://app.dummy.invalid
+ACME_EMAIL=owner@dummy.invalid
+CADDY_TRUSTED_PROXIES=127.0.0.1/32
+AUTH_TRUSTED_PROXIES=127.0.0.1/32
+AUTH_TRUSTED_ORIGINS=
+CADDY_IMAGE=dummy.invalid/caddy@sha256:$DUMMY_DIGEST
+POSTGRES_IMAGE=dummy.invalid/postgres@sha256:$DUMMY_DIGEST
+REDIS_IMAGE=dummy.invalid/redis@sha256:$DUMMY_DIGEST
+WAHA_IMAGE=dummy.invalid/waha@sha256:$DUMMY_DIGEST
+WAHA_ENGINE=GOWS
+API_IMAGE=dummy.invalid/api@sha256:$DUMMY_DIGEST
+WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
+WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
+AGENT_RUNTIME_IMAGE=dummy.invalid/agent-runtime@sha256:$DUMMY_DIGEST
+POSTGRES_USER=dummy
+POSTGRES_DB=dummy
+POSTGRES_PASSWORD=dummy
+DATABASE_URL=postgres://dummy@postgres:5432/dummy?sslmode=disable
+BETTER_AUTH_SECRET=dummy
+BETTER_AUTH_SECRETS=
+AUTH_INGRESS_SECRET=dummy
+AUTH_JWT_AUDIENCE=dummy-audience
+AUTH_EMAIL_WEBHOOK_URL=https://mail.dummy.invalid/send
+AUTH_EMAIL_WEBHOOK_SECRET=dummy
+AUTH_EMAIL_FROM=security@dummy.invalid
+AGENT_RUNTIME_SERVICE_TOKEN=dummy
+AGENT_GO_INTERNAL_TOKEN=dummy
+AGENT_LLM_API_KEY=dummy
+AGENT_LLM_MODEL=dummy-model
+WAHA_API_KEY=dummy
+WAHA_WEBHOOK_SECRET=dummy
+WAHA_SESSION=default
+LOG_LEVEL=info
+EOF
+chmod 600 "$ENV_FILE"
+
+# Every required placeholder must remain documented in the example file.
+required_names=(
+  PRODUCTION_PROJECT PRODUCTION_HOSTNAME BETTER_AUTH_URL ACME_EMAIL
+  CADDY_TRUSTED_PROXIES AUTH_TRUSTED_PROXIES
+  CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
+  API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE
+  POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL
+  BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
+  AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM
+  AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN
+  AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET
+)
+for name in "${required_names[@]}"; do
+  grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
+done
+
+# Compose syntax and rendered shape. Never print the rendered environment.
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > "$RENDERED"
+docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
+  --env-file "$ENV_FILE" config --format json > "$RENDERED_ALL"
+
+jq -e '
+  (.services | keys | sort) == [
+    "agent-runtime","api","auth-migrate","knowledge-embedding-worker",
+    "knowledge-worker","migrate","postgres","proxy","redis","waha","web",
+    "whatsapp-worker"
+  ] and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    select(((.value.ports // []) | length) > 0)] | length) == 0 and
+  (.services.proxy.ports | length) == 2 and
+  ([.services.proxy.ports[] | "\(.published)->\(.target)"] | sort) ==
+    ["443->443","80->80"] and
+  (.networks.backend.internal == true) and
+  (.networks.edge != null) and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    (.value.networks // {}) | has("edge")] | any) and
+  (.services.proxy.networks | has("edge")) and
+  (.services.postgres.networks | keys) == ["backend"] and
+  (.services.api.networks | keys) == ["backend"] and
+  (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
+  (all(.services[]; (has("build") | not))) and
+  ([.services | keys[]] | map(select(test("seed|harness"))) | length) == 0 and
+  (.services.api.environment.APP_ENV == "production") and
+  (.services.api.environment.AUTH_MODE == "jwt") and
+  (.services.api.environment.AUTH_JWT_ALGORITHM == "EdDSA") and
+  (.services.api.environment.AUTH_JWT_JWKS_URL == "http://web:3000/api/auth/jwks") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
+  (.services.api.environment.VOYAGE_API_KEY == "") and
+  (.services.api.environment.NEURALWATT_API_KEY == "") and
+  (.services.api.environment | has("WAHA_API_KEY") | not) and
+  (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
+  (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
+  (.services.web.environment.NODE_ENV == "production") and
+  (.services.web.environment.AUTH_TRUSTED_PROXIES != "") and
+  (.services.web.environment.AUTH_INGRESS_SECRET != "") and
+  (.services.web.environment | has("AUTH_E2E_TEST_MODE") | not) and
+  (.services.web.environment | has("AUTH_EMAIL_TEST_CAPTURE_PATH") | not) and
+  (.services.proxy.environment.CADDY_TRUSTED_PROXIES != "") and
+  (.services.proxy.environment.AUTH_INGRESS_SECRET != "") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment | has("REDIS_URL") | not) and
+  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
+  (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
+  (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
+  (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
+  (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
+  (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
+  (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
+  ([.services[] | (.environment // {}) | keys[]] |
+    map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
+    length) == 0
+' "$RENDERED" >/dev/null || fail "rendered production Compose shape assertions failed"
+
+jq -e '
+  (.services | keys | sort) == [
+    "agent-runtime","api","auth-migrate","bootstrap",
+    "knowledge-embedding-worker","knowledge-worker","migrate","postgres",
+    "proxy","recovery","redis","waha","web","whatsapp-worker"
+  ] and
+  (.services.bootstrap.profiles == ["bootstrap"]) and
+  (.services.bootstrap.command == ["npm","run","auth:bootstrap"]) and
+  (.services.recovery.profiles == ["recovery"]) and
+  (.services.recovery.command == ["npm","run","auth:recover-super-admin"]) and
+  (.services.bootstrap.environment | has("AUTH_BOOTSTRAP_TOKEN_EXPECTED")) and
+  (.services.bootstrap.environment | has("AUTH_BOOTSTRAP_OPERATION_ID")) and
+  (.services.recovery.environment | has("AUTH_RECOVERY_TOKEN_EXPECTED")) and
+  (.services.recovery.environment | has("AUTH_RECOVERY_OPERATION_ID")) and
+  (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    select(((.value.ports // []) | length) > 0)] | length) == 0
+' "$RENDERED_ALL" >/dev/null || fail "bootstrap/recovery profile assertions failed"
+
+# Caddy proxy invariants.
+for required in \
+  'admin off' \
+  'trusted_proxies static {$CADDY_TRUSTED_PROXIES}' \
+  'https://{$PRODUCTION_HOSTNAME}' \
+  'Strict-Transport-Security' \
+  'X-Content-Type-Options' \
+  'X-Frame-Options' \
+  '@internal path /internal /internal/*' \
+  'respond @internal 404' \
+  'header_up -X-Alulum-Ingress-Secret' \
+  'header_up X-Alulum-Ingress-Secret {$AUTH_INGRESS_SECRET}' \
+  'header_up -X-Alulum-Client-IP' \
+  'header_up X-Alulum-Client-IP {client_ip}'; do
+  grep -Fq -- "$required" "$CADDYFILE" || fail "Caddyfile is missing required directive: $required"
+done
+
+# Validate Caddy syntax with dummy values only (no network namespace needed).
+if ! caddy_output="$(docker run --rm --network none --env-file "$ENV_FILE" \
+  -v "$CADDYFILE:/etc/caddy/Caddyfile:ro" \
+  "$CADDY_VALIDATOR_IMAGE" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
+  printf '%s\n' "$caddy_output" >&2
+  fail "Caddyfile validation failed"
+fi
+
+for required in \
+  'workflow_dispatch:' \
+  'environment: production' \
+  "if: github.ref == 'refs/heads/master'" \
+  'RELEASE_CANDIDATE_SHA' \
+  'validate_release_manifest' \
+  'buildx build --push'; do
+  grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow is missing: $required"
+done
+if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
+  fail "production release workflow must be manual only (no push/pull_request triggers)"
+fi
+
+echo "PASS: production Compose config validated with dummy local values"
+echo "PASS: private services have no published ports; only proxy exposes 80/443"
+echo "PASS: image references are immutable @sha256 digests; no build contexts"
+echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
+echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
+echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
