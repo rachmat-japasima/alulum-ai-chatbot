@@ -61,9 +61,7 @@ def find_contracts_dir(
         candidate = Path(configured)
         if has_required_schemas(candidate):
             return candidate
-        missing = [
-            name for name in REQUIRED_SCHEMAS if not (candidate / "events" / name).is_file()
-        ]
+        missing = [name for name in REQUIRED_SCHEMAS if not (candidate / "events" / name).is_file()]
         if missing:
             raise ContractsUnavailable(
                 f"AGENT_CONTRACTS_DIR is missing required knowledge search schemas "

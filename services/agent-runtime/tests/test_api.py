@@ -121,6 +121,7 @@ def test_metrics_require_service_authentication(config):
             assert response.json()["error"]["request_id"]
             assert "alulum_agent_runtime_" not in response.text
 
+
 def test_metrics_report_ready_runtime(config):
     with make_client(config, FakeEngine([])) as client:
         response = client.get("/internal/metrics", headers=METRICS_HEADERS)
