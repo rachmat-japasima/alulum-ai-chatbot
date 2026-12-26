@@ -50,8 +50,11 @@ func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigu
 		{Name: "alulum_agent_runs_oldest_active_age_seconds", Value: ageValue(agentRuns.OldestActiveAgeSeconds)},
 		{Name: "alulum_knowledge_attention_count", Value: float64(knowledge.AttentionCount)},
 		{Name: "alulum_knowledge_oldest_attention_age_seconds", Value: ageValue(knowledge.OldestAttentionAgeSeconds)},
-		// Guardrail: report the configured flag even though Gate 3A keeps
-		// retrieval and the monitoring snapshot FTS-only while parked.
+		// Guardrail: report the configured flag. The monitoring snapshot
+		// remains FTS-only while Gate 3A is parked; parked production keeps
+		// this flag false with empty provider keys so retrieval stays FTS-only
+		// with no provider calls. An accidental 1 is an unparked configuration:
+		// it fires this guardrail and must be reverted.
 		{Name: "alulum_embedding_enabled", Value: boolValue(embeddingConfigured)},
 	}
 }
