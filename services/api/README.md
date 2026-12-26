@@ -62,7 +62,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `KNOWLEDGE_WORKER_INTERVAL` | no | `2s` | Idle poll interval. |
 | `KNOWLEDGE_WORKER_LEASE` | no | `60s` | Claimed job lease duration. |
 | `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` | no | `10s` | Budget for releasing a claimed job during shutdown. |
-| `KNOWLEDGE_EMBEDDING_ENABLED` | no | `false` | Gate 3A runtime flag. `false` keeps FTS-only retrieval and idles the embedding worker without claiming jobs or calling providers. Owner-triggered `evaluate-corpus` remains separately gated by `KNOWLEDGE_EMBEDDING_EVAL_LIVE`. |
+| `KNOWLEDGE_EMBEDDING_ENABLED` | no | `false` | Gate 3A dark runtime flag, parked by owner event `e5508`: FTS-only retrieval remains active and `false` idles the embedding worker without claiming jobs or calling providers. Hybrid/evaluation work and provider calls are parked; `evaluate-corpus` remains separately gated by `KNOWLEDGE_EMBEDDING_EVAL_LIVE` but is not an active workstream. |
 | `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET` | no | `2s` | Hard budget for query embedding + vector search path (max 5s). |
 | `KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT` | no | `10s` | Per-provider HTTP call timeout (max 60s). |
 | `KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS` | no | `3` | Provider transient retry attempts (1-5). |
@@ -78,7 +78,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `NEURALWATT_API_KEY` | with NeuralWatt provider | none | NeuralWatt bearer token; secret, never commit a value. |
 | `NEURALWATT_API_BASE_URL` | for NeuralWatt provider | empty | NeuralWatt API base URL; required before the fallback profile can call a provider. |
 
-Production authentication uses the merged Better Auth architecture (ADR-008 R1, owner event `e5463`): Better Auth runs in the Next.js BFF, Go verifies the short-lived server-issued JWT via JWKS with `AUTH_MODE=jwt`, and an unenrolled staff identity receives `403 MFA_REQUIRED` on protected routes. Development bearer `AUTH_DEV_BEARER_TOKEN` is accepted only when `APP_ENV` is `development` or `test`; production startup fails closed unless JWT authentication is configured. With authentication unconfigured, private routes return `503 AUTH_UNAVAILABLE`.
+Production authentication uses the merged Better Auth architecture (ADR-008 R1, owner event `e5463`): Better Auth runs in the Next.js BFF, Go verifies the short-lived server-issued JWT via JWKS with `AUTH_MODE=jwt`, and an unenrolled staff identity receives `403 MFA_REQUIRED` on protected routes. Final browser session policy (owner event `e5510`) is 30-minute idle / 8-hour absolute with no refresh; the local 8-hour policy commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` is not yet merged. Development bearer `AUTH_DEV_BEARER_TOKEN` is accepted only when `APP_ENV` is `development` or `test`; production startup fails closed unless JWT authentication is configured. With authentication unconfigured, private routes return `503 AUTH_UNAVAILABLE`.
 
 Copy [`.env.example`](.env.example) into your own process environment. The
 example contains development-only placeholders and must not be deployed as-is.
@@ -132,7 +132,9 @@ TEST_DATABASE_URL="$DATABASE_URL" go test -race ./internal/knowledge -run 'TestK
 
 The PostgreSQL-enabled run creates its own temporary schema and drops it afterwards.
 
-## Embedding worker and CLI (Gate 3A, dark by default)
+## Embedding worker and CLI (Gate 3A dark implementation reference — parked)
+
+> Historical/owner-parked status (owner event `e5508`, 2026-12-26): Gate 3A hybrid/evaluation is parked and FTS-only remains the active retrieval path with `KNOWLEDGE_EMBEDDING_ENABLED=false`. There are no further provider or evaluation calls, no technical PASS, and no final 62-row test. The merged dark schema/worker/CLI code remains disabled and production activation stays parked; the details below are implementation reference, not an active plan or approval.
 
 `KNOWLEDGE_EMBEDDING_ENABLED=false` is the default: retrieval remains FTS-only, publish only enqueues PostgreSQL embedding jobs atomically, the embedding worker idles without claiming jobs even when active profiles exist, and no provider is called. With the flag enabled, retrieval fuses FTS top-20 and vector top-20 with equal-weight RRF (`k=60`), returns at most `limit` (max 5), and falls back to the original FTS result when embedding/query/vector search fails, times out within `KNOWLEDGE_EMBEDDING_VECTOR_BUDGET`, or yields no vector candidates. The response contract is unchanged; `score` remains ranking-only. `settings.min_cosine_similarity` per profile optionally filters vector candidates.
 
@@ -232,7 +234,8 @@ docker build --tag alulum-api:dev .
 - The web app calls only Go at `/api/v1` and must use server authorization results.
 - ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
 - Python calls the internal knowledge endpoint with `AGENT_GO_INTERNAL_TOKEN`. The proxy must not route `/internal/*` from the public internet.
-- Production authentication implementation is merged (Better Auth JWT/JWKS; ADR-008 Revision R1 accepted by owner event `e5463`). Production deployment prerequisites — TLS/ingress, secret injection/rotation, production email verification, backup/recovery, and operational ownership — remain to be verified; see [ADR-008](../../docs/adr/ADR-008-authentication-strategy.md).
+- Production authentication implementation is merged (Better Auth JWT/JWKS; ADR-008 Revision R1 accepted by owner event `e5463`; final browser policy 30-minute idle / 8-hour absolute / no refresh per owner event `e5510`, with the local 8-hour commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` not yet merged). Production deployment prerequisites — TLS/ingress, secret injection/rotation, production email verification, backup/recovery, and operational ownership — remain to be verified; see [ADR-008](../../docs/adr/ADR-008-authentication-strategy.md).
+- Gate 3A hybrid/evaluation is parked by owner event `e5508`; FTS-only remains active with `KNOWLEDGE_EMBEDDING_ENABLED=false`, no further provider/evaluation calls, no technical PASS, and no final 62-row test.
 - Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
 - Public message submission idempotency and terminal replay are durable in PostgreSQL. See [idempotency.md](docs/idempotency.md).
 - WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.

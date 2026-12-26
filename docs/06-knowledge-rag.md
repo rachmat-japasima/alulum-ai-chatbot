@@ -4,7 +4,7 @@
 
 Knowledge base menjadi sumber resmi bagi jawaban AI. Dokumen tidak boleh langsung digunakan hanya karena berhasil diunggah. Hanya versi `published` yang valid dan masih berlaku yang boleh menjadi sumber retrieval.
 
-Dokumen ini mengikat intake v1 (DLV-04) dan retrieval saat ini. Gate 3A/DLV-06 (embedding/hybrid retrieval) sudah disetujui untuk implementasi gelap + evaluasi dengan flag `KNOWLEDGE_EMBEDDING_ENABLED=false` sebagai default; perilaku v1 tetap FTS-only. Aktivasi produksi/cutover hybrid adalah checkpoint owner terpisah dan belum dijalankan.
+Dokumen ini mengikat intake v1 (DLV-04) dan retrieval saat ini. Owner event `e5508` memarkir Gate 3A/DLV-06 hybrid/evaluation; retrieval aktif tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Kode gelap yang sudah di-merge tetap disabled dan aktivasi produksi/cutover hybrid tetap diparkir.
 
 ## 2. Format unggahan yang didukung (v1)
 
@@ -124,9 +124,9 @@ Dengan `KNOWLEDGE_EMBEDDING_ENABLED=false` (default), retrieval tetap **FTS-only
 
 Jangan membuat physical SQL table secara dinamis untuk setiap tabel yang diunggah admin. Tabel relasional `knowledge_tables`, `knowledge_table_columns`, dan `knowledge_table_rows` ada di skema awal, tetapi structured-table extraction dan structured retrieval bukan perilaku v1 dan tidak diuji sebagai alur intake v1. Tabel di dalam DOCX diratakan menjadi teks tab-separated.
 
-## 9. Gate 3A dan embedding (implementasi gelap + evaluasi; aktivasi terpisah)
+## 9. Gate 3A dan embedding (diparkir owner event `e5508`; FTS-only aktif)
 
-Gate 3A disetujui untuk implementasi gelap di belakang flag `KNOWLEDGE_EMBEDDING_ENABLED=false` dan evaluasi offline. Aktivasi produksi/cutover tetap memerlukan checkpoint owner terpisah dan belum dijalankan.
+> Status historis/diparkir: owner event `e5508` memarkir Gate 3A hybrid/evaluation. Retrieval tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; tidak ada panggilan provider/evaluasi lanjutan, tidak ada technical PASS, dan tidak ada final 62-row test. Kode gelap yang sudah di-merge (schema/worker/CLI/hybrid) tetap disabled dan aktivasi produksi tetap diparkir. Detail implementasi di bawah dipertahankan sebagai referensi historis, bukan rencana atau persetujuan aktif.
 
 Profil embedding (fixed UUID, status seed `candidate`, 1024 dimensi):
 
