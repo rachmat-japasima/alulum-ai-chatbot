@@ -111,10 +111,18 @@ jq -e '
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
   (all(.services[]; (has("build") | not))) and
   ([.services | keys[]] | map(select(test("seed|harness"))) | length) == 0 and
-  (.services.api.environment.APP_ENV == "production") and
-  (.services.api.environment.AUTH_MODE == "jwt") and
-  (.services.api.environment.AUTH_JWT_ALGORITHM == "EdDSA") and
-  (.services.api.environment.AUTH_JWT_JWKS_URL == "http://web:3000/api/auth/jwks") and
+   (.services.api.environment.APP_ENV == "production") and
+   (.services.api.environment.AUTH_MODE == "jwt") and
+   (.services.api.environment.AUTH_JWT_ALGORITHM == "EdDSA") and
+   (.services.api.environment.AUTH_JWT_JWKS_URL == "http://web:3000/api/auth/jwks") and
+   ((.services.api.depends_on | has("redis")) | not) and
+   (.services.api.depends_on.postgres.condition == "service_healthy") and
+   (.services.api.depends_on.migrate.condition == "service_completed_successfully") and
+   (.services.api.depends_on["auth-migrate"].condition == "service_completed_successfully") and
+   (.services.api.environment.REDIS_URL == "redis://redis:6379/0") and
+   (.services.redis.healthcheck.test == ["CMD", "redis-cli", "ping"]) and
+   ((.services.api.healthcheck.test | tostring) | contains("/health/ready")) and
+   (.services.api.stop_grace_period == "20s") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
   (.services.api.environment.VOYAGE_API_KEY == "") and
@@ -123,8 +131,10 @@ jq -e '
   (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
   (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
   (.services.web.environment.NODE_ENV == "production") and
-  (.services.web.environment.AUTH_TRUSTED_PROXIES != "") and
-  (.services.web.environment.AUTH_INGRESS_SECRET != "") and
+   (.services.web.environment.AUTH_TRUSTED_PROXIES != "") and
+   (.services.web.environment.AUTH_INGRESS_SECRET != "") and
+   ((.services.web.healthcheck.test | tostring) | contains("/api/health/live")) and
+   (((.services.web.healthcheck.test | tostring) | contains("/api/health/ready")) | not) and
   (.services.web.environment | has("AUTH_E2E_TEST_MODE") | not) and
   (.services.web.environment | has("AUTH_EMAIL_TEST_CAPTURE_PATH") | not) and
   (.services.proxy.environment.CADDY_TRUSTED_PROXIES != "") and
@@ -134,14 +144,31 @@ jq -e '
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
   (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
   (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
-  (.services["knowledge-embedding-worker"].environment | has("REDIS_URL") | not) and
-  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
-  (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
-  (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
-  (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
-  (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
-  (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
-  (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
+   ((.services["knowledge-worker"].stop_grace_period == "60s") or (.services["knowledge-worker"].stop_grace_period == "1m0s")) and
+   (.services["knowledge-worker"].healthcheck.test == ["CMD", "/app/knowledge-worker", "healthcheck"]) and
+   (.services["knowledge-worker"].healthcheck.timeout == "10s") and
+   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_BATCH == "5") and
+   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+   ((.services["knowledge-worker"].depends_on | has("redis")) | not) and
+   (.services["knowledge-embedding-worker"].environment | has("REDIS_URL") | not) and
+   (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
+   (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
+   ((.services["knowledge-embedding-worker"].stop_grace_period == "170s") or (.services["knowledge-embedding-worker"].stop_grace_period == "2m50s")) and
+   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_BATCH == "16") and
+   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT == "10s") and
+   (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
+   (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
+   (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
+   (.services["whatsapp-worker"].healthcheck.timeout == "5s") and
+   (.services["whatsapp-worker"].stop_grace_period == "30s") and
+   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "25s") and
+   (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
+   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_BATCH == "5") and
+   (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
+   (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
+   (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
+   ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
+   ((.services["agent-runtime"].environment | has("AGENT_CONTRACTS_DIR")) | not) and
   ([.services[] | (.environment // {}) | keys[]] |
     map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
     length) == 0
