@@ -140,7 +140,6 @@ func TestReadinessReportsDrainingBeforeProcessStop(t *testing.T) {
 		Logger: logger, Environment: "test",
 		Database: pingCheckerFunc(func(context.Context) error { return nil }),
 		Schema:   schemaCheckerFunc(func(context.Context) error { return nil }),
-		Redis:    pingCheckerFunc(func(context.Context) error { return nil }),
 		Draining: func() bool { return true },
 	})
 	recorder := httptest.NewRecorder()
@@ -163,9 +162,6 @@ func TestSchemaFailureKeepsLivenessAndCanRecoverReadiness(t *testing.T) {
 			if !ready {
 				return errors.New("schema mismatch")
 			}
-			return nil
-		}),
-		Redis: pingCheckerFunc(func(context.Context) error {
 			return nil
 		}),
 	})

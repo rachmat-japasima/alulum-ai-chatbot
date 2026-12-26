@@ -151,6 +151,15 @@ func seedMonitoringFixture(t *testing.T, db *gorm.DB) (provider, model, channelK
 		}
 	}
 
+	oldDeadLetterAt := time.Now().UTC().Add(-48 * time.Hour)
+	oldWebhookID := uuid.New()
+	webhookIDs = append(webhookIDs, oldWebhookID)
+	mustExec(t, db, `INSERT INTO webhook_events (id, provider, provider_event_id, status) VALUES (?, 'waha', ?, 'processed')`,
+		oldWebhookID, "evt-"+oldWebhookID.String())
+	oldInboundMessageID := mkMessage(conv, "inbound")
+	mustExec(t, db, `INSERT INTO whatsapp_inbound_jobs (webhook_event_id, message_id, conversation_id, status, created_at, updated_at)
+		VALUES (?, ?, ?, 'dead_lettered', ?, ?)`, oldWebhookID, oldInboundMessageID, conv, oldDeadLetterAt, oldDeadLetterAt)
+
 	// Outbox: one row per status, plus an expired processing lease and an old pending row.
 	outboxStatuses := []string{"pending", "processing", "sent", "failed", "dead_lettered", "cancelled"}
 	for _, status := range outboxStatuses {
@@ -172,6 +181,11 @@ func seedMonitoringFixture(t *testing.T, db *gorm.DB) (provider, model, channelK
 			mustExec(t, db, `UPDATE message_outbox SET created_at = ? WHERE id = ?`, createdAt, outboxID)
 		}
 	}
+	oldOutboxID := uuid.New()
+	oldOutboxMessageID := mkMessage(conv, "outbound")
+	mustExec(t, db, `INSERT INTO message_outbox (id, message_id, idempotency_key, payload, status, created_at, updated_at)
+		VALUES (?, ?, ?, '{}'::jsonb, 'dead_lettered', ?, ?)`,
+		oldOutboxID, oldOutboxMessageID, "old-outbox-"+oldOutboxID.String(), oldDeadLetterAt, oldDeadLetterAt)
 
 	// Agent runs: active queued/running rows on separate conversations (one active
 	// per conversation) and one terminal row per outcome.
@@ -307,6 +321,7 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	// lower bound that must include the fixture row for that field.
 	if inboundAfter.Counts.Queued-inboundBefore.Counts.Queued < 1 ||
 		inboundAfter.Counts.Leased-inboundBefore.Counts.Leased < 1 ||
+		inboundAfter.Counts.DeadLettered-inboundBefore.Counts.DeadLettered < 2 ||
 		inboundAfter.Last24h.Succeeded-inboundBefore.Last24h.Succeeded < 1 ||
 		inboundAfter.Last24h.Failed-inboundBefore.Last24h.Failed < 1 ||
 		inboundAfter.Last24h.DeadLettered-inboundBefore.Last24h.DeadLettered < 1 ||
@@ -318,6 +333,9 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	if inboundAfter.OldestQueuedAgeSeconds == nil || *inboundAfter.OldestQueuedAgeSeconds < 600 {
 		t.Fatalf("oldest queued age = %v, want >= 600", inboundAfter.OldestQueuedAgeSeconds)
 	}
+	if inboundAfter.OldestDeadLetterAgeSeconds == nil || *inboundAfter.OldestDeadLetterAgeSeconds < 47*60*60 {
+		t.Fatalf("oldest dead-letter age = %v, want >= 47h", inboundAfter.OldestDeadLetterAgeSeconds)
+	}
 	if inboundAfter.Status != "degraded" || inboundAfter.ErrorCode != nil {
 		t.Fatalf("inbound queue status = %+v, want degraded", inboundAfter)
 	}
@@ -325,6 +343,7 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	outboxBefore, outboxAfter := before.Components.Queues.Outbox, after.Components.Queues.Outbox
 	if outboxAfter.Counts.Pending-outboxBefore.Counts.Pending < 1 ||
 		outboxAfter.Counts.Processing-outboxBefore.Counts.Processing < 1 ||
+		outboxAfter.Counts.DeadLettered-outboxBefore.Counts.DeadLettered < 2 ||
 		outboxAfter.Last24h.Sent-outboxBefore.Last24h.Sent < 1 ||
 		outboxAfter.Last24h.Failed-outboxBefore.Last24h.Failed < 1 ||
 		outboxAfter.Last24h.DeadLettered-outboxBefore.Last24h.DeadLettered < 1 ||
@@ -334,6 +353,9 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	}
 	if outboxAfter.OldestPendingAgeSeconds == nil || *outboxAfter.OldestPendingAgeSeconds < 1200 {
 		t.Fatalf("oldest pending age = %v, want >= 1200", outboxAfter.OldestPendingAgeSeconds)
+	}
+	if outboxAfter.OldestDeadLetterAgeSeconds == nil || *outboxAfter.OldestDeadLetterAgeSeconds < 47*60*60 {
+		t.Fatalf("oldest dead-letter age = %v, want >= 47h", outboxAfter.OldestDeadLetterAgeSeconds)
 	}
 	if outboxAfter.Status != "degraded" || outboxAfter.ErrorCode != nil {
 		t.Fatalf("outbox status = %+v, want degraded", outboxAfter)
@@ -408,6 +430,30 @@ func TestMonitoringSnapshotPostgresAggregates(t *testing.T) {
 	}
 	if after.DurationMS < 0 || after.GeneratedAt.IsZero() {
 		t.Fatalf("snapshot metadata = generated_at=%v duration_ms=%d", after.GeneratedAt, after.DurationMS)
+	}
+
+	// Resolve only the recent dead-letter rows. The 48-hour-old unresolved rows
+	// remain in the current count and keep both queues degraded even though the
+	// 24-hour flow counters drop back to zero.
+	mustExec(t, db, `UPDATE whatsapp_inbound_jobs SET status = 'queued'
+		WHERE status = 'dead_lettered' AND updated_at >= now() - interval '24 hours'`)
+	mustExec(t, db, `UPDATE message_outbox SET status = 'pending'
+		WHERE status = 'dead_lettered' AND updated_at >= now() - interval '24 hours'`)
+	aged, err := service.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("aged snapshot: %v", err)
+	}
+	agedInbound := aged.Components.Queues.Inbound
+	if agedInbound.Counts.DeadLettered != 1 || agedInbound.Last24h.DeadLettered != 0 ||
+		agedInbound.OldestDeadLetterAgeSeconds == nil || *agedInbound.OldestDeadLetterAgeSeconds < 47*60*60 ||
+		agedInbound.Status != "degraded" {
+		t.Fatalf("aged inbound dead-letter semantics = %+v", agedInbound)
+	}
+	agedOutbox := aged.Components.Queues.Outbox
+	if agedOutbox.Counts.DeadLettered != 1 || agedOutbox.Last24h.DeadLettered != 0 ||
+		agedOutbox.OldestDeadLetterAgeSeconds == nil || *agedOutbox.OldestDeadLetterAgeSeconds < 47*60*60 ||
+		agedOutbox.Status != "degraded" {
+		t.Fatalf("aged outbox dead-letter semantics = %+v", agedOutbox)
 	}
 }
 

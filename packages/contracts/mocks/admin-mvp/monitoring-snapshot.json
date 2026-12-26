@@ -30,7 +30,8 @@
           "checked_at": "2026-12-23T08:00:00.000Z",
           "counts": {
             "queued": 2,
-            "leased": 0
+            "leased": 0,
+            "dead_lettered": 0
           },
           "last_24h": {
             "succeeded": 5,
@@ -40,6 +41,7 @@
             "cancelled": 0
           },
           "oldest_queued_age_seconds": 12,
+          "oldest_dead_letter_age_seconds": null,
           "expired_leases": 0,
           "error_code": null
         },
@@ -48,7 +50,8 @@
           "checked_at": "2026-12-23T08:00:00.000Z",
           "counts": {
             "pending": 0,
-            "processing": 0
+            "processing": 0,
+            "dead_lettered": 0
           },
           "last_24h": {
             "sent": 5,
@@ -57,6 +60,7 @@
             "cancelled": 0
           },
           "oldest_pending_age_seconds": null,
+          "oldest_dead_letter_age_seconds": null,
           "expired_leases": 0,
           "error_code": null
         }

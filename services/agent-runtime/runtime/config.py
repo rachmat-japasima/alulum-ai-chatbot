@@ -12,9 +12,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from runtime.contracts import ContractsUnavailable, find_contracts_dir
+
 TRUE_VALUES = {"1", "true", "yes", "on"}
 FALSE_VALUES = {"0", "false", "no", "off"}
 REGISTRY_FILENAME = "adk_runs.db"
+
+
+def _default_contracts_dir() -> str:
+    try:
+        directory = find_contracts_dir(configured="")
+    except ContractsUnavailable:
+        return ""
+    return str(directory) if directory is not None else ""
 
 
 @dataclass(frozen=True)
@@ -40,6 +50,7 @@ class Config:
     go_api_base_url: str = "http://api:8080"
     go_internal_token: str = ""
     session_db_url: str = "sqlite+aiosqlite:///./data/adk_sessions.db"
+    agent_contracts_dir: str = field(default_factory=_default_contracts_dir)
     log_level: str = "INFO"
     invalid: tuple[str, ...] = field(default=())
 
@@ -96,6 +107,19 @@ class Config:
         ):
             invalid.append("invalid:AGENT_RUN_REGISTRY_DB")
         default_session_url = f"sqlite+aiosqlite:///{data_dir / 'adk_sessions.db'}"
+        configured_contracts = text("AGENT_CONTRACTS_DIR")
+        try:
+            resolved_contracts = find_contracts_dir(configured=configured_contracts)
+        except ContractsUnavailable:
+            resolved_contracts = None
+        if configured_contracts:
+            # Preserve the configured path so problems() reports it invalid,
+            # rather than pretending it was unset.
+            agent_contracts_dir = (
+                str(resolved_contracts) if resolved_contracts else configured_contracts
+            )
+        else:
+            agent_contracts_dir = str(resolved_contracts) if resolved_contracts else ""
         return cls(
             environment=text("AGENT_ENVIRONMENT", "development"),
             internal_token=text("AGENT_INTERNAL_TOKEN"),
@@ -118,6 +142,7 @@ class Config:
             go_api_base_url=text("AGENT_GO_API_BASE_URL", "http://api:8080").rstrip("/"),
             go_internal_token=text("AGENT_GO_INTERNAL_TOKEN"),
             session_db_url=text("AGENT_SESSION_DB_URL", default_session_url),
+            agent_contracts_dir=agent_contracts_dir,
             log_level=text("AGENT_LOG_LEVEL", "INFO").upper(),
             invalid=tuple(invalid),
         )
@@ -130,7 +155,17 @@ class Config:
             "AGENT_GO_INTERNAL_TOKEN": self.go_internal_token,
         }
         missing = [f"missing:{name}" for name, value in required.items() if not value]
-        return [*missing, *self.invalid]
+        invalid = list(self.invalid)
+        if not self.agent_contracts_dir:
+            missing.append("missing:AGENT_CONTRACTS_DIR")
+        else:
+            try:
+                contracts_ok = find_contracts_dir(configured=self.agent_contracts_dir) is not None
+            except ContractsUnavailable:
+                contracts_ok = False
+            if not contracts_ok:
+                invalid.append("invalid:AGENT_CONTRACTS_DIR")
+        return [*missing, *invalid]
 
     @property
     def ready(self) -> bool:

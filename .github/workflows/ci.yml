@@ -353,7 +353,9 @@ jobs:
           grep -Fq '/out/knowledge-embedding-worker' services/api/Dockerfile
           grep -Fq 'if [ -f ./cmd/knowledge-embed/main.go ]' services/api/Dockerfile
           grep -Fq '/out/knowledge-embed' services/api/Dockerfile
-      - name: Verify deterministic embedding harness contract
+      # Gate 3A embedding evaluation/hybrid is owner-parked (e5508): this is a
+      # local static harness check only; never run embedding acceptance.
+      - name: Verify dark embedding harness static contract (Gate 3A parked)
         run: node scripts/local/fake-embedding-selftest.mjs
       - name: Verify local env generation, Gate 3A defaults, and WAHA defaults
         run: |
@@ -376,7 +378,7 @@ jobs:
           grep -q '^WHATSAPP_WORKER_INTERVAL=2s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_LEASE=30s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_RETRY_INTERVAL=5s$' "$tmp/.env.local"
-          grep -q '^WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s$' "$tmp/.env.local"
+          grep -q '^WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=25s$' "$tmp/.env.local"
           grep -q '^WHATSAPP_WORKER_MAX_ATTEMPTS=5$' "$tmp/.env.local"
           grep -q '^MONITORING_QUEUE_AGE_WARN_SECONDS=300$' "$tmp/.env.local"
           grep -q '^MONITORING_WAHA_STALE_SECONDS=120$' "$tmp/.env.local"
@@ -479,6 +481,13 @@ jobs:
             (.volumes | length == 4) and
             ((.volumes | has("wahasessiondata")) | not) and
             ((.services | has("waha-real")) | not) and
+            ((.services.api.depends_on | has("redis")) | not) and
+            (.services.api.stop_grace_period == "20s") and
+            ((.services.api.healthcheck.test | tostring) | contains("/health/ready")) and
+            (.services.api.environment.REDIS_URL != "") and
+            (.services.redis.healthcheck != null) and
+            ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
+            (((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/live")) | not) and
             ([.services[] | .ports[]?] | all(.host_ip == "127.0.0.1")) and
             (.services.web.ports | length == 1) and (.services.web.ports[0].published == "13000") and
             (.services.api.ports | length == 1) and (.services.api.ports[0].published == "18080") and
@@ -505,6 +514,7 @@ jobs:
             (.services["whatsapp-worker"].depends_on.migrate.condition == "service_completed_successfully") and
             ((.services["whatsapp-worker"].depends_on | has("redis")) | not) and
             ((.services["whatsapp-worker"].ports // []) | length == 0) and
+            (.services["whatsapp-worker"].stop_grace_period == "30s") and
             (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
             ((.services["whatsapp-worker"].environment | has("REDIS_URL")) | not) and
             ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
@@ -518,7 +528,7 @@ jobs:
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_INTERVAL == "2s") and
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_LEASE == "30s") and
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_RETRY_INTERVAL == "5s") and
-            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+            (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "25s") and
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
             (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
             (.services.api.environment.WAHA_SESSION == "default") and
@@ -527,6 +537,16 @@ jobs:
             ((.services.api.environment | has("WAHA_BASE_URL")) | not) and
             ((.services.api.environment | has("WAHA_HTTP_TIMEOUT")) | not) and
             ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
+            (.services["knowledge-worker"].image == .services.api.image) and
+            ((.services["knowledge-worker"].entrypoint // []) == ["/app/knowledge-worker"]) and
+            (.services["knowledge-worker"].depends_on.postgres.condition == "service_healthy") and
+            (.services["knowledge-worker"].depends_on.migrate.condition == "service_completed_successfully") and
+            ((.services["knowledge-worker"].depends_on | has("redis")) | not) and
+            (.services["knowledge-worker"].stop_grace_period == "60s" or .services["knowledge-worker"].stop_grace_period == "1m0s") and
+            (.services["knowledge-worker"].healthcheck.test == ["CMD", "/app/knowledge-worker", "healthcheck"]) and
+            (.services["knowledge-worker"].healthcheck.timeout == "10s") and
+            (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_BATCH == "5") and
+            (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "10s") and
             (.services["knowledge-embedding-worker"].image == .services.api.image) and
             ((.services["knowledge-embedding-worker"].entrypoint // []) == ["/app/knowledge-embedding-worker"]) and
             (.services["knowledge-embedding-worker"].depends_on.postgres.condition == "service_healthy") and
@@ -536,7 +556,7 @@ jobs:
             ((.services["knowledge-embedding-worker"].volumes // []) | length == 0) and
             ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
             (.services["knowledge-embedding-worker"].restart == "unless-stopped") and
-            (.services["knowledge-embedding-worker"].stop_grace_period == "15s") and
+            (.services["knowledge-embedding-worker"].stop_grace_period == "170s" or .services["knowledge-embedding-worker"].stop_grace_period == "2m50s") and
             (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
             (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
             (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
@@ -612,6 +632,9 @@ jobs:
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "5s") and
             (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
             (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "2s") and
+            (.services["whatsapp-worker"].stop_grace_period == "30s") and
+            (.services.api.stop_grace_period == "20s") and
+            ((.services.api.depends_on | has("redis")) | not) and
             (.services["whatsapp-worker"].environment.AGENT_RUNTIME_URL == "http://agent-runtime:8081") and
             (.services["whatsapp-worker"].environment.DATABASE_URL != "") and
             (.services["whatsapp-worker"].environment.AGENT_RUNTIME_SERVICE_TOKEN != "") and
@@ -672,17 +695,9 @@ jobs:
           grep -Fq "refusing reset" "$EVIDENCE_DIR/reset-rejection.log"
           [ "$(docker ps -aq | sort)" = "$containers_before" ]
           [ "$(docker volume ls -q | sort)" = "$volumes_before" ]
-      # Embedding acceptance starts a subset stack (no agentdata volume), so run
-      # it before the full-stack acceptances that leave all four volumes for the
-      # guarded reset proof at the end.
-      - name: Run deterministic embedding acceptance when binaries exist
-        run: |
-          set -euo pipefail
-          if [[ -f services/api/cmd/knowledge-embedding-worker/main.go && -f services/api/cmd/knowledge-embed/main.go ]]; then
-            ACCEPT_RESET=1 make local-embedding-test
-          else
-            echo "SKIP: deterministic embedding acceptance awaits integrated Gate 3A binaries"
-          fi
+      # Gate 3A embedding evaluation/hybrid is owner-parked (e5508). The dark
+      # binaries and static wiring checks remain above; do not run embedding
+      # acceptance or claim a Gate 3A PASS in this job while parked.
       - name: Run isolated acceptance stack
         run: ACCEPT_RESET=1 make local-test
       - name: Run deterministic WAHA acceptance when worker exists

@@ -1,0 +1,270 @@
+name: Production release
+
+# Manual, protected, digest-pinned release workflow. Gate 6 remains closed:
+# owner activation must also configure the GitHub `production` environment with
+# required reviewers and master-only deployment branches, registry secrets, SSH
+# secrets, and repository variables named in deployments/production/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "release: build/push images and deploy one exact master SHA; rollback: restore releases/previous.env"
+        required: true
+        default: release
+        type: choice
+        options:
+          - release
+          - rollback
+      candidate_sha:
+        description: "Exact 40-hex master commit SHA for release; leave empty for rollback"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    env:
+      OPERATION: ${{ inputs.operation }}
+      REGISTRY_HOST: ${{ vars.PRODUCTION_REGISTRY_HOST }}
+      IMAGE_PREFIX: ${{ vars.PRODUCTION_IMAGE_PREFIX }}
+      SSH_HOST: ${{ vars.PRODUCTION_SSH_HOST }}
+      SSH_USER: ${{ vars.PRODUCTION_SSH_USER }}
+      SSH_PORT: ${{ vars.PRODUCTION_SSH_PORT }}
+      DEPLOY_DIR: ${{ vars.PRODUCTION_DEPLOY_DIR }}
+      BASE_ENV_FILE: ${{ vars.PRODUCTION_ENV_FILE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve exact candidate SHA
+        id: candidate
+        if: inputs.operation == 'release'
+        shell: bash
+        env:
+          CANDIDATE_INPUT: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          candidate="${CANDIDATE_INPUT:-${GITHUB_SHA}}"
+          [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "candidate_sha must be a 40-character lowercase commit SHA" >&2
+            exit 1
+          }
+          git fetch --no-tags origin master
+          git merge-base --is-ancestor "$candidate" origin/master || {
+            echo "candidate_sha is not an ancestor of origin/master" >&2
+            exit 1
+          }
+          git checkout --detach "$candidate"
+          resolved="$(git rev-parse HEAD)"
+          [[ "$resolved" == "$candidate" ]] || {
+            echo "checked out SHA does not match candidate_sha" >&2
+            exit 1
+          }
+          echo "candidate_sha=$resolved" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Production release"
+            echo ""
+            echo "- Operation: \`release\`"
+            echo "- Candidate SHA: \`$resolved\`"
+            echo "- Requested by: \`$GITHUB_ACTOR\`"
+            echo "- Gate 6 approval is recorded separately by the owner; this workflow does not grant it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate production manifest and Caddy config with dummy local values
+        run: bash scripts/deploy/validate-production.sh
+
+      - name: Build and push immutable application images
+        if: inputs.operation == 'release'
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
+          REGISTRY_USERNAME: ${{ secrets.PRODUCTION_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.PRODUCTION_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${REGISTRY_HOST:?missing repository variable PRODUCTION_REGISTRY_HOST}"
+          : "${IMAGE_PREFIX:?missing repository variable PRODUCTION_IMAGE_PREFIX}"
+          : "${REGISTRY_USERNAME:?missing secret PRODUCTION_REGISTRY_USERNAME}"
+          : "${REGISTRY_PASSWORD:?missing secret PRODUCTION_REGISTRY_PASSWORD}"
+          [[ "${IMAGE_PREFIX}" != */ ]] || IMAGE_PREFIX="${IMAGE_PREFIX%/}"
+
+          echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" --username "$REGISTRY_USERNAME" --password-stdin >/dev/null
+
+          release_env="$RUNNER_TEMP/release.env"
+          : > "$release_env"
+          chmod 600 "$release_env"
+          echo "RELEASE_CANDIDATE_SHA=${CANDIDATE_SHA}" >> "$release_env"
+
+          build_and_push() {
+            local env_key="$1" image_name="$2" context_dir="$3" dockerfile="$4" target="${5:-}"
+            local tag="${IMAGE_PREFIX}/${image_name}:${CANDIDATE_SHA}"
+            local metadata="$RUNNER_TEMP/${image_name}-build-metadata.json"
+            local args=(buildx build --push --file "$dockerfile" --tag "$tag" --metadata-file "$metadata")
+            if [[ -n "$target" ]]; then
+              args+=(--target "$target")
+            fi
+            args+=("$context_dir")
+            docker "${args[@]}"
+            local digest
+            digest="$(jq -r '."containerimage.digest" // empty' "$metadata")"
+            if [[ -z "$digest" ]]; then
+              digest="$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' | tr -d '\r\n"')"
+            fi
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+              echo "immutable digest resolution failed for $image_name" >&2
+              exit 1
+            }
+            echo "${env_key}=${IMAGE_PREFIX}/${image_name}@${digest}" >> "$release_env"
+          }
+
+          build_and_push API_IMAGE api services/api services/api/Dockerfile
+          build_and_push WEB_IMAGE web apps/web apps/web/Dockerfile runner
+          build_and_push WEB_TOOLS_IMAGE web-tools apps/web apps/web/Dockerfile tools
+          build_and_push AGENT_RUNTIME_IMAGE agent-runtime services/agent-runtime services/agent-runtime/Dockerfile
+
+          (
+            # shellcheck source=scripts/deploy/production-common.sh
+            source scripts/deploy/production-common.sh
+            validate_release_manifest "$release_env"
+          )
+
+          sha256sum "$release_env" | awk '{print $1}' > "$RUNNER_TEMP/release.env.sha256"
+          {
+            echo ""
+            echo "- Image manifest artifact: \`production-release-${CANDIDATE_SHA}\`"
+            echo "- Release manifest SHA-256: \`$(cat "$RUNNER_TEMP/release.env.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload immutable release manifest
+        if: inputs.operation == 'release'
+        uses: actions/upload-artifact@v6
+        with:
+          name: production-release-${{ steps.candidate.outputs.candidate_sha }}
+          path: |
+            ${{ runner.temp }}/release.env
+            ${{ runner.temp }}/release.env.sha256
+          retention-days: 90
+
+      - name: Apply release or rollback on production host (SSH)
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
+          RELEASE_ENV: ${{ runner.temp }}/release.env
+          RECORD_FILE: ${{ runner.temp }}/production-record.txt
+          SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_HOST:?missing repository variable PRODUCTION_SSH_HOST}"
+          : "${SSH_USER:?missing repository variable PRODUCTION_SSH_USER}"
+          : "${DEPLOY_DIR:?missing repository variable PRODUCTION_DEPLOY_DIR}"
+          : "${BASE_ENV_FILE:?missing repository variable PRODUCTION_ENV_FILE}"
+          : "${SSH_PRIVATE_KEY:?missing secret PRODUCTION_SSH_PRIVATE_KEY}"
+          : "${SSH_KNOWN_HOSTS:?missing secret PRODUCTION_SSH_KNOWN_HOSTS}"
+          [[ "$DEPLOY_DIR" == /* ]] || { echo "PRODUCTION_DEPLOY_DIR must be absolute" >&2; exit 1; }
+          [[ "$BASE_ENV_FILE" == /* ]] || { echo "PRODUCTION_ENV_FILE must be absolute" >&2; exit 1; }
+          [[ "$DEPLOY_DIR" != *[[:space:]]* && "$BASE_ENV_FILE" != *[[:space:]]* ]] || {
+            echo "production paths must not contain whitespace" >&2
+            exit 1
+          }
+          ssh_port="${SSH_PORT:-22}"
+          [[ "$ssh_port" =~ ^[0-9]{1,5}$ ]] || { echo "invalid PRODUCTION_SSH_PORT" >&2; exit 1; }
+
+          ssh_dir="$RUNNER_TEMP/production-ssh"
+          rm -rf "$ssh_dir"
+          install -d -m 700 "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          key_file="$ssh_dir/id_ed25519"
+          known_hosts="$ssh_dir/known_hosts"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts"
+          chmod 600 "$key_file" "$known_hosts"
+
+          ssh_opts=(-i "$key_file" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$known_hosts" -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -p "$ssh_port")
+          scp_opts=(-i "$key_file" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$known_hosts" -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -P "$ssh_port")
+          remote="${SSH_USER}@${SSH_HOST}"
+
+          ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" <<'REMOTE'
+          set -euo pipefail
+          deploy_dir="$1"
+          install -d -m 700 "$deploy_dir" "$deploy_dir/releases" "$deploy_dir/scripts/deploy" \
+            "$deploy_dir/observability" "$deploy_dir/observability/textfile" \
+            "$deploy_dir/scripts/observability"
+          chmod 755 "$deploy_dir/observability/textfile"
+          REMOTE
+
+          scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
+          scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
+          scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
+          scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
+
+          : > "$RECORD_FILE"
+          chmod 600 "$RECORD_FILE"
+
+          if [[ "$OPERATION" == "release" ]]; then
+            scp "${scp_opts[@]}" "$RELEASE_ENV" "$remote:$DEPLOY_DIR/releases/${CANDIDATE_SHA}.env"
+            ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$BASE_ENV_FILE" "$CANDIDATE_SHA" <<'REMOTE' | tee "$RECORD_FILE"
+          set -euo pipefail
+          deploy_dir="$1"
+          base_env="$2"
+          sha="$3"
+          cd "$deploy_dir"
+          CONFIRM_PRODUCTION_DEPLOY=1 PRODUCTION_DEPLOY_DIR="$deploy_dir" PRODUCTION_ENV_FILE="$base_env" \
+            bash scripts/deploy/deploy-production.sh "releases/${sha}.env"
+          REMOTE
+          else
+            ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$BASE_ENV_FILE" <<'REMOTE' | tee "$RECORD_FILE"
+          set -euo pipefail
+          deploy_dir="$1"
+          base_env="$2"
+          cd "$deploy_dir"
+          CONFIRM_PRODUCTION_ROLLBACK=1 PRODUCTION_DEPLOY_DIR="$deploy_dir" PRODUCTION_ENV_FILE="$base_env" \
+            bash scripts/deploy/rollback-production.sh
+          REMOTE
+          fi
+
+      - name: Record operation outcome
+        if: always()
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
+          RECORD_FILE: ${{ runner.temp }}/production-record.txt
+        run: |
+          if [[ -f "$RECORD_FILE" ]]; then
+            {
+              echo ""
+              echo "### Production ${OPERATION} record"
+              echo ""
+              if [[ -n "${CANDIDATE_SHA:-}" ]]; then
+                echo "- Requested release SHA: \`${CANDIDATE_SHA}\`"
+              fi
+              echo '```text'
+              cat "$RECORD_FILE"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload operation record
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: production-${{ inputs.operation }}-record-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/production-record.txt
+          if-no-files-found: ignore
+          retention-days: 90

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const webRoot = fileURLToPath(new URL("../..", import.meta.url));
 const monitoringView = join(webRoot, "features", "admin", "monitoring-view.tsx");
+const deadLetterHelper = join(webRoot, "lib", "ui", "dead-letter.ts");
 const userAccessDetail = join(webRoot, "features", "admin", "user-access-detail.tsx");
 const usersAccess = join(webRoot, "features", "admin", "users-access.tsx");
 const ownerChat = join(webRoot, "features", "chat", "chat.tsx");
@@ -124,4 +125,21 @@ test("D2 approved warning-strong and destructive-strong tokens are mapped and us
   assert.match(chat, /className="flex items-start gap-1\.5 text-xs text-warning-strong"/u);
   assert.match(chat, /className="border-t bg-warning\/10 px-4 py-2 text-xs text-warning-strong"/u);
   assert.doesNotMatch(chat, /text-xs text-warning"/u);
+});
+
+
+test("F7 monitoring cards render current dead-letter rows and oldest age alongside 24h counters", async () => {
+  const source = await readFile(monitoringView, "utf8");
+  assert.match(source, /import \{ formatCurrentDeadLetter \} from "@\/lib\/ui\/dead-letter\.ts"/u);
+  const inbound = section(source, "title=\"Antrean inbound\"", "title=\"Antrean outbound\"");
+  assert.match(inbound, /formatCurrentDeadLetter\(\{[\s\S]*?count: components\.queues\.inbound\.counts\.dead_lettered,[\s\S]*?oldestAgeSeconds: components\.queues\.inbound\.oldest_dead_letter_age_seconds,/u);
+  assert.match(inbound, /24 jam: \$\{components\.queues\.inbound\.last_24h\.succeeded\}/u);
+  const outbound = section(source, "title=\"Antrean outbound\"", "title=\"Agent run\"");
+  assert.match(outbound, /formatCurrentDeadLetter\(\{[\s\S]*?count: components\.queues\.outbox\.counts\.dead_lettered,[\s\S]*?oldestAgeSeconds: components\.queues\.outbox\.oldest_dead_letter_age_seconds,/u);
+  assert.match(outbound, /24 jam: \$\{components\.queues\.outbox\.last_24h\.sent\}/u);
+
+  const helper = await readFile(deadLetterHelper, "utf8");
+  assert.match(helper, /export function formatCurrentDeadLetter/u);
+  assert.match(helper, /Dead-letter saat ini:/u);
+  assert.match(helper, /umur tidak tersedia/u);
 });

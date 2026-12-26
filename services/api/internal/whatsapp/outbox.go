@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 	"gorm.io/gorm"
 )
 
@@ -143,6 +144,7 @@ type OutboxConfig struct {
 	MaxAttempts    int
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
+	Metrics        *observability.WorkerTracker
 }
 
 type OutboxDispatcher struct {
@@ -197,10 +199,16 @@ type OutboxAttempt struct {
 }
 
 func (d *OutboxDispatcher) Run(ctx context.Context) {
+	d.config.Metrics.Start()
 	ticker := time.NewTicker(d.config.Interval)
 	defer ticker.Stop()
 	for {
-		if _, err := d.ProcessOnce(ctx); err != nil && ctx.Err() == nil {
+		processed, err := d.ProcessOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		d.config.Metrics.Record(processed, err)
+		if err != nil {
 			d.config.Logger.ErrorContext(ctx, "whatsapp_outbox_scan_failed", "owner", d.config.Owner, "error", err)
 		}
 		select {
