@@ -75,8 +75,10 @@ sink or trace export is configured.
   WAHA configured/ok/stale/observed/stale-after thresholds, inbound/outbox queue
   counts/dead-letters/expired leases/oldest age, agent run counts/failures/
   timeouts/active age, knowledge attention count/age, and
-  `alulum_embedding_enabled` (configured `KNOWLEDGE_EMBEDDING_ENABLED` flag:
-  `0` in parked FTS-only production; accidental `1` fires the guardrail).
+  `alulum_embedding_enabled` (reports the configured
+  `KNOWLEDGE_EMBEDDING_ENABLED` flag; production keeps it `false` with empty
+  provider keys so parked retrieval remains FTS-only; an accidental `1` is an
+  unparked configuration that fires the guardrail and must be reverted).
 - **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
@@ -131,10 +133,13 @@ Accepted threshold baseline:
   warning / <8% critical.
 - Public TLS probe failure (`probe_success{job="blackbox_tls_expiry"} == 0`)
   for 5m critical; certificate expiry <21 days warning / <7 days critical.
-- Embedding guardrail warning for `alulum_embedding_enabled=1` for 5m: this
-  metric reports the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (`0` in
-  parked FTS-only production under e5508; an accidental `1` fires the guardrail;
-  no provider/evaluation calls).
+- Embedding guardrail warning for `alulum_embedding_enabled=1` for 5m:
+  `alulum_embedding_enabled` reports the configured
+  `KNOWLEDGE_EMBEDDING_ENABLED` flag. Production keeps the flag `false` and
+  provider keys empty, so parked retrieval remains FTS-only under e5508 with no
+  authorized provider/evaluation calls. An accidental `1` must be treated as an
+  unparked configuration (API retrieval enters the hybrid path), fires the
+  warning, and must be reverted.
 
 The full table and operator actions are in `OBSERVABILITY.md`; runbooks cover
 readiness/Redis degraded, backup failure/restore, worker loop/target down,

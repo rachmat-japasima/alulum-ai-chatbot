@@ -162,8 +162,10 @@ API `/internal/metrics` (port 8080) exports the D5 contract, including:
 `alulum_agent_runs_timed_out_24h`/`alulum_agent_runs_oldest_active_age_seconds`,
 `alulum_knowledge_attention_count`/`alulum_knowledge_oldest_attention_age_seconds`,
 and `alulum_embedding_enabled` (reports the configured
-`KNOWLEDGE_EMBEDDING_ENABLED` flag: `0` in the parked FTS-only production
-setting; an accidental `1` fires the guardrail warning; e5508).
+`KNOWLEDGE_EMBEDDING_ENABLED` flag: production keeps it `false` with empty
+provider keys so parked retrieval remains FTS-only; an accidental `1` is an
+unparked configuration that enters hybrid retrieval, fires the guardrail
+warning, and must be reverted; e5508).
 
 ADK `/internal/metrics` (port 8081) exports
 `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
@@ -204,14 +206,15 @@ defaults unless stated. `for` durations reduce transient noise.
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
 | TLS probe / expiry | `AlulumTlsProbeFailed`, `AlulumTlsCertificateExpiryWarning`, `AlulumTlsCertificateExpiryCritical` | public TLS probe failed for `5m`; earliest cert expiry `<21d` for `30m`; `<7d` for `15m` | critical / warning / critical |
 | WAHA | `AlulumWahaUnavailable`, `AlulumWahaStale` | configured + `waha_ok ==0` for `5m`; configured + `waha_stale ==1` (120s default threshold) for `5m` | critical / warning |
-| Guardrail | `AlulumEmbeddingConfiguredUnexpectedly` | configured `KNOWLEDGE_EMBEDDING_ENABLED` reports `alulum_embedding_enabled == 1` for `5m` (parked production is `false`/`0`; accidental `1` fires) | warning |
+| Guardrail | `AlulumEmbeddingConfiguredUnexpectedly` | configured `KNOWLEDGE_EMBEDDING_ENABLED` reports `alulum_embedding_enabled == 1` for `5m` (parked production keeps `false`/`0` with empty provider keys; accidental `1` is unparked hybrid configuration and must be reverted) | warning |
 
 Note: the worker-stalled rule is gated by
 `alulum_worker_enabled == 1`; `knowledge-embedding-worker` therefore does not
 alert while Gate 3A remains parked/disabled. Embeddings/hybrid evaluation are
-owner-parked under e5508: production is FTS-only,
-`KNOWLEDGE_EMBEDDING_ENABLED=false`, and no provider/evaluation calls are
-authorized.
+owner-parked under e5508: production keeps `KNOWLEDGE_EMBEDDING_ENABLED=false`
+and empty provider keys so retrieval remains FTS-only, and no provider/evaluation
+calls are authorized. An accidental `1` is an unparked configuration (hybrid
+retrieval), fires the guardrail, and must be reverted.
 
 ## Log rotation, retention, and secret-free scan
 
@@ -295,8 +298,10 @@ without changing backup/restore behavior:
 2. Verify PostgreSQL and `METRICS_ADDR`; for knowledge storage check writable
    UID/GID `65532` volume access. Do not enable Gate 3A embedding/hybrid while
    parked; embedding metrics are dark and `alulum_embedding_enabled` reports
-   the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (`0` in parked production;
-   an accidental `1` is a guardrail warning).
+   the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (production keeps
+   `false`/`0` with empty provider keys so parked retrieval is FTS-only). An
+   accidental `1` is an unparked configuration (hybrid retrieval), fires the
+   guardrail warning, and must be reverted.
 3. Restart only the affected worker through approved Compose operations after
    capturing safe evidence; verify cycles/last-success timestamp advances and
    queue ages return below thresholds. No bulk requeue.
