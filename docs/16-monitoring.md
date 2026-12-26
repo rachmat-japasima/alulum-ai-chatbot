@@ -30,7 +30,7 @@ Worker healthchecks (one-shot commands, stable failure codes only):
 - `knowledge-worker healthcheck`: config + writable storage root + PostgreSQL `SELECT 1`.
 - `knowledge-embedding-worker healthcheck`: config + PostgreSQL `SELECT 1`, no provider calls.
 - `whatsapp-worker healthcheck`: config + PostgreSQL `SELECT 1`, no WAHA/ADK calls.
-- Poll-loop/queue liveness is observed through worker logs (`*_started`, `*_stopped`, claim/scan failures); no worker metrics endpoint exists yet.
+- Poll-loop/queue liveness is observed through worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by `healthcheck` and must not be published on the host).
 
 Do not expose detailed dependency diagnostics publicly.
 
