@@ -11,13 +11,25 @@ CADDYFILE="$ROOT/deployments/production/Caddyfile"
 ENV_EXAMPLE="$ROOT/deployments/production/.env.example"
 RELEASE_WORKFLOW="$ROOT/.github/workflows/production-release.yml"
 CADDY_VALIDATOR_IMAGE="${CADDY_VALIDATOR_IMAGE:-caddy:2-alpine}"
+OBS_DIR="$ROOT/deployments/production/observability"
+PROM_VALIDATOR_IMAGE="${PROM_VALIDATOR_IMAGE:-prom/prometheus:v3.5.0}"
+ALERTMANAGER_VALIDATOR_IMAGE="${ALERTMANAGER_VALIDATOR_IMAGE:-prom/alertmanager:v0.28.1}"
+BLACKBOX_VALIDATOR_IMAGE="${BLACKBOX_VALIDATOR_IMAGE:-prom/blackbox-exporter:v0.27.0}"
 
 fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
 
-for f in "$COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$RELEASE_WORKFLOW"; do
+for f in "$COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
+  "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_DIR/blackbox.yml.tmpl" \
+  "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_DIR/render-template.sh" \
+  "$ROOT/scripts/observability/backup-failure-hook.sh" \
+  "$ROOT/scripts/observability/backup-with-metrics.sh" \
+  "$ROOT/scripts/observability/backup-metrics-lib.sh" \
+  "$ROOT/scripts/observability/alert-test-lib.sh" \
+  "$ROOT/scripts/observability/scan-logs.sh" \
+  "$ROOT/scripts/observability/test-alert.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"
 done
 
@@ -42,6 +54,18 @@ POSTGRES_IMAGE=dummy.invalid/postgres@sha256:$DUMMY_DIGEST
 REDIS_IMAGE=dummy.invalid/redis@sha256:$DUMMY_DIGEST
 WAHA_IMAGE=dummy.invalid/waha@sha256:$DUMMY_DIGEST
 WAHA_ENGINE=GOWS
+PROMETHEUS_IMAGE=dummy.invalid/prometheus@sha256:$DUMMY_DIGEST
+ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
+NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
+BLACKBOX_EXPORTER_IMAGE=dummy.invalid/blackbox-exporter@sha256:$DUMMY_DIGEST
+ALERT_ONCALL_NAME=owner-oncall-dummy
+ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_PORT=587
+ALERT_SMTP_FROM=alerts@dummy.invalid
+ALERT_SMTP_TO=oncall@dummy.invalid
+ALERT_SMTP_USERNAME=dummy-user
+ALERT_SMTP_PASSWORD=dummy-pass-not-real
+ALERT_SMTP_REQUIRE_TLS=true
 API_IMAGE=dummy.invalid/api@sha256:$DUMMY_DIGEST
 WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
 WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
@@ -57,8 +81,8 @@ AUTH_JWT_AUDIENCE=dummy-audience
 AUTH_EMAIL_WEBHOOK_URL=https://mail.dummy.invalid/send
 AUTH_EMAIL_WEBHOOK_SECRET=dummy
 AUTH_EMAIL_FROM=security@dummy.invalid
-AGENT_RUNTIME_SERVICE_TOKEN=dummy
-AGENT_GO_INTERNAL_TOKEN=dummy
+AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service
+AGENT_GO_INTERNAL_TOKEN=dummy-go-internal
 AGENT_LLM_API_KEY=dummy
 AGENT_LLM_MODEL=dummy-model
 WAHA_API_KEY=dummy
@@ -72,8 +96,11 @@ chmod 600 "$ENV_FILE"
 required_names=(
   PRODUCTION_PROJECT PRODUCTION_HOSTNAME BETTER_AUTH_URL ACME_EMAIL
   CADDY_TRUSTED_PROXIES AUTH_TRUSTED_PROXIES
-  CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
-  API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE
+   CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
+  PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE
+  ALERT_ONCALL_NAME ALERT_SMTP_HOST ALERT_SMTP_PORT ALERT_SMTP_FROM ALERT_SMTP_TO
+  ALERT_SMTP_USERNAME ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS
+   API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL
   BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
   AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM
@@ -92,9 +119,9 @@ docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
 
 jq -e '
   (.services | keys | sort) == [
-    "agent-runtime","api","auth-migrate","knowledge-embedding-worker",
-    "knowledge-worker","migrate","postgres","proxy","redis","waha","web",
-    "whatsapp-worker"
+    "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
+    "knowledge-embedding-worker","knowledge-worker","migrate","node-exporter",
+    "postgres","prometheus","proxy","redis","waha","web","whatsapp-worker"
   ] and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.ports // []) | length) > 0)] | length) == 0 and
@@ -103,6 +130,8 @@ jq -e '
     ["443->443","80->80"] and
   (.networks.backend.internal == true) and
   (.networks.edge != null) and
+  (.networks.egress != null) and
+  ((.networks.egress.internal // false) == false) and
   ([.services | to_entries[] | select(.key != "proxy") |
     (.value.networks // {}) | has("edge")] | any) and
   (.services.proxy.networks | has("edge")) and
@@ -111,10 +140,18 @@ jq -e '
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
   (all(.services[]; (has("build") | not))) and
   ([.services | keys[]] | map(select(test("seed|harness"))) | length) == 0 and
-  (.services.api.environment.APP_ENV == "production") and
-  (.services.api.environment.AUTH_MODE == "jwt") and
-  (.services.api.environment.AUTH_JWT_ALGORITHM == "EdDSA") and
-  (.services.api.environment.AUTH_JWT_JWKS_URL == "http://web:3000/api/auth/jwks") and
+   (.services.api.environment.APP_ENV == "production") and
+   (.services.api.environment.AUTH_MODE == "jwt") and
+   (.services.api.environment.AUTH_JWT_ALGORITHM == "EdDSA") and
+   (.services.api.environment.AUTH_JWT_JWKS_URL == "http://web:3000/api/auth/jwks") and
+   ((.services.api.depends_on | has("redis")) | not) and
+   (.services.api.depends_on.postgres.condition == "service_healthy") and
+   (.services.api.depends_on.migrate.condition == "service_completed_successfully") and
+   (.services.api.depends_on["auth-migrate"].condition == "service_completed_successfully") and
+   (.services.api.environment.REDIS_URL == "redis://redis:6379/0") and
+   (.services.redis.healthcheck.test == ["CMD", "redis-cli", "ping"]) and
+   ((.services.api.healthcheck.test | tostring) | contains("/health/ready")) and
+   (.services.api.stop_grace_period == "20s") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
   (.services.api.environment.VOYAGE_API_KEY == "") and
@@ -123,8 +160,10 @@ jq -e '
   (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
   (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
   (.services.web.environment.NODE_ENV == "production") and
-  (.services.web.environment.AUTH_TRUSTED_PROXIES != "") and
-  (.services.web.environment.AUTH_INGRESS_SECRET != "") and
+   (.services.web.environment.AUTH_TRUSTED_PROXIES != "") and
+   (.services.web.environment.AUTH_INGRESS_SECRET != "") and
+   ((.services.web.healthcheck.test | tostring) | contains("/api/health/live")) and
+   (((.services.web.healthcheck.test | tostring) | contains("/api/health/ready")) | not) and
   (.services.web.environment | has("AUTH_E2E_TEST_MODE") | not) and
   (.services.web.environment | has("AUTH_EMAIL_TEST_CAPTURE_PATH") | not) and
   (.services.proxy.environment.CADDY_TRUSTED_PROXIES != "") and
@@ -134,14 +173,92 @@ jq -e '
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
   (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
   (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
-  (.services["knowledge-embedding-worker"].environment | has("REDIS_URL") | not) and
-  (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
-  (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
-  (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
-  (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
+   ((.services["knowledge-worker"].stop_grace_period == "60s") or (.services["knowledge-worker"].stop_grace_period == "1m0s")) and
+   (.services["knowledge-worker"].healthcheck.test == ["CMD", "/app/knowledge-worker", "healthcheck"]) and
+   (.services["knowledge-worker"].healthcheck.timeout == "10s") and
+   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_BATCH == "5") and
+   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+   ((.services["knowledge-worker"].depends_on | has("redis")) | not) and
+   (.services["knowledge-embedding-worker"].environment | has("REDIS_URL") | not) and
+   (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
+   (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
+   ((.services["knowledge-embedding-worker"].stop_grace_period == "170s") or (.services["knowledge-embedding-worker"].stop_grace_period == "2m50s")) and
+   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_BATCH == "16") and
+   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT == "10s") and
+   (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
+   (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
+   (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
+   (.services["whatsapp-worker"].healthcheck.timeout == "5s") and
+   (.services["whatsapp-worker"].stop_grace_period == "30s") and
+   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "25s") and
+   (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_BATCH == "5") and
+  (.services["knowledge-worker"].environment.METRICS_ADDR == ":9090") and
+  (.services["knowledge-embedding-worker"].environment.METRICS_ADDR == ":9090") and
+  (.services["whatsapp-worker"].environment.METRICS_ADDR == ":9090") and
+  (.services.api.environment.HTTP_ADDR == ":8080") and
+  (.services.prometheus.networks | keys) == ["backend"] and
+  (.services.alertmanager.networks | keys | sort) == ["backend","egress"] and
+  (.services["node-exporter"].networks | keys) == ["backend"] and
+  (.services["blackbox-exporter"].networks | keys | sort) == ["backend","egress"] and
+  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
+    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
+  (.services.prometheus.ports == null) and
+  (.services.alertmanager.ports == null) and
+  (.services["node-exporter"].ports == null) and
+  (.services["blackbox-exporter"].ports == null) and
+  (.services.prometheus.expose == ["9090"]) and
+  (.services.alertmanager.expose == ["9093"]) and
+  (.services["node-exporter"].expose == ["9100"]) and
+  (.services["blackbox-exporter"].expose == ["9115"]) and
+  (all(.services.prometheus, .services.alertmanager, .services["node-exporter"], .services["blackbox-exporter"]; .logging.driver == "json-file" and .logging.options."max-size" == "10m" and .logging.options."max-file" == "5")) and
+  (.services.prometheus.volumes | length) == 3 and
+  (.services.alertmanager.volumes | length) == 2 and
+  (.services["node-exporter"].volumes | length) == 4 and
+  (.services["blackbox-exporter"].volumes | length) == 2 and
+  (all(.services.prometheus.volumes[]; .read_only == true and (.target | IN("/etc/prometheus/prometheus.yml", "/etc/prometheus/alerts.yml", "/etc/prometheus/render-template.sh")))) and
+  (all(.services.alertmanager.volumes[]; .read_only == true)) and
+  (all(.services["blackbox-exporter"].volumes[]; .read_only == true)) and
+  (.services["node-exporter"].pid == "host") and
+  ((.services["node-exporter"].command | join(" ")) | contains("--collector.textfile.directory=/host/textfile")) and
+  (.services["node-exporter"].volumes | map(.target) | sort) == ["/host","/host/proc","/host/sys","/host/textfile"] and
+  (all(.services["node-exporter"].volumes[]; .read_only == true)) and
+  (any(.services["node-exporter"].volumes[]; .target == "/host/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
+  (.services.alertmanager.environment.ALERT_ONCALL_NAME == "owner-oncall-dummy") and
+  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_PORT == "587") and
+  (.services.alertmanager.environment.ALERT_SMTP_FROM == "alerts@dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_TO == "oncall@dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_USERNAME == "dummy-user") and
+  (.services.alertmanager.environment.ALERT_SMTP_PASSWORD == "dummy-pass-not-real") and
+  (.services.alertmanager.environment.ALERT_SMTP_REQUIRE_TLS == "true") and
+  ((.services.prometheus.entrypoint | join(" ")) | contains("render-template.sh")) and
+  ((.services.prometheus.command | join(" ")) | contains("/tmp/prometheus.yml")) and
+  ((.services.prometheus.command | join(" ")) | contains("__AGENT_GO_INTERNAL_TOKEN__")) and
+  ((.services.prometheus.command | join(" ")) | contains("__AGENT_RUNTIME_SERVICE_TOKEN__")) and
+  (.services.prometheus.environment.AGENT_GO_INTERNAL_TOKEN == "dummy-go-internal") and
+  (.services.prometheus.environment.AGENT_RUNTIME_SERVICE_TOKEN == "dummy-runtime-service") and
+  (.services.prometheus.environment | has("WAHA_API_KEY") | not) and
+  ((.services.alertmanager.entrypoint | join(" ")) | contains("render-template.sh")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_ONCALL_NAME__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_HOST__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_PORT__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_FROM__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_TO__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_USERNAME__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_PASSWORD__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_REQUIRE_TLS__")) and
+  ((.services["blackbox-exporter"].entrypoint | join(" ")) | contains("render-template.sh")) and
+  ((.services["blackbox-exporter"].command | join(" ")) | contains("__PRODUCTION_HOSTNAME__")) and
+  ((.services["blackbox-exporter"].command | join(" ")) | contains("PRODUCTION_HOSTNAME")) and
+  (.services["blackbox-exporter"].environment.PRODUCTION_HOSTNAME == "app.dummy.invalid") and
+  ((.services["blackbox-exporter"].extra_hosts | join(" ")) | contains("proxy:host-gateway")) and
+  (.volumes | keys | sort) == ["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"] and
   (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
-  (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
-  (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
+   (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
+   (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
+   ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
+   ((.services["agent-runtime"].environment | has("AGENT_CONTRACTS_DIR")) | not) and
   ([.services[] | (.environment // {}) | keys[]] |
     map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
     length) == 0
@@ -149,9 +266,10 @@ jq -e '
 
 jq -e '
   (.services | keys | sort) == [
-    "agent-runtime","api","auth-migrate","bootstrap",
-    "knowledge-embedding-worker","knowledge-worker","migrate","postgres",
-    "proxy","recovery","redis","waha","web","whatsapp-worker"
+    "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
+    "bootstrap","knowledge-embedding-worker","knowledge-worker","migrate",
+    "node-exporter","postgres","prometheus","proxy","recovery","redis","waha","web",
+    "whatsapp-worker"
   ] and
   (.services.bootstrap.profiles == ["bootstrap"]) and
   (.services.bootstrap.command == ["npm","run","auth:bootstrap"]) and
@@ -162,9 +280,15 @@ jq -e '
   (.services.recovery.environment | has("AUTH_RECOVERY_TOKEN_EXPECTED")) and
   (.services.recovery.environment | has("AUTH_RECOVERY_OPERATION_ID")) and
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
+  (.networks.egress != null) and
+  ((.networks.egress.internal // false) == false) and
+  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
+    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    select(((.value.networks // {}) | has("edge")))] | any) and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.ports // []) | length) > 0)] | length) == 0
-' "$RENDERED_ALL" >/dev/null || fail "bootstrap/recovery profile assertions failed"
+ ' "$RENDERED_ALL" >/dev/null || fail "bootstrap/recovery profile assertions failed"
 
 # Caddy proxy invariants.
 for required in \
@@ -200,13 +324,198 @@ for required in \
   'buildx build --push'; do
   grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow is missing: $required"
 done
-if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
-  fail "production release workflow must be manual only (no push/pull_request triggers)"
-fi
+ if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
+   fail "production release workflow must be manual only (no push/pull_request triggers)"
+ fi
+ for required in \
+   'deployments/production/observability/.' \
+   'scripts/observability/.' \
+   'observability/textfile' \
+   'chmod 755 "$deploy_dir/observability/textfile"'; do
+   grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow does not upload/install: $required"
+ done
+ grep -Fq 'chmod 755 "$deploy_dir/observability/textfile"' \
+   "$ROOT/scripts/deploy/production-common.sh" \
+   || fail "production-common.sh does not set textfile directory mode 0755"
+ grep -Fq 'chmod 644 "$tmp"' \
+   "$ROOT/scripts/observability/backup-metrics-lib.sh" \
+   || fail "backup metrics library does not make final metrics readable (0644)"
+ if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
+   fail "production release workflow must remain manual only"
+ fi
 
-echo "PASS: production Compose config validated with dummy local values"
-echo "PASS: private services have no published ports; only proxy exposes 80/443"
-echo "PASS: image references are immutable @sha256 digests; no build contexts"
-echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
-echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
-echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
+# Render owner templates with dummy values into container-only paths and
+# validate every observability config using pinned local images (no network).
+OBS_TMP="$TMP/observability"
+install -d -m 700 "$OBS_TMP"
+cp "$OBS_DIR/alerts.yml" "$OBS_TMP/"
+env AGENT_GO_INTERNAL_TOKEN=dummy-go-internal \
+  AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service \
+  sh "$OBS_DIR/render-template.sh" \
+  "$OBS_DIR/prometheus.yml" "$OBS_TMP/prometheus.yml" \
+  __AGENT_GO_INTERNAL_TOKEN__ AGENT_GO_INTERNAL_TOKEN \
+  __AGENT_RUNTIME_SERVICE_TOKEN__ AGENT_RUNTIME_SERVICE_TOKEN -- /bin/true
+env ALERT_ONCALL_NAME=owner-oncall-dummy \
+  ALERT_SMTP_HOST=smtp.dummy.invalid \
+  ALERT_SMTP_PORT=587 \
+  ALERT_SMTP_FROM=alerts@dummy.invalid \
+  ALERT_SMTP_TO=oncall@dummy.invalid \
+  ALERT_SMTP_USERNAME=dummy-user \
+  ALERT_SMTP_PASSWORD=dummy-pass-not-real \
+  ALERT_SMTP_REQUIRE_TLS=true \
+  sh "$OBS_DIR/render-template.sh" \
+  "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_TMP/alertmanager.yml" \
+  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME \
+  __ALERT_SMTP_HOST__ ALERT_SMTP_HOST \
+  __ALERT_SMTP_PORT__ ALERT_SMTP_PORT \
+  __ALERT_SMTP_FROM__ ALERT_SMTP_FROM \
+  __ALERT_SMTP_TO__ ALERT_SMTP_TO \
+  __ALERT_SMTP_USERNAME__ ALERT_SMTP_USERNAME \
+  __ALERT_SMTP_PASSWORD__ ALERT_SMTP_PASSWORD \
+  __ALERT_SMTP_REQUIRE_TLS__ ALERT_SMTP_REQUIRE_TLS -- /bin/true
+ env PRODUCTION_HOSTNAME=app.dummy.invalid \
+   sh "$OBS_DIR/render-template.sh" \
+   "$OBS_DIR/blackbox.yml.tmpl" "$OBS_TMP/blackbox.yml" \
+   __PRODUCTION_HOSTNAME__ PRODUCTION_HOSTNAME -- /bin/true
+ # Validation-only rendered files contain dummy values; the container validator
+ # images run unprivileged, so make the temporary read-only mount readable.
+ chmod 755 "$OBS_TMP"
+ chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
+ if grep -Eq "__[A-Z0-9_]+__" "$OBS_TMP/prometheus.yml"; then
+  fail "rendered Prometheus config still contains placeholders"
+fi
+job_block() {
+  awk -v job="$1" '
+    $0 == "  - job_name: " job {inside=1; print; next}
+    inside && /^  - job_name: / {exit}
+    inside {print}
+  ' "$2"
+}
+api_block="$(job_block api_metrics "$OBS_TMP/prometheus.yml")"
+grep -Fq "authorization:" <<<"$api_block" || fail "api_metrics scrape missing authorization"
+grep -Fq 'credentials: "dummy-go-internal"' <<<"$api_block" || fail "api_metrics scrape missing AGENT_GO_INTERNAL_TOKEN"
+runtime_block="$(job_block agent_runtime_metrics "$OBS_TMP/prometheus.yml")"
+grep -Fq "authorization:" <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing authorization"
+grep -Fq 'credentials: "dummy-runtime-service"' <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing AGENT_RUNTIME_SERVICE_TOKEN"
+for worker_job in knowledge_worker_metrics embedding_worker_metrics whatsapp_worker_metrics; do
+  worker_block="$(job_block "$worker_job" "$OBS_TMP/prometheus.yml")"
+  if grep -Fq "authorization:" <<<"$worker_block"; then
+    fail "$worker_job scrape must remain unauthenticated"
+  fi
+done
+if ! prom_output="$(docker run --rm --network none \
+   -v "$OBS_TMP:/etc/prometheus:ro" --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
+   check config /etc/prometheus/prometheus.yml 2>&1)"; then
+   printf '%s\n' "$prom_output" >&2
+   fail "Prometheus config/rules validation failed"
+ fi
+ if ! docker run --rm --network none -v "$OBS_TMP:/etc/prometheus:ro" \
+   --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
+   check rules /etc/prometheus/alerts.yml >/dev/null 2>&1; then
+  fail "Prometheus alert rules validation failed"
+fi
+ if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
+   --entrypoint /bin/amtool "$ALERTMANAGER_VALIDATOR_IMAGE" \
+   check-config /config/alertmanager.yml >/dev/null 2>&1; then
+   fail "Alertmanager config validation failed"
+ fi
+if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
+  --entrypoint /bin/blackbox_exporter "$BLACKBOX_VALIDATOR_IMAGE" \
+   --config.file=/config/blackbox.yml --config.check >/dev/null 2>&1; then
+   fail "blackbox-exporter config validation failed"
+ fi
+ rm -f "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
+
+# WS6 dead-letter alert/runbook contract: current unresolved count and age
+# alerts must exist alongside the 24h flow alerts, and docs must reference the
+# exact CLI/policy contract without stale WS6-pending wording.
+for required in \
+  'alert: AlulumInboundDeadLetters' \
+  'expr: alulum_inbound_dead_lettered > 0' \
+  'alert: AlulumOutboxDeadLetters' \
+  'expr: alulum_outbox_dead_lettered > 0' \
+  'alert: AlulumInboundDeadLetters24h' \
+  'expr: alulum_inbound_dead_lettered_24h > 0' \
+  'alert: AlulumOutboxDeadLetters24h' \
+  'expr: alulum_outbox_dead_lettered_24h > 0' \
+  'alert: AlulumInboundDeadLetterAgeHigh' \
+  'expr: alulum_inbound_oldest_dead_letter_age_seconds > 3600' \
+  'alert: AlulumOutboxDeadLetterAgeHigh' \
+  'expr: alulum_outbox_oldest_dead_letter_age_seconds > 3600'; do
+  grep -Fq -- "$required" "$OBS_DIR/alerts.yml" \
+    || fail "alerts.yml is missing WS6 dead-letter contract: $required"
+done
+for doc in "$OBS_DIR/alerts.yml" "$ROOT/deployments/production/OBSERVABILITY.md" \
+  "$ROOT/docs/16-monitoring.md" "$ROOT/deployments/production/README.md"; do
+  if grep -Fq 'WS6 tooling pending' "$doc"; then
+    fail "stale WS6-pending wording in $doc"
+  fi
+done
+for doc in "$OBS_DIR/alerts.yml" "$ROOT/deployments/production/OBSERVABILITY.md" \
+  "$ROOT/docs/16-monitoring.md"; do
+  if grep -Eiq '24h[[:space:]-]+flow' "$doc"; then
+    fail "inaccurate 24h-flow wording in $doc (metric is a 24h window count of currently-unresolved rows)"
+  fi
+done
+OBS_DOC="$ROOT/deployments/production/OBSERVABILITY.md"
+MON_DOC="$ROOT/docs/16-monitoring.md"
+for required in \
+  '### Dead-letter triage' \
+  '/app/dead-letter' \
+  '--dry-run' \
+  'AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL' \
+  'SKIPPED_REQUIRES_OWNER_RESOLUTION' \
+  'CANCELLED_REQUIRES_OWNER_RESOLUTION' \
+  'UNCLASSIFIED_OUTBOX_ERROR' \
+  'NOT_DEAD_LETTERED' \
+  'INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION' \
+  'OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION' \
+  'policy_context' \
+  'handling_mode' \
+  'handling_revision' \
+  'sender_type' \
+  'agent_run_handling_revision' \
+  'whatsapp.dead_letter.requeue' \
+  'audit_logs' \
+  'alulum_inbound_dead_lettered' \
+  'alulum_outbox_dead_lettered' \
+  'alulum_inbound_oldest_dead_letter_age_seconds' \
+  'alulum_outbox_oldest_dead_letter_age_seconds' \
+  '24h-window' \
+  'components.queues.inbound.counts.dead_lettered' \
+  'components.queues.outbox.counts.dead_lettered'; do
+  grep -Fq -- "$required" "$OBS_DOC" \
+    || fail "OBSERVABILITY.md is missing WS6 runbook/metric contract: $required"
+done
+for required in \
+  'alulum_inbound_dead_lettered' \
+  'alulum_outbox_dead_lettered' \
+  'alulum_inbound_oldest_dead_letter_age_seconds' \
+  'alulum_outbox_oldest_dead_letter_age_seconds' \
+  'components.queues.inbound.counts.dead_lettered' \
+  'components.queues.outbox.counts.dead_lettered' \
+  'AlulumInboundDeadLetterAgeHigh' \
+  'AlulumOutboxDeadLetterAgeHigh' \
+  '/app/dead-letter' \
+  'AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL' \
+  'UNCLASSIFIED_OUTBOX_ERROR' \
+  'INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION' \
+  'OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION' \
+  'policy_context' \
+  'handling_mode' \
+  'agent_run_handling_revision' \
+  '24h-window'; do
+  grep -Fq -- "$required" "$MON_DOC" \
+    || fail "docs/16-monitoring.md is missing WS6 contract: $required"
+done
+
+ echo "PASS: production Compose config validated with dummy local values"
+ echo "PASS: private services have no published ports; only proxy exposes 80/443"
+ echo "PASS: image references are immutable @sha256 digests; no build contexts"
+ echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
+ echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
+ echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
+ echo "PASS: observability services are internal backend-only except alertmanager/blackbox-exporter egress, digest-pinned, log-rotated, and expose no host ports"
+ echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
+ echo "PASS: Prometheus API/ADK scrapes use bearer auth from rendered secrets; worker scrapes stay unauthenticated"
+ echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"

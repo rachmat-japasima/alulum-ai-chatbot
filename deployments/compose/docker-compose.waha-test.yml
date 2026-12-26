@@ -17,6 +17,9 @@ services:
       - ../../packages/contracts:/contracts:ro
 
   whatsapp-worker:
+    # Test-only shortened worker timeouts for deterministic acceptance. Base
+    # Compose defines the production/default contract: shutdown timeout 25s,
+    # WAHA HTTP timeout 10s, and stop_grace_period 30s.
     environment:
       WHATSAPP_WORKER_OWNER: "local-core-whatsapp-worker"
       WHATSAPP_WORKER_BATCH: "5"

@@ -437,6 +437,11 @@ jq -e --arg project "$PROJECT" --arg web "$WEB_PORT" --arg api "$API_PORT" \
   (.volumes | length == 4) and
   ((.volumes | has("wahasessiondata")) | not) and
   ((.services | has("waha-real")) | not) and
+  ((.services.api.depends_on | has("redis")) | not) and
+  (.services.api.stop_grace_period == "20s") and
+  (.services.api.environment.REDIS_URL != "") and
+  ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
+  (.services["whatsapp-worker"].stop_grace_period == "30s") and
   (.services.postgres.ports[0].host_ip == "127.0.0.1") and
   ((.services.postgres.ports[0].published | tostring) == $pg) and
   (.services.redis.ports[0].host_ip == "127.0.0.1") and
@@ -516,9 +521,12 @@ curl -fsS "$API_ORIGIN/health/live" | jq -e '.status == "ok"' >/dev/null \
 wait_http "$API_ORIGIN/health/ready" "API /health/ready"
 curl -fsS "$API_ORIGIN/health/ready" | jq -e '.status == "ready"' >/dev/null \
   || fail "API /health/ready body drifted"
-wait_http "$WEB_ORIGIN/api/health" "web /api/health"
-curl -fsS "$WEB_ORIGIN/api/health" | jq -e '.status == "ok"' >/dev/null \
-  || fail "web /api/health body drifted"
+wait_http "$WEB_ORIGIN/api/health/live" "web /api/health/live"
+curl -fsS "$WEB_ORIGIN/api/health/live" | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/live body drifted"
+wait_http "$WEB_ORIGIN/api/health/ready" "web /api/health/ready"
+curl -fsS "$WEB_ORIGIN/api/health/ready" | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted"
 "${COMPOSE[@]}" exec -T agent-runtime python -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/live", timeout=3).read().decode())' \
   > "$TMP/adk-live.json"
@@ -530,6 +538,7 @@ jq -e '.status == "ok" and .service == "agent-runtime"' "$TMP/adk-live.json" >/d
 jq -e '.status == "ready"' "$TMP/adk-ready.json" >/dev/null \
   || fail "ADK /health/ready body drifted"
 evidence "health_live=ok"
+evidence "health_live_web=ok"
 evidence "health_ready_api=ok"
 evidence "health_ready_web=ok"
 evidence "health_ready_adk=ok"
@@ -846,6 +855,14 @@ evidence "monitoring_snapshot_stale=ok"
 REDIS_STOPPED=1
 status="$(bff_status "$TMP/snapshot-partial.json" -b "$ADMIN_COOKIE" \
   "$WEB_ORIGIN/api/v1/admin/monitoring/snapshot")"
+# Redis is stopped: auth-first canonical readiness must remain 200.
+wait_http "$API_ORIGIN/health/ready" "API /health/ready while Redis stopped"
+curl -fsS "$API_ORIGIN/health/ready" | jq -e '.status == "ready"' >/dev/null \
+  || fail "API /health/ready body drifted while Redis stopped"
+wait_http "$WEB_ORIGIN/api/health/ready" "web /api/health/ready while Redis stopped"
+curl -fsS "$WEB_ORIGIN/api/health/ready" | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted while Redis stopped"
+evidence "readiness_while_redis_stopped=ok"
 "${COMPOSE[@]}" start redis >/dev/null
 REDIS_STOPPED=0
 wait_service_healthy redis

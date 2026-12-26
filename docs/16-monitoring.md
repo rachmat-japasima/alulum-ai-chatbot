@@ -1,157 +1,303 @@
 # 16 — Monitoring, Logging, and Operations
 
+This document reflects the WS5/WS6 Gate 6 observability contract. **Gate 6
+remains CLOSED / NOT APPROVED**: production deployment, alert delivery
+configuration, activation, live test alerts, and production use of the WS6
+dead-letter CLI require separate owner approval. See
+[`deployments/production/OBSERVABILITY.md`](../deployments/production/OBSERVABILITY.md)
+for the concrete Compose stack, configuration validation, alert catalog, runbooks,
+owner inputs, and activation procedure.
+
 ## 1. Objectives
 
-- Detect service failures before users report them.
-- Trace a message from channel ingress through agent execution to delivery.
-- Monitor cost and latency of external model providers.
-- Detect stuck queues and failed knowledge ingestion.
-- Support recovery from container or VPS restart.
+- Detect API/web/ADK readiness failures, worker stalls, queue/dead-letter growth,
+  backup failure, capacity pressure, TLS expiry, and WAHA problems before users
+  report them.
+- Correlate a message from channel ingress through agent execution to delivery
+  using `request_id`/`trace_id` without exporting sensitive content.
+- Keep observability internal-only with no public monitor ports and keep
+  non-authoritative dependencies (Redis) from blocking auth-first
+  startup/readiness. Only `alertmanager` and `blackbox-exporter` get an
+  explicit outbound `egress` network.
+- Support recovery from container/VPS restart, backup failure, dirty migration,
+  and prior-image rollback with owner approval.
 
-## 2. Health endpoints
+## 2. Health endpoints (canonical)
 
-Go:
-- `/health/live`: process is alive.
-- `/health/ready`: process is not draining and PostgreSQL plus the exact embedded migration schema are available. Redis is not a readiness dependency under D11; Redis outage/degradation is reported by the monitoring snapshot (`partial`, `REDIS_UNAVAILABLE` or `REDIS_TIMEOUT`) without failing API readiness.
+- **Go API:** `/health/live` is process liveness; `/health/ready` requires
+  PostgreSQL, exact migration schema `16`, and not-draining. Redis is not a
+  readiness dependency (D11); `/health/ready` remains `200` during a Redis
+  outage, and the monitoring snapshot reports partial/degraded status with
+  `REDIS_UNAVAILABLE` or `REDIS_TIMEOUT`. API has no Redis `depends_on`
+  startup gate.
+- **Web:** `/api/health/live` is process liveness; `/api/health/ready` proxies Go
+  readiness and returns `200 {"status":"ok"}` or an error/503; `/api/health` is a
+  compatibility alias only and must not be used or documented as a process
+  healthcheck.
+- **ADK runtime:** `/health/live` and `/health/ready` are internal; readiness
+  verifies required configuration and engine health without making LLM/provider
+  calls. Compose healthchecks use `/health/ready`.
+- **Workers (one-shot binary healthchecks, stable failure codes only):**
+  `/app/knowledge-worker healthcheck` verifies configuration, writable storage
+  root, and PostgreSQL `SELECT 1`; `/app/knowledge-embedding-worker healthcheck`
+  verifies configuration and PostgreSQL `SELECT 1` without provider calls;
+  `/app/whatsapp-worker healthcheck` verifies configuration and PostgreSQL
+  `SELECT 1` without WAHA/ADK calls. Poll-loop/queue liveness is observed through
+  worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when
+  `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on
+  `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by
+  `healthcheck` and must not be published on the host).
+- **Infrastructure:** PostgreSQL healthy; Redis ping is monitored as a
+  non-fatal alert and never blocks API readiness; WAHA status is observed through
+  API metrics and bounded read-only probes. Do not expose detailed dependency
+  diagnostics publicly.
+- **Observability:** Prometheus, Alertmanager, node-exporter, and
+  blackbox-exporter run on the internal `backend` network with no host ports;
+  `backend` stays `internal: true`. Only Alertmanager (outbound SMTP) and
+  blackbox-exporter (host-gateway TLS probe route) also join a dedicated
+  non-internal `egress` bridge; Postgres, Redis, API, ADK, WAHA, and
+  node-exporter do not join `egress`, and blackbox does not join the public
+  `edge` network. Caddy denies public `/internal` and `/internal/*`.
 
-Python ADK:
-- Internal liveness and readiness endpoints.
-- Readiness should verify required configuration and dependencies without making expensive LLM calls.
-
-Web:
-- Container health check or lightweight route.
-
-Infrastructure:
-- PostgreSQL readiness.
-- Redis ping (reported in monitoring; outage does not fail API readiness).
-- WAHA connection status through adapter health check.
-
-Worker healthchecks (one-shot commands, stable failure codes only):
-- `knowledge-worker healthcheck`: config + writable storage root + PostgreSQL `SELECT 1`.
-- `knowledge-embedding-worker healthcheck`: config + PostgreSQL `SELECT 1`, no provider calls.
-- `whatsapp-worker healthcheck`: config + PostgreSQL `SELECT 1`, no WAHA/ADK calls.
-- Poll-loop/queue liveness is observed through worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by `healthcheck` and must not be published on the host).
-
-Do not expose detailed dependency diagnostics publicly.
-
-## 3. Structured logging
+## 3. Structured logging and redaction
 
 Use JSON logs with:
-- `timestamp`
-- `level`
-- `service`
-- `environment`
-- `request_id`
-- `trace_id`
-- `conversation_id` (where safe)
-- `execution_id`
-- `channel`
-- `event`
-- `duration_ms`
-- `error_code`
+- `timestamp`, `level`, `service`, `environment`, `event`
+- `request_id`, `trace_id`
+- `conversation_id`, `execution_id`, `channel` only where safe
+- `duration_ms`, `error_code` (stable codes, not raw payloads)
 
 Never log:
-- API keys or passwords.
-- Full authorization headers.
-- Raw session cookies.
-- Hidden prompts or private chain-of-thought.
-- Full personal message content by default.
-- Unredacted sensitive documents.
+- API keys, passwords, SMTP credentials/recipient addresses, webhook
+  URLs/credentials, or provider tokens.
+- Full authorization headers, raw session cookies, or raw auth `session_id`
+  values. Auth session IDs are opaque credentials; never log them raw. Durable
+  audit records/tables may store session references under their protected access
+  controls and are separate from logs. Metrics are aggregate only.
+- Hidden prompts, private chain-of-thought, full personal message content, or
+  unredacted sensitive documents by default.
 
-## 4. Metrics
+Log rotation/retention: production Compose uses `json-file` with `max-size:
+10m`, `max-file: 5`; local Compose uses `max-size: 10m`, `max-file: 3`.
+`scripts/observability/scan-logs.sh` scans runtime logs for secret-bearing env
+values and raw `session_id`/secret patterns, fails closed, and never prints
+matching lines or secrets.
 
-### Application
-- HTTP request count, latency, and error rate.
-- Active conversations.
-- Inbound/outbound message counts.
-- Webhook deduplication count.
-- Message delivery success/failure.
-- Queue depth and oldest job age.
-- Retry and dead-letter counts.
+## 4. Metrics (internal contract)
 
-### Agent
-- Execution count and success/failure.
-- End-to-end agent latency.
-- Tool call count, latency, and error rate.
-- LLM provider/model usage.
-- Token usage and estimated cost where available.
-- Fallback rate.
-- Retrieval hit and evidence insufficiency rate.
+All metrics endpoints are private backend-network only; no external telemetry
+sink or trace export is configured.
 
-### Knowledge
-- Upload and processing count.
-- OCR failure rate.
-- Pending review age.
-- Publication failures.
-- Retrieval latency.
+- **API `/internal/metrics` (port 8080; Bearer `AGENT_GO_INTERNAL_TOKEN`):** monitoring/PostgreSQL/Redis health,
+  WAHA configured/ok/stale/observed/stale-after thresholds, inbound/outbox queue
+  counts/dead-letters/expired leases/oldest age, agent run counts/failures/
+  timeouts/active age, knowledge attention count/age, and
+  `alulum_embedding_enabled` (reports the configured
+  `KNOWLEDGE_EMBEDDING_ENABLED` flag; production keeps it `false` with empty
+  provider keys so parked retrieval remains FTS-only; an accidental `1` is an
+  unparked configuration that fires the guardrail and must be reverted).
+  The API monitoring contract is 37 series total: seven monitoring-health series
+  (`alulum_monitoring_status{status=ok|degraded|partial}` and
+  `alulum_component_up{component=queues_inbound|queues_outbox|agent_runs|knowledge_attention}`)
+  plus the WS6 additive dead-letter gauges below:
+  `alulum_inbound_dead_lettered`/`alulum_outbox_dead_lettered` (current
+  unresolved `status='dead_lettered'` row counts, independent of the 24h
+  window; primary signal) and
+  `alulum_inbound_oldest_dead_letter_age_seconds`/
+  `alulum_outbox_oldest_dead_letter_age_seconds` (`now() - min(updated_at)`,
+  `0` when none; primary signal). Existing
+  `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h` are
+  24h-window counts of currently-unresolved `status='dead_lettered'` rows whose
+  `updated_at` is within the last 24h — NOT event history or a flow counter;
+  requeueing a row removes it from this count immediately. Rows older than 24h
+  stay in current count/oldest age and keep the queue `degraded` while leaving
+  the 24h-window count; once no unresolved row remains, current count, oldest
+  age, and 24h-window count are all `0`. Monitoring snapshot additive fields:
+  `components.queues.inbound.counts.dead_lettered`,
+  `components.queues.outbox.counts.dead_lettered`,
+  `components.queues.inbound.oldest_dead_letter_age_seconds`, and
+  `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when none).
+- **ADK `/internal/metrics` (port 8081; Bearer `AGENT_INTERNAL_TOKEN`):** `alulum_agent_runtime_ready`,
+  `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
+- **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
+  private backend network only (never host-published); per-worker enabled,
+  last success timestamp, cycles/errors counters, and last batch items for
+  knowledge, embedding (dark/parked), WhatsApp inbound, and WhatsApp outbox.
+- **Infrastructure:** node-exporter host CPU/memory/disk/filesystem metrics plus
+  textfile metrics from WS5 backup hook/wrapper (`alulum_backup_failed`,
+  `alulum_backup_last_success_timestamp_seconds`,
+  `alulum_backup_last_failure_timestamp_seconds`, safe failure info labels).
+  The textfile bind directory is mode `0755` and the `.prom` file mode `0644`
+  (root-owned, read-only to node-exporter uid/gid `65534`; no secrets).
+- Prometheus retention is 15 days while the container runs; Prometheus and
+  Alertmanager use ephemeral container storage (not WS2 backup scope). No named
+  volume was added.
 
-### Infrastructure
-- CPU, memory, disk, network.
-- PostgreSQL connections, slow queries, storage.
-- Redis memory and queue health.
-- Container restart count.
-- R2 operation failures where observable.
+## 5. Tracing and correlation
 
-## 5. Tracing
+Propagate `request_id` and `trace_id` through Caddy/Next ingress, Go API, queue
+jobs, ADK execution, tool/API calls, and WhatsApp outbound calls. Structured logs
+and audit events use these IDs for correlation. There is no external trace
+collector/exporter in v1; do not add one that exposes private content or secrets
+without owner review.
 
-Propagate `trace_id` across:
-- Reverse proxy.
-- Go API.
-- Queue job.
-- ADK execution.
-- Tool/API calls.
-- WhatsApp outbound call.
+## 6. Alerts and thresholds (D5)
 
-Use OpenTelemetry-compatible instrumentation where practical. Do not make observability infrastructure a blocker for the first functional milestone, but preserve trace context from the beginning.
+Rules and runbook links are in
+[`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml).
+Alertmanager delivers native Email SMTP notifications through the owner relay
+(`email_configs`, receiver `owner-email-<ALERT_ONCALL_NAME>`, owner on-call
+Rachmat) with `send_resolved: true`, grouping by alertname/service/severity,
+repeat intervals `4h` (`1h` critical), and critical→warning inhibition for
+paired rules carrying matching `inhibit_group` and `instance` labels. The
+receiver has no public port and uses the dedicated `egress` bridge for outbound
+SMTP to the relay; the `backend` network remains internal.
 
-## 6. Alerts
+Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
+in `.env.example`; never commit, print, or log them):
 
-Initial alert candidates:
-- API or ADK readiness failure.
-- PostgreSQL unavailable.
-- Redis unavailable (monitoring alert; API readiness remains ready while PostgreSQL/schema are healthy).
-- WAHA disconnected.
-- Queue oldest-job age above agreed threshold.
-- Dead-letter queue non-empty.
-- Repeated LLM provider failures.
-- Disk usage approaching capacity.
-- Backup job failure.
-- Unusual authentication failures.
+- `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
+- `ALERT_SMTP_HOST`: relay hostname or IPv4 only (no scheme/path/port).
+- `ALERT_SMTP_PORT`: numeric `1..65535`; use a STARTTLS-capable relay port
+  (for example `587`); implicit-TLS/SMTPS (for example port `465`) is not
+  supported.
+- `ALERT_SMTP_FROM`: bare sender email address.
+- `ALERT_SMTP_TO`: bare recipient email address for Rachmat/on-call inbox.
+- `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env; no
+  whitespace, double quote, backslash, or dollar sign).
+- `ALERT_SMTP_PASSWORD`: relay auth password/app secret (root-only runtime env;
+  no whitespace, double quote, backslash, or dollar sign; never
+  print/commit/log). Dollar signs are rejected because Compose env
+  interpolation can expand or truncate them.
+- `ALERT_SMTP_REQUIRE_TLS`: must be exactly `true`; STARTTLS is required and
+  `tls_config.insecure_skip_verify: false` keeps certificate validation enabled.
 
-Set numeric thresholds after observing baseline behavior.
+Missing, placeholder, malformed, or insecure values (including non-`true` TLS)
+fail closed in `render-template.sh` and `production-common.sh`; there is no
+plaintext fallback. If SMTP validation or the one synthetic notification attempt
+fails, keep Gate 6 CLOSED and do not activate alerts; fix the root-only env, or
+roll back by restoring the previous owner-approved root-only SMTP env and
+restarting Alertmanager through the normal approved production procedure
+(ephemeral storage, no data migration). The synthetic test observes only the
+email integration (`integration="email"` filtered internally) and then enforces
+a configurable post-attempt settle window (`ALERT_TEST_SETTLE_SECONDS`, default
+`30`; set above Alertmanager's SMTP timeout, default `30s` covers the default
+email timeout). A late increase in the email failed counter within that window
+fails closed, and failure evidence must be sanitized (no labels, addresses,
+credentials, or raw errors). A late-failure result must not be retried with a
+second synthetic alert. Only after the owner confirms receipt of the synthetic
+`Gate6AlertPathTest-*` email
+in the configured inbox is the alert path considered verified; `test-alert.sh`
+proves only Alertmanager acceptance and an observed notification attempt with
+the email failed counter unchanged through the settle window, not delivery or
+inbox receipt.
+
+Accepted threshold baseline:
+
+- API/web/ADK canonical readiness failure: 2m, critical.
+- Worker loop no successful cycle while enabled: >600s for 5m, critical;
+  worker scrape target down: 5m, warning.
+- Inbound/outbox current unresolved dead-letter count >0 for 5m, critical
+  (`AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`); does not stop firing
+  for rows older than 24h.
+- Inbound/outbox 24h-window unresolved dead-letter count (currently-unresolved
+  rows updated within last 24h; not event history; requeue removes row
+  immediately) >0 for 5m, secondary warning
+  (`AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`).
+- Oldest unresolved dead-letter age >3600s (1h) for 5m, warning
+  (`AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`).
+- Inbound/outbox expired leases >0 for 5m, critical.
+- Oldest inbound queued / outbox pending age >300s (`MONITORING_QUEUE_AGE_WARN_SECONDS=300`)
+  for 5m, warning; oldest active agent run >900s warning.
+- WAHA unavailable `waha_ok=0` for 5m critical; stale flag beyond
+  `MONITORING_WAHA_STALE_SECONDS=120` for 5m warning.
+- Redis unavailable for 5m warning/degraded only, gated by
+  `alulum_monitoring_up == 1` and `alulum_redis_up == 0` (a missing monitoring
+  snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness
+  must remain 200 (D11).
+- Backup failure `alulum_backup_failed=1` for 1m critical; no successful backup
+  >28h (RPO target <=24h) for 5m critical; success metric absent for 10m
+  critical.
+- Root disk available <15% warning / <5% critical; available memory <15%
+  warning / <8% critical.
+- Public TLS probe failure (`probe_success{job="blackbox_tls_expiry"} == 0`)
+  for 5m critical; certificate expiry <21 days warning / <7 days critical.
+- Embedding guardrail warning for `alulum_embedding_enabled=1` for 5m:
+  `alulum_embedding_enabled` reports the configured
+  `KNOWLEDGE_EMBEDDING_ENABLED` flag. Production keeps the flag `false` and
+  provider keys empty, so parked retrieval remains FTS-only under e5508 with no
+  authorized provider/evaluation calls. An accidental `1` must be treated as an
+  unparked configuration (API retrieval enters the hybrid path), fires the
+  warning, and must be reverted.
+
+The full table and operator actions are in `OBSERVABILITY.md`; runbooks cover
+readiness/Redis degraded, backup failure/restore, worker loop/target down,
+dead-letter triage, dirty migration, image rollback, WAHA reconnect, capacity/TLS,
+log scan, and owner-approved synthetic alert testing.
 
 ## 7. Backup and recovery
 
-- Automated PostgreSQL backups to storage outside the VPS.
-- Encrypt backups.
-- Define retention policy.
-- Test restore on a separate environment.
-- Back up required configuration and migration history.
-- R2 lifecycle/versioning policy as appropriate.
-- Redis should be treated as recoverable transient infrastructure unless a specific durable queue configuration is chosen.
-- Ensure pending jobs can be reconstructed from durable database/outbox records.
+WS2 encrypted backup/restore/drill and retention policy are referenced from
+`deployments/production/BACKUP-RESTORE.md` on the WS2/WS3 workstream. Backup
+wrapper/hook integration records Prometheus textfile metrics and fails closed on
+encryption/offsite verification failure; RPO target is `<=24h` (RPO `0` with
+writers stopped for pre-migration backup), RTO design target `<=60 minutes` on
+a prepared host. Redis remains non-authoritative/recreate-empty as documented in
+WS2; do not treat an unverified local backup as offsite success.
 
 ## 8. Operational runbooks
 
-Create runbooks for:
-- Restarting a service.
-- Rolling back an image.
-- Database backup and restore.
-- WAHA session reconnection.
-- ADK provider failure.
-- Queue backlog and dead-letter inspection.
-- Disk pressure.
-- Certificate renewal.
-- Rotating service credentials.
+Do not manually bypass controls. Detailed steps with exact commands and owner
+approval gates live in `deployments/production/OBSERVABILITY.md`:
+
+- API/web/ADK readiness and Redis degraded (D11).
+- Worker loop stalled/target down.
+- Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
+  (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
+  `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->
+  classify policy -> `requeue --dry-run` -> single explicit-ID `requeue` (with
+  `--actor`/`--reason`, never bulk/range/all) -> verify row, `audit_logs` audit
+  row (`whatsapp.dead_letter.requeue`), metrics, and queue component. Never
+  bulk/auto-requeue, never dump message content/secrets; not every dead-lettered
+  row is requeueable. `policy_context` carries `handling_mode`/
+  `handling_revision` and, for outbox, nullable `sender_type` and
+  `agent_run_handling_revision`. Allowed: inbound `dead_lettered` in AI handling
+  mode; outbox `dead_lettered` with `DELIVERY_RETRY_EXHAUSTED`/
+  `DELIVERY_RETRYABLE`, either non-agent (`sender_type!='agent'`, not
+  dispatcher-fenced) or agent with `handling_mode='ai'` and linked
+  `agent_run_handling_revision` non-null and equal to
+  `conversation.handling_revision`. Refused fail-closed: inbound `dead_lettered`
+  in non-AI handling mode (`INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION`);
+  outbox retryable agent rows in non-AI mode or with missing/stale/mismatched
+  linked agent run revision (`OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION`);
+  `DELIVERY_AMBIGUOUS` (`AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` —
+  owner dual control/manual provider verification; never auto-resend); inbound
+  `skipped`/`cancelled` and outbox `cancelled`
+  (`SKIPPED_REQUIRES_OWNER_RESOLUTION`/`CANCELLED_REQUIRES_OWNER_RESOLUTION`)
+  as retained migration-000016 rollback blockers needing owner-approved
+  forward-fix or verified backup restore; unknown outbox error codes
+  (`UNCLASSIFIED_OUTBOX_ERROR`); non-dead-lettered rows (`NOT_DEAD_LETTERED`).
+  Dry-run and real requeue use the same classification: refusal makes no
+  mutation or audit row, real requeue re-checks under the conversation lock and
+  rolls back the whole transaction if the audit insert fails. Verify current
+  count/age drop and queue non-degraded; `_24h` is a 24h-window count that
+  requeue removes immediately and all three are `0` with no unresolved row.
+  See `deployments/production/OBSERVABILITY.md#dead-letter-triage` for exact
+  commands and audit/metric verification.
+- Backup failure and verified restore.
+- Dirty migration / schema 16 repair / forward-fix policy.
+- Image rollback (existing rollback script; no volume deletion).
+- WAHA reconnect without public dashboard/QR/session logs; stop worker under
+  approval, verify internal session status, resume; `DELIVERY_AMBIGUOUS`
+  outbox rows stay dead-lettered, are refused by `/app/dead-letter`, and
+  require owner dual-control/manual provider verification (never auto-resend).
+- Disk/RAM pressure, TLS probe/expiry, and log rotation/secret-free log scan.
 
 ## 9. Cost monitoring
 
-Track model/provider usage by:
-- provider
-- model
-- agent
-- execution
-- channel
-- date
-
-Do not assume token/cost fields are always available. Mark estimates as estimates and record the pricing configuration used for calculation.
+Track provider/model usage only from non-secret aggregate metrics/logs where the
+application exposes them; do not assume token/cost fields are always available
+and do not send prompts/message content to an external cost service. Mark any
+cost estimate as an estimate and record its pricing configuration. Provider
+calls and cost dashboards remain owner-controlled; Gate 3A embedding provider
+calls are parked under e5508.
