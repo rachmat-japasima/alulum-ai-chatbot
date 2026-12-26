@@ -32,6 +32,14 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
 - `RELEASE-ACCEPTANCE.md` — WS7 owner-facing Gate 6 release acceptance, bounded
   live-smoke control sheet, rollback policy reference, and written waiver
   register template (status NOT APPROVED).
+- `BACKUP-RESTORE.md` — WS2 encrypted backup/restore, retention, restore drill,
+  Redis policy, R2-vs-filesystem decision, and owner-input runbook (Gate 6
+  remains closed).
+- `backup.env.example` — placeholder-only backup key/offsite/retention/failure
+  hook configuration contract.
+- `MIGRATION-000016-REHEARSAL.md` — WS3 controlled maintenance window,
+  000016 rehearsal/rollback policy, guarded dirty-state repair, and owner-input
+  runbook (Gate 6 remains closed).
 
 ## Topology and security boundaries
 
@@ -113,14 +121,16 @@ in GitHub repository/environment configuration:
    independent values for Better Auth/ingress/service/email/WAHA secrets.
 5. **Backup/restore:** WS2 backup job, encrypted off-VPS target, retention,
    and a tested restore drill must be available before first production data
-   is relied upon. `pgdata`, `knowledgedata`, `agentdata`, and
-   `wahasessiondata` are the persistent state; `caddy_data`/`caddy_config`
-   hold TLS material and must be protected by host access controls/backups per
-   owner policy.
+   is relied upon. See `BACKUP-RESTORE.md` and `scripts/backup/` for the
+   scripts, Redis/R2 policy, owner inputs, and disposable drill. `pgdata`,
+   `knowledgedata`, `agentdata`, and `wahasessiondata` are the persistent
+   state; `caddy_data`/`caddy_config` hold TLS material and must be protected
+   by host access controls/backups per owner policy.
 6. **Migration policy:** WS3 controlled maintenance window, pre-migration
    verified backup, migration 16 rehearsal/rollback policy, and dirty-state
-   repair procedure must be approved. Never run destructive `down` on live
-   data or blindly restore over a dirty database.
+   repair procedure must be approved; see `MIGRATION-000016-REHEARSAL.md` and
+   `scripts/backup/rehearse-migration-16.sh`. Never run destructive `down` on
+   live data or blindly restore over a dirty database.
 7. **Auth/worker/observability prerequisites:** D4 worker/readiness contracts
    (including agent-runtime contract packaging and Redis readiness decision),
    D5 alert/monitoring channel and named owner, and the WS6 dead-letter
@@ -278,8 +288,9 @@ exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
 - WS4: agent-runtime contract schema packaging (`AGENT_CONTRACTS_DIR`) and
   final worker readiness/health contract review; this WS1 manifest already uses
   `/health/ready` for agent-runtime and explicit healthchecks for workers.
-- WS2/WS3: verified backup/restore drill and migration 16 maintenance/rehearsal
-  policy must exist before first deploy.
+- WS2/WS3: verified backup/restore drill (`BACKUP-RESTORE.md`) and migration 16
+  maintenance/rehearsal policy (`MIGRATION-000016-REHEARSAL.md`) must exist
+  before first deploy.
 - WS5/WS6: monitoring/alert channel + owner; observability stack, WS6
   dead-letter `/app/dead-letter` operator CLI, dead-letter alerts and triage
   runbook are in the repo as reviewable code only (Gate 6 closed, not
