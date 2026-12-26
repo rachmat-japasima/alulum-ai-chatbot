@@ -149,9 +149,10 @@ embeddings remain unverified. Evidence contains sanitized metadata only.
   return `401 UNAUTHORIZED`. It exposes three readiness gauges in Prometheus
   text format: `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, and `alulum_agent_runtime_engine_ready`
-  (`1` or `0`). It carries no configuration values or secrets; Caddy still denies
-  `/internal/*` from public ingress and the listener stays on the private
-  network. No tracing exporter yet. Structured JSON logs carry `request_id`,
+  (`1` or `0`). It carries no configuration values or secrets. The listener
+  must stay on the private network and must not be exposed publicly; denying
+  `/internal/*` at the reverse proxy (Caddy) remains a deployment prerequisite
+  not implemented in this repository. No tracing exporter yet. Structured JSON logs carry `request_id`,
   `trace_id`, `conversation_id`, `run_id`, durations, tool names, and error
   codes, and omit raw authentication session IDs.
 - No explicit run registry or cancel endpoint.
