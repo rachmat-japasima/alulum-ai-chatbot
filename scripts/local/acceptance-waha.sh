@@ -433,9 +433,12 @@ curl -fsS http://127.0.0.1:18080/health/live | jq -e '.status == "ok"' >/dev/nul
 wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 curl -fsS http://127.0.0.1:18080/health/ready | jq -e '.status == "ready"' >/dev/null \
   || fail "API /health/ready body drifted"
-wait_http http://127.0.0.1:13000/api/health "web /api/health"
-curl -fsS http://127.0.0.1:13000/api/health | jq -e '.status == "ok"' >/dev/null \
-  || fail "web /api/health body drifted"
+wait_http http://127.0.0.1:13000/api/health/live "web /api/health/live"
+curl -fsS http://127.0.0.1:13000/api/health/live | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/live body drifted"
+wait_http http://127.0.0.1:13000/api/health/ready "web /api/health/ready"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted"
 "${COMPOSE[@]}" exec -T agent-runtime python -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/live", timeout=3).read().decode())' \
   > "$TMP/adk-live.json"
@@ -447,6 +450,7 @@ jq -e '.status == "ok" and .service == "agent-runtime"' "$TMP/adk-live.json" >/d
 jq -e '.status == "ready"' "$TMP/adk-ready.json" >/dev/null \
   || fail "ADK /health/ready body drifted"
 evidence "health_live=ok"
+evidence "health_live_web=ok"
 evidence "health_ready_api=ok"
 evidence "health_ready_web=ok"
 evidence "health_ready_adk=ok"

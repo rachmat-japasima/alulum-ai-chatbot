@@ -512,9 +512,11 @@ jq -e '
   .volumes.knowledgedata.name == "alulum-local-core-knowledgedata" and
   (.volumes | length == 4) and
   ((.volumes | has("wahasessiondata")) | not) and
-  ((.services | has("waha-real")) | not)
+  ((.services | has("waha-real")) | not) and
+  ((.services.web.healthcheck.test | tostring) | contains("/api/health/live")) and
+  (((.services.web.healthcheck.test | tostring) | contains("/api/health/ready")) | not)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "compose project, network, or volume names are not explicit or default config contains real-WAHA resources"
+  || fail "compose project, network, or volume names are not explicit, default config contains real-WAHA resources, or web liveness healthcheck drifted"
 jq -e --arg backend "$KNOWLEDGE_ROOT" '
   . as $root |
   (.services["knowledge-worker"] != null) and
@@ -809,13 +811,21 @@ wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready | jq -e '.status == "ready"' >/dev/null \
   || fail "ADK /health/ready via the Compose network failed"
 pass "ADK liveness/readiness reachable from Go over the Compose network"
+wait_http http://127.0.0.1:13000/api/health/live "web /api/health/live"
+curl -fsS http://127.0.0.1:13000/api/health/live | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/live body drifted"
+wait_http http://127.0.0.1:13000/api/health/ready "web /api/health/ready"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted"
+pass "web liveness and readiness endpoints pass"
 if [ -n "$EVIDENCE_DIR" ]; then
   {
     printf 'api_live: '; curl -fsS http://127.0.0.1:18080/health/live || echo unavailable
     printf 'api_ready: '; curl -fsS http://127.0.0.1:18080/health/ready || echo unavailable
     printf 'adk_live: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/live || echo unavailable
     printf 'adk_ready: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready || echo unavailable
-    printf 'web: '; curl -fsS http://127.0.0.1:13000/api/health || echo unavailable
+    printf 'web_live: '; curl -fsS http://127.0.0.1:13000/api/health/live || echo unavailable
+    printf 'web_ready: '; curl -fsS http://127.0.0.1:13000/api/health/ready || echo unavailable
   } > "$EVIDENCE_DIR/health.txt"
 fi
 
@@ -880,7 +890,9 @@ pass "create/read conversation round-trip works through the web BFF"
 
 "${COMPOSE[@]}" restart api agent-runtime web >/dev/null
 wait_http http://127.0.0.1:18080/health/ready "API readiness after restart"
-wait_http http://127.0.0.1:13000/api/health "web health after restart"
+wait_http http://127.0.0.1:13000/api/health/ready "web readiness after restart"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted after restart"
 curl -fsS -b "$COOKIE" "http://localhost:13000/api/v1/conversations/$CONVERSATION_ID" \
   | jq -e --arg id "$CONVERSATION_ID" '.data.id == $id' >/dev/null \
   || fail "conversation marker did not survive restart"
@@ -889,7 +901,9 @@ pass "marker survives docker compose restart"
 "${COMPOSE[@]}" stop >/dev/null
 "${COMPOSE[@]}" start >/dev/null
 wait_http http://127.0.0.1:18080/health/ready "API readiness after stop/start"
-wait_http http://127.0.0.1:13000/api/health "web health after stop/start"
+wait_http http://127.0.0.1:13000/api/health/ready "web readiness after stop/start"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted after stop/start"
 curl -fsS -b "$COOKIE" "http://localhost:13000/api/v1/conversations/$CONVERSATION_ID" \
   | jq -e --arg id "$CONVERSATION_ID" '.data.id == $id' >/dev/null \
   || fail "conversation marker did not survive stop/start"
