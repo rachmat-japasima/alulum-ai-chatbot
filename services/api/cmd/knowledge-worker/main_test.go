@@ -1,0 +1,116 @@
+package main
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+)
+
+func setKnowledgeHealthcheckEnv(t *testing.T, databaseURL, storageRoot string) {
+	t.Helper()
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", databaseURL)
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("KNOWLEDGE_STORAGE_LOCAL_ROOT", storageRoot)
+	t.Setenv("KNOWLEDGE_WORKER_OWNER", "")
+}
+
+func TestHealthcheckSafeFailures(t *testing.T) {
+	root := t.TempDir()
+	blocker := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("missing database configuration", func(t *testing.T) {
+		setKnowledgeHealthcheckEnv(t, "", root)
+		if err := healthcheck(); err == nil || err.Error() != "configuration" {
+			t.Fatalf("expected safe configuration failure, got %v", err)
+		}
+	})
+
+	t.Run("invalid worker configuration", func(t *testing.T) {
+		setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable", root)
+		t.Setenv("KNOWLEDGE_WORKER_BATCH", "0")
+		if err := healthcheck(); err == nil || err.Error() != "configuration" {
+			t.Fatalf("expected safe configuration failure, got %v", err)
+		}
+	})
+
+	t.Run("storage unavailable", func(t *testing.T) {
+		setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable", filepath.Join(blocker, "child"))
+		if err := healthcheck(); err == nil || err.Error() != "storage_unavailable" {
+			t.Fatalf("expected safe storage failure, got %v", err)
+		}
+	})
+
+	t.Run("unreachable database", func(t *testing.T) {
+		setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable&connect_timeout=1", root)
+		if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
+			t.Fatalf("expected safe database failure, got %v", err)
+		}
+	})
+}
+
+func TestHealthcheckDatabaseSelectOne(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	setKnowledgeHealthcheckEnv(t, databaseURL, t.TempDir())
+	if err := healthcheck(); err != nil {
+		t.Fatalf("healthcheck failed against reachable database: %v", err)
+	}
+}
+
+func TestWorkerOptionsAndIntakePolicyFromConfig(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable")
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/tmp/knowledge-worker-main-test")
+	t.Setenv("KNOWLEDGE_WORKER_OWNER", "")
+	t.Setenv("KNOWLEDGE_WORKER_INTERVAL", "3s")
+	t.Setenv("KNOWLEDGE_MAX_FILE_BYTES", "1234")
+	t.Setenv("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", "2345")
+	t.Setenv("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", "2")
+	t.Setenv("KNOWLEDGE_BODY_READ_TIMEOUT", "30s")
+	t.Setenv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", "45s")
+
+	cfg, err := config.LoadKnowledgeWorker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := workerOptions(cfg)
+	if options.Owner == "" || options.Batch != knowledge.DefaultWorkerBatch ||
+		options.Interval != 3*time.Second || options.Lease != knowledge.DefaultWorkerLease ||
+		options.ShutdownTimeout != knowledge.DefaultWorkerShutdownTimeout {
+		t.Fatalf("unexpected worker options: %+v", options)
+	}
+	if options.Owner != knowledge.DefaultWorkerOwner() {
+		t.Fatalf("expected default owner fallback, got %q", options.Owner)
+	}
+	policy := intakePolicy(cfg)
+	if policy.MaxFileBytes != 1234 || policy.MaxMultipartRequestBytes != 2345 ||
+		policy.MaxUploadAttempts != 2 || policy.BodyReadTimeout != 30*time.Second ||
+		policy.IdempotencyInProgressTTL != 45*time.Second {
+		t.Fatalf("unexpected intake policy: %+v", policy)
+	}
+}
+
+func TestHealthcheckNeverStartsMetricsServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable&connect_timeout=1", t.TempDir())
+	t.Setenv("METRICS_ADDR", listener.Addr().String())
+	if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
+		t.Fatalf("healthcheck used METRICS_ADDR or failed unsafely: %v", err)
+	}
+}

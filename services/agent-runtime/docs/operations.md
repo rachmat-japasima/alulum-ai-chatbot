@@ -144,10 +144,21 @@ embeddings remain unverified. Evidence contains sanitized metadata only.
 
 ## Known operational gaps
 
-- No metrics/tracing exporter yet; structured JSON logs carry `request_id`,
+- `GET /internal/metrics` on the existing internal listener (`:8081`) requires
+  `Authorization: Bearer <AGENT_INTERNAL_TOKEN>`; missing or invalid credentials
+  return `401 UNAUTHORIZED`. It exposes three readiness gauges in Prometheus
+  text format: `alulum_agent_runtime_ready`,
+  `alulum_agent_runtime_config_ready`, and `alulum_agent_runtime_engine_ready`
+  (`1` or `0`). It carries no configuration values or secrets. The listener
+  must stay on the private network and must not be exposed publicly; denying
+  `/internal/*` at the reverse proxy (Caddy) remains a deployment prerequisite
+  not implemented in this repository. No tracing exporter yet. Structured JSON logs carry `request_id`,
   `trace_id`, `conversation_id`, `run_id`, durations, tool names, and error
-  codes.
+  codes, and omit raw authentication session IDs.
 - No explicit run registry or cancel endpoint.
-- Canonical knowledge retrieval schema is not yet in `packages/contracts`.
-- Readiness checks configuration/session construction, not a live provider or
-  database round-trip, to avoid expensive calls.
+- Canonical knowledge search schemas are in `packages/contracts` and baked into
+  the image at `/app/packages/contracts`; a missing or invalid schema (including
+  malformed JSON) fails readiness closed (no validation skip).
+- Readiness checks configuration (including required contracts), persistent
+  storage, and session/engine construction, not a live provider or database
+  round-trip, to avoid expensive calls.

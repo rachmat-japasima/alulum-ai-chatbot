@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 )
 
@@ -28,7 +28,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: knowledge-embedding-worker [healthcheck]")
 		os.Exit(2)
 	}
-	cfg, err := config.Load()
+	cfg, err := config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		slog.Error("configuration_error", "error", err)
 		os.Exit(1)
@@ -37,11 +37,15 @@ func main() {
 		"service", "knowledge-embedding-worker", "environment", cfg.Environment,
 	)
 
-	owner := strings.TrimSpace(os.Getenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER"))
-	if owner == "" {
-		owner = knowledge.DefaultEmbeddingWorkerOwner()
+	metrics := observability.NewWorkerMetrics()
+	options := workerOptions(cfg)
+	options.Metrics = metrics.Tracker("knowledge-embedding-worker", cfg.KnowledgeEmbeddingEnabled)
+	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metrics.Samples, logger)
+	if err != nil {
+		logger.Error("metrics_server_start_failed")
+		os.Exit(1)
 	}
-	options := workerOptions(cfg, owner)
+	defer observability.ShutdownMetricsServer(metricsServer, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -73,7 +77,11 @@ func main() {
 	}
 }
 
-func workerOptions(cfg config.Config, owner string) knowledge.EmbeddingWorkerOptions {
+func workerOptions(cfg config.KnowledgeEmbeddingWorkerConfig) knowledge.EmbeddingWorkerOptions {
+	owner := cfg.WorkerOwner
+	if owner == "" {
+		owner = knowledge.DefaultEmbeddingWorkerOwner()
+	}
 	return knowledge.EmbeddingWorkerOptions{
 		Owner: owner, Batch: cfg.KnowledgeEmbeddingBatch, Lease: cfg.KnowledgeEmbeddingLease,
 		Interval: cfg.KnowledgeEmbeddingInterval, ShutdownTimeout: cfg.KnowledgeEmbeddingShutdownTimeout,
@@ -84,7 +92,7 @@ func workerOptions(cfg config.Config, owner string) knowledge.EmbeddingWorkerOpt
 // healthcheck proves the worker configuration and database are reachable
 // without contacting embedding providers or logging secrets.
 func healthcheck() error {
-	cfg, err := config.Load()
+	cfg, err := config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		return fmt.Errorf("configuration")
 	}

@@ -170,10 +170,13 @@ Contract enforcement in `tools/knowledge.py`:
   sanitized `{"status": "error", "error_code": "KNOWLEDGE_UNAVAILABLE"}`;
   upstream error text, SQL, filesystem paths, and credentials are never
   forwarded.
-- Schema source: `AGENT_CONTRACTS_DIR`, otherwise the repository default
-  `packages/contracts`. Validation is skipped only when both are absent (a
-  local checkout without the package). A configured directory that lacks the
-  schemas raises instead of skipping, so CI cannot quietly disable the check.
+- Schema source: `AGENT_CONTRACTS_DIR` (image default
+  `/app/packages/contracts`), otherwise the nearest ancestor
+  `packages/contracts` (repository checkout or vendored copy). Both
+  `knowledge-search.request.v1.schema.json` and
+  `knowledge-search.response.v1.schema.json` are required. A configured or
+  unreachable schema root raises and readiness reports config invalid; the
+  runtime never skips validation.
 
 Current limitations, stated exactly:
 
@@ -208,9 +211,10 @@ Resolved mismatches:
 | Session mapping | absent | `session_id` on `run.started` |
 
 Knowledge search is now canonical: `packages/contracts/events/knowledge-search.*.v1.schema.json`
-plus the OpenAPI route exist in this repository, and the runtime validates both
-the request and the normalized response against them when the schemas are
-reachable.
+plus the OpenAPI route exist in this repository and are baked into the runtime
+image at `/app/packages/contracts`. The runtime always validates both the
+request and the normalized response against them and fails closed if either
+schema is missing.
 
 ## Timeouts, cancellation, idempotency
 

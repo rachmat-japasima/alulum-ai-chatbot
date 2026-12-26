@@ -362,6 +362,8 @@ jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg cont
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "5s") and
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
   (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "2s") and
+  (.services["whatsapp-worker"].stop_grace_period == "30s") and
+  ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
   (.services["whatsapp-worker"].environment.AGENT_RUNTIME_URL == "http://agent-runtime:8081") and
   (.services["whatsapp-worker"].environment.DATABASE_URL != "") and
   (.services["whatsapp-worker"].environment.AGENT_RUNTIME_SERVICE_TOKEN != "") and
@@ -384,6 +386,19 @@ jq -e --arg script "$ROOT/services/api/test/e2e/deterministic_adk.py" --arg cont
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
   || fail "WAHA test override shape drifted from the deterministic contract"
 pass "WAHA test override mounts deterministic ADK/contracts read-only and applies exact worker overrides"
+# Prove the test-only 5s/2s values do not redefine the base production/default
+# worker contract (25s shutdown timeout, 10s WAHA HTTP, 30s grace).
+docker compose --project-name "$PROJECT" \
+  -f deployments/compose/docker-compose.yml \
+  --env-file "$ENV_FILE" config --format json | jq -e '
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "25s") and
+  (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
+  (.services["whatsapp-worker"].stop_grace_period == "30s") and
+  ((.services.api.depends_on | has("redis")) | not) and
+  (.services.api.stop_grace_period == "20s") and
+  ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready"))
+' >/dev/null || fail "base Compose default shutdown/readiness contract drifted"
+pass "base Compose keeps production/default worker timeout and grace separate from test overlay"
 
 for name in "${LEGACY_VOLUMES[@]}"; do
   if "${COMPOSE[@]}" config | grep -Fq -- "$name"; then
@@ -433,9 +448,12 @@ curl -fsS http://127.0.0.1:18080/health/live | jq -e '.status == "ok"' >/dev/nul
 wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 curl -fsS http://127.0.0.1:18080/health/ready | jq -e '.status == "ready"' >/dev/null \
   || fail "API /health/ready body drifted"
-wait_http http://127.0.0.1:13000/api/health "web /api/health"
-curl -fsS http://127.0.0.1:13000/api/health | jq -e '.status == "ok"' >/dev/null \
-  || fail "web /api/health body drifted"
+wait_http http://127.0.0.1:13000/api/health/live "web /api/health/live"
+curl -fsS http://127.0.0.1:13000/api/health/live | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/live body drifted"
+wait_http http://127.0.0.1:13000/api/health/ready "web /api/health/ready"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted"
 "${COMPOSE[@]}" exec -T agent-runtime python -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8081/health/live", timeout=3).read().decode())' \
   > "$TMP/adk-live.json"
@@ -447,6 +465,7 @@ jq -e '.status == "ok" and .service == "agent-runtime"' "$TMP/adk-live.json" >/d
 jq -e '.status == "ready"' "$TMP/adk-ready.json" >/dev/null \
   || fail "ADK /health/ready body drifted"
 evidence "health_live=ok"
+evidence "health_live_web=ok"
 evidence "health_ready_api=ok"
 evidence "health_ready_web=ok"
 evidence "health_ready_adk=ok"

@@ -92,7 +92,7 @@ instead of crashing the container.
 | `AGENT_LLM_STREAMING` | `true` | request provider streaming |
 | `AGENT_RUN_TIMEOUT_SECONDS` | `300` | upper bound on the request `timeout_ms` budget |
 | `AGENT_TOOL_TIMEOUT_SECONDS` | `10` | knowledge tool HTTP timeout |
-| `AGENT_CONTRACTS_DIR` | repo `packages/contracts` | canonical schema root. The knowledge client validates its request and normalized response against it. Validation is skipped only when it is unset *and* the repository default is absent; a configured directory without the schemas is a hard failure. |
+| `AGENT_CONTRACTS_DIR` | image `/app/packages/contracts`; source checkout `packages/contracts` | canonical schema root. Both `events/knowledge-search.request.v1.schema.json` and `events/knowledge-search.response.v1.schema.json` are required. Startup readiness reports config invalid and the knowledge tool raises when the configured directory (or an unreachable default) lacks them; validation is never skipped. |
 | `AGENT_SSE_HEARTBEAT_SECONDS` | `15` | `: keepalive` interval while waiting for the next event |
 | `AGENT_DATA_DIR` | `./data` | runtime data root. The container image sets `/data`. |
 | `AGENT_RUN_REGISTRY_DB` | `<AGENT_DATA_DIR>/adk_runs.db` | deterministic durable run registry. An override must use that exact file below the data root. |
@@ -114,25 +114,26 @@ instead of crashing the container.
 .venv/bin/ruff format --check .
 ```
 
-The canonical schemas live in this repository at `packages/contracts`. To
-validate events and requests against another checkout:
+The canonical schemas live in this repository at `packages/contracts`. The
+image vendors a byte-identical copy under
+`services/agent-runtime/packages/contracts` (checked by a parity test when the
+repository root copy is present). To validate events and requests against
+another checkout:
 
 ```bash
 # Point at another checkout/worktree that contains packages/contracts
 AGENT_CONTRACTS_DIR=../../../packages/contracts .venv/bin/python -m pytest -q
 ```
 
-Without that variable the runtime uses the repository default
-`packages/contracts`; the schema tests and the knowledge client's own request
-and response validation run against it. A skip happens only in a checkout where
-neither the variable nor the repository default directory exists. Tests use
+Without that variable the runtime walks ancestors for `packages/contracts`
+(repository checkout or the container's baked copy). Schema tests and the
+knowledge client's request and response validation fail closed when required
+schemas are missing or invalid; there is no silent validation skip. Tests use
 scripted ADK runners and mocked HTTP — no LLM or network calls.
 
 CI sets `AGENT_CONTROL_SCHEMA`, `AGENT_CONTRACTS_DIR`, and
-`AGENT_REQUIRE_CONTRACT_SCHEMAS=true`. In that mode a missing or invalid schema
-fails the suite, and CI additionally rejects JUnit output containing any skipped
-test. The optional skip is retained only for standalone local runs where the
-backend contract checkout is unavailable.
+`AGENT_REQUIRE_CONTRACT_SCHEMAS=true`, so a missing or invalid schema fails
+readiness and tool tests.
 
 Type checking is not configured yet; no mypy/pyright baseline exists in the
 repository.
@@ -152,6 +153,13 @@ user, and exposes port 8081. It sets `AGENT_DATA_DIR=/data` and
 `AGENT_REQUIRE_PERSISTENT_STORAGE=true`, so startup fails unless `/data` is a
 persistent mount writable by the image user. The registry, SQLite WAL/SHM
 sidecars, and default session database are stored together on that mount.
+
+The image also copies canonical contracts to `/app/packages/contracts` and sets
+`AGENT_CONTRACTS_DIR=/app/packages/contracts`. A missing or incomplete baked
+contracts directory makes `/health/ready` return 503 and run endpoints fail
+closed with `503 ADK_UNAVAILABLE`; it never skips schema validation. An explicit
+`AGENT_CONTRACTS_DIR` override still works when it contains both required
+knowledge-search schemas.
 
 `deploy/docker-compose.persistence.example.yml` shows the named-volume setup.
 Do not use NFS, SMB, or another network filesystem for this SQLite volume.
@@ -196,9 +204,10 @@ Do not use NFS, SMB, or another network filesystem for this SQLite volume.
   `events/knowledge-search.response.v1.schema.json`, and
   `events/knowledge-search.error.v1.schema.json`. The runtime sends only
   `request_id`, trimmed `query`, and `limit`; Go answers with published,
-  same-unit chunks of at most 1,200 characters. The client validates its own
-  request and its normalized response against those schemas when they are
-  reachable (`AGENT_CONTRACTS_DIR`, otherwise the repository default).
+  same-unit chunks of at most 1,200 characters. The client always validates its
+  own request and its normalized response against the required schemas
+  (`AGENT_CONTRACTS_DIR`, otherwise the nearest repository/vendored
+  `packages/contracts`) and fails closed if either required schema is missing.
 - Knowledge search limitations that still hold: retrieval is PostgreSQL
   full-text only, there is no embedding or vector retrieval path in the
   runtime, and the runtime does not authenticate users or scope — Go resolves
