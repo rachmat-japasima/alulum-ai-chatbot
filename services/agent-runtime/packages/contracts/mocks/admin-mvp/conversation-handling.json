@@ -1,0 +1,15 @@
+{
+  "data": {
+    "conversation_id": "23000000-0000-4000-8000-000000000002",
+    "handling_mode": "human",
+    "assigned_user_id": "20000000-0000-4000-8000-000000000001",
+    "assignee": {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "display_name": "Staff Unit A"
+    },
+    "handling_revision": 3,
+    "changed": true,
+    "fenced_run_id": null,
+    "updated_at": "2026-12-23T08:00:00.000Z"
+  }
+}

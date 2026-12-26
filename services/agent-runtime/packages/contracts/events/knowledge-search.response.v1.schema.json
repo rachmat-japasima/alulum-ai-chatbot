@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/knowledge-search.response.v1.schema.json",
+  "title": "Go to Python ADK knowledge search response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chunk_id", "document_id", "title", "content", "education_unit_id"],
+        "properties": {
+          "chunk_id": { "type": "string", "format": "uuid" },
+          "document_id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "content": { "type": "string", "minLength": 1, "maxLength": 1200 },
+          "score": {
+            "type": "number",
+            "description": "Ranking signal only. It is not a probability that the answer is factual."
+          },
+          "education_unit_id": { "type": "string", "format": "uuid" }
+        }
+      }
+    }
+  }
+}

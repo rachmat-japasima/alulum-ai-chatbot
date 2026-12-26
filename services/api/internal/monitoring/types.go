@@ -50,18 +50,20 @@ type QueuesComponent struct {
 }
 
 type InboundQueueComponent struct {
-	Status                 string         `json:"status"`
-	CheckedAt              time.Time      `json:"checked_at"`
-	Counts                 InboundCounts  `json:"counts"`
-	Last24h                InboundLast24h `json:"last_24h"`
-	OldestQueuedAgeSeconds *int64         `json:"oldest_queued_age_seconds"`
-	ExpiredLeases          int64          `json:"expired_leases"`
-	ErrorCode              *string        `json:"error_code"`
+	Status                     string         `json:"status"`
+	CheckedAt                  time.Time      `json:"checked_at"`
+	Counts                     InboundCounts  `json:"counts"`
+	Last24h                    InboundLast24h `json:"last_24h"`
+	OldestQueuedAgeSeconds     *int64         `json:"oldest_queued_age_seconds"`
+	OldestDeadLetterAgeSeconds *int64         `json:"oldest_dead_letter_age_seconds"`
+	ExpiredLeases              int64          `json:"expired_leases"`
+	ErrorCode                  *string        `json:"error_code"`
 }
 
 type InboundCounts struct {
-	Queued int64 `json:"queued"`
-	Leased int64 `json:"leased"`
+	Queued       int64 `json:"queued"`
+	Leased       int64 `json:"leased"`
+	DeadLettered int64 `json:"dead_lettered"`
 }
 
 type InboundLast24h struct {
@@ -73,18 +75,20 @@ type InboundLast24h struct {
 }
 
 type OutboxQueueComponent struct {
-	Status                  string        `json:"status"`
-	CheckedAt               time.Time     `json:"checked_at"`
-	Counts                  OutboxCounts  `json:"counts"`
-	Last24h                 OutboxLast24h `json:"last_24h"`
-	OldestPendingAgeSeconds *int64        `json:"oldest_pending_age_seconds"`
-	ExpiredLeases           int64         `json:"expired_leases"`
-	ErrorCode               *string       `json:"error_code"`
+	Status                     string        `json:"status"`
+	CheckedAt                  time.Time     `json:"checked_at"`
+	Counts                     OutboxCounts  `json:"counts"`
+	Last24h                    OutboxLast24h `json:"last_24h"`
+	OldestPendingAgeSeconds    *int64        `json:"oldest_pending_age_seconds"`
+	OldestDeadLetterAgeSeconds *int64        `json:"oldest_dead_letter_age_seconds"`
+	ExpiredLeases              int64         `json:"expired_leases"`
+	ErrorCode                  *string       `json:"error_code"`
 }
 
 type OutboxCounts struct {
-	Pending    int64 `json:"pending"`
-	Processing int64 `json:"processing"`
+	Pending      int64 `json:"pending"`
+	Processing   int64 `json:"processing"`
+	DeadLettered int64 `json:"dead_lettered"`
 }
 
 type OutboxLast24h struct {

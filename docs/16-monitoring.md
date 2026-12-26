@@ -12,7 +12,7 @@
 
 Go:
 - `/health/live`: process is alive.
-- `/health/ready`: required dependencies are available.
+- `/health/ready`: process is not draining and PostgreSQL plus the exact embedded migration schema are available. Redis is not a readiness dependency under D11; Redis outage/degradation is reported by the monitoring snapshot (`partial`, `REDIS_UNAVAILABLE` or `REDIS_TIMEOUT`) without failing API readiness.
 
 Python ADK:
 - Internal liveness and readiness endpoints.
@@ -23,8 +23,14 @@ Web:
 
 Infrastructure:
 - PostgreSQL readiness.
-- Redis ping.
+- Redis ping (reported in monitoring; outage does not fail API readiness).
 - WAHA connection status through adapter health check.
+
+Worker healthchecks (one-shot commands, stable failure codes only):
+- `knowledge-worker healthcheck`: config + writable storage root + PostgreSQL `SELECT 1`.
+- `knowledge-embedding-worker healthcheck`: config + PostgreSQL `SELECT 1`, no provider calls.
+- `whatsapp-worker healthcheck`: config + PostgreSQL `SELECT 1`, no WAHA/ADK calls.
+- Poll-loop/queue liveness is observed through worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by `healthcheck` and must not be published on the host).
 
 Do not expose detailed dependency diagnostics publicly.
 
@@ -103,7 +109,7 @@ Use OpenTelemetry-compatible instrumentation where practical. Do not make observ
 Initial alert candidates:
 - API or ADK readiness failure.
 - PostgreSQL unavailable.
-- Redis unavailable.
+- Redis unavailable (monitoring alert; API readiness remains ready while PostgreSQL/schema are healthy).
 - WAHA disconnected.
 - Queue oldest-job age above agreed threshold.
 - Dead-letter queue non-empty.
