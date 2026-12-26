@@ -416,6 +416,12 @@ for doc in "$OBS_DIR/alerts.yml" "$ROOT/deployments/production/OBSERVABILITY.md"
     fail "stale WS6-pending wording in $doc"
   fi
 done
+for doc in "$OBS_DIR/alerts.yml" "$ROOT/deployments/production/OBSERVABILITY.md" \
+  "$ROOT/docs/16-monitoring.md"; do
+  if grep -Eiq '24h[[:space:]-]+flow' "$doc"; then
+    fail "inaccurate 24h-flow wording in $doc (metric is a 24h window count of currently-unresolved rows)"
+  fi
+done
 OBS_DOC="$ROOT/deployments/production/OBSERVABILITY.md"
 MON_DOC="$ROOT/docs/16-monitoring.md"
 for required in \
@@ -427,12 +433,20 @@ for required in \
   'CANCELLED_REQUIRES_OWNER_RESOLUTION' \
   'UNCLASSIFIED_OUTBOX_ERROR' \
   'NOT_DEAD_LETTERED' \
+  'INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION' \
+  'OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION' \
+  'policy_context' \
+  'handling_mode' \
+  'handling_revision' \
+  'sender_type' \
+  'agent_run_handling_revision' \
   'whatsapp.dead_letter.requeue' \
   'audit_logs' \
   'alulum_inbound_dead_lettered' \
   'alulum_outbox_dead_lettered' \
   'alulum_inbound_oldest_dead_letter_age_seconds' \
   'alulum_outbox_oldest_dead_letter_age_seconds' \
+  '24h-window' \
   'components.queues.inbound.counts.dead_lettered' \
   'components.queues.outbox.counts.dead_lettered'; do
   grep -Fq -- "$required" "$OBS_DOC" \
@@ -449,7 +463,13 @@ for required in \
   'AlulumOutboxDeadLetterAgeHigh' \
   '/app/dead-letter' \
   'AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL' \
-  'UNCLASSIFIED_OUTBOX_ERROR'; do
+  'UNCLASSIFIED_OUTBOX_ERROR' \
+  'INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION' \
+  'OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION' \
+  'policy_context' \
+  'handling_mode' \
+  'agent_run_handling_revision' \
+  '24h-window'; do
   grep -Fq -- "$required" "$MON_DOC" \
     || fail "docs/16-monitoring.md is missing WS6 contract: $required"
 done

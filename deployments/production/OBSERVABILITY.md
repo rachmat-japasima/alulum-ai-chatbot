@@ -224,19 +224,26 @@ warning, and must be reverted; e5508).
 WS6 dead-letter gauges (additive; API contract 30 series total):
 
 - `alulum_inbound_dead_lettered` / `alulum_outbox_dead_lettered` — current
-  unresolved rows with `status='dead_lettered'`, independent of the 24h window.
+  unresolved rows with `status='dead_lettered'`, independent of the 24h window
+  (primary signal).
 - `alulum_inbound_oldest_dead_letter_age_seconds` /
   `alulum_outbox_oldest_dead_letter_age_seconds` — `now() - min(updated_at)`
-  over current dead-lettered rows; metric value `0` when none exist.
-- Existing `alulum_inbound_dead_lettered_24h` / `alulum_outbox_dead_lettered_24h`
-  remain the 24h flow counters and are kept alongside the current-count gauges.
+  over current dead-lettered rows; metric value `0` when none exist (primary
+  signal alongside current count).
+- `alulum_inbound_dead_lettered_24h` / `alulum_outbox_dead_lettered_24h` —
+  currently-unresolved `status='dead_lettered'` rows whose `updated_at` is
+  within the last 24 hours. This is a 24h window count, NOT event history or a
+  flow counter: requeueing a row removes it from this count immediately.
 - Monitoring snapshot additive JSON fields:
   `components.queues.inbound.counts.dead_lettered`,
   `components.queues.outbox.counts.dead_lettered`,
   `components.queues.inbound.oldest_dead_letter_age_seconds`,
   `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when no
   dead-lettered row). Any current unresolved dead-letter row keeps the queue
-  component `degraded` even after the 24h flow counter drops to `0`.
+  component `degraded`, including rows older than 24h after they drop out of
+  the 24h window count. Once no unresolved row remains, current count, oldest
+  age, and 24h-window count are all `0` and the component can return non-degraded
+  (assuming no other queue breach).
 
 ADK `/internal/metrics` (port 8081) exports
 `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
@@ -271,7 +278,7 @@ defaults unless stated. `for` durations reduce transient noise.
 | Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_monitoring_up == 1` and `alulum_redis_up == 0` for `5m` (a missing monitoring snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness must stay 200 | warning (never readiness failure) |
 | Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m` | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
-| Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (does not expire after 24h); 24h dead-letter flow `>0` for `5m`; oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
+| Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (primary; does not expire after 24h); 24h-window unresolved dead-letter count (rows updated within last 24h) `>0` for `5m` (secondary warning; requeue removes row immediately); oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
 | Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
@@ -422,38 +429,61 @@ redacted fields; `--limit` is 1-200 (default 50).
    dead_letter list --queue all --status dead_lettered --limit 50
    ```
 
-   Output has IDs, status, attempts, timestamps, `education_unit_id`, and
-   normalized `last_error_code`/`skip_reason` only. For rollback blockers use
-   `dead_letter list --queue inbound --status skipped --limit 50` or
-   `--status cancelled` on `inbound`/`outbox`.
+   Output JSON rows expose IDs, status, attempts, timestamps,
+   `education_unit_id`, normalized `last_error_code`/`skip_reason`, and safe
+   policy context only: inbound `handling_mode`/`handling_revision`; outbox also
+   nullable `sender_type` and nullable `agent_run_handling_revision` (linked
+   agent run revision). Payload, recipient, message content, lease owner, and
+   free-form error text are never emitted. For existing migration-000016
+   rollback blockers use `dead_letter list --queue inbound --status skipped
+   --limit 50` or `--status cancelled` on `inbound`/`outbox` (`--status` must be
+   valid for both tables when `--queue all`; `skipped` requires `--queue inbound`).
 
-2. **Inspect and classify each candidate** before any mutation; read
-   `requeue_policy {allowed, code, reason}`:
+2. **Inspect and classify each candidate** before any mutation; the inspect
+   response has top-level `item`, `policy_context`, and
+   `requeue_policy {allowed, code, reason}`. `policy_context` contains
+   `handling_mode` and `handling_revision`; outbox also has nullable
+   `sender_type` and nullable `agent_run_handling_revision` (linked
+   `messages.agent_run_id` run revision):
 
    ```bash
    dead_letter inspect --queue outbox --id <uuid>
    dead_letter inspect --queue inbound --id <uuid>
    ```
 
-   Policy (D6):
+   Policy (D6, fail closed):
 
    | Row | Condition | Decision |
    |---|---|---|
-   | inbound | `dead_lettered` | Allowed (`ALLOWED`) |
-   | outbox | `dead_lettered` with `DELIVERY_RETRY_EXHAUSTED` or `DELIVERY_RETRYABLE` | Allowed (`ALLOWED`) |
-   | outbox | `dead_lettered` with `DELIVERY_AMBIGUOUS` | Refused `AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` — fail closed; no CLI resend path; escalate to owner for dual control and manual provider-side verification before any separate resolution. Never retry, requeue, or delete. |
+   | inbound | `dead_lettered`, conversation `handling_mode='ai'` | Allowed (`ALLOWED`) |
+   | inbound | `dead_lettered`, conversation `handling_mode!='ai'` | Refused `INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION` — requeue would immediately be skipped `HUMAN_MODE` (a migration-000016 rollback blocker) |
    | inbound | `skipped` | Refused `SKIPPED_REQUIRES_OWNER_RESOLUTION` |
    | inbound/outbox | `cancelled` | Refused `CANCELLED_REQUIRES_OWNER_RESOLUTION` |
+   | outbox | `dead_lettered`, error code `DELIVERY_RETRY_EXHAUSTED` or `DELIVERY_RETRYABLE`, non-agent (`sender_type!='agent'`) | Allowed (`ALLOWED`); non-agent rows (for example `admin`) are not dispatcher-fenced |
+   | outbox | `dead_lettered`, retryable error, message `sender_type='agent'`, `handling_mode='ai'`, linked `agent_run_handling_revision` non-null and equal to `conversation.handling_revision` | Allowed (`ALLOWED`) |
+   | outbox | `dead_lettered`, retryable error, message `sender_type='agent'`, and (`handling_mode!='ai'` OR linked `agent_run_handling_revision` is NULL OR stale/mismatched `!= handling_revision`) | Refused `OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION` — dispatcher fencing would cancel the requeued row (rollback blocker) |
+   | outbox | `dead_lettered` with `DELIVERY_AMBIGUOUS` | Refused `AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` — fail closed; no CLI resend path; escalate to owner for dual control and manual provider-side verification before any separate resolution. Never retry, requeue, or delete. |
    | outbox | unknown/unclassified dead-letter error code | Refused `UNCLASSIFIED_OUTBOX_ERROR` — fail closed; owner/Anvil classification first |
-   | any | non-`dead_lettered` | Refused `NOT_DEAD_LETTERED` |
+   | any | non-`dead_lettered` (and not skipped/cancelled above) | Refused `NOT_DEAD_LETTERED` |
 
-   `skipped`/`cancelled` rows are migration-000016 rollback blockers
+   Dry-run and real requeue use the same classification: a refused row makes no
+   mutation and writes no audit row (real requeue re-checks state and the same
+   handling-mode/revision policy context under the conversation lock before
+   mutating, so a concurrent mode/revision change still refuses fail-closed).
+   Never claim every dead-lettered row is requeueable: only policy-allowed
+   single IDs are.
+
+   `skipped`/`cancelled` rows, inbound human-mode dead letters, and fenced agent
+   outbox dead letters are (or would become) migration-000016 rollback blockers
    (`000016_human_takeover_admin_read.down.sql` refuses down while they exist).
-   They are retained; resolution is owner-approved forward-fix or restore from a
-   verified backup, with any rollback decision recorded before attempting `000016 down`.
+   Existing blockers are retained; resolution is owner-approved forward-fix or
+   restore from a verified backup, with any rollback decision recorded before
+   attempting `000016 down`. Human-mode/fenced refusals prevent creating new
+   blockers.
 
-3. **Dry run** with named actor and reason (validates state/policy only; no
-   mutation, no audit row; refused rows still return the policy error):
+3. **Dry run** with named actor and reason (validates state and
+   handling-mode/revision policy only; no mutation, no audit row; refused rows
+   exit non-zero with the policy code and request fields unchanged):
 
    ```bash
    dead_letter requeue --queue outbox --id <uuid> \
@@ -469,12 +499,15 @@ redacted fields; `--limit` is 1-200 (default 50).
    ```
 
    Capture `audit_log_id` from the JSON result. One DB transaction locks the
-   conversation then the target row, re-checks state/policy, resets the row
-   (inbound `queued` / outbox `pending`, `attempts=0`, `available_at=now()`,
-   fencing generation `+1`, stale lease/error fields cleared, linked message
-   `queued`), and inserts the audit row; any audit failure rolls back the whole
-   transaction. The CLI does not send messages; workers pick the row up
-   normally. Never put message content, secrets, or recipient data in `--reason`.
+   conversation then the target row, re-checks state and the same
+   handling-mode/revision policy context, resets the row (inbound `queued` /
+   outbox `pending`, `attempts=0`, `available_at=now()`, fencing generation
+   `+1`, stale lease/error fields cleared, linked message `queued`), and inserts
+   the audit row; any audit failure rolls back the whole transaction. A policy
+   refusal after the lock (running/jumping from human mode, fenced revision)
+   aborts without mutation or audit. The CLI does not send messages; workers
+   pick the row up normally. Never put message content, secrets, or recipient
+   data in `--reason`.
 
 5. **Verify** (audit, row state, workers, metrics, component status):
 
@@ -493,7 +526,8 @@ redacted fields; `--limit` is 1-200 (default 50).
      appear. Verify current count/age gauges drop (0 when none) and the queue
      component returns non-degraded in the monitoring snapshot (it stays
      `degraded` while any unresolved dead-letter row or expired lease exists,
-     even if the 24h flow counter is `0`):
+     including rows older than 24h that have dropped out of the 24h window
+     count):
 
      ```bash
      prod_compose exec -T api wget -q -O - http://127.0.0.1:8080/internal/metrics \
@@ -502,9 +536,12 @@ redacted fields; `--limit` is 1-200 (default 50).
 
    - Record before/after counts, error classes, actor/reason, and
      `audit_log_id` in the incident record; never include message content,
-     recipients, or secrets. The 24h flow counter may remain `>0` for rows
-     dead-lettered within the last 24h; the current-count gauge and oldest-age
-     gauge must drop to `0` once no unresolved row remains.
+     recipients, or secrets. The `_24h` gauges are 24h-window counts of
+     currently-unresolved rows, not event history: requeueing removes a row
+     from the 24h-window count immediately, and once no unresolved row remains
+     current count, oldest age, and 24h-window count are all `0`. Rows older
+     than 24h remain in current count/oldest age and keep the queue `degraded`
+     while contributing `0` to the 24h-window count.
 
 ### Backup failure and restore
 

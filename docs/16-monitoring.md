@@ -90,17 +90,21 @@ sink or trace export is configured.
   WS6 additive dead-letter gauges (30 series total):
   `alulum_inbound_dead_lettered`/`alulum_outbox_dead_lettered` (current
   unresolved `status='dead_lettered'` row counts, independent of the 24h
-  window), `alulum_inbound_oldest_dead_letter_age_seconds`/
+  window; primary signal) and
+  `alulum_inbound_oldest_dead_letter_age_seconds`/
   `alulum_outbox_oldest_dead_letter_age_seconds` (`now() - min(updated_at)`,
-  `0` when none), alongside the existing 24h flow counters
-  `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h`.
-  Monitoring snapshot additive fields:
+  `0` when none; primary signal). Existing
+  `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h` are
+  24h-window counts of currently-unresolved `status='dead_lettered'` rows whose
+  `updated_at` is within the last 24h — NOT event history or a flow counter;
+  requeueing a row removes it from this count immediately. Rows older than 24h
+  stay in current count/oldest age and keep the queue `degraded` while leaving
+  the 24h-window count; once no unresolved row remains, current count, oldest
+  age, and 24h-window count are all `0`. Monitoring snapshot additive fields:
   `components.queues.inbound.counts.dead_lettered`,
   `components.queues.outbox.counts.dead_lettered`,
   `components.queues.inbound.oldest_dead_letter_age_seconds`, and
   `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when none).
-  Any current unresolved dead-letter row keeps the queue component `degraded`
-  even after the 24h flow counter drops to `0`.
 - **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
@@ -183,7 +187,9 @@ Accepted threshold baseline:
 - Inbound/outbox current unresolved dead-letter count >0 for 5m, critical
   (`AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`); does not stop firing
   for rows older than 24h.
-- Inbound/outbox 24h dead-letter flow >0 for 5m, warning
+- Inbound/outbox 24h-window unresolved dead-letter count (currently-unresolved
+  rows updated within last 24h; not event history; requeue removes row
+  immediately) >0 for 5m, secondary warning
   (`AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`).
 - Oldest unresolved dead-letter age >3600s (1h) for 5m, warning
   (`AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`).
@@ -235,22 +241,36 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
 - Worker loop stalled/target down.
 - Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
   (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
-  `list` -> `inspect`/classify policy -> `requeue --dry-run` -> single explicit-ID
-  `requeue` (with `--actor`/`--reason`, never bulk/range/all) -> verify row,
-  `audit_logs` audit row (`whatsapp.dead_letter.requeue`), metrics, and queue
-  component. Never bulk/auto-requeue, never dump message content/secrets.
-  `DELIVERY_AMBIGUOUS` is refused
-  (`AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL`) and requires owner
-  dual-control/manual provider verification; never auto-resend. Inbound
-  `skipped`/`cancelled` and outbox `cancelled` rows are refused
+  `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->
+  classify policy -> `requeue --dry-run` -> single explicit-ID `requeue` (with
+  `--actor`/`--reason`, never bulk/range/all) -> verify row, `audit_logs` audit
+  row (`whatsapp.dead_letter.requeue`), metrics, and queue component. Never
+  bulk/auto-requeue, never dump message content/secrets; not every dead-lettered
+  row is requeueable. `policy_context` carries `handling_mode`/
+  `handling_revision` and, for outbox, nullable `sender_type` and
+  `agent_run_handling_revision`. Allowed: inbound `dead_lettered` in AI handling
+  mode; outbox `dead_lettered` with `DELIVERY_RETRY_EXHAUSTED`/
+  `DELIVERY_RETRYABLE`, either non-agent (`sender_type!='agent'`, not
+  dispatcher-fenced) or agent with `handling_mode='ai'` and linked
+  `agent_run_handling_revision` non-null and equal to
+  `conversation.handling_revision`. Refused fail-closed: inbound `dead_lettered`
+  in non-AI handling mode (`INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION`);
+  outbox retryable agent rows in non-AI mode or with missing/stale/mismatched
+  linked agent run revision (`OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION`);
+  `DELIVERY_AMBIGUOUS` (`AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` —
+  owner dual control/manual provider verification; never auto-resend); inbound
+  `skipped`/`cancelled` and outbox `cancelled`
   (`SKIPPED_REQUIRES_OWNER_RESOLUTION`/`CANCELLED_REQUIRES_OWNER_RESOLUTION`)
   as retained migration-000016 rollback blockers needing owner-approved
-  forward-fix or verified backup restore. Unknown outbox error codes fail closed
-  (`UNCLASSIFIED_OUTBOX_ERROR`); non-dead-lettered rows are refused
-  (`NOT_DEAD_LETTERED`). Dry-run validates policy without mutation or audit;
-  every real requeue is one transaction that rolls back if the audit insert
-  fails. See `deployments/production/OBSERVABILITY.md#dead-letter-triage` for
-  exact commands and audit/metric verification.
+  forward-fix or verified backup restore; unknown outbox error codes
+  (`UNCLASSIFIED_OUTBOX_ERROR`); non-dead-lettered rows (`NOT_DEAD_LETTERED`).
+  Dry-run and real requeue use the same classification: refusal makes no
+  mutation or audit row, real requeue re-checks under the conversation lock and
+  rolls back the whole transaction if the audit insert fails. Verify current
+  count/age drop and queue non-degraded; `_24h` is a 24h-window count that
+  requeue removes immediately and all three are `0` with no unresolved row.
+  See `deployments/production/OBSERVABILITY.md#dead-letter-triage` for exact
+  commands and audit/metric verification.
 - Backup failure and verified restore.
 - Dirty migration / schema 16 repair / forward-fix policy.
 - Image rollback (existing rollback script; no volume deletion).

@@ -180,7 +180,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
           summary: Inbound WhatsApp jobs are in unresolved dead-letter state
-          description: "{{ $value }} inbound job(s) are currently dead_lettered (unresolved regardless of age). Triage with /app/dead-letter list/inspect; single-ID requeue only after policy classification; DELIVERY_AMBIGUOUS and skipped/cancelled rows are refused; never bulk or auto-requeue."
+          description: "{{ $value }} inbound job(s) are currently dead_lettered (unresolved regardless of age). Triage with /app/dead-letter list/inspect; single-ID requeue only when policy allows (AI handling mode); human-mode, AMBIGUOUS, skipped/cancelled, and non-dead-lettered rows are refused; never bulk or auto-requeue."
 
       - alert: AlulumOutboxDeadLetters
         expr: alulum_outbox_dead_lettered > 0
@@ -191,7 +191,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
           summary: Outbound message outbox has unresolved dead-letter rows
-          description: "{{ $value }} outbox row(s) are currently dead_lettered (unresolved regardless of age). Triage with /app/dead-letter list/inspect; single-ID requeue only after policy classification; DELIVERY_AMBIGUOUS is refused and never auto-resent; never bulk or auto-requeue."
+          description: "{{ $value }} outbox row(s) are currently dead_lettered (unresolved regardless of age). Triage with /app/dead-letter list/inspect; single-ID requeue only when policy allows (retryable error, non-agent or unfenced agent); fenced agent, AMBIGUOUS, cancelled, and non-dead-lettered rows are refused; never bulk or auto-requeue."
 
       - alert: AlulumInboundDeadLetters24h
         expr: alulum_inbound_dead_lettered_24h > 0
@@ -201,8 +201,8 @@ groups:
           service: whatsapp
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
-          summary: Inbound WhatsApp jobs reached dead-letter state in the last 24h
-          description: "Inbound jobs dead-lettered in the last 24h: {{ $value }}. Current unresolved rows are tracked by AlulumInboundDeadLetters; triage with /app/dead-letter and the dead-letter runbook."
+          summary: Inbound unresolved dead letters updated within 24h
+          description: "Currently-unresolved dead_lettered inbound jobs updated within the last 24h (24h window count, not event history, not a flow counter): {{ $value }}. Requeueing removes a row from this count immediately; rows older than 24h stay in AlulumInboundDeadLetters/degraded state but drop out of this window count. Triage with /app/dead-letter."
 
       - alert: AlulumOutboxDeadLetters24h
         expr: alulum_outbox_dead_lettered_24h > 0
@@ -212,8 +212,8 @@ groups:
           service: whatsapp
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
-          summary: Outbox rows reached dead-letter state in the last 24h
-          description: "Outbox rows dead-lettered in the last 24h: {{ $value }}. Current unresolved rows are tracked by AlulumOutboxDeadLetters; triage with /app/dead-letter and the dead-letter runbook."
+          summary: Outbox unresolved dead letters updated within 24h
+          description: "Currently-unresolved dead_lettered outbox rows updated within the last 24h (24h window count, not event history, not a flow counter): {{ $value }}. Requeueing removes a row from this count immediately; rows older than 24h stay in AlulumOutboxDeadLetters/degraded state but drop out of this window count. Triage with /app/dead-letter."
 
       - alert: AlulumInboundDeadLetterAgeHigh
         expr: alulum_inbound_oldest_dead_letter_age_seconds > 3600
@@ -224,7 +224,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
           summary: Oldest unresolved inbound dead letter exceeds 1h
-          description: "Oldest unresolved dead-lettered inbound job age is {{ $value }}s (>3600s / 1h threshold). Triage and classify with /app/dead-letter; single-ID requeue only per policy."
+          description: "Oldest unresolved dead-lettered inbound job age is {{ $value }}s (>3600s / 1h threshold). Triage and classify with /app/dead-letter; single-ID requeue only when policy allows (AI handling mode, dead_lettered); human-mode/skipped/cancelled rows are refused."
 
       - alert: AlulumOutboxDeadLetterAgeHigh
         expr: alulum_outbox_oldest_dead_letter_age_seconds > 3600
@@ -235,7 +235,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
         annotations:
           summary: Oldest unresolved outbox dead letter exceeds 1h
-          description: "Oldest unresolved dead-lettered outbox row age is {{ $value }}s (>3600s / 1h threshold). Triage and classify with /app/dead-letter; DELIVERY_AMBIGUOUS requires owner/operator dual control; never auto-resend."
+          description: "Oldest unresolved dead-lettered outbox row age is {{ $value }}s (>3600s / 1h threshold). Triage and classify with /app/dead-letter; fenced agent rows and DELIVERY_AMBIGUOUS are refused (owner resolution/dual control); never auto-resend."
 
       - alert: AlulumInboundExpiredLeases
         expr: alulum_inbound_expired_leases > 0
