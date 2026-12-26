@@ -12,7 +12,7 @@
 - Superseded proposal:
   the external OIDC provider recommendation in Revision R0 is withdrawn
 
-> Disposition (2026-12-26): Owner accepted Revision R1 (owner event `e5463`; recorded in `docs/delivery/MVP-DECISION-LOG.md` D-09). The historical planning text below remains for traceability. Acceptance records the architecture and R1 decisions, including Better Auth in the Next.js BFF, Go JWT/JWKS verification with Go as sole authorization authority, mandatory TOTP MFA, the R1 eight-hour absolute session with no refresh, one organization, same-origin deployment, invitation/bootstrap flow, email verification/provider, break-glass recovery, secret manager/rotation, audit retention, and alert ownership. Production prerequisites and live deployment verification remain outstanding; acceptance is not production deployment or Gate 6 approval.
+> Disposition (2026-12-26): Owner accepted Revision R1 (owner event `e5463`). The historical planning text below remains for traceability. Acceptance records the architecture and R1 decisions, including Better Auth in the Next.js BFF, Go JWT/JWKS verification with Go as sole authorization authority, mandatory TOTP MFA, the R1 eight-hour absolute session with no refresh, one organization, same-origin deployment, invitation/bootstrap flow, email verification/provider, break-glass recovery, secret manager/rotation, audit retention, and alert ownership. Production prerequisites and live deployment verification remain outstanding; acceptance is not production deployment or Gate 6 approval.
 
 ## Context
 

@@ -153,7 +153,7 @@ Reservasi in-progress commit terpisah; update ke completed, baris dokumen/versi,
 
 ### 4.8 `embedding_configs`, `knowledge_chunk_embeddings`, dan `knowledge_embedding_jobs` (Gate 3A — parked)
 
-> Status historis/diparkir (owner event `e5508`): tabel dan seed di bawah adalah kode gelap yang sudah di-merge dan tetap disabled. Retrieval aktif FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; hybrid/evaluation diparkir, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Aktivasi produksi tetap diparkir.
+> Status historis/diparkir (owner event `e5508`): migration `000015` tetap diterapkan tanpa syarat sebagai dark storage dengan seed profile `candidate` saja. Retrieval aktif FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; hanya worker embedding dan retrieval hybrid yang di-gate oleh flag itu, sedangkan `evaluate-corpus` di-gate oleh `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true` dan `APP_ENV` non-produksi. Hybrid/evaluation diparkir, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Aktivasi produksi tetap diparkir.
 
 Perubahan migration `000015_knowledge_embeddings`:
 

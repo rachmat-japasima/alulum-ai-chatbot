@@ -5,7 +5,7 @@
 - Decision: Better Auth hosted in the Next.js BFF; server-issued short-lived JWT verified by Go via JWKS; mandatory TOTP MFA for privileged staff; Go remains the sole authorization authority.
 - Final browser session policy (owner event `e5510`, 2026-12-26): 30-minute idle and 8-hour absolute lifetime, no refresh. The local 8-hour policy commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` is not yet merged.
 - Proposal and disposition: [ADR-008 Production Authentication Proposal](ADR-008-PRODUCTION-AUTHENTICATION-PROPOSAL.md)
-- Recorded in `docs/delivery/MVP-DECISION-LOG.md` D-09 (owner event `e5463`). Acceptance is an architecture decision, not production deployment or live verification.
+- Accepted via owner event `e5463` (2026-12-26). Acceptance is an architecture decision, not production deployment or live verification.
 
 ## Context
 

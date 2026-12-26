@@ -126,7 +126,7 @@ Jangan membuat physical SQL table secara dinamis untuk setiap tabel yang diungga
 
 ## 9. Gate 3A dan embedding (diparkir owner event `e5508`; FTS-only aktif)
 
-> Status historis/diparkir: owner event `e5508` memarkir Gate 3A hybrid/evaluation. Retrieval tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; tidak ada panggilan provider/evaluasi lanjutan, tidak ada technical PASS, dan tidak ada final 62-row test. Kode gelap yang sudah di-merge (schema/worker/CLI/hybrid) tetap disabled dan aktivasi produksi tetap diparkir. Detail implementasi di bawah dipertahankan sebagai referensi historis, bukan rencana atau persetujuan aktif.
+> Status historis/diparkir: owner event `e5508` memarkir Gate 3A hybrid/evaluation. Retrieval tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; tidak ada panggilan provider/evaluasi lanjutan, tidak ada technical PASS, dan tidak ada final 62-row test. Migration `000015` tetap diterapkan tanpa syarat sebagai dark storage dengan profile hanya berstatus seed `candidate`; hanya worker embedding dan retrieval hybrid yang di-gate oleh `KNOWLEDGE_EMBEDDING_ENABLED`, sedangkan `evaluate-corpus` di-gate oleh `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true` dan `APP_ENV` non-produksi, bukan oleh flag tersebut. Aktivasi produksi tetap diparkir. Detail implementasi di bawah dipertahankan sebagai referensi historis, bukan rencana atau persetujuan aktif.
 
 Profil embedding (fixed UUID, status seed `candidate`, 1024 dimensi):
 

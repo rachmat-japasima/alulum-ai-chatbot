@@ -15,7 +15,7 @@
   - Primary: Voyage `voyage-4-lite` (`11111111-1111-4111-8111-111111111111`).
   - Fallback: NeuralWatt `qwen3-embedding-8b` (`22222222-2222-4222-8222-222222222222`), OpenAI-compatible `/embeddings` with fixed Qwen3 query instruction.
   - Evaluation comparison only: Voyage `voyage-4` (`33333333-3333-4333-8333-333333333333`); never enqueued by publish.
-- `KNOWLEDGE_EMBEDDING_ENABLED=false` default keeps v1 FTS-only retrieval. Dark schema/worker/CLI/hybrid code remains merged but disabled behind the flag; owner event `e5508` parked hybrid/evaluation and provider spend, there are no further provider/evaluation calls, and production activation/cutover remains parked.
+- `KNOWLEDGE_EMBEDDING_ENABLED=false` default keeps v1 FTS-only retrieval and gates only the embedding worker and hybrid retrieval; migration `000015` still applies unconditionally to create dark storage with candidate profiles only. `evaluate-corpus` is gated by `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true` and a non-production `APP_ENV`, not by `KNOWLEDGE_EMBEDDING_ENABLED`. Owner event `e5508` parked hybrid/evaluation and provider spend, so there are no further provider/evaluation calls, and production activation/cutover remains parked.
 
 ## Rules
 
