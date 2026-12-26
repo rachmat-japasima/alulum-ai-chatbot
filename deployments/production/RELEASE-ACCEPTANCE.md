@@ -100,7 +100,7 @@ rollback owner. No live call may be made until every field is filled and Gate
 |---|---|---|---|
 | WAHA real session/QR/number, webhook HMAC/ACK timing, reconnect, keep-alive, idle `DELIVERY_AMBIGUOUS` | PASS/FAIL evidence, sanitized | `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (pending merge) | **BLOCKED — owner input required** |
 | LLM provider grounded answer, refusal, error/timeout, cost within cap | PASS/FAIL evidence, sanitized | `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (pending merge) | **BLOCKED — owner input required** |
-| Email HTTPS webhook + secret + sender, delivery/retry/bounce to approved test recipient | PASS/FAIL evidence, sanitized | section 6 below; `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` | **BLOCKED — owner input required** |
+| Email HTTPS webhook + secret + sender to approved test recipient (matrix E1 delivery, E2a/E3a synchronous non-2xx surfaced safely; one POST per trigger); automatic retry/backoff (E2c) and provider post-2xx bounce/complaint (E3b) blocked unless owner approves a provider status/report method | PASS/FAIL evidence, sanitized | section 6 below; `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` section 4 (pending merge) | **BLOCKED — owner input required** |
 | Admin browser/a11y at exact candidate | Deterministic evidence at candidate (local or hosted) or explicit owner waiver per D7 | `docs/delivery/GATE6-WS7-ADMIN-BROWSER-A11Y.md` (pending merge) | **BLOCKED — owner input required** |
 
 Admin browser/a11y evidence record — hosted vs local:
@@ -157,9 +157,10 @@ written waiver under section 7.
 Required before Gate 6 can claim live email delivery:
 
 - HTTPS email webhook URL, webhook secret, and sender identity configured in the root-only runtime env (never in git; names only in `.env.example` per [`README.md`](README.md)).
-- Delivery to an owner-approved allowlisted test recipient validated, including retry and bounce behavior, with sanitized evidence.
+- Delivery to an owner-approved allowlisted test recipient validated (matrix E1), plus synchronous non-2xx failure surfaced safely (matrix E2a/E3a): `sendSecurityEmail` performs one synchronous HTTPS POST per trigger and throws a generic HTTP status error on non-2xx; there is no automatic retry/backoff. Recovery notification outbox resume only by rerunning the same `AUTH_RECOVERY_OPERATION_ID` operation (documented at-least-once, operator-controlled, not automatic backoff). Sanitized evidence only, per `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` section 4 (pending merge).
+- Automatic retry/backoff (matrix E2c) and provider-side post-2xx bounce/complaint handling (matrix E3b) are **BLOCKED by default**: the HTTPS webhook transport has no bounce callback or post-2xx provider status intake. They require either an owner-approved provider status/report method and safe recipient scenario, or a written waiver under section 7 (W-03) recording the residual risk and excluding any bounce/retry claim from Gate 6.
 - Owner-approved production admin bootstrap/recovery procedure (no local seed, no test capture), named recovery operator, and named fallback operator.
-- Owner-named alert/on-call recipient and SMTP relay for the WS5 Alertmanager path (already recorded as owner on-call Rachmat; values absent from git).
+- Owner-named alert/on-call recipient and SMTP relay for the WS5 Alertmanager path (already recorded as owner on-call Rachmat; values absent from git). The WS5 alert receipt is not D10 email proof.
 
 ## 7. Written waiver register template (D7/D10)
 
