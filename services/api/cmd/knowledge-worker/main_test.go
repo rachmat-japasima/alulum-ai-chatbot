@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,5 +99,18 @@ func TestWorkerOptionsAndIntakePolicyFromConfig(t *testing.T) {
 		policy.MaxUploadAttempts != 2 || policy.BodyReadTimeout != 30*time.Second ||
 		policy.IdempotencyInProgressTTL != 45*time.Second {
 		t.Fatalf("unexpected intake policy: %+v", policy)
+	}
+}
+
+func TestHealthcheckNeverStartsMetricsServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable&connect_timeout=1", t.TempDir())
+	t.Setenv("METRICS_ADDR", listener.Addr().String())
+	if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
+		t.Fatalf("healthcheck used METRICS_ADDR or failed unsafely: %v", err)
 	}
 }

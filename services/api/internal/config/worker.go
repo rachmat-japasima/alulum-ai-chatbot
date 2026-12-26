@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -44,6 +45,7 @@ type WorkerConfig struct {
 	AgentRuntimeToken     string
 	AgentRuntimeTimeout   time.Duration
 	KnowledgeServiceToken string
+	MetricsAddr           string
 }
 
 func LoadWorker() (WorkerConfig, error) {
@@ -58,6 +60,7 @@ func LoadWorker() (WorkerConfig, error) {
 		AgentRuntimeURL:       strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
 		AgentRuntimeToken:     strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
 		KnowledgeServiceToken: strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
+		MetricsAddr:           strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 	var err error
 	if cfg.WAHAHTTPTimeout, err = durationEnv("WAHA_HTTP_TIMEOUT", DefaultWAHAHTTPTimeout); err != nil {
@@ -121,7 +124,25 @@ func LoadWorker() (WorkerConfig, error) {
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return WorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
+	if err := validateOptionalListenAddr("METRICS_ADDR", cfg.MetricsAddr); err != nil {
+		return WorkerConfig{}, err
+	}
 	return cfg, nil
+}
+
+func validateOptionalListenAddr(key, value string) error {
+	if value == "" {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(value)
+	if err != nil {
+		return fmt.Errorf("%s must be a host:port listen address", key)
+	}
+	parsed, err := strconv.Atoi(port)
+	if err != nil || parsed < 1 || parsed > 65535 {
+		return fmt.Errorf("%s must use a port between 1 and 65535", key)
+	}
+	return nil
 }
 
 func boundedIntEnv(key string, fallback, minimum, maximum int) (int, error) {

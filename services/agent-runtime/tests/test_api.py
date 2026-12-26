@@ -110,6 +110,47 @@ def test_readiness_reports_invalid_contracts_configuration(config):
     assert response.status_code == 503
     assert response.json()["checks"]["config"] == "invalid"
 
+def test_metrics_report_ready_runtime(config):
+    with make_client(config, FakeEngine([])) as client:
+        response = client.get("/internal/metrics")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain; version=0.0.4")
+    assert response.text == (
+        "alulum_agent_runtime_ready 1\n"
+        "alulum_agent_runtime_config_ready 1\n"
+        "alulum_agent_runtime_engine_ready 1\n"
+    )
+    for secret in ("test-internal-token", "test-llm-key", "test-go-token"):
+        assert secret not in response.text
+
+
+def test_metrics_report_invalid_config_without_secrets(config):
+    broken = replace(config, agent_contracts_dir="/nonexistent/contracts-root")
+    with make_client(broken, FakeEngine([])) as client:
+        response = client.get("/internal/metrics")
+
+    assert response.status_code == 200
+    assert response.text == (
+        "alulum_agent_runtime_ready 0\n"
+        "alulum_agent_runtime_config_ready 0\n"
+        "alulum_agent_runtime_engine_ready 1\n"
+    )
+    for secret in ("test-internal-token", "test-llm-key", "test-go-token", "/nonexistent"):
+        assert secret not in response.text
+
+
+def test_metrics_report_unavailable_engine(config):
+    with make_client(config, FakeEngine([], ready=False)) as client:
+        response = client.get("/internal/metrics")
+
+    assert response.status_code == 200
+    assert response.text == (
+        "alulum_agent_runtime_ready 0\n"
+        "alulum_agent_runtime_config_ready 1\n"
+        "alulum_agent_runtime_engine_ready 0\n"
+    )
+
 
 def test_run_requires_bearer_token(config):
     with make_client(config, FakeEngine(completed_events())) as client:

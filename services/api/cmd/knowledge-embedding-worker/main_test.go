@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,5 +102,18 @@ func TestWorkerOptionsUseEmbeddingFlag(t *testing.T) {
 	}
 	if options := workerOptions(cfg); !options.Enabled || options.Owner != "owner" {
 		t.Fatalf("enabled flag produced wrong worker options: %+v", options)
+	}
+}
+
+func TestHealthcheckNeverStartsMetricsServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	setHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable&connect_timeout=1", "http://127.0.0.1:1")
+	t.Setenv("METRICS_ADDR", listener.Addr().String())
+	if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
+		t.Fatalf("healthcheck used METRICS_ADDR or failed unsafely: %v", err)
 	}
 }

@@ -144,9 +144,14 @@ embeddings remain unverified. Evidence contains sanitized metadata only.
 
 ## Known operational gaps
 
-- No metrics/tracing exporter yet; structured JSON logs carry `request_id`,
-  `trace_id`, `conversation_id`, `run_id`, durations, tool names, and error
-  codes.
+- `GET /internal/metrics` on the existing internal listener (`:8081`) exposes
+  three readiness gauges in Prometheus text format:
+  `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
+  `alulum_agent_runtime_engine_ready` (`1` or `0`). It carries no configuration
+  values or secrets and relies on private network isolation; Caddy denies
+  `/internal/*` from public ingress. No tracing exporter yet. Structured JSON
+  logs carry `request_id`, `trace_id`, `conversation_id`, `run_id`, durations,
+  tool names, and error codes, and omit raw authentication session IDs.
 - No explicit run registry or cancel endpoint.
 - Canonical knowledge search schemas are in `packages/contracts` and baked into
   the image at `/app/packages/contracts`; a missing schema fails readiness

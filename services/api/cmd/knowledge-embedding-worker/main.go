@@ -12,6 +12,7 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 )
 
@@ -36,7 +37,15 @@ func main() {
 		"service", "knowledge-embedding-worker", "environment", cfg.Environment,
 	)
 
+	metrics := observability.NewWorkerMetrics()
 	options := workerOptions(cfg)
+	options.Metrics = metrics.Tracker("knowledge-embedding-worker", cfg.KnowledgeEmbeddingEnabled)
+	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metrics.Samples, logger)
+	if err != nil {
+		logger.Error("metrics_server_start_failed")
+		os.Exit(1)
+	}
+	defer observability.ShutdownMetricsServer(metricsServer, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

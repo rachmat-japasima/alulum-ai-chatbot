@@ -131,7 +131,6 @@ func (a *JWTAuthenticator) Authenticate(ctx context.Context, bearerToken string)
 			"security_event", "mfa_required",
 			"user_id", principal.UserID.String(),
 			"auth_subject", identity.AuthSubject,
-			"session_id", identity.SessionID,
 		)
 		return access.Principal{}, ErrMFARequired
 	}
@@ -140,7 +139,6 @@ func (a *JWTAuthenticator) Authenticate(ctx context.Context, bearerToken string)
 			"security_event", "onboarding_required",
 			"user_id", principal.UserID.String(),
 			"auth_subject", identity.AuthSubject,
-			"session_id", identity.SessionID,
 		)
 		return access.Principal{}, ErrOnboardingRequired
 	}
@@ -148,7 +146,6 @@ func (a *JWTAuthenticator) Authenticate(ctx context.Context, bearerToken string)
 		"security_event", "identity_verified",
 		"user_id", principal.UserID.String(),
 		"auth_subject", identity.AuthSubject,
-		"session_id", identity.SessionID,
 		"mfa_enrolled", identity.MFAEnrolled,
 		"key_id", identity.KeyID,
 	)

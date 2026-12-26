@@ -80,6 +80,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
+	router.GET("/internal/metrics", handlers.metrics)
 	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
 	router.POST("/webhooks/whatsapp", handlers.whatsappWebhook)
 	router.POST("/api/v1/auth/onboarding/complete", requirePendingOnboarding(deps.Authenticator, deps.Logger), handlers.completeOnboarding)

@@ -110,6 +110,27 @@ paths:
           $ref: '#/components/responses/InternalError'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+  /internal/metrics:
+    get:
+      tags:
+        - Internal
+      operationId: getInternalMetrics
+      summary: Internal Prometheus metrics exposition
+      description: "Backend-only Prometheus text exposition for the API process.\nIt exposes only bounded aggregate values derived from the monitoring\nsnapshot: queue/runtime/KNOWLEDGE attention counters, WAHA state,\nPostgreSQL/Redis availability, and the parked FTS-only embedding flag.\nIt never exposes user identifiers, message content, object keys, URLs,\nraw errors, error codes, or secrets. The route has no application\nauthentication and relies on private backend network isolation; Caddy\ndenies `/internal/*` from public ingress.\n"
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition, including `alulum_monitoring_up 0` and `alulum_postgres_up 0` when the monitoring snapshot is unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                alulum_monitoring_up 1
+                alulum_postgres_up 1
+                alulum_redis_up 1
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
   /webhooks/whatsapp:
     post:
       tags:

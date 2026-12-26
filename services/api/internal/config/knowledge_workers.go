@@ -57,6 +57,7 @@ type KnowledgeWorkerConfig struct {
 	WorkerInterval           time.Duration
 	WorkerLease              time.Duration
 	WorkerShutdownTimeout    time.Duration
+	MetricsAddr              string
 }
 
 func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
@@ -67,6 +68,7 @@ func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
 		StorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
 		StorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
 		WorkerOwner:      strings.TrimSpace(os.Getenv("KNOWLEDGE_WORKER_OWNER")),
+		MetricsAddr:      strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 	var err error
 	if cfg.MaxFileBytes, err = int64Env("KNOWLEDGE_MAX_FILE_BYTES", 25_000_000); err != nil {
@@ -147,6 +149,9 @@ func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
 	if cfg.IdempotencyInProgressTTL < cfg.BodyReadTimeout+10*time.Second {
 		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL must provide at least 10s after KNOWLEDGE_BODY_READ_TIMEOUT")
 	}
+	if err := validateOptionalListenAddr("METRICS_ADDR", cfg.MetricsAddr); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
 	return cfg, nil
 }
 
@@ -172,18 +177,20 @@ type KnowledgeEmbeddingWorkerConfig struct {
 	NeuralWattAPIKey                   string
 	NeuralWattAPIBaseURL               string
 	WorkerOwner                        string
+	MetricsAddr                        string
 }
 
 func LoadKnowledgeEmbeddingWorker() (KnowledgeEmbeddingWorkerConfig, error) {
 	cfg := KnowledgeEmbeddingWorkerConfig{
-		Environment:               env("APP_ENV", "development"),
-		DatabaseURL:               strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		LogLevel:                  strings.ToLower(env("LOG_LEVEL", "info")),
-		VoyageAPIKey:              strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
-		VoyageAPIBaseURL:          strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
-		NeuralWattAPIKey:          strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
-		NeuralWattAPIBaseURL:      strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
-		WorkerOwner:               strings.TrimSpace(os.Getenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER")),
+		Environment:          env("APP_ENV", "development"),
+		DatabaseURL:          strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		LogLevel:             strings.ToLower(env("LOG_LEVEL", "info")),
+		VoyageAPIKey:         strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
+		VoyageAPIBaseURL:     strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
+		NeuralWattAPIKey:     strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
+		NeuralWattAPIBaseURL: strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
+		WorkerOwner:          strings.TrimSpace(os.Getenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER")),
+		MetricsAddr:          strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 	var err error
 	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {
@@ -254,6 +261,9 @@ func LoadKnowledgeEmbeddingWorker() (KnowledgeEmbeddingWorkerConfig, error) {
 	}
 	if cfg.WorkerOwner != "" && len(cfg.WorkerOwner) > 128 {
 		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_WORKER_OWNER must not exceed 128 characters")
+	}
+	if err := validateOptionalListenAddr("METRICS_ADDR", cfg.MetricsAddr); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
 	}
 	if err := validateOptionalHTTPURL("VOYAGE_API_BASE_URL", cfg.VoyageAPIBaseURL); err != nil {
 		return KnowledgeEmbeddingWorkerConfig{}, err

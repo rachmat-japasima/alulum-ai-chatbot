@@ -12,6 +12,7 @@ import (
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/whatsapp"
 )
@@ -70,6 +71,15 @@ func run() error {
 			"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError,
 		}[cfg.LogLevel],
 	})).With("service", "whatsapp-worker", "environment", cfg.Environment)
+	metrics := observability.NewWorkerMetrics()
+	inboundMetrics := metrics.Tracker("whatsapp-worker-inbound", true)
+	outboxMetrics := metrics.Tracker("whatsapp-worker-outbox", true)
+	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metrics.Samples, logger)
+	if err != nil {
+		logger.Error("metrics_server_start_failed")
+		return fmt.Errorf("metrics_server_start_failed")
+	}
+	defer observability.ShutdownMetricsServer(metricsServer, logger)
 
 	runtimeClient, err := agent_gateway.NewClient(cfg.AgentRuntimeURL, cfg.AgentRuntimeToken, cfg.AgentRuntimeTimeout)
 	if err != nil {
@@ -91,7 +101,7 @@ func run() error {
 	outbox, err := whatsapp.NewOutboxDispatcher(store, wahaClient, whatsapp.OutboxConfig{
 		Owner: cfg.WorkerOwner, Batch: cfg.WorkerBatch, Interval: cfg.WorkerInterval, Lease: cfg.WorkerLease,
 		RetryInterval: cfg.WorkerRetryInterval, MaxAttempts: cfg.WorkerMaxAttempts,
-		RequestTimeout: cfg.WAHAHTTPTimeout, Logger: logger,
+		RequestTimeout: cfg.WAHAHTTPTimeout, Logger: logger, Metrics: outboxMetrics,
 	})
 	if err != nil {
 		return fmt.Errorf("outbox_configuration_error")
@@ -99,7 +109,7 @@ func run() error {
 	inbound, err := whatsapp.NewInboundWorker(store, runtimeClient, whatsapp.InboundWorkerConfig{
 		Owner: cfg.WorkerOwner, Batch: cfg.WorkerBatch, Interval: cfg.WorkerInterval, Lease: cfg.WorkerLease,
 		RetryInterval: cfg.WorkerRetryInterval, MaxAttempts: cfg.WorkerMaxAttempts,
-		RuntimeTimeout: cfg.AgentRuntimeTimeout, Logger: logger,
+		RuntimeTimeout: cfg.AgentRuntimeTimeout, Logger: logger, Metrics: inboundMetrics,
 	})
 	if err != nil {
 		return fmt.Errorf("inbound_configuration_error")

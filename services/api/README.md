@@ -41,6 +41,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `HTTP_ADDR` | no | `:8080` | API listen address |
 | `APP_ENV` | no | `development` | Runtime environment |
 | `LOG_LEVEL` | no | `info` | Structured JSON log level |
+| `METRICS_ADDR` | no | empty | Optional internal Prometheus listener for worker processes only (e.g. `:9090`); empty disables it. Never started by `healthcheck`. |
 | `CORS_ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated exact origins |
 | `AGENT_RUNTIME_URL` | no | empty | Internal ADK base URL |
 | `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
@@ -217,6 +218,16 @@ PostgreSQL is the durable idempotency and recovery source. Keys are conversation
 The API renews execution leases every `AGENT_HEARTBEAT_INTERVAL` (default `5s`) while a run is active. The desired lease duration is `AGENT_LEASE_DURATION` (default `20s`). Recovery scans every `RECOVERY_INTERVAL`, waits until `RECOVERY_RUNTIME_GRACE` after the runtime deadline before cancelling, and processes at most `RECOVERY_BATCH_SIZE` rows per scan. PostgreSQL is authoritative even when Redis is unavailable.
 
 The internal knowledge endpoint resolves `request_id` to an active run, verifies its trigger message belongs to the same conversation, loads the run's persisted tool policy, reloads current RBAC permissions for the conversation owner, and restricts retrieval to the conversation's education unit. With `KNOWLEDGE_EMBEDDING_ENABLED=false` it uses only PostgreSQL full-text ranking over `knowledge_chunks.search_vector`. With the flag enabled it adds profile-pinned pgvector candidates and equal-weight RRF fusion, falling back to the original FTS result on error, timeout, or empty vector candidates. Results require both document and version to be published, a non-null publication time, non-archived status, a non-empty title, and a currently valid date range.
+
+## Internal observability
+
+The API exposes `GET /internal/metrics` on the existing internal HTTP listener (`HTTP_ADDR`, default `:8080`) as Prometheus text exposition. It has no application authentication and relies on private backend network isolation; Caddy already denies `/internal/*` from public ingress. Never route `/internal/*` publicly.
+
+The exposition is derived only from the monitoring snapshot aggregate counters and states: `alulum_monitoring_up`, `alulum_postgres_up`, `alulum_redis_up`, WAHA state/timestamp, inbound and outbox queue gauges, agent-run gauges, knowledge-attention gauges, and `alulum_embedding_enabled` (always `0` while Gate 3A is parked and retrieval stays FTS-only). It never exposes user identifiers, message content, object keys, URLs, raw errors, error codes, or secrets. When the monitoring snapshot is unavailable the endpoint still returns HTTP `200` with all known series and `alulum_monitoring_up 0` / `alulum_postgres_up 0`.
+
+Worker processes (`knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker`) start an optional internal Prometheus listener at `/internal/metrics` only when `METRICS_ADDR` is non-empty (for example `:9090`), only in long-running mode, and shut it down cleanly. It is disabled by default and is never started by `healthcheck`. Each loop exposes `alulum_worker_enabled{worker="..."}`, `alulum_worker_last_success_timestamp_seconds{worker="..."}`, `alulum_worker_cycles_total{worker="..."}`, `alulum_worker_errors_total{worker="..."}`, and `alulum_worker_last_batch_items{worker="..."}` for `knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker-inbound`, and `whatsapp-worker-outbox`. A disabled embedding worker reports `enabled=0` and makes no provider calls. Metrics never include error text, URLs, or secrets.
+
+Authentication logs omit the raw token `session_id`; event names and correlation fields such as `security_event`, `user_id`, `auth_subject`, `request_id`, and `trace_id` are preserved.
 
 ## Verification
 
