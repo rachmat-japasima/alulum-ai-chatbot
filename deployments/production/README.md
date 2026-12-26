@@ -29,6 +29,11 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   workflow; builds/pushes immutable app images, records exact candidate SHA and
   digests, and invokes host deploy/rollback only after the `production`
   environment gate.
+- `BACKUP-RESTORE.md` — WS2 encrypted backup/restore, retention, restore drill,
+  Redis policy, R2-vs-filesystem decision, and owner-input runbook (Gate 6
+  remains closed).
+- `backup.env.example` — placeholder-only backup key/offsite/retention/failure
+  hook configuration contract.
 
 ## Topology and security boundaries
 
@@ -106,10 +111,11 @@ in GitHub repository/environment configuration:
    independent values for Better Auth/ingress/service/email/WAHA secrets.
 5. **Backup/restore:** WS2 backup job, encrypted off-VPS target, retention,
    and a tested restore drill must be available before first production data
-   is relied upon. `pgdata`, `knowledgedata`, `agentdata`, and
-   `wahasessiondata` are the persistent state; `caddy_data`/`caddy_config`
-   hold TLS material and must be protected by host access controls/backups per
-   owner policy.
+   is relied upon. See `BACKUP-RESTORE.md` and `scripts/backup/` for the
+   scripts, Redis/R2 policy, owner inputs, and disposable drill. `pgdata`,
+   `knowledgedata`, `agentdata`, and `wahasessiondata` are the persistent
+   state; `caddy_data`/`caddy_config` hold TLS material and must be protected
+   by host access controls/backups per owner policy.
 6. **Migration policy:** WS3 controlled maintenance window, pre-migration
    verified backup, migration 16 rehearsal/rollback policy, and dirty-state
    repair procedure must be approved. Never run destructive `down` on live
