@@ -286,7 +286,7 @@ services:
     healthcheck:
       test: ["CMD", "/app/whatsapp-worker", "healthcheck"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 12
       start_period: 10s
     stop_grace_period: 30s
