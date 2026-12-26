@@ -2,16 +2,20 @@ package deadletter
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/migrations"
 )
 
 type integrationEnv struct {
@@ -29,10 +33,35 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	client, err := database.Open(ctx, databaseURL)
+	admin, err := database.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	schemaName := fmt.Sprintf("deadletter_%d", time.Now().UnixNano())
+	if _, err := admin.SQL.ExecContext(ctx, "CREATE SCHEMA "+schemaName); err != nil {
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	client, err := database.Open(ctx, databaseURL)
+	if err != nil {
+		_, _ = admin.SQL.ExecContext(ctx, "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	client.SQL.SetMaxOpenConns(1)
+	client.SQL.SetMaxIdleConns(1)
+	if _, err := client.SQL.ExecContext(ctx, "SET search_path TO "+schemaName+", public"); err != nil {
+		_ = client.Close()
+		_, _ = admin.SQL.ExecContext(ctx, "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_, _ = admin.SQL.ExecContext(context.Background(), "DROP SCHEMA "+schemaName+" CASCADE")
+		_ = admin.Close()
+	})
+	applyDeadLetterMigrations(t, client.SQL)
 	var channel struct {
 		ID uuid.UUID
 	}
@@ -50,11 +79,32 @@ func newIntegrationEnv(t *testing.T) *integrationEnv {
 		channelID: channel.ID, prefix: prefix,
 	}
 	env.cleanup()
-	t.Cleanup(func() {
-		env.cleanup()
-		_ = client.Close()
-	})
+	t.Cleanup(env.cleanup)
 	return env
+}
+
+func applyDeadLetterMigrations(t *testing.T, db *sql.DB) {
+	t.Helper()
+	latest, err := migrations.LatestVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for version := int64(1); version <= latest; version++ {
+		matches, err := fs.Glob(migrations.Files, fmt.Sprintf("%06d_*.up.sql", version))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) != 1 {
+			t.Fatalf("found %d up migration files for version %d", len(matches), version)
+		}
+		body, err := fs.ReadFile(migrations.Files, matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(context.Background(), string(body)); err != nil {
+			t.Fatalf("apply migration %d: %v", version, err)
+		}
+	}
 }
 
 func (e *integrationEnv) cleanup() {
@@ -83,13 +133,17 @@ func (e *integrationEnv) actor(label string) string {
 }
 
 func (e *integrationEnv) newConversation() uuid.UUID {
+	return e.newConversationWithMode("ai")
+}
+
+func (e *integrationEnv) newConversationWithMode(handlingMode string) uuid.UUID {
 	e.t.Helper()
 	contactID := e.returningID(`
 		INSERT INTO contacts (channel_id, provider_address)
 		VALUES (?, ?) RETURNING id`, e.channelID, e.prefix+uuid.NewString()+"@c.us")
 	return e.returningID(`
-		INSERT INTO conversations (channel_id, contact_id, status)
-		VALUES (?, ?, 'active') RETURNING id`, e.channelID, contactID)
+		INSERT INTO conversations (channel_id, contact_id, status, handling_mode)
+		VALUES (?, ?, 'active', ?) RETURNING id`, e.channelID, contactID, handlingMode)
 }
 
 func (e *integrationEnv) insertMessage(conversationID uuid.UUID, direction, sender, content, status string) uuid.UUID {
@@ -102,8 +156,11 @@ func (e *integrationEnv) insertMessage(conversationID uuid.UUID, direction, send
 }
 
 func (e *integrationEnv) insertInbound(status string, lastError, skipReason *string) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	return e.insertInboundInConversation(e.newConversation(), status, lastError, skipReason)
+}
+
+func (e *integrationEnv) insertInboundInConversation(conversationID uuid.UUID, status string, lastError, skipReason *string) (uuid.UUID, uuid.UUID, uuid.UUID) {
 	e.t.Helper()
-	conversationID := e.newConversation()
 	messageID := e.insertMessage(conversationID, "inbound", "contact", "SECRET INBOUND CONTENT", "failed")
 	eventID := e.returningID(`
 		INSERT INTO webhook_events (provider, provider_event_id, signature_valid, status)
@@ -121,10 +178,34 @@ func (e *integrationEnv) insertInbound(status string, lastError, skipReason *str
 	return jobID, messageID, conversationID
 }
 
+type outboxFixtureOptions struct {
+	handlingMode string
+	senderType   string
+	linkRun      bool
+	runRevision  int64
+}
+
 func (e *integrationEnv) insertOutbox(status string, lastError *string) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	return e.insertOutboxWithOptions(status, lastError, outboxFixtureOptions{
+		handlingMode: "ai", senderType: "agent", linkRun: true, runRevision: 1,
+	})
+}
+
+func (e *integrationEnv) insertOutboxWithOptions(status string, lastError *string, opts outboxFixtureOptions) (uuid.UUID, uuid.UUID, uuid.UUID) {
 	e.t.Helper()
-	conversationID := e.newConversation()
-	messageID := e.insertMessage(conversationID, "outbound", "agent", "SECRET OUTBOX CONTENT", "failed")
+	conversationID := e.newConversationWithMode(opts.handlingMode)
+	messageID := e.insertMessage(conversationID, "outbound", opts.senderType, "SECRET OUTBOX CONTENT", "failed")
+	if opts.linkRun {
+		runID := e.returningID(`
+			INSERT INTO agent_runs (
+				conversation_id, status, request_id, trace_id, dispatch_state,
+				recovery_state, handling_revision
+			) VALUES (?, 'completed', ?, ?, 'closed', 'normal', ?) RETURNING id`,
+			conversationID, e.prefix+uuid.NewString(), e.prefix+uuid.NewString(), opts.runRevision)
+		if err := e.client.DB.Exec(`UPDATE messages SET agent_run_id = ? WHERE id = ?`, runID, messageID).Error; err != nil {
+			e.t.Fatal(err)
+		}
+	}
 	payload := `{"recipient":"secret-recipient@c.us","text":"SECRET PAYLOAD CONTENT"}`
 	attempts := 0
 	if status == StatusDeadLettered {
@@ -273,6 +354,9 @@ func TestDeadLetterListInspectAndRedaction(t *testing.T) {
 	if !inspection.RequeuePolicy.Allowed || inspection.RequeuePolicy.Code != PolicyAllowed {
 		t.Fatalf("inbound inspection = %+v", inspection)
 	}
+	if inspection.PolicyContext.HandlingMode != "ai" || inspection.PolicyContext.HandlingRevision != 1 || inspection.PolicyContext.SenderType != nil {
+		t.Fatalf("inbound policy context = %+v", inspection.PolicyContext)
+	}
 	inspectJSON, err := json.Marshal(inspection)
 	if err != nil {
 		t.Fatal(err)
@@ -286,6 +370,11 @@ func TestDeadLetterListInspectAndRedaction(t *testing.T) {
 	}
 	if ambiguousInspection.RequeuePolicy.Allowed || ambiguousInspection.RequeuePolicy.Code != "AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL" {
 		t.Fatalf("ambiguous inspection = %+v", ambiguousInspection)
+	}
+	if ambiguousInspection.PolicyContext.HandlingMode != "ai" || ambiguousInspection.PolicyContext.HandlingRevision != 1 ||
+		ambiguousInspection.PolicyContext.SenderType == nil || *ambiguousInspection.PolicyContext.SenderType != "agent" ||
+		ambiguousInspection.PolicyContext.AgentRunHandlingRevision == nil || *ambiguousInspection.PolicyContext.AgentRunHandlingRevision != 1 {
+		t.Fatalf("outbox policy context = %+v", ambiguousInspection.PolicyContext)
 	}
 	if _, err := env.service.Inspect(ctx, QueueInbound, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing inspect err = %v", err)
@@ -580,6 +669,113 @@ func TestDeadLetterConcurrentRequeueAllowsOneWinner(t *testing.T) {
 	}
 	if env.auditCount(outboxID) != 1 {
 		t.Fatalf("audit count = %d", env.auditCount(outboxID))
+	}
+}
+
+func TestDeadLetterRefusesFencedHandlingRows(t *testing.T) {
+	env := newIntegrationEnv(t)
+	ctx := context.Background()
+	humanConversation := env.newConversationWithMode("human")
+	humanInboundID, _, _ := env.insertInboundInConversation(humanConversation, StatusDeadLettered, strPtr("WORKER_LEASE_EXPIRED"), nil)
+	humanAgentOutboxID, _, _ := env.insertOutboxWithOptions(StatusDeadLettered, strPtr(OutboxErrorRetryExhausted), outboxFixtureOptions{
+		handlingMode: "human", senderType: "agent", linkRun: true, runRevision: 1,
+	})
+	missingRunOutboxID, _, _ := env.insertOutboxWithOptions(StatusDeadLettered, strPtr(OutboxErrorRetryExhausted), outboxFixtureOptions{
+		handlingMode: "ai", senderType: "agent", linkRun: false,
+	})
+	staleOutboxID, _, staleConversationID := env.insertOutbox(StatusDeadLettered, strPtr(OutboxErrorRetryExhausted))
+	if err := env.client.DB.Exec(`UPDATE conversations SET handling_revision = 2 WHERE id = ?`, staleConversationID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name           string
+		queue          string
+		id             uuid.UUID
+		code           string
+		handlingMode   string
+		senderType     string
+		runRevisionNil bool
+	}{
+		{"inbound human mode", QueueInbound, humanInboundID, "INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION", "human", "", true},
+		{"outbox human mode", QueueOutbox, humanAgentOutboxID, "OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION", "human", "agent", false},
+		{"outbox missing agent run", QueueOutbox, missingRunOutboxID, "OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION", "ai", "agent", true},
+		{"outbox stale agent run revision", QueueOutbox, staleOutboxID, "OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION", "ai", "agent", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inspection, err := env.service.Inspect(ctx, tc.queue, tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inspection.RequeuePolicy.Allowed || inspection.RequeuePolicy.Code != tc.code {
+				t.Fatalf("inspection policy = %+v", inspection.RequeuePolicy)
+			}
+			if inspection.PolicyContext.HandlingMode != tc.handlingMode {
+				t.Fatalf("policy context = %+v", inspection.PolicyContext)
+			}
+			if tc.queue == QueueOutbox {
+				if inspection.PolicyContext.SenderType == nil || *inspection.PolicyContext.SenderType != tc.senderType {
+					t.Fatalf("outbox policy context = %+v", inspection.PolicyContext)
+				}
+				if (inspection.PolicyContext.AgentRunHandlingRevision == nil) != tc.runRevisionNil {
+					t.Fatalf("outbox run revision context = %+v", inspection.PolicyContext)
+				}
+			}
+			encoded, err := json.Marshal(inspection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), "SECRET") {
+				t.Fatalf("inspection leaked content: %s", encoded)
+			}
+			for _, dryRun := range []bool{true, false} {
+				_, err := env.service.Requeue(ctx, RequeueParams{
+					Queue: tc.queue, ID: tc.id, Actor: env.actor("fenced-refusal"),
+					Reason: "operator requested retry", DryRun: dryRun,
+				})
+				var policyErr *PolicyError
+				if !errors.As(err, &policyErr) || policyErr.Code != tc.code {
+					t.Fatalf("dry_run=%t err = %v", dryRun, err)
+				}
+			}
+			if env.auditCount(tc.id) != 0 {
+				t.Fatal("fenced refusal wrote audit")
+			}
+		})
+	}
+	status, attempts, fencing, lastError, _, messageStatus := env.inboundState(humanInboundID)
+	if status != StatusDeadLettered || attempts != 5 || fencing != 1 || lastError == nil || *lastError != "WORKER_LEASE_EXPIRED" || messageStatus != "failed" {
+		t.Fatalf("human inbound mutated: status=%s attempts=%d fencing=%d error=%v message=%s", status, attempts, fencing, lastError, messageStatus)
+	}
+	status, attempts, fencing, lastError, messageStatus = env.outboxState(staleOutboxID)
+	if status != StatusDeadLettered || attempts != 5 || fencing != 1 || lastError == nil || *lastError != OutboxErrorRetryExhausted || messageStatus != "failed" {
+		t.Fatalf("stale outbox mutated: status=%s attempts=%d fencing=%d error=%v message=%s", status, attempts, fencing, lastError, messageStatus)
+	}
+
+	// Non-agent outbox rows are not dispatcher-fenced and keep the existing retry policy.
+	nonAgentID, _, _ := env.insertOutboxWithOptions(StatusDeadLettered, strPtr(OutboxErrorRetryExhausted), outboxFixtureOptions{
+		handlingMode: "human", senderType: "system", linkRun: false,
+	})
+	nonAgentInspection, err := env.service.Inspect(ctx, QueueOutbox, nonAgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nonAgentInspection.RequeuePolicy.Allowed || nonAgentInspection.RequeuePolicy.Code != PolicyAllowed {
+		t.Fatalf("non-agent inspection = %+v", nonAgentInspection)
+	}
+	result, err := env.service.Requeue(ctx, RequeueParams{
+		Queue: QueueOutbox, ID: nonAgentID, Actor: env.actor("non-agent-operator"), Reason: "provider recovered",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Requeued || result.AuditLogID == nil {
+		t.Fatalf("non-agent requeue = %+v", result)
+	}
+	status, _, _, lastError, messageStatus = env.outboxState(nonAgentID)
+	if status != "pending" || lastError != nil || messageStatus != "queued" {
+		t.Fatalf("non-agent outbox state: status=%s error=%v message=%s", status, lastError, messageStatus)
 	}
 }
 

@@ -44,31 +44,37 @@ type ListParams struct {
 }
 
 type InboundItem struct {
-	ID              uuid.UUID  `json:"id"`
-	Status          string     `json:"status"`
-	Attempts        int        `json:"attempts"`
-	MaxAttempts     int        `json:"max_attempts"`
-	AvailableAt     time.Time  `json:"available_at"`
-	LastErrorCode   *string    `json:"last_error_code"`
-	SkipReason      *string    `json:"skip_reason"`
-	MessageID       uuid.UUID  `json:"message_id"`
-	ConversationID  uuid.UUID  `json:"conversation_id"`
-	EducationUnitID *uuid.UUID `json:"education_unit_id"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID               uuid.UUID  `json:"id"`
+	Status           string     `json:"status"`
+	Attempts         int        `json:"attempts"`
+	MaxAttempts      int        `json:"max_attempts"`
+	AvailableAt      time.Time  `json:"available_at"`
+	LastErrorCode    *string    `json:"last_error_code"`
+	SkipReason       *string    `json:"skip_reason"`
+	MessageID        uuid.UUID  `json:"message_id"`
+	ConversationID   uuid.UUID  `json:"conversation_id"`
+	EducationUnitID  *uuid.UUID `json:"education_unit_id"`
+	HandlingMode     string     `json:"handling_mode"`
+	HandlingRevision int64      `json:"handling_revision"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type OutboxItem struct {
-	ID              uuid.UUID  `json:"id"`
-	Status          string     `json:"status"`
-	Attempts        int        `json:"attempts"`
-	AvailableAt     time.Time  `json:"available_at"`
-	LastErrorCode   *string    `json:"last_error_code"`
-	MessageID       uuid.UUID  `json:"message_id"`
-	ConversationID  uuid.UUID  `json:"conversation_id"`
-	EducationUnitID *uuid.UUID `json:"education_unit_id"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID                       uuid.UUID  `json:"id"`
+	Status                   string     `json:"status"`
+	Attempts                 int        `json:"attempts"`
+	AvailableAt              time.Time  `json:"available_at"`
+	LastErrorCode            *string    `json:"last_error_code"`
+	MessageID                uuid.UUID  `json:"message_id"`
+	ConversationID           uuid.UUID  `json:"conversation_id"`
+	EducationUnitID          *uuid.UUID `json:"education_unit_id"`
+	SenderType               string     `json:"sender_type"`
+	HandlingMode             string     `json:"handling_mode"`
+	HandlingRevision         int64      `json:"handling_revision"`
+	AgentRunHandlingRevision *int64     `json:"agent_run_handling_revision"`
+	CreatedAt                time.Time  `json:"created_at"`
+	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
 type ListResult struct {
@@ -80,9 +86,17 @@ type ListResult struct {
 	Outbox    []OutboxItem  `json:"outbox"`
 }
 
+type PolicyContext struct {
+	HandlingMode             string  `json:"handling_mode"`
+	HandlingRevision         int64   `json:"handling_revision"`
+	SenderType               *string `json:"sender_type"`
+	AgentRunHandlingRevision *int64  `json:"agent_run_handling_revision"`
+}
+
 type Inspection struct {
 	Queue         string        `json:"queue"`
 	Item          any           `json:"item"`
+	PolicyContext PolicyContext `json:"policy_context"`
 	RequeuePolicy RequeuePolicy `json:"requeue_policy"`
 }
 
@@ -110,31 +124,37 @@ type RequeueResult struct {
 }
 
 type inboundRow struct {
-	ID              uuid.UUID
-	Status          string
-	Attempts        int
-	MaxAttempts     int
-	AvailableAt     time.Time
-	LastErrorCode   *string
-	SkipReason      *string
-	MessageID       uuid.UUID
-	ConversationID  uuid.UUID
-	EducationUnitID *uuid.UUID
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID               uuid.UUID
+	Status           string
+	Attempts         int
+	MaxAttempts      int
+	AvailableAt      time.Time
+	LastErrorCode    *string
+	SkipReason       *string
+	MessageID        uuid.UUID
+	ConversationID   uuid.UUID
+	EducationUnitID  *uuid.UUID
+	HandlingMode     string
+	HandlingRevision int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type outboxRow struct {
-	ID              uuid.UUID
-	Status          string
-	Attempts        int
-	AvailableAt     time.Time
-	RawLastError    *string
-	MessageID       uuid.UUID
-	ConversationID  uuid.UUID
-	EducationUnitID *uuid.UUID
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID                       uuid.UUID
+	Status                   string
+	Attempts                 int
+	AvailableAt              time.Time
+	RawLastError             *string
+	MessageID                uuid.UUID
+	ConversationID           uuid.UUID
+	EducationUnitID          *uuid.UUID
+	SenderType               string
+	HandlingMode             string
+	HandlingRevision         int64
+	AgentRunHandlingRevision *int64
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
 }
 
 func (s *Service) List(ctx context.Context, params ListParams) (ListResult, error) {
@@ -197,7 +217,8 @@ func (s *Service) listInbound(ctx context.Context, status, errorCode string, lim
 	query := `
 		SELECT job.id, job.status, job.attempts, job.max_attempts, job.available_at,
 			job.last_error_code, job.skip_reason, job.message_id, job.conversation_id,
-			conversation.education_unit_id, job.created_at, job.updated_at
+			conversation.education_unit_id, conversation.handling_mode,
+			conversation.handling_revision, job.created_at, job.updated_at
 		FROM whatsapp_inbound_jobs AS job
 		JOIN conversations AS conversation ON conversation.id = job.conversation_id
 		WHERE job.status = ?`
@@ -224,10 +245,13 @@ func (s *Service) listOutbox(ctx context.Context, status, errorCode string, limi
 		SELECT outbox.id, outbox.status, outbox.attempts, outbox.available_at,
 			outbox.last_error AS raw_last_error, outbox.message_id,
 			message.conversation_id, conversation.education_unit_id,
+			message.sender_type, conversation.handling_mode, conversation.handling_revision,
+			run.handling_revision AS agent_run_handling_revision,
 			outbox.created_at, outbox.updated_at
 		FROM message_outbox AS outbox
 		JOIN messages AS message ON message.id = outbox.message_id
 		JOIN conversations AS conversation ON conversation.id = message.conversation_id
+		LEFT JOIN agent_runs AS run ON run.id = message.agent_run_id
 		WHERE outbox.status = ?`
 	args := []any{status}
 	if errorCode != "" {
@@ -258,7 +282,13 @@ func (s *Service) Inspect(ctx context.Context, queue string, id uuid.UUID) (Insp
 			return Inspection{}, err
 		}
 		item := toInboundItem(row)
-		return Inspection{Queue: QueueInbound, Item: item, RequeuePolicy: inboundPolicy(row.Status)}, nil
+		return Inspection{
+			Queue: QueueInbound, Item: item,
+			PolicyContext: PolicyContext{
+				HandlingMode: row.HandlingMode, HandlingRevision: row.HandlingRevision,
+			},
+			RequeuePolicy: inboundPolicy(row.Status, row.HandlingMode),
+		}, nil
 	case QueueOutbox:
 		row, err := s.getOutbox(ctx, id)
 		if err != nil {
@@ -269,7 +299,14 @@ func (s *Service) Inspect(ctx context.Context, queue string, id uuid.UUID) (Insp
 		if item.LastErrorCode != nil {
 			code = *item.LastErrorCode
 		}
-		return Inspection{Queue: QueueOutbox, Item: item, RequeuePolicy: outboxPolicy(row.Status, code)}, nil
+		return Inspection{
+			Queue: QueueOutbox, Item: item,
+			PolicyContext: PolicyContext{
+				HandlingMode: row.HandlingMode, HandlingRevision: row.HandlingRevision,
+				SenderType: &row.SenderType, AgentRunHandlingRevision: row.AgentRunHandlingRevision,
+			},
+			RequeuePolicy: outboxPolicy(row.Status, code, row.SenderType, row.HandlingMode, row.HandlingRevision, row.AgentRunHandlingRevision),
+		}, nil
 	default:
 		return Inspection{}, newValidationError("--queue must be inbound or outbox")
 	}
@@ -280,7 +317,8 @@ func (s *Service) getInbound(ctx context.Context, id uuid.UUID) (inboundRow, err
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT job.id, job.status, job.attempts, job.max_attempts, job.available_at,
 			job.last_error_code, job.skip_reason, job.message_id, job.conversation_id,
-			conversation.education_unit_id, job.created_at, job.updated_at
+			conversation.education_unit_id, conversation.handling_mode,
+			conversation.handling_revision, job.created_at, job.updated_at
 		FROM whatsapp_inbound_jobs AS job
 		JOIN conversations AS conversation ON conversation.id = job.conversation_id
 		WHERE job.id = ?`, id).Scan(&row).Error; err != nil {
@@ -298,10 +336,13 @@ func (s *Service) getOutbox(ctx context.Context, id uuid.UUID) (outboxRow, error
 		SELECT outbox.id, outbox.status, outbox.attempts, outbox.available_at,
 			outbox.last_error AS raw_last_error, outbox.message_id,
 			message.conversation_id, conversation.education_unit_id,
+			message.sender_type, conversation.handling_mode, conversation.handling_revision,
+			run.handling_revision AS agent_run_handling_revision,
 			outbox.created_at, outbox.updated_at
 		FROM message_outbox AS outbox
 		JOIN messages AS message ON message.id = outbox.message_id
 		JOIN conversations AS conversation ON conversation.id = message.conversation_id
+		LEFT JOIN agent_runs AS run ON run.id = message.agent_run_id
 		WHERE outbox.id = ?`, id).Scan(&row).Error; err != nil {
 		return outboxRow{}, fmt.Errorf("load outbox dead letter: %w", err)
 	}
@@ -317,6 +358,7 @@ func toInboundItem(row inboundRow) InboundItem {
 		AvailableAt: row.AvailableAt, LastErrorCode: normalizeCode(row.LastErrorCode),
 		SkipReason: normalizeCode(row.SkipReason), MessageID: row.MessageID,
 		ConversationID: row.ConversationID, EducationUnitID: row.EducationUnitID,
+		HandlingMode: row.HandlingMode, HandlingRevision: row.HandlingRevision,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -326,7 +368,10 @@ func toOutboxItem(row outboxRow) OutboxItem {
 		ID: row.ID, Status: row.Status, Attempts: row.Attempts,
 		AvailableAt: row.AvailableAt, LastErrorCode: normalizeCode(row.RawLastError),
 		MessageID: row.MessageID, ConversationID: row.ConversationID,
-		EducationUnitID: row.EducationUnitID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		EducationUnitID: row.EducationUnitID, SenderType: row.SenderType,
+		HandlingMode: row.HandlingMode, HandlingRevision: row.HandlingRevision,
+		AgentRunHandlingRevision: row.AgentRunHandlingRevision,
+		CreatedAt:                row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
 
@@ -358,7 +403,7 @@ func (s *Service) requeueInbound(ctx context.Context, id uuid.UUID, actor, reaso
 		if err != nil {
 			return RequeueResult{}, err
 		}
-		policy := inboundPolicy(row.Status)
+		policy := inboundPolicy(row.Status, row.HandlingMode)
 		if !policy.Allowed {
 			return RequeueResult{}, &PolicyError{Code: policy.Code, Reason: policy.Reason}
 		}
@@ -381,10 +426,14 @@ func (s *Service) requeueInbound(ctx context.Context, id uuid.UUID, actor, reaso
 			return ErrNotFound
 		}
 		var locked struct {
-			ID              uuid.UUID
-			EducationUnitID *uuid.UUID
+			ID               uuid.UUID
+			EducationUnitID  *uuid.UUID
+			HandlingMode     string
+			HandlingRevision int64
 		}
-		if err := tx.Raw(`SELECT id, education_unit_id FROM conversations WHERE id = ? FOR UPDATE`, lookup.ConversationID).Scan(&locked).Error; err != nil {
+		if err := tx.Raw(`
+			SELECT id, education_unit_id, handling_mode, handling_revision
+			FROM conversations WHERE id = ? FOR UPDATE`, lookup.ConversationID).Scan(&locked).Error; err != nil {
 			return fmt.Errorf("lock inbound conversation: %w", err)
 		}
 		if locked.ID == uuid.Nil {
@@ -400,7 +449,7 @@ func (s *Service) requeueInbound(ctx context.Context, id uuid.UUID, actor, reaso
 		if row.ID == uuid.Nil {
 			return ErrNotFound
 		}
-		policy := inboundPolicy(row.Status)
+		policy := inboundPolicy(row.Status, locked.HandlingMode)
 		if !policy.Allowed {
 			return &PolicyError{Code: policy.Code, Reason: policy.Reason}
 		}
@@ -460,7 +509,7 @@ func (s *Service) requeueOutbox(ctx context.Context, id uuid.UUID, actor, reason
 		if beforeCode != nil {
 			code = *beforeCode
 		}
-		policy := outboxPolicy(row.Status, code)
+		policy := outboxPolicy(row.Status, code, row.SenderType, row.HandlingMode, row.HandlingRevision, row.AgentRunHandlingRevision)
 		if !policy.Allowed {
 			return RequeueResult{}, &PolicyError{Code: policy.Code, Reason: policy.Reason}
 		}
@@ -497,9 +546,17 @@ func (s *Service) requeueOutbox(ctx context.Context, id uuid.UUID, actor, reason
 		}
 		var row outboxRow
 		if err := tx.Raw(`
-			SELECT id, status, attempts, available_at, last_error AS raw_last_error,
-				message_id, created_at, updated_at
-			FROM message_outbox WHERE id = ? FOR UPDATE`, id).Scan(&row).Error; err != nil {
+			SELECT outbox.id, outbox.status, outbox.attempts, outbox.available_at,
+				outbox.last_error AS raw_last_error, outbox.message_id,
+				message.conversation_id, conversation.education_unit_id,
+				message.sender_type, conversation.handling_mode, conversation.handling_revision,
+				run.handling_revision AS agent_run_handling_revision,
+				outbox.created_at, outbox.updated_at
+			FROM message_outbox AS outbox
+			JOIN messages AS message ON message.id = outbox.message_id
+			JOIN conversations AS conversation ON conversation.id = message.conversation_id
+			LEFT JOIN agent_runs AS run ON run.id = message.agent_run_id
+			WHERE outbox.id = ? FOR UPDATE OF outbox`, id).Scan(&row).Error; err != nil {
 			return fmt.Errorf("lock outbox dead letter: %w", err)
 		}
 		if row.ID == uuid.Nil {
@@ -510,7 +567,7 @@ func (s *Service) requeueOutbox(ctx context.Context, id uuid.UUID, actor, reason
 		if beforeCode != nil {
 			code = *beforeCode
 		}
-		policy := outboxPolicy(row.Status, code)
+		policy := outboxPolicy(row.Status, code, row.SenderType, row.HandlingMode, row.HandlingRevision, row.AgentRunHandlingRevision)
 		if !policy.Allowed {
 			return &PolicyError{Code: policy.Code, Reason: policy.Reason}
 		}

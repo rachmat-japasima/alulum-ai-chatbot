@@ -31,14 +31,19 @@ go run ./cmd/dead-letter list [--queue inbound|outbox|all] \
 - Valid outbox statuses: `pending`, `processing`, `sent`, `failed`, `dead_lettered`, `cancelled`.
 - If `--queue all`, `--status` must be valid for both tables (for example `dead_lettered`, `failed`, `cancelled`).
 - Output is JSON with `queue`, `status`, `error_code`, `limit`, and `inbound`/`outbox` arrays.
-- Rows expose IDs, status, attempts, timestamps, `education_unit_id`, and normalized
-  `last_error_code`/`skip_reason` only. Payload, recipient, message content, lease owner,
-  and free-form error text are never emitted.
+- Rows expose IDs, status, attempts, timestamps, `education_unit_id`, normalized
+  `last_error_code`/`skip_reason`, and safe policy context: `handling_mode` and
+  `handling_revision`; outbox rows also expose `sender_type` and the linked agent run's
+  nullable `agent_run_handling_revision`. Payload, recipient, message content, lease
+  owner, and free-form error text are never emitted.
 
 ### `inspect`
 
-Returns one row plus `requeue_policy` (`allowed`, `code`, `reason`) so the operator can
-classify it before mutating anything. Unknown IDs return an error (`dead-letter row not found`).
+Returns one row (`item`), `policy_context`, and `requeue_policy` (`allowed`, `code`, `reason`)
+so the operator can classify it before mutating anything. `policy_context` contains
+`handling_mode`, `handling_revision`, nullable `sender_type` (set for outbox), and nullable
+`agent_run_handling_revision` (linked `messages.agent_run_id` run revision for outbox).
+Unknown IDs return an error (`dead-letter row not found`).
 
 ### `requeue`
 
@@ -54,8 +59,8 @@ go run ./cmd/dead-letter requeue --queue outbox \
 - `--dry-run` validates row state and policy, returns the current row without mutation or
   audit insert. A refused row still returns its policy error.
 - Real requeue runs in one transaction: locks the conversation row first, then the target
-  row; re-checks state/policy; updates the queue row and message status; inserts the audit
-  row; commits all or rolls back all.
+  row; re-checks state and the same handling-mode/revision policy context; updates the
+  queue row and message status; inserts the audit row; commits all or rolls back all.
 - Inbound dead-letter requeue: `status=queued`, `attempts=0`, `available_at=now()`,
   `last_error_code/skip_reason/lease_owner/lease_expires_at/agent_run_id=NULL`,
   `fencing_generation+1`, linked message `status=queued`, `max_attempts` unchanged.
@@ -70,25 +75,58 @@ go run ./cmd/dead-letter requeue --queue outbox \
 
 | Row | Condition | Decision |
 |---|---|---|
-| inbound | `status=dead_lettered` | Allowed (`ALLOWED`) |
+| inbound | `status=dead_lettered`, conversation `handling_mode=ai` | Allowed (`ALLOWED`) |
+| inbound | `status=dead_lettered`, conversation `handling_mode!=ai` | Refused `INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION` |
 | inbound | `status=skipped` | Refused `SKIPPED_REQUIRES_OWNER_RESOLUTION` |
 | inbound | `status=cancelled` | Refused `CANCELLED_REQUIRES_OWNER_RESOLUTION` |
 | inbound | any other status | Refused `NOT_DEAD_LETTERED` |
-| outbox | `status=dead_lettered`, error code `DELIVERY_RETRY_EXHAUSTED` or `DELIVERY_RETRYABLE` | Allowed (`ALLOWED`) |
+| outbox | `status=dead_lettered`, error code `DELIVERY_RETRY_EXHAUSTED` or `DELIVERY_RETRYABLE`, row not dispatcher-fenced | Allowed (`ALLOWED`) |
+| outbox | `status=dead_lettered`, retryable error, message `sender_type=agent` and (`handling_mode!=ai` or linked `agent_run.handling_revision` is NULL or `!= conversations.handling_revision`) | Refused `OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION` |
 | outbox | `status=dead_lettered`, error code `DELIVERY_AMBIGUOUS` | Refused `AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` |
 | outbox | `status=cancelled` | Refused `CANCELLED_REQUIRES_OWNER_RESOLUTION` |
 | outbox | any other status/error code, including missing or unclassified errors | Refused `NOT_DEAD_LETTERED` / `UNCLASSIFIED_OUTBOX_ERROR` |
+
+Non-agent outbox rows (`sender_type!=agent`, for example `admin`) are not cancelled by
+dispatcher fencing and keep the existing safe-retry classification. Agent outbox rows are
+only allowed when `handling_mode=ai` and `agent_run_handling_revision` is non-null and equals
+`conversation.handling_revision`; non-AI handling mode, a missing linked run revision, and a
+stale revision are refused fail-closed before mutation/audit because requeued rows could be
+cancelled by dispatcher fencing and become another migration-000016 rollback blocker.
+Inbound requeue in a human-mode conversation is likewise refused because the inbound worker
+would immediately mark it `skipped` (`HUMAN_MODE`), another rollback blocker. These
+refusals are deterministic in both `--dry-run` and real requeue and make no mutation or
+audit row.
 
 `DELIVERY_AMBIGUOUS` is fail-closed: this CLI has no dual-control resend path and never
 requeues or sends it automatically. It requires owner/operator dual control and manual
 provider-side verification before any separate resolution.
 
-`skipped`/`cancelled` inbound rows and `cancelled` outbox rows are explicit migration-000016
-rollback blockers (`000016_human_takeover_admin_read.down.sql` refuses down migration while
-they exist). They record human-takeover mode/fencing. This CLI does not requeue or delete
-them; policy is forward-fix or restore from a verified backup with owner approval, with any
-rollback decision recorded before attempting `000016 down`. They remain inspectable via
+`skipped`/`cancelled` inbound rows, `cancelled` outbox rows, and rows that would be
+immediately skipped/fenced into those states are migration-000016 rollback blockers
+(`000016_human_takeover_admin_read.down.sql` refuses down migration while they exist). They
+record human-takeover mode/fencing. This CLI does not requeue or delete existing blockers;
+handling-mode/revision refusals prevent creating new ones. Policy is forward-fix or restore
+from a verified backup with owner approval, with any rollback decision recorded before
+attempting `000016 down`. Existing blockers remain inspectable via
 `list --status skipped|cancelled` (`--queue inbound` for `skipped`).
+
+## Monitoring metric semantics
+
+`/internal/metrics` reports both current dead-letter state and a 24-hour window count:
+
+- `alulum_inbound_dead_lettered` / `alulum_outbox_dead_lettered`: current unresolved
+  `status='dead_lettered'` row counts.
+- `alulum_inbound_oldest_dead_letter_age_seconds` /
+  `alulum_outbox_oldest_dead_letter_age_seconds`: age of the oldest unresolved
+  `dead_lettered` row (`now() - min(updated_at)`), or `0` when none.
+- `alulum_inbound_dead_lettered_24h` / `alulum_outbox_dead_lettered_24h`: currently
+  unresolved `status='dead_lettered'` rows whose `updated_at` is within the last 24 hours
+  (24h window count, not event history). Requeueing immediately removes a row from this
+  count.
+
+Any current unresolved dead-letter row (`counts.dead_lettered > 0`) keeps that queue
+component `degraded`, including rows older than 24 hours after the 24h window count drops
+to zero.
 
 ## Audit contract
 
@@ -108,9 +146,11 @@ If audit insert fails, the requeue update rolls back.
 ## Operator flow for Rig runbook
 
 1. List: `list --queue all --status dead_lettered --limit 50` (alert threshold/age owned by WS5/Rig).
-2. Inspect each candidate: `inspect --queue <queue> --id <uuid>`; read `requeue_policy`.
-3. Classify: retryable inbound/outbox rows proceed; `DELIVERY_AMBIGUOUS` escalates for
-   owner/operator dual control; skipped/cancelled rows use the owner-approved resolution path.
+2. Inspect each candidate: `inspect --queue <queue> --id <uuid>`; read `policy_context`
+   and `requeue_policy`.
+3. Classify: allowed inbound AI-mode and unfenced retryable outbox rows proceed;
+   `DELIVERY_AMBIGUOUS` escalates for owner/operator dual control; human-mode inbound,
+   fenced agent outbox, and skipped/cancelled rows use the owner-approved resolution path.
 4. Dry run: `requeue ... --dry-run` with named actor and reason.
 5. Requeue one row: same command without `--dry-run`; capture `audit_log_id`.
 6. Verify: `inspect` shows `queued`/`pending` with attempts reset; workers drain normally;
@@ -126,6 +166,8 @@ go vet ./internal/deadletter ./cmd/dead-letter
 TEST_DATABASE_URL='<disposable-test-url>' go test -race -count=1 ./internal/deadletter -v
 ```
 
-Integration tests cover list/filter/inspect redaction, inbound/outbox dry-run, successful
-requeue and fencing/attempt reset, duplicate refusal, retry vs ambiguous policy,
-skipped/cancelled refusal, audit rollback atomicity, and concurrent one-winner requeue.
+Integration tests run in unique migrated PostgreSQL schemas and cover list/filter/inspect
+redaction, safe policy-context fields, inbound/outbox dry-run, successful requeue and
+fencing/attempt reset, duplicate refusal, retry vs ambiguous policy, human-mode/fenced
+refusal without mutation/audit, non-agent outbox retry, skipped/cancelled refusal, audit
+rollback atomicity, and concurrent one-winner requeue.

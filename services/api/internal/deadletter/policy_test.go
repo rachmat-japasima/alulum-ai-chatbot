@@ -4,10 +4,16 @@ import "testing"
 
 func stringPtr(value string) *string { return &value }
 
+func int64Ptr(value int64) *int64 { return &value }
+
 func TestInboundPolicy(t *testing.T) {
-	allowed := inboundPolicy(StatusDeadLettered)
+	allowed := inboundPolicy(StatusDeadLettered, "ai")
 	if !allowed.Allowed || allowed.Code != PolicyAllowed {
 		t.Fatalf("dead_lettered policy = %+v", allowed)
+	}
+	human := inboundPolicy(StatusDeadLettered, "human")
+	if human.Allowed || human.Code != "INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION" || human.Reason == "" {
+		t.Fatalf("human mode inbound policy = %+v", human)
 	}
 	cases := map[string]string{
 		"skipped":   "SKIPPED_REQUIRES_OWNER_RESOLUTION",
@@ -18,7 +24,7 @@ func TestInboundPolicy(t *testing.T) {
 		"succeeded": "NOT_DEAD_LETTERED",
 	}
 	for status, code := range cases {
-		policy := inboundPolicy(status)
+		policy := inboundPolicy(status, "ai")
 		if policy.Allowed || policy.Code != code || policy.Reason == "" {
 			t.Fatalf("inbound policy(%q) = %+v", status, policy)
 		}
@@ -27,24 +33,40 @@ func TestInboundPolicy(t *testing.T) {
 
 func TestOutboxPolicy(t *testing.T) {
 	for _, code := range []string{OutboxErrorRetryable, OutboxErrorRetryExhausted} {
-		policy := outboxPolicy(StatusDeadLettered, code)
-		if !policy.Allowed || policy.Code != PolicyAllowed {
-			t.Fatalf("outbox policy(%s) = %+v", code, policy)
+		for _, sender := range []string{"agent", "admin", "contact", "system"} {
+			policy := outboxPolicy(StatusDeadLettered, code, sender, "ai", 1, int64Ptr(1))
+			if !policy.Allowed || policy.Code != PolicyAllowed {
+				t.Fatalf("outbox policy(%s, %s) = %+v", code, sender, policy)
+			}
+		}
+		for name, policy := range map[string]RequeuePolicy{
+			"human":        outboxPolicy(StatusDeadLettered, code, "agent", "human", 1, int64Ptr(1)),
+			"missing":      outboxPolicy(StatusDeadLettered, code, "agent", "ai", 1, nil),
+			"stale":        outboxPolicy(StatusDeadLettered, code, "agent", "ai", 2, int64Ptr(1)),
+			"human-no-run": outboxPolicy(StatusDeadLettered, code, "agent", "human", 1, nil),
+		} {
+			if policy.Allowed || policy.Code != "OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION" || policy.Reason == "" {
+				t.Fatalf("%s fenced outbox policy(%s) = %+v", name, code, policy)
+			}
+		}
+		nonAgent := outboxPolicy(StatusDeadLettered, code, "admin", "human", 2, nil)
+		if !nonAgent.Allowed || nonAgent.Code != PolicyAllowed {
+			t.Fatalf("non-agent outbox policy = %+v", nonAgent)
 		}
 	}
-	ambiguous := outboxPolicy(StatusDeadLettered, OutboxErrorAmbiguous)
+	ambiguous := outboxPolicy(StatusDeadLettered, OutboxErrorAmbiguous, "agent", "ai", 1, int64Ptr(1))
 	if ambiguous.Allowed || ambiguous.Code != "AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL" {
 		t.Fatalf("ambiguous policy = %+v", ambiguous)
 	}
-	unknown := outboxPolicy(StatusDeadLettered, "UNCLASSIFIED")
+	unknown := outboxPolicy(StatusDeadLettered, "UNCLASSIFIED", "agent", "ai", 1, int64Ptr(1))
 	if unknown.Allowed || unknown.Code != "UNCLASSIFIED_OUTBOX_ERROR" {
 		t.Fatalf("unknown policy = %+v", unknown)
 	}
-	cancelled := outboxPolicy("cancelled", "")
+	cancelled := outboxPolicy("cancelled", "", "agent", "ai", 1, int64Ptr(1))
 	if cancelled.Allowed || cancelled.Code != "CANCELLED_REQUIRES_OWNER_RESOLUTION" {
 		t.Fatalf("cancelled policy = %+v", cancelled)
 	}
-	failed := outboxPolicy("failed", "")
+	failed := outboxPolicy("failed", "", "agent", "ai", 1, int64Ptr(1))
 	if failed.Allowed || failed.Code != "NOT_DEAD_LETTERED" {
 		t.Fatalf("failed policy = %+v", failed)
 	}
