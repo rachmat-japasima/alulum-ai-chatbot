@@ -61,7 +61,7 @@ Immutable image digests from the WS1 release manifest (`@sha256:<64 hex>`):
 
 | WS | Required evidence at exact candidate | Source in repo | Status |
 |---|---|---|---|
-| WS0 | Hosted CI all required checks green; clean tree; `make local-project-check`; Compose config validation; isolated disposable `ACCEPT_RESET=1` runs (`make local-test`, `make local-embedding-test`, `scripts/local/acceptance-waha.sh`, `scripts/local/acceptance-admin.sh`); sanitized secret/log scan; evidence paths recorded | `.github/workflows/ci.yml`, `Makefile`, `scripts/local/` | **NOT COMPLETE — candidate not frozen** |
+| WS0 | Hosted CI all required checks green; clean tree; `make local-project-check`; Compose config validation; deterministic local acceptance runs only in an isolated checkout, CI runner, or separate Docker daemon with no live or persistent `alulum-local-core` stack (`make local-test`, `make local-embedding-test`, `scripts/local/acceptance-waha.sh`, `scripts/local/acceptance-admin.sh`); those three scripts hardcode project `alulum-local-core` and `ACCEPT_RESET=1` can remove its persistent volumes — never run `ACCEPT_RESET=1` against the owner local stack; `acceptance-admin.sh` honors `ALULUM_ACCEPT_PROJECT` and refuses `alulum-local-core`; sanitized secret/log scan; evidence paths recorded | `.github/workflows/ci.yml`, `Makefile`, `scripts/local/` | **NOT COMPLETE — candidate not frozen** |
 | WS1 | `validate-production.sh` PASS; immutable digest manifest; deploy/rollback validation without production contact; protected release workflow dry validation | [`README.md`](README.md), [`docker-compose.yml`](docker-compose.yml), `scripts/deploy/validate-production.sh`, `scripts/deploy/deploy-production.sh`, `scripts/deploy/rollback-production.sh`, `.github/workflows/production-release.yml` | **NOT COMPLETE as final-candidate evidence** |
 | WS2 | Clean-target backup/restore drill PASS with row-count/checksum verification; R2-vs-FS (D2) unchanged | `deployments/production/BACKUP-RESTORE.md`, `scripts/backup/{backup,restore,drill}.sh` (branch `feature/alulum-ai-chatbot-infra-gate6-ws2-backup`, pending merge) | **NOT COMPLETE as final-candidate evidence** |
 | WS3 | Migration 000016 rehearsal PASS with timing/locks/dirty-repair policy | `deployments/production/MIGRATION-000016-REHEARSAL.md`, `scripts/backup/rehearse-migration-16.sh`, `scripts/backup/migration-16-dirty-repair.sql` (branch `feature/alulum-ai-chatbot-infra-gate6-ws3-migration-rehearsal`, pending merge) | **NOT COMPLETE as final-candidate evidence** |
@@ -98,7 +98,7 @@ rollback owner. No live call may be made until every field is filled and Gate
 
 | Area | Required live or written-waiver outcome | Related doc | Status |
 |---|---|---|---|
-| WAHA real session/QR/number, webhook HMAC/ACK timing, reconnect, keep-alive, idle `DELIVERY_AMBIGUOUS` | PASS/FAIL evidence, sanitized | `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (pending merge) | **BLOCKED — owner input required** |
+| WAHA live smoke W1-W6: real session/QR/number, webhook HMAC + ACK timing, duplicate/repeated ACK handling, reconnect, keep-alive/staleness, idle `DELIVERY_AMBIGUOUS` | PASS/FAIL evidence, sanitized | `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (pending merge) | **BLOCKED — owner input required** |
 | LLM provider grounded answer, refusal, error/timeout, cost within cap | PASS/FAIL evidence, sanitized | `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` (pending merge) | **BLOCKED — owner input required** |
 | Email HTTPS webhook + secret + sender to approved test recipient (matrix E1 delivery, E2a/E3a synchronous non-2xx surfaced safely; one POST per trigger); automatic retry/backoff (E2c) and provider post-2xx bounce/complaint (E3b) blocked unless owner approves a provider status/report method | PASS/FAIL evidence, sanitized | section 6 below; `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` section 4 (pending merge) | **BLOCKED — owner input required** |
 | Admin browser/a11y at exact candidate | Deterministic evidence at candidate (local or hosted) or explicit owner waiver per D7 | `docs/delivery/GATE6-WS7-ADMIN-BROWSER-A11Y.md` (pending merge) | **BLOCKED — owner input required** |
@@ -134,7 +134,7 @@ do not improvise untested commands):
 2. Confirm recent verified WS2 backup and stop writers/proxy per WS3 maintenance window.
 3. Apply the release via the protected `.github/workflows/production-release.yml` (`operation=release`, `candidate_sha=<SHA>`) or `scripts/deploy/deploy-production.sh` with the immutable release manifest; the compose dependencies run `migrate` (16) then `auth-migrate` one-shots before API/web.
 4. Bring up API, workers, ADK, web, and observability exactly as defined in [`docker-compose.yml`](docker-compose.yml); no build contexts, no test harness, no local seed.
-5. Post-deploy checks (sanitized evidence only): API/web/ADK `/health/live` and `/health/ready`; auth sign-in, TOTP MFA, admin read surfaces; monitoring targets and alert delivery; queue age and dead-letter state; secret/log scan per [`OBSERVABILITY.md`](OBSERVABILITY.md) and `scripts/observability/scan-logs.sh`.
+5. Post-deploy checks (sanitized evidence only): API `/health/live` and `/health/ready`, web `/api/health/live` and `/api/health/ready` (`/api/health` is a compatibility alias only), ADK `/health/live` and `/health/ready`; auth sign-in, TOTP MFA, admin read surfaces; monitoring targets and alert delivery; queue age and dead-letter state; secret/log scan per [`OBSERVABILITY.md`](OBSERVABILITY.md) and `scripts/observability/scan-logs.sh`.
 6. First production bootstrap/recovery only through `scripts/deploy/run-production-job.sh` with the owner-approved profile; no local seed or test capture.
 7. Only after the deploy is verified: run the bounded live smoke from section 3 if approved. Any failure stops smoke, triggers rollback per section 5, and Gate 6 remains closed.
 
@@ -172,7 +172,7 @@ blocker, not a waiver.
 
 | ID | UTC date | Area | Rationale | Residual risk | Gate 6 scope / claims excluded | Approver | Expiry / conditions |
 |---|---|---|---|---|---|---|---|
-| W-01 | `[date]` | WAHA reconnect/keep-alive/idle | `[owner fills]` | `[owner fills]` | `[owner fills]` | `[owner]` | `[expiry/conditions]` |
+| W-01 | `[date]` | WAHA live smoke (matrix W1-W6: session/connect, webhook HMAC + ACK timing, duplicate/repeated ACK, reconnect, keep-alive/staleness, idle ambiguous-send) | `[owner fills]` | `[owner fills]` | `[owner fills]` | `[owner]` | `[expiry/conditions]` |
 | W-02 | `[date]` | LLM grounded/refusal/error | `[owner fills]` | `[owner fills]` | `[owner fills]` | `[owner]` | `[expiry/conditions]` |
 | W-03 | `[date]` | Email delivery/retry/bounce | `[owner fills]` | `[owner fills]` | `[owner fills]` | `[owner]` | `[expiry/conditions]` |
 | W-04 | `[date]` | Admin browser/a11y | `[owner fills]` | `[owner fills]` | `[owner fills]` | `[owner]` | `[expiry/conditions]` |
