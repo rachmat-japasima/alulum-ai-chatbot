@@ -41,7 +41,7 @@ Platform dirancang agar dapat berkembang ke dashboard operasional dan modul pend
 | Knowledge document | Dokumen sumber yang dikelola dan dipublikasikan |
 | Published version | Versi dokumen yang disetujui dan dapat dipakai retrieval |
 | Conversation | Percakapan pada suatu channel |
-| Human handover | Pengalihan penanganan ke admin manusia; future scope kecuali disetujui terpisah |
+| Human takeover | Pengalihan penanganan ke admin manusia dan return-to-AI; termasuk scope MVP sesuai keputusan owner D-03. Unified multi-channel inbox tetap di luar scope |
 
 ## 5. Unit dan departemen
 
@@ -58,5 +58,5 @@ Satu department dapat melayani beberapa education units. Satu education unit dap
 - Satu nomor WhatsApp untuk tahap awal.
 - WAHA digunakan terlebih dahulu; integrasi WhatsApp Business Cloud API disiapkan melalui adapter.
 - Satu Customer Service Agent untuk MVP.
-- Multi-agent specialist, unified inbox, human takeover, dan pembayaran bukan bagian implementasi MVP kecuali ada perubahan scope tertulis.
+- Multi-agent specialist, unified multi-channel inbox, dan pembayaran bukan bagian implementasi MVP kecuali ada perubahan scope tertulis. Human takeover dan return-to-AI termasuk scope MVP sesuai keputusan owner D-03.
 - Admin dashboard dan knowledge management termasuk ruang lingkup MVP sesuai PRD.

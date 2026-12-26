@@ -54,7 +54,7 @@ Detail view:
 - Source references used for answers.
 - Safe agent activity timeline.
 - Conversation metadata and clarification state.
-- Admin notes or handover state only if included in approved scope.
+- Admin notes, takeover/handover state, assignment, staff reply, dan return-to-AI sesuai scope MVP yang disetujui (D-03; lihat implementasi admin).
 
 Do not display private model reasoning.
 
@@ -171,7 +171,7 @@ Token low-emphasis yang disetujui (Gate 2):
 - Dark mode: background `#18231D`, muted foreground `#9AA9A0` — kontras **6.60:1**.
 - Guidance eksternal `#8A948C` / 3.13:1 sudah **retired** dan tidak pernah ada sebagai baris repositori; tidak ada klaim bahwa baris repositori dihapus. Implementasi token berada di `apps/web/app/globals.css`.
 
-Bukti desain Gate 2 yang disetujui (paket eksternal, bukan tautan repositori):
+Bukti desain Gate 2 yang disetujui (paket eksternal non-repo; path lokal di bawah adalah provenance, bukan tautan repositori):
 
 - `/home/rachmat/.orca/bots/pixel/projects/alulum-ai-chatbot/design/knowledge-intake-v1-gen2.figcraft` — SHA-256 `3764831d23a0a0bd0572a99edc5b9d6f6c9fd212be2557b9e3e0e73bd4119f34`.
 - `/home/rachmat/.orca/bots/pixel/projects/alulum-ai-chatbot/renders/knowledge-intake-v1-gen2/contrast-checks.json` — SHA-256 `0bf6404b44ceffcd60b7703dbd5f16b76ce7d245832d5b26af56c7f75e83233c`.

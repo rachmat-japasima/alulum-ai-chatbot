@@ -137,13 +137,14 @@ Role adalah kumpulan permission. Scope menentukan unit/data yang dapat diakses. 
 - Education unit clarification dan fallback contact.
 - Admin dashboard dasar.
 - Flexible RBAC dan scope.
+- Human takeover dan return-to-AI (sesuai keputusan owner D-03; unified multi-channel inbox tetap di luar scope).
 - Logging, audit, retry, dan monitoring dasar.
 - Docker Compose deployment pada satu VPS.
 
 ### Excluded from MVP
 - Specialist multi-agent orchestration.
 - Routing operasional ke tujuh departemen secara penuh.
-- Unified human inbox dan human takeover.
+- Unified multi-channel inbox.
 - Pembayaran/transaksi keuangan.
 - ERP penuh atau student information system penuh.
 - Mobile application native.
@@ -173,8 +174,8 @@ Role adalah kumpulan permission. Scope menentukan unit/data yang dapat diakses. 
 
 - Daftar final education units, departments, kategori knowledge, dan kontak fallback.
 - Detail jumlah admin dan matriks permission.
-- Auth/session implementation yang paling sesuai dengan Go API.
-- Embedding provider dan model/dimensi.
+- Auth/session: Better Auth R1 diterima owner event `e5463` (ADR-008); detail deployment produksi mengikuti ADR dan runbook.
+- Embedding provider: profil gelap Gate 3A (1024 dimensi: Voyage primary, NeuralWatt fallback) sudah merged dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`/FTS-only; aktivasi produksi/cutover owner checkpoint terpisah (ADR-009).
 - Pilihan library parsing PDF/DOCX/XLSX dan OCR fallback.
 - Retensi pesan, file, dan audit log.
 - Target kapasitas concurrent conversations dan ukuran VPS.
