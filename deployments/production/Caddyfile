@@ -1,0 +1,37 @@
+# Production reverse proxy for the single-VPS Compose target.
+# PRODUCTION_HOSTNAME, ACME_EMAIL, CADDY_TRUSTED_PROXIES and AUTH_INGRESS_SECRET
+# are owner-supplied at runtime. Caddy obtains and renews TLS certificates via
+# ACME for the public hostname; no certificate material is stored in the repo.
+{
+	admin off
+	email {$ACME_EMAIL}
+	servers {
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+	}
+}
+
+https://{$PRODUCTION_HOSTNAME} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Internal service routes are never public. Deny before the reverse proxy
+	# so a browser-supplied or future upstream route cannot reach Go /internal.
+	@internal path /internal /internal/*
+	respond @internal 404
+
+	reverse_proxy web:3000 {
+		# Overwrite, never append, browser-supplied ingress identity headers.
+		header_up -X-Alulum-Ingress-Secret
+		header_up X-Alulum-Ingress-Secret {$AUTH_INGRESS_SECRET}
+		header_up -X-Alulum-Client-IP
+		header_up X-Alulum-Client-IP {client_ip}
+	}
+}

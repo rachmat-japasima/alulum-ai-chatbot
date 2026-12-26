@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Apply one immutable production release manifest on the target VPS.
+# Requires explicit owner activation confirmation; never prints secrets.
+# Usage:
+#   CONFIRM_PRODUCTION_DEPLOY=1 \
+#   PRODUCTION_DEPLOY_DIR=/owner/dir \
+#   PRODUCTION_ENV_FILE=/owner/dir/production.env \
+#   bash scripts/deploy/deploy-production.sh /owner/dir/releases/<sha>.env
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=production-common.sh
+source "$SCRIPT_DIR/production-common.sh"
+
+require_cmd docker
+[[ "${CONFIRM_PRODUCTION_DEPLOY:-}" == "1" ]] \
+  || fail "refusing deploy: set CONFIRM_PRODUCTION_DEPLOY=1 after owner activation approval"
+[[ "$#" -eq 1 ]] || fail "usage: deploy-production.sh <release-manifest.env>"
+
+DEPLOY_DIR="${PRODUCTION_DEPLOY_DIR:-}"
+BASE_ENV="${PRODUCTION_ENV_FILE:-}"
+RELEASE_FILE="$1"
+[[ -n "$BASE_ENV" ]] || fail "PRODUCTION_ENV_FILE is required"
+[[ "$BASE_ENV" == /* ]] || fail "PRODUCTION_ENV_FILE must be an absolute path"
+[[ -f "$RELEASE_FILE" ]] || fail "release manifest does not exist: $RELEASE_FILE"
+
+prepare_deploy_paths "$DEPLOY_DIR"
+validate_base_env "$BASE_ENV"
+validate_release_manifest "$RELEASE_FILE"
+
+TARGET_SHA="$(env_value "$RELEASE_FILE" RELEASE_CANDIDATE_SHA)"
+CURRENT="$DEPLOY_DIR/releases/current.env"
+PREVIOUS="$DEPLOY_DIR/releases/previous.env"
+WORK="$(mktemp -d "$DEPLOY_DIR/releases/.deploy.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+chmod 700 "$WORK"
+MERGED="$WORK/new.env"
+PRIOR_MERGED="$WORK/prior.env"
+
+# Apply the exact new manifest. Keep current/previous unchanged until success.
+if ! apply_release "$DEPLOY_DIR" "$BASE_ENV" "$RELEASE_FILE" "$MERGED"; then
+  echo "deploy_failed_candidate_sha=$TARGET_SHA" >&2
+  if [[ -f "$CURRENT" ]]; then
+    echo "automatic_rollback_starting=current.env" >&2
+    PRIOR_SHA="$(env_value "$CURRENT" RELEASE_CANDIDATE_SHA || true)"
+    if apply_release "$DEPLOY_DIR" "$BASE_ENV" "$CURRENT" "$PRIOR_MERGED"; then
+      echo "automatic_rollback_succeeded_candidate_sha=$PRIOR_SHA" >&2
+    else
+      echo "automatic_rollback_failed_candidate_sha=$PRIOR_SHA" >&2
+    fi
+  else
+    echo "automatic_rollback_unavailable=no_previous_release" >&2
+  fi
+  exit 1
+fi
+
+# Record the new active release and retain the prior known-good manifest.
+if [[ -f "$CURRENT" ]]; then
+  install -m 600 "$CURRENT" "$PREVIOUS"
+fi
+install -m 600 "$RELEASE_FILE" "$CURRENT.new"
+mv "$CURRENT.new" "$CURRENT"
+
+echo "deployed_candidate_sha=$TARGET_SHA"
+echo "current_release_manifest=$CURRENT"
+if [[ -f "$PREVIOUS" ]]; then
+  echo "previous_release_candidate_sha=$(env_value "$PREVIOUS" RELEASE_CANDIDATE_SHA)"
+fi

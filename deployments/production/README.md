@@ -1,0 +1,278 @@
+# Production Compose target — WS1 Gate 6
+
+**Status: NOT APPLIED. Gate 6 remains closed and NOT APPROVED.** This directory
+defines the owner-approved D1/D10 target (single VPS, Docker Compose, Caddy TLS
+reverse proxy, owner-supplied secrets, digest-pinned images, protected manual
+release and prior-image rollback) as reviewable code. It does not authorize
+DNS/TLS/firewall changes, secret installation, image publication, a deploy, or
+any live WAHA/provider/email smoke call. Owner activation is a separate step.
+
+## Files
+
+- `docker-compose.yml` — production services, private networks, volumes,
+  healthchecks, no build contexts, digest-pinned image variables, and opt-in
+  `bootstrap`/`recovery` profiles.
+- `Caddyfile` — HTTPS reverse proxy with automatic ACME TLS, HSTS and security
+  headers, explicit trusted proxies, ingress header overwrite, and public
+  `/internal/*` denial.
+- `.env.example` — placeholder-only owner input contract. No real hostnames,
+  credentials, digests, or generated secrets belong in this repository.
+- `scripts/deploy/validate-production.sh` — static validation using explicit
+  dummy local values; no production contact.
+- `scripts/deploy/deploy-production.sh` — applies one immutable release
+  manifest and retains `releases/current.env` / `releases/previous.env`.
+- `scripts/deploy/rollback-production.sh` — restores `releases/previous.env`
+  and archives the rolled-back manifest.
+- `scripts/deploy/run-production-job.sh` — runs only the opted-in `bootstrap`
+  or `recovery` profile against the active release.
+- `.github/workflows/production-release.yml` — manual protected release/rollback
+  workflow; builds/pushes immutable app images, records exact candidate SHA and
+  digests, and invokes host deploy/rollback only after the `production`
+  environment gate.
+
+## Topology and security boundaries
+
+- **Public ports:** only `proxy` publishes host `80/tcp` and `443/tcp`.
+  PostgreSQL, Redis, API, agent-runtime, WAHA, workers, and one-shot jobs
+  publish **no host ports**. Caddy terminates HTTPS and automatically redirects
+  HTTP to HTTPS; certificates live in the `caddy-data` volume, not in git.
+- **Networks:** `edge` is the bridge network used by Caddy and by services that
+  need public egress (web, agent-runtime, WAHA). `backend` is an internal
+  bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
+  migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
+  WAHA. No service on `backend` publishes a port.
+- **Trusted proxies and ingress identity:** Caddy trusts only the
+  owner-supplied `CADDY_TRUSTED_PROXIES` (`trusted_proxies static`), deletes
+  browser-supplied `X-Alulum-Ingress-Secret` / `X-Alulum-Client-IP`, then
+  overwrites them with `AUTH_INGRESS_SECRET` and `{client_ip}`. Next.js trusts
+  only the owner-supplied `AUTH_TRUSTED_PROXIES` list for forwarded client IP
+  handling. `AUTH_INGRESS_SECRET` and `BETTER_AUTH_SECRET` are independent
+  owner-generated secrets.
+- **Public denial:** Caddy returns `404` for `/internal` and `/internal/*`
+  before proxying. The Go API and ADK service remain private; Go `/internal/*`
+  routes still require their service bearer tokens.
+- **No test-only production path:** the manifest has no local seed service, no
+  `waha-harness`/`embedding-harness`, no `AUTH_E2E_*`, no email test capture
+  path, no `WAHA_CONTROL_TOKEN`, and no embedding provider activation. Gate 3A
+  remains dark (`KNOWLEDGE_EMBEDDING_ENABLED=false`,
+  `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, blank provider keys). `bootstrap` and
+  `recovery` are one-shot profiles that run the production Better Auth scripts
+  only when explicitly invoked.
+- **Secrets:** owner copies `.env.example` to a root-owned runtime file outside
+  the repository (recommended mode `0600`), fills values, and never commits it.
+  All images in rendered config are checked for `@sha256:<64 hex>` references;
+  the manifest has no `build:` contexts. No secret is written into the image,
+  repository, workflow output, or CI artifact.
+
+## Owner inputs still required
+
+Do not invent final values. Owner supplies all of these on the target host or
+in GitHub repository/environment configuration:
+
+| Area | Required input names | Notes |
+|---|---|---|
+| Project/origin | `PRODUCTION_PROJECT`, `PRODUCTION_HOSTNAME`, `BETTER_AUTH_URL`, `ACME_EMAIL` | Use a unique project name (never `alulum-local-core`); `BETTER_AUTH_URL` must be the exact `https://<PRODUCTION_HOSTNAME>` origin with no path. |
+| TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Caddy trusted proxy CIDRs (space-separated for `trusted_proxies static`); Next.js trusted proxy list (comma-separated) identifying this Caddy ingress. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
+| Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE`, `WAHA_IMAGE`, `WAHA_ENGINE` | Owner-pinned immutable digests and WAHA engine matching the chosen image; never use mutable tags in production. |
+| Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
+| Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); HTTPS email webhook and approved sender identity; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
+| Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components. |
+| Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
+| WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Owner-supplied WAHA API key/session and independent webhook HMAC secret; QR pairing is a separate owner-approved live step. |
+| Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
+| Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST`, `PRODUCTION_IMAGE_PREFIX`; secrets `PRODUCTION_REGISTRY_USERNAME`, `PRODUCTION_REGISTRY_PASSWORD` | Owner provides registry host, image repository prefix, and push credentials; the workflow derives immutable app image digests and records them. |
+| SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. |
+| Bootstrap profile | `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`, `AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, optional `AUTH_BOOTSTRAP_NAME` | One-time production bootstrap only; set in root-only env for the approved run, then remove/rotate. No local seed is used. |
+| Recovery profile | `AUTH_RECOVERY_TOKEN_SUPPLIED`, `AUTH_RECOVERY_TOKEN_EXPECTED`, `AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA`, `AUTH_RECOVERY_EMAIL`, `AUTH_RECOVERY_OPERATION_ID`, optional `AUTH_RECOVERY_REASON` | Offline owner-approved break-glass MFA recovery only; persist/reuse the same operation UUID only for retry. Never expose this as a public endpoint. |
+
+## Owner activation prerequisites (all must be satisfied before deploy)
+
+1. **Gate 6 owner approval:** owner signs the separate Gate 6 approval record
+   (or explicit written exception/waivers); CI/merge/review success is not Gate
+   6 approval. The WS0 candidate evidence and Lens review must be tied to the
+   exact candidate SHA.
+2. **DNS/TLS:** owner creates the public DNS record for `PRODUCTION_HOSTNAME`
+   pointing at the VPS; ports `80/tcp` and `443/tcp` must reach Caddy so ACME
+   HTTP-01/TLS-ALPN can issue/renew certificates. Do not pre-create a proof
+   file or copy private keys into the repository. Verify TLS expiry, renewal,
+   and HSTS behavior only after approval.
+3. **Firewall/SSH:** provider firewall and host firewall allow only intended
+   public ingress (`80/443` through Caddy) and separately secured SSH; block
+   all private service ports. Do not change firewall/DNS/TLS as part of this
+   code review.
+4. **Secrets:** owner installs the runtime env file at
+   `PRODUCTION_ENV_FILE` (root-owned `0600`, outside repository), populates
+   placeholders, verifies no secret is in git/CI/artifacts, and ensures
+   independent values for Better Auth/ingress/service/email/WAHA secrets.
+5. **Backup/restore:** WS2 backup job, encrypted off-VPS target, retention,
+   and a tested restore drill must be available before first production data
+   is relied upon. `pgdata`, `knowledgedata`, `agentdata`, and
+   `wahasessiondata` are the persistent state; `caddy_data`/`caddy_config`
+   hold TLS material and must be protected by host access controls/backups per
+   owner policy.
+6. **Migration policy:** WS3 controlled maintenance window, pre-migration
+   verified backup, migration 16 rehearsal/rollback policy, and dirty-state
+   repair procedure must be approved. Never run destructive `down` on live
+   data or blindly restore over a dirty database.
+7. **Auth/worker/observability prerequisites:** D4 worker/readiness contracts
+   (including agent-runtime contract packaging and Redis readiness decision),
+   D5 alert/monitoring channel and named owner, and WS6 dead-letter recovery
+   procedure must be ready; live WAHA/provider/email smoke remains unverified
+   until separately approved (D7/D10).
+8. **GitHub protection:** owner creates the GitHub Environment `production`
+   with required reviewers (and deployment branch restriction to `master`),
+   sets repository variables/secrets above, and confirms branch protection.
+   The workflow refuses non-`master` refs but GitHub environment protection is
+   still required for manual approval.
+
+## Validation without touching production
+
+Run from the repository/worktree root:
+
+```bash
+bash scripts/deploy/validate-production.sh
+```
+
+This creates temporary dummy env values (mode `600`, deleted on exit), runs
+`docker compose -f deployments/production/docker-compose.yml --env-file ... config --quiet`
+and JSON shape checks, verifies every rendered image is an immutable
+`@sha256:<64 hex>` reference, rejects build contexts and test/harness services
+or environment keys, checks only `proxy` publishes `80/443`, checks the
+bootstrap/recovery opt-in profiles, and validates `Caddyfile` with Caddy's
+`validate` adaptor using `--network none`. It does not contact any production
+endpoint and prints no rendered secrets. The Caddy validator image defaults to
+`caddy:2-alpine` and can be overridden with `CADDY_VALIDATOR_IMAGE` in CI.
+
+Manual read-only preflight on the target (after owner activation approval
+only; never print env values):
+
+```bash
+docker compose -f /owner/path/docker-compose.yml \
+  --env-file /owner/path/releases/current.env config --quiet
+```
+
+For an owner-supplied base file plus a release manifest, the deploy script
+validates and uses a private temporary merged env and deletes it on exit.
+
+## First deploy and bootstrap/recovery (owner-approved activation only)
+
+The protected workflow is `.github/workflows/production-release.yml`. It runs
+only on `master` and requires the protected `production` GitHub Environment
+review. Use "Run workflow" with:
+
+- `operation=release`
+- `candidate_sha=<exact 40-hex master commit SHA>`
+
+It validates the manifest with dummy values, builds and pushes the four app
+images (`API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`,
+`AGENT_RUNTIME_IMAGE`) by exact candidate SHA, resolves their immutable
+`@sha256` digests into a release manifest artifact, and only after environment
+approval uploads the deployment files and manifest to `PRODUCTION_DEPLOY_DIR`
+and runs `deploy-production.sh` over SSH. The workflow summary/artifact records
+the exact candidate SHA and manifest hash; it does not print secrets.
+
+Manual equivalent command shape on a host where the deploy files and release
+manifest are present (set owner paths; no secret value on the command line):
+
+```bash
+export PRODUCTION_DEPLOY_DIR=/owner/production/dir
+export PRODUCTION_ENV_FILE=/owner/production/dir/production.env
+CONFIRM_PRODUCTION_DEPLOY=1 \
+  bash scripts/deploy/deploy-production.sh \
+  /owner/production/dir/releases/<candidate-sha>.env
+```
+
+The deploy script:
+
+1. refuses without `CONFIRM_PRODUCTION_DEPLOY=1` and checks all image references
+   are immutable digests;
+2. validates the composed config and pulls the exact digest images;
+3. runs `docker compose up -d --wait --wait-timeout 600` (which runs
+   `migrate` and `auth-migrate` one-shot dependencies before API/web);
+4. on success saves the release as `releases/current.env` and retains the
+   prior `releases/previous.env`;
+5. on failure leaves `current.env` unchanged, attempts automatic rollback to
+   `releases/current.env` if it existed, and exits non-zero.
+
+**First production bootstrap (no local seed):**
+
+After the stack is healthy and the owner has installed the one-time
+`AUTH_BOOTSTRAP_*` values in the root-only `PRODUCTION_ENV_FILE`:
+
+```bash
+CONFIRM_PRODUCTION_BOOTSTRAP=1 \
+PRODUCTION_DEPLOY_DIR=/owner/production/dir \
+PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
+  bash scripts/deploy/run-production-job.sh bootstrap
+```
+
+This runs `npm run auth:bootstrap` in the `bootstrap` profile against the
+active release. It creates the first production Super Admin through the
+production auth flow (no local seed script, no deterministic test capture, no
+test toggles). Remove/rotate the one-time `AUTH_BOOTSTRAP_*` values after
+completion; keep only the production secrets needed by the running services.
+
+**Offline break-glass MFA recovery (only when needed):**
+
+Install one-time `AUTH_RECOVERY_*` values in the root-only env and run:
+
+```bash
+CONFIRM_PRODUCTION_RECOVERY=1 \
+PRODUCTION_DEPLOY_DIR=/owner/production/dir \
+PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
+  bash scripts/deploy/run-production-job.sh recovery
+```
+
+`AUTH_RECOVERY_CONFIRM` must be exactly `RESET_SUPER_ADMIN_MFA`; reuse
+`AUTH_RECOVERY_OPERATION_ID` only to retry the exact same interrupted
+operation. The recovery command is offline/profile-only, never exposed as an
+HTTP route. Remove one-time recovery values after the operation and follow the
+existing P8.4-C recovery runbook for operator/evidence rules.
+
+**WAHA pairing and live smoke:** first WAHA session/QR pairing, provider/LLM
+calls, email delivery, and admin browser/a11y live evidence are separate
+owner-approved Gate 6/WS7 steps. Do not expose WAHA dashboard/ports publicly;
+perform an approved bounded pairing/verification path and record only safe
+evidence (never QR/session material, message text, or credentials).
+
+## Rollback to the previous immutable image set
+
+After a verified deploy, `releases/current.env` is active and
+`releases/previous.env` is the prior known-good immutable set. Owner-approved
+rollback command shape:
+
+```bash
+CONFIRM_PRODUCTION_ROLLBACK=1 \
+PRODUCTION_DEPLOY_DIR=/owner/production/dir \
+PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
+  bash scripts/deploy/rollback-production.sh
+```
+
+The protected workflow can run the same operation with `operation=rollback`
+(leave `candidate_sha` empty); it resolves **no build**, uploads the current
+deployment scripts, invokes the host rollback under the `production` GitHub
+Environment gate, and uploads a record artifact containing
+`rolled_back_from_candidate_sha` and `rollback_candidate_sha`.
+
+The rollback script validates the previous manifest's immutable digests,
+recreates the active stack with `docker compose up -d --wait`, archives the
+rolled-back manifest as `releases/rolled-back-<UTC>.env`, moves the prior
+manifest to `current.env`, and removes `previous.env`. It never removes
+volumes and never changes production data automatically. Follow WS3/D3 policy:
+if migration 000016 has run and takeover/application data exists, prefer
+forward-fix or verified backup restore; do not blindly run destructive
+migration-down or volume deletion. A failed automatic rollback during deploy
+exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
+
+## Known cross-bot dependencies before first production activation
+
+- WS4: agent-runtime contract schema packaging (`AGENT_CONTRACTS_DIR`) and
+  final worker readiness/health contract review; this WS1 manifest already uses
+  `/health/ready` for agent-runtime and explicit healthchecks for workers.
+- WS2/WS3: verified backup/restore drill and migration 16 maintenance/rehearsal
+  policy must exist before first deploy.
+- WS5/WS6: monitoring/alert channel + owner, dead-letter requeue/recovery
+  tooling and alerts.
+- WS7: bounded live WAHA/LLM/email/admin smoke approvals and evidence.
+- **Gate 6 owner approval** and any owner waivers remain closed until signed in
+  the Gate 6 record; this directory must not be applied from a code merge alone.
