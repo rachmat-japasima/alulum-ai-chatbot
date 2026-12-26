@@ -329,7 +329,7 @@ HMAC secrets, headers, webhook bodies, or message text.
 
 `whatsapp-worker` uses the same API image with entrypoint `/app/whatsapp-worker`
 and binary healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`
-(timeout `5s`): loads worker config and proves PostgreSQL `SELECT 1` with 3s
+(timeout `10s`): loads worker config and proves PostgreSQL `SELECT 1` with 3s
 open/query budgets; it never calls WAHA/ADK and never logs secrets. The binary is
 packaged from `services/api/cmd/whatsapp-worker`, which is present in the
 merged repo; `services/api/Dockerfile` builds and copies it (with a conditional
