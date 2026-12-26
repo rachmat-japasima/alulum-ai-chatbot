@@ -6,8 +6,12 @@ Go knowledge worker, Go embedding worker (Gate 3A dark), deterministic
 embedding harness, Go WhatsApp worker, deterministic WAHA harness, Python ADK
 runtime, Next.js/BFF web, and a deterministic seed identity. The default stack
 is deterministic and live-provider-free; Gate 3A embeddings default to feature
-flag `false` with local harness base URLs and blank provider keys. The optional
-real-WAHA override is manual only and never used by default or CI.
+flag `false` with local harness base URLs and blank provider keys. Gate 3A
+hybrid/evaluation is owner-parked (e5508): production and default local
+retrieval remain FTS-only with `KNOWLEDGE_EMBEDDING_ENABLED=false`, dark code
+stays disabled, no further provider/evaluation calls are authorized, and no
+technical PASS or final 62-row test is claimed. The optional real-WAHA override
+is manual only and never used by default or CI.
 
 ```bash
 make local-config   # fresh or upgrade: adds K9/seed/WAHA defaults + test-only WAHA secrets
@@ -17,8 +21,8 @@ make local-logs
 make local-test     # fresh volumes required; KEEP=1 to leave running
 make local-waha-test  # explicit test-only deterministic WAHA acceptance
 bash scripts/local/acceptance-admin.sh  # test-only deterministic takeover/admin/monitoring (merged migration 000016, routes, BFF, worker)
-make local-embed ARGS='status'  # explicit Gate 3A admin CLI (merged knowledge-embed binary)
-make local-embedding-test  # explicit test-only deterministic embedding acceptance (merged Gate 3A binaries)
+# Gate 3A embedding evaluation/hybrid is parked (e5508); do not run
+# local-embed/backfill/requeue/evaluate or local-embedding-test.
 make local-down     # preserves named volumes
 make local-reset CONFIRM=1
 ```
@@ -52,11 +56,14 @@ entrypoint `/app/knowledge-worker`. It depends only on `postgres` healthy and
 `migrate` completed; it does not depend on Redis or `auth-migrate`, because
 PostgreSQL is the ingestion queue and the API transaction writes the extraction
 job. No host port is published. It runs on the internal Compose network with
-the shared logging anchor, `mem_limit: 256m`, `restart: unless-stopped`, and a
-bounded `stop_grace_period: 15s` paired with
-`KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` (default `10s`) so SIGTERM releases a
-claimed lease before SIGKILL. Its healthcheck verifies the knowledge root is
-writable by UID/GID 65532.
+the shared logging anchor, `mem_limit: 256m`, `restart: unless-stopped`, and
+`stop_grace_period: 60s` paired with `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT`
+(default `10s`) and batch `5`: the release budget is `5 x 10s = 50s`, so SIGTERM
+releases a claimed lease before SIGKILL. Its healthcheck is the binary
+`["CMD", "/app/knowledge-worker", "healthcheck"]` (timeout `10s`): it loads the
+worker configuration, verifies the knowledge storage root is writable through
+the object store under UID/GID 65532, and runs PostgreSQL `SELECT 1`; it never
+calls providers or Redis and never logs secrets.
 
 `api` and `knowledge-worker` mount the named volume
 `alulum-local-core-knowledgedata` at `KNOWLEDGE_STORAGE_LOCAL_ROOT` (default
@@ -77,30 +84,49 @@ anchor for the knowledge environment, so storage and limits cannot drift:
 `KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL=130s`. Compose supplies
 `${VAR:-contract-default}` defaults so an older `.env.local` still renders.
 `scripts/local/generate-env.sh` adds the same non-secret K9 block to fresh or
-existing `.env.local` without replacing existing values or secrets.
+existing `.env.local` without replacing existing values or secrets. v1
+knowledge storage is the filesystem-backed named volume
+`alulum-local-core-knowledgedata`, included in encrypted backups; Cloudflare R2
+remains a future option with no active R2 application adapter.
 
 Worker-owned defaults: `KNOWLEDGE_WORKER_OWNER=local-core-knowledge-worker`,
 `KNOWLEDGE_WORKER_BATCH=5`, `KNOWLEDGE_WORKER_INTERVAL=2s`,
 `KNOWLEDGE_WORKER_LEASE=60s`, and `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT=10s`. The
 worker polls the PostgreSQL queue, claims with `FOR UPDATE SKIP LOCKED`, leases
 extraction jobs, fences writes by generation, and releases a claimed job on
-shutdown. It logs stable identifiers and codes only. Redis remains part of the
-API stack for cache/readiness but is not required for knowledge ingestion.
+shutdown. It logs stable identifiers and codes only. Redis remains an actual
+Compose service and API `REDIS_URL` target for cache/monitoring only; it is not
+an API readiness or startup dependency. API readiness requires PostgreSQL,
+exact migration schema 16, and not-draining; a Redis outage is reported as
+partial/degraded by monitoring while auth-first API/web readiness remains 200.
+Knowledge ingestion does not require Redis.
 
 The ADK `agent-runtime`, provider settings, Gate 3A, embeddings, and retrieval
 behavior are unchanged in the default mode: `KNOWLEDGE_EMBEDDING_ENABLED` is
-`false`, so retrieval remains FTS-only and no provider is called.
+`false`, so retrieval remains FTS-only and no provider is called. Gate 3A
+hybrid/evaluation is owner-parked (e5508); dark code remains disabled and no
+technical PASS or final 62-row test is claimed.
 
 ## Takeover/admin and monitoring local acceptance
 
-DLV-08/09 keeps the existing health and readiness paths (`api` `/health/live` and
-`/health/ready`, web `/api/health`, ADK `/health/live` and `/health/ready`), ports,
-and services. Forge's UI/BFF needs no new environment variables, ports, or health
-routes. The API keeps WAHA isolation: only `WAHA_WEBHOOK_SECRET` and `WAHA_SESSION`
+DLV-08/09 keeps the canonical health and readiness paths (`api` `/health/live`
+and `/health/ready`; web `/api/health/live` for process liveness and
+`/api/health/ready` for Go readiness; ADK `/health/live` and `/health/ready`
+with config+engine checks), ports, and services. Web `/api/health` is only a
+compatibility readiness alias and must not be used or documented as the process
+healthcheck. API readiness requires PostgreSQL, exact schema version 16, and
+not-draining; Redis is not a readiness dependency. The API starts without a
+Redis startup gate: WS4 Compose removes `redis` from API `depends_on` while
+keeping the Redis service and API `REDIS_URL` for cache/monitoring only, and
+uses `stop_grace_period: 20s` above the default `SHUTDOWN_TIMEOUT=15s`. Forge's
+UI/BFF needs no new environment variables, ports, or health routes. The API keeps
+WAHA isolation: only `WAHA_WEBHOOK_SECRET` and `WAHA_SESSION`
 reach `api`; `WAHA_API_KEY` stays on `whatsapp-worker` and `waha-harness`,
 `WAHA_BASE_URL` stays on `whatsapp-worker`, and `WAHA_WEBHOOK_URL` stays on
-`waha-harness` until Anvil confirms a cache/probe design. Gate 3A stays dark:
-`KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only, no embedding provider calls.
+`waha-harness` until Anvil confirms a cache/probe design. Gate 3A is owner-parked
+(e5508): `KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only, hybrid/evaluation
+parked, dark code disabled, no further provider/evaluation calls, and no
+technical PASS or final 62-row test claimed.
 
 The deterministic WAHA harness also exposes read-only WAHA-shaped
 `GET /api/sessions` and `GET /api/sessions/{session}` with `X-Api-Key` auth and
@@ -121,7 +147,9 @@ script still prints `SKIP` and exits 0 only if a checkout is missing those
 prerequisites, so pre-integration trees do not claim E2E. In the merged repo it
 uses base Compose plus `docker-compose.waha-test.yml` and checks:
 
-- existing API/ADK/web liveness and readiness bodies;
+- existing canonical API/ADK/web liveness and readiness bodies (web
+  `/api/health/live` and `/api/health/ready`); Redis stop leaves auth-first
+  API/web readiness at 200;
 - `local-admin` real TOTP enrollment and required admin/monitoring permissions;
 - web AI -> human takeover -> web staff reply (`delivery: null`) and idempotent
   replay -> return-to-AI;
@@ -131,8 +159,9 @@ uses base Compose plus `docker-compose.waha-test.yml` and checks:
 - WhatsApp staff reply outbox -> fake WAHA send/delivery ACK/idempotent replay,
   return-to-AI without old-message replay, and a new AI reply;
 - monitoring snapshot healthy, stale on a backdated channel observation, partial
-  on Redis stop, and degraded on WAHA disconnect; embedding reports disabled/FTS-only;
-  secret/content log scans.
+  on Redis stop while canonical API/web readiness remains 200, and degraded on
+  WAHA disconnect; embedding reports disabled/FTS-only (Gate 3A parked, no PASS
+  claimed); secret/content log scans.
 
 `acceptance-admin.sh` is isolated from the persistent local stack by default:
 project `alulum-local-core-accept`, volumes/network/images prefixed with that
@@ -157,18 +186,24 @@ legacy containers/volumes and the optional real-WAHA volume are never touched.
 `migrate` completed; it has no Redis dependency, no Redis environment, no host
 port, and no knowledge storage mount (no `knowledgedata` volume). It runs on the
 internal Compose network with `mem_limit: 256m`, `restart: unless-stopped`, and
-`stop_grace_period: 15s` paired with
-`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (default `10s`). Its healthcheck runs
+`stop_grace_period: 170s` paired with
+`KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (default `10s`) and batch `16`
+(`16 x 10s = 160s` release budget with margin). Its healthcheck runs the binary
 `/app/knowledge-embedding-worker healthcheck` (timeout `10s`, covering both 3s
 config/PostgreSQL budgets), which exits 0 only when config loads and
-PostgreSQL `SELECT 1` succeeds; it never calls any provider. The worker image
+PostgreSQL `SELECT 1` succeeds; it never calls any provider. Gate 3A
+hybrid/evaluation is owner-parked (e5508): production/default remains FTS-only
+with `KNOWLEDGE_EMBEDDING_ENABLED=false`, dark code stays disabled, no further
+provider/evaluation calls are authorized, and no technical PASS or final 62-row
+test is claimed. The worker image
 packaging is conditional on the binaries:
 `services/api/Dockerfile` builds and copies `/app/knowledge-embedding-worker`
 and `/app/knowledge-embed` when
 `services/api/cmd/knowledge-embedding-worker/main.go` and
 `services/api/cmd/knowledge-embed/main.go` exist. Both are present in the
 merged repo; the conditional branch keeps older checkouts buildable. The API
-image also packages api, migrate, knowledge-worker, and WhatsApp-worker.
+image also packages api, migrate, knowledge-worker, and WhatsApp-worker. These
+binaries remain dark/unused for evaluation while Gate 3A is parked.
 
 Shared Gate 3A provider settings are dark by default:
 `KNOWLEDGE_EMBEDDING_ENABLED=false`,
@@ -178,13 +213,14 @@ Shared Gate 3A provider settings are dark by default:
 `VOYAGE_API_BASE_URL=http://embedding-harness:8090/voyage`,
 `NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt`, and blank
 `VOYAGE_API_KEY=` / `NEURALWATT_API_KEY=`. The API additionally receives
-`KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s` (query path); the embedding worker
+`KNOWLEDGE_EMBEDDING_VECTOR_BUDGET=2s` (dark query-path config); the embedding worker
 additionally receives `KNOWLEDGE_EMBEDDING_WORKER_OWNER=local-core-embedding-worker`,
 `KNOWLEDGE_EMBEDDING_BATCH=16`, `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS=5`,
 `KNOWLEDGE_EMBEDDING_LEASE=60s`, `KNOWLEDGE_EMBEDDING_INTERVAL=2s`, and
 `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT=10s`. Provider settings are not passed to
 `web`, `knowledge-worker`, `whatsapp-worker`, `waha-harness`, or
-`embedding-harness`; the harness needs no credentials.
+`embedding-harness`; the harness needs no credentials. These settings remain
+dark configuration only while Gate 3A is parked.
 
 `embedding-harness` runs `scripts/local/fake-embedding.mjs` (Node stdlib only)
 on the existing `alulum-local-core-web-tools:local` image. It listens only on
@@ -204,26 +240,17 @@ contract self-test runs without Docker:
 `scripts/local/generate-env.sh` emits and preserves the embedding defaults and
 blank provider keys (mode 600), never generates or prints real provider
 secrets, and never overwrites an existing user value. Real Voyage/NeuralWatt
-credentials and external base URLs are owner-supplied only for an explicit
-evaluation checkpoint, never in the default stack or CI.
+credentials and external base URLs are out of scope while Gate 3A is parked;
+no provider or evaluation calls are authorized, and none belong in the default
+stack or CI.
 
-Backfill/status/evaluation CLI flow (merged binaries; dry run first, no
-provider calls on `--dry-run`):
-```bash
-make local-config
-make local-up
-make local-embed ARGS='status'
-make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111 --dry-run'
-make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111'
-make local-embed ARGS='requeue --profile 11111111-1111-4111-8111-111111111111'
-```
-Profiles are seeded as candidates by migration `000015`; activation/cutover is
-a separate owner checkpoint, never changed by default acceptance. In the merged
-repo `services/api/cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` are
-present: `make local-test` checks the static dark wiring, runs the harness
-contract self-test, starts `embedding-harness`, and asserts the runtime
-embedding worker; CI's `local-stack` job runs `make local-embedding-test` with
-the SKIP fallback only for a checkout missing those binaries.
+Backfill/status/evaluation CLI flow is parked under owner park e5508: do not run
+`backfill`, `requeue`, `evaluate`, hybrid retrieval, or the old embedding
+acceptance hook, and do not claim a technical PASS or final 62-row evaluation.
+Profiles seeded as candidates by migration `000015` remain inactive;
+activation/cutover is not approved. The default/local CI contract keeps
+`KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only retrieval, dark code disabled, and
+no further provider/evaluation calls.
 Ownership boundary: Rig owns Compose/overrides, harness, env generation,
 acceptance/reset scripts, Makefile, CI, local guide, and API Dockerfile worker
 packaging; Anvil owns Go embedding providers, worker, backfill/evaluation CLI,
@@ -272,9 +299,14 @@ When `KNOWLEDGE_A38=1`, Make and acceptance add the test-only Compose override
 `/contracts` with `AGENT_CONTRACTS_DIR=/contracts`, sets `PYTHONPATH=/app`,
 `E2E_ADK_HOST=0.0.0.0`, `E2E_ADK_PORT=8081`, and deterministic no-live-provider
 values. The override adds no host port and does not bake the script into the
-image. No manual SQL writes, MFA bypass, RBAC changes, or live provider calls
-are used by A38; the separate K9 worker readiness SQL fixture is explicitly not
-A38.
+image. The default ADK image bakes `/app/packages/contracts` and sets
+`AGENT_CONTRACTS_DIR=/app/packages/contracts` in image ENV. The A38/WAHA test
+overrides intentionally bind-mount repository root contracts at `/contracts`
+and set `AGENT_CONTRACTS_DIR=/contracts`; do not add a default Compose override
+for that split. ADK local Compose healthcheck uses `/health/ready` (config and
+engine health), not `/health/live`. No manual SQL writes, MFA bypass, RBAC
+changes, or live provider calls are used by A38; the separate K9 worker
+readiness SQL fixture is explicitly not A38.
 
 Evidence files under `EVIDENCE_DIR` include `knowledge.txt`,
 `knowledge-worker-fixture.txt`, and `knowledge-a38.txt` in addition to the
@@ -296,7 +328,9 @@ event/counter/ID/outcome fields only and never log API keys, control tokens,
 HMAC secrets, headers, webhook bodies, or message text.
 
 `whatsapp-worker` uses the same API image with entrypoint `/app/whatsapp-worker`
-and healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`. The binary is
+and binary healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`
+(timeout `5s`): loads worker config and proves PostgreSQL `SELECT 1` with 3s
+open/query budgets; it never calls WAHA/ADK and never logs secrets. The binary is
 packaged from `services/api/cmd/whatsapp-worker`, which is present in the
 merged repo; `services/api/Dockerfile` builds and copies it (with a conditional
 fallback for an older checkout missing the file). Default Compose/local-up and
@@ -308,7 +342,9 @@ Default worker environment (matching section 5 of the Gate 3 contract):
 `WAHA_HTTP_TIMEOUT=10s`, `WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker`,
 `WHATSAPP_WORKER_BATCH=5`, `WHATSAPP_WORKER_INTERVAL=2s`,
 `WHATSAPP_WORKER_LEASE=30s`, `WHATSAPP_WORKER_RETRY_INTERVAL=5s`,
-`WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=10s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`,
+`WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=25s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`,
+`stop_grace_period: 30s` (covers worst-case inbound `5 x 5s = 25s` and outbox
+`WAHA_HTTP_TIMEOUT 10s + detached outbox transaction 10s = 20s`),
 plus `DATABASE_URL`, `APP_ENV`, `LOG_LEVEL`, `AGENT_RUNTIME_URL`,
 `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN`,
 `AGENT_RUNTIME_TIMEOUT`, `WAHA_API_KEY`, and `WAHA_SESSION`.
@@ -334,12 +370,16 @@ overrides worker values to `WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker`,
 `WHATSAPP_WORKER_BATCH=5`, `WHATSAPP_WORKER_INTERVAL=1s`,
 `WHATSAPP_WORKER_LEASE=10s`, `WHATSAPP_WORKER_RETRY_INTERVAL=1s`,
 `WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=5s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`, and
-`WAHA_HTTP_TIMEOUT=2s`. No host ports change. Default `make local-up` and
+`WAHA_HTTP_TIMEOUT=2s`. These shortened values are test-only for the disposable
+deterministic stack and do not redefine the production/default contract
+(`25s` shutdown timeout, `30s` grace); acceptance asserts the base defaults
+separately. No host ports change. Default `make local-up` and
 `KNOWLEDGE_A38=0` never include these deterministic mounts or a live provider.
 `acceptance-waha.sh` requires `services/api/cmd/whatsapp-worker/main.go`; it is
 present in the merged repo, and CI's `local-stack` job runs
 `make local-waha-test` (with a SKIP fallback only when that file is absent from
-a checkout).
+a checkout). Gate 3A embedding acceptance is parked (e5508) and is not a
+current validation claim.
 
 Optional manual real-WAHA override: `deployments/compose/docker-compose.waha.yml`
 adds `waha-real` using pinned image `devlikeapro/waha:chrome-2026.11.1` (exact

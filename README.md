@@ -8,8 +8,8 @@ A modular education service platform with WhatsApp AI customer service as its fi
 - **Core backend:** Go + Gin
 - **Agent runtime:** Python + Google Agent Development Kit (ADK)
 - **Database:** PostgreSQL + pgvector
-- **Queue/cache:** Redis
-- **Object storage:** Cloudflare R2 (future; v1 uses filesystem storage)
+- **Queue/cache:** PostgreSQL is the authoritative queue/state store; Redis is a non-authoritative monitoring/cache service
+- **Knowledge storage:** local filesystem named volume `knowledgedata`, included in encrypted backups; Cloudflare R2 remains a future option with no active application adapter
 - **WhatsApp:** WAHA initially; adapter boundary for a future WhatsApp Business Cloud API integration
 - **Deployment:** Docker Compose on an Ubuntu VPS
 - **Repository:** Monorepo; independently built and deployed containers
