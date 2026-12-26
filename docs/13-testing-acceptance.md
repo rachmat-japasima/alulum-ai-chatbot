@@ -3,7 +3,7 @@
 ## 1. Test layers
 
 - Unit tests: domain logic, authorization, parsing, adapters.
-- Integration tests: PostgreSQL, Redis, R2 adapter, ADK gateway.
+- Integration tests: PostgreSQL, Redis where applicable, local filesystem storage, ADK gateway; R2 adapter tests only if/when that future adapter is approved and added.
 - Contract tests: OpenAPI, JSON Schema, streaming events.
 - End-to-end tests: dashboard and WhatsApp flows.
 - Security tests: RBAC, scope isolation, prompt injection, webhook validation.

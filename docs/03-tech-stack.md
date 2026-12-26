@@ -12,7 +12,7 @@
 | Database | PostgreSQL | Application data |
 | Vector search | pgvector | Semantic retrieval |
 | Cache/queue | Redis | Cache, lock, job queue |
-| Object storage | Cloudflare R2 | Dokumen dan media |
+| Object storage | v1: local filesystem named volume (approved); Cloudflare R2 future candidate (not implemented) | Dokumen dan media; v1 disimpan di filesystem lokal yang dicakup backup terenkripsi WS2 |
 | WhatsApp | WAHA | Channel adapter tahap awal |
 | Reverse proxy | Caddy atau Nginx | TLS dan routing |
 | Deployment | Docker Compose | Container orchestration satu VPS |
