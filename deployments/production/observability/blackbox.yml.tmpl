@@ -1,0 +1,29 @@
+# Blackbox exporter probes for internal readiness and the public TLS endpoint.
+# __PRODUCTION_HOSTNAME__ is rendered inside the container from the owner's
+# runtime environment; rendered config stays in container /tmp only.
+modules:
+  http_ready:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes:
+        - 200
+      headers:
+        User-Agent: Alulum-Gate6-Blackbox
+  https_tls:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes:
+        - 200
+        - 301
+        - 302
+        - 307
+        - 308
+      tls_config:
+        server_name: "__PRODUCTION_HOSTNAME__"
+        insecure_skip_verify: false

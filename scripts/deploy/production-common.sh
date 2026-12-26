@@ -50,14 +50,27 @@ validate_release_manifest() {
   validate_digest_ref AGENT_RUNTIME_IMAGE "$agent"
 }
 
+validate_alert_contract() {
+  local file="$1" url oncall
+  url="$(env_value "$file" ALERT_WEBHOOK_URL)"
+  oncall="$(env_value "$file" ALERT_ONCALL_NAME)"
+  [[ "$url" == https://* ]] || fail "ALERT_WEBHOOK_URL must be an HTTPS URL"
+  [[ "$url" != *__OWNER_* && "$url" != *[[:space:]]* ]] \
+    || fail "ALERT_WEBHOOK_URL must be configured without placeholders/whitespace"
+  [[ "$oncall" =~ ^[A-Za-z0-9._-]{1,64}$ && "$oncall" != __OWNER_* ]] \
+    || fail "ALERT_ONCALL_NAME must be a configured simple on-call slug"
+}
+
 validate_base_env() {
   local file="$1"
   [[ -f "$file" && -r "$file" ]] || fail "production base env file is not readable"
   local key value
-  for key in CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE; do
+  for key in CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE \
+    PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE; do
     value="$(env_value "$file" "$key")"
     validate_digest_ref "$key" "$value"
   done
+  validate_alert_contract "$file"
 }
 
 render_merged_env() {
@@ -86,11 +99,25 @@ apply_release() {
 }
 
 prepare_deploy_paths() {
-  local deploy_dir="$1"
+  local deploy_dir="$1" rel
   [[ -n "$deploy_dir" ]] || fail "PRODUCTION_DEPLOY_DIR is required"
   [[ "$deploy_dir" == /* ]] || fail "PRODUCTION_DEPLOY_DIR must be an absolute path"
   [[ -d "$deploy_dir" ]] || fail "production deploy directory does not exist"
   [[ -f "$deploy_dir/docker-compose.yml" ]] || fail "production compose file is missing from deploy directory"
   [[ -f "$deploy_dir/Caddyfile" ]] || fail "production Caddyfile is missing from deploy directory"
-  install -d -m 700 "$deploy_dir/releases"
+  for rel in \
+    observability/prometheus.yml \
+    observability/alerts.yml \
+    observability/blackbox.yml.tmpl \
+    observability/alertmanager.yml.tmpl \
+    observability/render-template.sh \
+    scripts/observability/backup-metrics-lib.sh \
+    scripts/observability/backup-failure-hook.sh \
+    scripts/observability/backup-with-metrics.sh \
+    scripts/observability/scan-logs.sh \
+    scripts/observability/test-alert.sh; do
+    [[ -f "$deploy_dir/$rel" ]] || fail "production observability file is missing from deploy directory: $rel"
+  done
+  install -d -m 700 "$deploy_dir/releases" "$deploy_dir/observability" "$deploy_dir/observability/textfile" "$deploy_dir/scripts/observability"
+  chmod 700 "$deploy_dir/observability/textfile" || fail "cannot secure observability textfile directory"
 }

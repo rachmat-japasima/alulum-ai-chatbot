@@ -1,0 +1,410 @@
+# Production alert rules for Gate 6/D5. All probes and metrics are internal;
+# no annotation contains secrets, message content, or credentials.
+groups:
+  - name: alulum-gate6-readiness
+    rules:
+      - alert: AlulumApiReadinessFailed
+        expr: probe_success{job="blackbox_api_ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: api
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: API canonical readiness failed
+          description: "Blackbox probe of http://api:8080/health/ready returned not-success for 2m (PostgreSQL, schema 16, or draining state)."
+
+      - alert: AlulumWebReadinessFailed
+        expr: probe_success{job="blackbox_web_ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: web
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: Web canonical readiness failed
+          description: "Blackbox probe of http://web:3000/api/health/ready returned not-success for 2m; web liveness is tracked separately and is not the readiness contract."
+
+      - alert: AlulumAdkReadinessFailed
+        expr: probe_success{job="blackbox_adk_ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: agent-runtime
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: ADK canonical readiness failed
+          description: "Blackbox probe of http://agent-runtime:8081/health/ready returned not-success for 2m (configuration or engine health)."
+
+      - alert: AlulumApiMonitoringUnavailable
+        expr: alulum_monitoring_up == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: API monitoring snapshot is unavailable
+          description: "The API reports alulum_monitoring_up=0 for 5m; check API logs and database connectivity."
+
+      - alert: AlulumPostgresUnavailable
+        expr: alulum_postgres_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: postgres
+          runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
+        annotations:
+          summary: PostgreSQL check failed
+          description: "The API metric reports PostgreSQL unavailable for 2m."
+
+      - alert: AlulumAgentRuntimeNotReady
+        expr: alulum_agent_runtime_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: agent-runtime
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: Agent runtime reports not ready
+          description: "ADK internal metrics report readiness false; check config and engine readiness gauges."
+
+      - alert: AlulumAgentRuntimeConfigNotReady
+        expr: alulum_agent_runtime_config_ready == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: agent-runtime
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: ADK configuration readiness false
+          description: "ADK reports configuration readiness false for 2m."
+
+      - alert: AlulumAgentRuntimeEngineNotReady
+        expr: alulum_agent_runtime_engine_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: agent-runtime
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: ADK engine readiness false
+          description: "ADK reports engine readiness false for 2m."
+
+      - alert: AlulumRedisUnavailableDegraded
+        expr: alulum_redis_up == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: redis
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: Redis unavailable (degraded, not API readiness failure)
+          description: "D11: Redis is non-authoritative cache/monitoring. API/web readiness must remain 200; investigate monitoring partial/degraded status."
+
+  - name: alulum-gate6-scrape-targets
+    rules:
+      - alert: AlulumScrapeTargetDown
+        expr: up{job=~"prometheus|alertmanager|node_exporter|blackbox_exporter|api_metrics|agent_runtime_metrics|knowledge_worker_metrics|embedding_worker_metrics|whatsapp_worker_metrics"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: observability
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Prometheus scrape target unavailable
+          description: "Scrape target {{ $labels.job }} / {{ $labels.instance }} has been down for 2m."
+
+      - alert: AlulumApiOrAdkScrapeDown
+        expr: up{job=~"api_metrics|agent_runtime_metrics"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: api
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: API or ADK metrics endpoint unavailable
+          description: "The internal metrics endpoint for {{ $labels.job }} has been down for 5m; canonical health may also be failing."
+
+      - alert: AlulumWorkerTargetDown
+        expr: up{job=~"knowledge_worker_metrics|embedding_worker_metrics|whatsapp_worker_metrics"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: workers
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Worker metrics target unavailable
+          description: "Worker metrics target {{ $labels.job }} has been down for 5m; check worker container state and METRICS_ADDR /internal/metrics."
+
+  - name: alulum-gate6-workers
+    rules:
+      - alert: AlulumWorkerLoopStalled
+        expr: (time() - alulum_worker_last_success_timestamp_seconds{worker=~"knowledge-worker|knowledge-embedding-worker|whatsapp-worker-inbound|whatsapp-worker-outbox"} > 600) and on(worker) alulum_worker_enabled{worker=~"knowledge-worker|knowledge-embedding-worker|whatsapp-worker-inbound|whatsapp-worker-outbox"} == 1
+        for: 5m
+        labels:
+          severity: critical
+          service: workers
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Enabled worker loop has no successful cycle
+          description: "Worker {{ $labels.worker }} is enabled but has not recorded a successful cycle for more than 10m. Embedding rules only fire when enabled; Gate 3A remains parked FTS-only."
+
+      - alert: AlulumWorkerErrorsIncreasing
+        expr: rate(alulum_worker_errors_total[15m]) > 0 and on(worker) alulum_worker_enabled == 1
+        for: 10m
+        labels:
+          severity: warning
+          service: workers
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Worker errors are increasing
+          description: "Worker {{ $labels.worker }} is enabled and has recorded errors over the last 15m."
+
+  - name: alulum-gate6-queues
+    rules:
+      - alert: AlulumInboundDeadLetters
+        expr: alulum_inbound_dead_lettered_24h > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Inbound WhatsApp jobs reached dead-letter state
+          description: "Inbound jobs dead-lettered in the last 24h: {{ $value }}. Inspect/classify safely; do not bulk or auto-requeue; delivery_ambiguous must never auto-resend (WS6 tooling pending)."
+
+      - alert: AlulumOutboxDeadLetters
+        expr: alulum_outbox_dead_lettered_24h > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Outbound message outbox reached dead-letter state
+          description: "Outbox rows dead-lettered in the last 24h: {{ $value }}. Inspect/classify safely; do not bulk or auto-requeue; delivery_ambiguous must never auto-resend."
+
+      - alert: AlulumInboundExpiredLeases
+        expr: alulum_inbound_expired_leases > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Inbound WhatsApp leases expired
+          description: "{{ $value }} inbound job lease(s) expired; inspect worker health and safe lease recovery."
+
+      - alert: AlulumOutboxExpiredLeases
+        expr: alulum_outbox_expired_leases > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Outbox leases expired
+          description: "{{ $value }} outbox lease(s) expired; inspect worker health and delivery state."
+
+      - alert: AlulumInboundQueueAgeHigh
+        expr: alulum_inbound_oldest_queued_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Inbound queue oldest job exceeded 300s
+          description: "Oldest queued inbound job age is {{ $value }}s (>300s accepted threshold)."
+
+      - alert: AlulumOutboxPendingAgeHigh
+        expr: alulum_outbox_oldest_pending_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          service: whatsapp
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Outbox oldest pending message exceeded 300s
+          description: "Oldest pending outbox age is {{ $value }}s (>300s accepted threshold)."
+
+      - alert: AlulumAgentRunActiveAgeHigh
+        expr: alulum_agent_runs_oldest_active_age_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+          service: agents
+          runbook: deployments/production/OBSERVABILITY.md#dead-letter-triage
+        annotations:
+          summary: Oldest active agent run exceeds 15m
+          description: "Oldest active agent run age is {{ $value }}s; check run recovery and provider/runtime health."
+
+      - alert: AlulumAgentRunsFailed24h
+        expr: alulum_agent_runs_failed_24h > 0 or alulum_agent_runs_timed_out_24h > 0
+        for: 10m
+        labels:
+          severity: warning
+          service: agents
+          runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
+        annotations:
+          summary: Agent runs failed or timed out in the last 24h
+          description: "Failed={{ $value }}; inspect safe structured error codes (never prompts/message content)."
+
+      - alert: AlulumKnowledgeAttentionItems
+        expr: alulum_knowledge_attention_count > 0
+        for: 15m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Knowledge items need attention
+          description: "{{ $value }} knowledge item(s) are in an attention state; inspect admin read surface. Gate 3A remains FTS-only."
+
+  - name: alulum-gate6-backup
+    rules:
+      - alert: AlulumBackupFailed
+        expr: alulum_backup_failed == 1
+        for: 1m
+        labels:
+          severity: critical
+          service: backup
+          runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
+        annotations:
+          summary: Production backup reported failure
+          description: "The WS2 backup hook/wrapper recorded alulum_backup_failed=1; inspect safe run/step labels and encrypted backup logs. Offsite failure is fail-closed."
+
+      - alert: AlulumBackupSuccessStale
+        expr: time() - alulum_backup_last_success_timestamp_seconds > 100800
+        for: 5m
+        labels:
+          severity: critical
+          service: backup
+          runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
+        annotations:
+          summary: No successful backup within 28h
+          description: "Last successful backup is older than 28h (RPO target is <=24h with a 4h alert margin). Verify the scheduler, offsite transfer, and backup failure hook."
+
+      - alert: AlulumBackupSuccessMetricMissing
+        expr: absent(alulum_backup_last_success_timestamp_seconds) == 1
+        for: 10m
+        labels:
+          severity: critical
+          service: backup
+          runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
+        annotations:
+          summary: Backup success metric is missing
+          description: "No alulum_backup_last_success_timestamp_seconds series is exposed via node-exporter textfile; backups are not proven to run."
+
+  - name: alulum-gate6-capacity-tls-waha
+    rules:
+      - alert: AlulumRootDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Root filesystem available space below 15%
+          description: "Root filesystem available is {{ $value | humanizePercentage }}; clean old logs/backups only through approved procedures and check volume growth."
+
+      - alert: AlulumRootDiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"}) < 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: host
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Root filesystem available space below 5%
+          description: "Root filesystem available is {{ $value | humanizePercentage }}; stop nonessential writes under owner approval and follow capacity recovery."
+
+      - alert: AlulumMemoryAvailableLow
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Host available memory below 15%
+          description: "Available memory is {{ $value | humanizePercentage }} of total for 10m; inspect container limits and OOM/restart metrics."
+
+      - alert: AlulumMemoryAvailableCritical
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.08
+        for: 5m
+        labels:
+          severity: critical
+          service: host
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Host available memory below 8%
+          description: "Available memory is {{ $value | humanizePercentage }} of total; risk of OOM. Follow owner-approved incident handling."
+
+      - alert: AlulumTlsCertificateExpiryWarning
+        expr: (probe_ssl_earliest_cert_expiry{job="blackbox_tls_expiry"} - time()) / 86400 < 21
+        for: 30m
+        labels:
+          severity: warning
+          service: proxy
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Public TLS certificate expires within 21 days
+          description: "Certificate expiry is {{ printf \"%.1f\" $value }} days away (21-day warning window); check Caddy ACME renewal and DNS/ports."
+
+      - alert: AlulumTlsCertificateExpiryCritical
+        expr: (probe_ssl_earliest_cert_expiry{job="blackbox_tls_expiry"} - time()) / 86400 < 7
+        for: 15m
+        labels:
+          severity: critical
+          service: proxy
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Public TLS certificate expires within 7 days
+          description: "Certificate expiry is {{ printf \"%.1f\" $value }} days away (7-day critical window); renew/test the approved ACME path immediately."
+
+      - alert: AlulumWahaUnavailable
+        expr: alulum_waha_configured == 1 and alulum_waha_ok == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: waha
+          runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
+        annotations:
+          summary: WAHA connection is not OK
+          description: "WAHA is configured but API metrics report waha_ok=0 for 5m; check WAHA/session state without enabling a public dashboard or logging QR/session material."
+
+      - alert: AlulumWahaStale
+        expr: alulum_waha_configured == 1 and alulum_waha_stale == 1
+        for: 5m
+        labels:
+          severity: warning
+          service: waha
+          runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
+        annotations:
+          summary: WAHA observation is stale
+          description: "API metrics report waha_stale=1 beyond the configured 120s threshold; inspect the cached observation path and reconnect policy."
+
+      - alert: AlulumWahaObservedBeyondThreshold
+        expr: alulum_waha_configured == 1 and (time() - alulum_waha_observed_timestamp_seconds) > alulum_waha_stale_after_seconds
+        for: 5m
+        labels:
+          severity: warning
+          service: waha
+          runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
+        annotations:
+          summary: WAHA last observation is older than its stale threshold
+          description: "Observed timestamp age exceeds alulum_waha_stale_after_seconds (default 120s) for 5m; verify monitoring/WAHA observation freshness."
+
+      - alert: AlulumEmbeddingConfiguredUnexpectedly
+        expr: alulum_embedding_enabled == 1
+        for: 5m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Embedding enabled outside Gate 3A park
+          description: "alulum_embedding_enabled=1 while Gate 3A is parked FTS-only (e5508); verify owner decision and provider/embedding flags immediately."

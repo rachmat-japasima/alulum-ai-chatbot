@@ -1,0 +1,38 @@
+# Alertmanager webhook receiver template. __ALERT_WEBHOOK_URL__ and
+# __ALERT_ONCALL_NAME__ are rendered inside the container from owner-supplied
+# runtime environment values; never commit or log the rendered URL.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: "owner-webhook-__ALERT_ONCALL_NAME__"
+  group_by:
+    - alertname
+    - service
+    - severity
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: "owner-webhook-__ALERT_ONCALL_NAME__"
+      repeat_interval: 1h
+
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal:
+      - alertname
+      - service
+
+receivers:
+  - name: "owner-webhook-__ALERT_ONCALL_NAME__"
+    webhook_configs:
+      - url: "__ALERT_WEBHOOK_URL__"
+        send_resolved: true
+        max_alerts: 20
+        http_config:
+          follow_redirects: false

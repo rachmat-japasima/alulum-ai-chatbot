@@ -1,151 +1,170 @@
 # 16 — Monitoring, Logging, and Operations
 
+This document reflects the WS5 Gate 6 observability contract. **Gate 6 remains
+CLOSED / NOT APPROVED**: production deployment, alert channel configuration,
+activation, and live test alerts require separate owner approval. See
+[`deployments/production/OBSERVABILITY.md`](../deployments/production/OBSERVABILITY.md)
+for the concrete Compose stack, configuration validation, alert catalog, runbooks,
+owner inputs, and activation procedure.
+
 ## 1. Objectives
 
-- Detect service failures before users report them.
-- Trace a message from channel ingress through agent execution to delivery.
-- Monitor cost and latency of external model providers.
-- Detect stuck queues and failed knowledge ingestion.
-- Support recovery from container or VPS restart.
+- Detect API/web/ADK readiness failures, worker stalls, queue/dead-letter growth,
+  backup failure, capacity pressure, TLS expiry, and WAHA problems before users
+  report them.
+- Correlate a message from channel ingress through agent execution to delivery
+  using `request_id`/`trace_id` without exporting sensitive content.
+- Keep observability internal-only and non-authoritative dependencies (Redis)
+  from blocking auth-first startup/readiness.
+- Support recovery from container/VPS restart, backup failure, dirty migration,
+  and prior-image rollback with owner approval.
 
-## 2. Health endpoints
+## 2. Health endpoints (canonical)
 
-Go:
-- `/health/live`: process is alive.
-- `/health/ready`: required dependencies are available.
+- **Go API:** `/health/live` is process liveness; `/health/ready` requires
+  PostgreSQL, exact migration schema `16`, and not-draining. Redis is not a
+  readiness dependency (D11); `/health/ready` remains `200` during a Redis
+  outage, and monitoring reports partial/degraded status. API has no Redis
+  `depends_on` startup gate.
+- **Web:** `/api/health/live` is process liveness; `/api/health/ready` proxies Go
+  readiness and returns `200 {"status":"ok"}` or an error/503; `/api/health` is a
+  compatibility alias only and must not be used or documented as a process
+  healthcheck.
+- **ADK runtime:** `/health/live` and `/health/ready` are internal; readiness
+  verifies required configuration and engine health without making LLM/provider
+  calls. Compose healthchecks use `/health/ready`.
+- **Workers:** `/app/knowledge-worker healthcheck`, `/app/knowledge-embedding-worker healthcheck`,
+  and `/app/whatsapp-worker healthcheck` verify configuration/storage/PostgreSQL
+  `SELECT 1` (binary healthchecks). They are not message/prompt processing.
+- **Infrastructure:** PostgreSQL healthy; Redis ping is monitored but non-fatal
+  for API readiness; WAHA status is observed through API metrics and bounded
+  read-only probes. Do not expose detailed dependency diagnostics publicly.
+- **Observability:** Prometheus, Alertmanager, node-exporter, and
+  blackbox-exporter run internal-only on the `backend` network with no host
+  ports; Caddy denies public `/internal` and `/internal/*`.
 
-Python ADK:
-- Internal liveness and readiness endpoints.
-- Readiness should verify required configuration and dependencies without making expensive LLM calls.
-
-Web:
-- Container health check or lightweight route.
-
-Infrastructure:
-- PostgreSQL readiness.
-- Redis ping.
-- WAHA connection status through adapter health check.
-
-Do not expose detailed dependency diagnostics publicly.
-
-## 3. Structured logging
+## 3. Structured logging and redaction
 
 Use JSON logs with:
-- `timestamp`
-- `level`
-- `service`
-- `environment`
-- `request_id`
-- `trace_id`
-- `conversation_id` (where safe)
-- `execution_id`
-- `channel`
-- `event`
-- `duration_ms`
-- `error_code`
+- `timestamp`, `level`, `service`, `environment`, `event`
+- `request_id`, `trace_id`
+- `conversation_id`, `execution_id`, `channel` only where safe
+- `duration_ms`, `error_code` (stable codes, not raw payloads)
 
 Never log:
-- API keys or passwords.
-- Full authorization headers.
-- Raw session cookies.
-- Hidden prompts or private chain-of-thought.
-- Full personal message content by default.
-- Unredacted sensitive documents.
+- API keys, passwords, webhook URLs/credentials, or provider tokens.
+- Full authorization headers, raw session cookies, or raw auth `session_id`
+  values. Auth session IDs are opaque credentials; never log them raw. Durable
+  audit records/tables may store session references under their protected access
+  controls and are separate from logs. Metrics are aggregate only.
+- Hidden prompts, private chain-of-thought, full personal message content, or
+  unredacted sensitive documents by default.
 
-## 4. Metrics
+Log rotation/retention: production Compose uses `json-file` with `max-size:
+10m`, `max-file: 5`; local Compose uses `max-size: 10m`, `max-file: 3`.
+`scripts/observability/scan-logs.sh` scans runtime logs for secret-bearing env
+values and raw `session_id`/secret patterns, fails closed, and never prints
+matching lines or secrets.
 
-### Application
-- HTTP request count, latency, and error rate.
-- Active conversations.
-- Inbound/outbound message counts.
-- Webhook deduplication count.
-- Message delivery success/failure.
-- Queue depth and oldest job age.
-- Retry and dead-letter counts.
+## 4. Metrics (internal contract)
 
-### Agent
-- Execution count and success/failure.
-- End-to-end agent latency.
-- Tool call count, latency, and error rate.
-- LLM provider/model usage.
-- Token usage and estimated cost where available.
-- Fallback rate.
-- Retrieval hit and evidence insufficiency rate.
+All metrics endpoints are private backend-network only; no external telemetry
+sink or trace export is configured.
 
-### Knowledge
-- Upload and processing count.
-- OCR failure rate.
-- Pending review age.
-- Publication failures.
-- Retrieval latency.
+- **API `/internal/metrics` (port 8080):** monitoring/PostgreSQL/Redis health,
+  WAHA configured/ok/stale/observed/stale-after thresholds, inbound/outbox queue
+  counts/dead-letters/expired leases/oldest age, agent run counts/failures/
+  timeouts/active age, knowledge attention count/age, and
+  `alulum_embedding_enabled` (must be `0` while Gate 3A is parked FTS-only).
+- **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
+  `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
+- **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
+  last success timestamp, cycles/errors counters, and last batch items for
+  knowledge, embedding (dark/parked), WhatsApp inbound, and WhatsApp outbox.
+- **Infrastructure:** node-exporter host CPU/memory/disk/filesystem metrics plus
+  textfile metrics from WS5 backup hook/wrapper (`alulum_backup_failed`,
+  `alulum_backup_last_success_timestamp_seconds`,
+  `alulum_backup_last_failure_timestamp_seconds`, safe failure info labels).
+- Prometheus retention is 15 days while the container runs; Prometheus and
+  Alertmanager use ephemeral container storage (not WS2 backup scope). No named
+  volume was added.
 
-### Infrastructure
-- CPU, memory, disk, network.
-- PostgreSQL connections, slow queries, storage.
-- Redis memory and queue health.
-- Container restart count.
-- R2 operation failures where observable.
+## 5. Tracing and correlation
 
-## 5. Tracing
+Propagate `request_id` and `trace_id` through Caddy/Next ingress, Go API, queue
+jobs, ADK execution, tool/API calls, and WhatsApp outbound calls. Structured logs
+and audit events use these IDs for correlation. There is no external trace
+collector/exporter in v1; do not add one that exposes private content or secrets
+without owner review.
 
-Propagate `trace_id` across:
-- Reverse proxy.
-- Go API.
-- Queue job.
-- ADK execution.
-- Tool/API calls.
-- WhatsApp outbound call.
+## 6. Alerts and thresholds (D5)
 
-Use OpenTelemetry-compatible instrumentation where practical. Do not make observability infrastructure a blocker for the first functional milestone, but preserve trace context from the beginning.
+Rules and runbook links are in
+[`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml);
+Alertmanager delivers generic HTTPS webhook notifications with
+`send_resolved: true`, grouping by alertname/service/severity, repeat intervals
+`4h` (`1h` critical), and critical→warning inhibition per alert/service. Owner
+channel URL and named on-call slug remain owner inputs; never commit/print them.
 
-## 6. Alerts
+Accepted threshold baseline:
 
-Initial alert candidates:
-- API or ADK readiness failure.
-- PostgreSQL unavailable.
-- Redis unavailable.
-- WAHA disconnected.
-- Queue oldest-job age above agreed threshold.
-- Dead-letter queue non-empty.
-- Repeated LLM provider failures.
-- Disk usage approaching capacity.
-- Backup job failure.
-- Unusual authentication failures.
+- API/web/ADK canonical readiness failure: 2m, critical.
+- Worker loop no successful cycle while enabled: >600s for 5m, critical;
+  worker scrape target down: 5m, warning.
+- Inbound/outbox dead letters or expired leases >0 for 5m, critical.
+- Oldest inbound queued / outbox pending age >300s (`MONITORING_QUEUE_AGE_WARN_SECONDS=300`)
+  for 5m, warning; oldest active agent run >900s warning.
+- WAHA unavailable `waha_ok=0` for 5m critical; stale flag beyond
+  `MONITORING_WAHA_STALE_SECONDS=120` for 5m warning.
+- Redis unavailable for 5m warning/degraded only; API/web readiness must remain
+  200 (D11).
+- Backup failure `alulum_backup_failed=1` for 1m critical; no successful backup
+  >28h (RPO target <=24h) for 5m critical; success metric absent for 10m
+  critical.
+- Root disk available <15% warning / <5% critical; available memory <15%
+  warning / <8% critical.
+- TLS certificate expiry <21 days warning / <7 days critical.
+- Embedding unexpectedly enabled (`alulum_embedding_enabled=1`) warning while
+  Gate 3A is owner-parked under e5508 (production remains FTS-only with
+  `KNOWLEDGE_EMBEDDING_ENABLED=false`; no provider/evaluation calls).
 
-Set numeric thresholds after observing baseline behavior.
+The full table and operator actions are in `OBSERVABILITY.md`; runbooks cover
+readiness/Redis degraded, backup failure/restore, worker loop/target down,
+dead-letter triage, dirty migration, image rollback, WAHA reconnect, capacity/TLS,
+log scan, and owner-approved synthetic alert testing.
 
 ## 7. Backup and recovery
 
-- Automated PostgreSQL backups to storage outside the VPS.
-- Encrypt backups.
-- Define retention policy.
-- Test restore on a separate environment.
-- Back up required configuration and migration history.
-- R2 lifecycle/versioning policy as appropriate.
-- Redis should be treated as recoverable transient infrastructure unless a specific durable queue configuration is chosen.
-- Ensure pending jobs can be reconstructed from durable database/outbox records.
+WS2 encrypted backup/restore/drill and retention policy are referenced from
+`deployments/production/BACKUP-RESTORE.md` on the WS2/WS3 workstream. Backup
+wrapper/hook integration records Prometheus textfile metrics and fails closed on
+encryption/offsite verification failure; RPO target is `<=24h` (RPO `0` with
+writers stopped for pre-migration backup), RTO design target `<=60 minutes` on
+a prepared host. Redis remains non-authoritative/recreate-empty as documented in
+WS2; do not treat an unverified local backup as offsite success.
 
 ## 8. Operational runbooks
 
-Create runbooks for:
-- Restarting a service.
-- Rolling back an image.
-- Database backup and restore.
-- WAHA session reconnection.
-- ADK provider failure.
-- Queue backlog and dead-letter inspection.
-- Disk pressure.
-- Certificate renewal.
-- Rotating service credentials.
+Do not manually bypass controls. Detailed steps with exact commands and owner
+approval gates live in `deployments/production/OBSERVABILITY.md`:
+
+- API/web/ADK readiness and Redis degraded (D11).
+- Worker loop stalled/target down.
+- Dead-letter triage: read-only classify, never bulk/auto-requeue,
+  `delivery_ambiguous` never auto-resend; WS6 requeue tooling pending.
+- Backup failure and verified restore.
+- Dirty migration / schema 16 repair / forward-fix policy.
+- Image rollback (existing rollback script; no volume deletion).
+- WAHA reconnect without public dashboard/QR/session logs; stop worker under
+  approval, verify internal session status, resume; ambiguous outbox remains
+  dead-lettered for WS6.
+- Disk/RAM pressure, TLS expiry, and log rotation/secret-free log scan.
 
 ## 9. Cost monitoring
 
-Track model/provider usage by:
-- provider
-- model
-- agent
-- execution
-- channel
-- date
-
-Do not assume token/cost fields are always available. Mark estimates as estimates and record the pricing configuration used for calculation.
+Track provider/model usage only from non-secret aggregate metrics/logs where the
+application exposes them; do not assume token/cost fields are always available
+and do not send prompts/message content to an external cost service. Mark any
+cost estimate as an estimate and record its pricing configuration. Provider
+calls and cost dashboards remain owner-controlled; Gate 3A embedding provider
+calls are parked under e5508.

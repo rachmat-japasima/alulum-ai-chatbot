@@ -205,6 +205,7 @@ services:
       KNOWLEDGE_WORKER_INTERVAL: 2s
       KNOWLEDGE_WORKER_LEASE: 60s
       KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: 10s
+      METRICS_ADDR: ":9090"
       <<: *prod-knowledge-env
     volumes:
       - knowledgedata:/var/lib/alulum/knowledge
@@ -245,6 +246,7 @@ services:
       KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: 200ms
       VOYAGE_API_KEY: ""
       NEURALWATT_API_KEY: ""
+      METRICS_ADDR: ":9090"
     depends_on:
       postgres:
         condition: service_healthy
@@ -283,6 +285,7 @@ services:
       WHATSAPP_WORKER_RETRY_INTERVAL: 5s
       WHATSAPP_WORKER_SHUTDOWN_TIMEOUT: 25s
       WHATSAPP_WORKER_MAX_ATTEMPTS: "5"
+      METRICS_ADDR: ":9090"
     depends_on:
       postgres:
         condition: service_healthy
@@ -392,6 +395,100 @@ services:
       start_period: 30s
     logging: *prod-logging
     networks: [edge, backend]
+
+  # WS5 internal observability stack. All services are backend-only, digest
+  # pinned, unpublished, and rotate logs via x-prod-logging. Prometheus and
+  # Alertmanager use ephemeral container storage (no new named volume, no change
+  # to WS2 backup scope); textfile metrics are a read-only host bind mount
+  # written by the WS5 backup hook/wrapper. See OBSERVABILITY.md.
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:?set PROMETHEUS_IMAGE}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.listen-address=:9090
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    expose:
+      - "9090"
+    logging: *prod-logging
+    networks: [backend]
+
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:?set ALERTMANAGER_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/alertmanager/render-template.sh"]
+    command:
+      - /etc/alertmanager/alertmanager.yml.tmpl
+      - /tmp/alertmanager.yml
+      - __ALERT_WEBHOOK_URL__
+      - ALERT_WEBHOOK_URL
+      - __ALERT_ONCALL_NAME__
+      - ALERT_ONCALL_NAME
+      - "--"
+      - /bin/alertmanager
+      - --config.file=/tmp/alertmanager.yml
+      - --storage.path=/alertmanager
+    environment:
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:?set ALERT_WEBHOOK_URL}
+      ALERT_ONCALL_NAME: ${ALERT_ONCALL_NAME:?set ALERT_ONCALL_NAME}
+    volumes:
+      - ./observability/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./observability/render-template.sh:/etc/alertmanager/render-template.sh:ro
+    expose:
+      - "9093"
+    logging: *prod-logging
+    networks: [backend]
+
+  node-exporter:
+    image: ${NODE_EXPORTER_IMAGE:?set NODE_EXPORTER_IMAGE}
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/host/textfile
+      - --web.listen-address=:9100
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro,rslave
+      - ./observability/textfile:/host/textfile:ro
+    expose:
+      - "9100"
+    logging: *prod-logging
+    networks: [backend]
+
+  blackbox-exporter:
+    image: ${BLACKBOX_EXPORTER_IMAGE:?set BLACKBOX_EXPORTER_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/blackbox-exporter/render-template.sh"]
+    command:
+      - /etc/blackbox-exporter/blackbox.yml.tmpl
+      - /tmp/blackbox.yml
+      - __PRODUCTION_HOSTNAME__
+      - PRODUCTION_HOSTNAME
+      - "--"
+      - /bin/blackbox_exporter
+      - --config.file=/tmp/blackbox.yml
+      - --web.listen-address=:9115
+    environment:
+      PRODUCTION_HOSTNAME: ${PRODUCTION_HOSTNAME:?set PRODUCTION_HOSTNAME}
+    # Stay on backend only while resolving proxy:443 through the host-published
+    # ingress port for the TLS certificate probe.
+    extra_hosts:
+      - "proxy:host-gateway"
+    volumes:
+      - ./observability/blackbox.yml.tmpl:/etc/blackbox-exporter/blackbox.yml.tmpl:ro
+      - ./observability/render-template.sh:/etc/blackbox-exporter/render-template.sh:ro
+    expose:
+      - "9115"
+    logging: *prod-logging
+    networks: [backend]
 
   # One-shot production bootstrap; opt in explicitly with --profile bootstrap.
   # Supply one-time AUTH_BOOTSTRAP_* values in the root-only production env
