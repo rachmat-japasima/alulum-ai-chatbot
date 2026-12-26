@@ -74,7 +74,7 @@ paths:
       security: []
       responses:
         '200':
-          description: Required dependencies are available
+          description: PostgreSQL and the exact required migration schema are available
           content:
             application/json:
               schema:
@@ -86,7 +86,7 @@ paths:
                   status:
                     const: ready
         '503':
-          description: Process is draining or one or more dependencies are unavailable
+          description: Process is draining or PostgreSQL/schema is unavailable (Redis outage does not fail readiness)
           content:
             application/json:
               schema:

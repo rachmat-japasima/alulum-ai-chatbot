@@ -11,6 +11,7 @@ RUN groupadd --system app && useradd --system --gid app --create-home app
 ENV AGENT_DATA_DIR=/data \
     AGENT_RUN_REGISTRY_DB=/data/adk_runs.db \
     AGENT_SESSION_DB_URL=sqlite+aiosqlite:////data/adk_sessions.db \
+    AGENT_CONTRACTS_DIR=/app/packages/contracts \
     AGENT_REQUIRE_PERSISTENT_STORAGE=true
 
 RUN mkdir -p /data \
@@ -24,6 +25,7 @@ COPY runtime ./runtime
 COPY agents ./agents
 COPY tools ./tools
 COPY sessions ./sessions
+COPY packages/contracts ./packages/contracts
 
 RUN chown -R app:app /app
 USER app

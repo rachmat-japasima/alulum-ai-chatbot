@@ -17,7 +17,7 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 - `internal/whatsapp` contains the provider-neutral channel boundary.
 - `migrations` contains reversible PostgreSQL migrations.
 
-Contracts are in `../../packages/contracts`. PostgreSQL is the source of truth. Redis is initialized and readiness-checked but is not a conversation store.
+Contracts are in `../../packages/contracts`. PostgreSQL is the source of truth and is required for readiness. Redis is optional cache/queue wiring, not a conversation store: a malformed `REDIS_URL` fails startup, but an unreachable Redis does not fail startup or `/health/ready` and is reported as degraded by the monitoring snapshot.
 
 ## Local dependencies
 
@@ -37,7 +37,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `DATABASE_URL` | yes | none | PostgreSQL URL, e.g. `postgres://alulum:alulum@localhost:5432/alulum?sslmode=disable`. API readiness verifies `schema_migrations` against the embedded migration set. |
-| `REDIS_URL` | no | `redis://localhost:6379/0` | Redis queue/cache connection |
+| `REDIS_URL` | no | `redis://localhost:6379/0` | Optional Redis queue/cache connection. Malformed URL fails startup; an outage is reported by monitoring without failing readiness. |
 | `HTTP_ADDR` | no | `:8080` | API listen address |
 | `APP_ENV` | no | `development` | Runtime environment |
 | `LOG_LEVEL` | no | `info` | Structured JSON log level |
@@ -97,7 +97,7 @@ go run ./cmd/api
 
 The API does not run migrations automatically, so replicas cannot race each other during deployment. It remains live when migration metadata is missing, dirty, or incompatible, but `/health/ready` returns `503` until the exact embedded migration version is present. Use `go run ./cmd/migrate -direction verify` or `go run ./cmd/schemaverify -expected <version>` as a deployment preflight.
 
-During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart.
+During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart. Compose `stop_grace_period` must exceed `SHUTDOWN_TIMEOUT` (minimum 16s for the default 15s timeout; 20s recommended).
 
 Current migration version is 15. Early migrations add conversation ownership, agent-run linkage, execution tool policy, durable idempotency, execution leases/heartbeats/fencing, authentication, and WhatsApp WAHA support. Migrations 12-13 add knowledge intake, validation metadata, and version notes. Migration 14 adds WAHA. Migration 15 adds Gate 3A dark embedding storage (`embedding_configs` profile registry, `knowledge_chunk_embeddings`, and `knowledge_embedding_jobs`) without activating any profile; legacy `knowledge_chunks.embedding` stays untouched and always NULL.
 
@@ -121,7 +121,9 @@ Queue and lease behavior: the worker polls `KNOWLEDGE_WORKER_INTERVAL`, claims u
 
 Extraction: TXT, MD, CSV, and DOCX sources are opened through the K2 `ObjectStore`, validated, and extracted with the configured limits. Logs contain job, version, and document IDs, attempts, fencing generation, and stable codes only. Object keys, filesystem paths, parser internals, secrets, and extracted content are never logged.
 
-Retry and failure: permanent validation or extraction errors record one stable failure code (`UNSUPPORTED_TYPE`, `EXTRACT_CORRUPT`, `EXTRACT_EMPTY`, `EXTRACT_TOO_LARGE`) and finish the job. Transient storage and database failures keep or release the lease and retry after 5s on attempt 1 and 30s on attempt 2. After the third attempt the job and version are terminal with `SOURCE_UNAVAILABLE` or `INTERNAL`. Archive cancels queued and leased jobs and increments their fencing generation. On SIGTERM or SIGINT the worker stops claiming and releases a claimed job back to the queue as retryable; the job identity is stable, so shutdown never creates a duplicate job or partial extraction.
+Retry and failure: permanent validation or extraction errors record one stable failure code (`UNSUPPORTED_TYPE`, `EXTRACT_CORRUPT`, `EXTRACT_EMPTY`, `EXTRACT_TOO_LARGE`) and finish the job. Transient storage and database failures keep or release the lease and retry after 5s on attempt 1 and 30s on attempt 2. After the third attempt the job and version are terminal with `SOURCE_UNAVAILABLE` or `INTERNAL`. Archive cancels queued and leased jobs and increments their fencing generation. On SIGTERM or SIGINT the worker stops claiming and releases a claimed job back to the queue as retryable; the job identity is stable, so shutdown never creates a duplicate job or partial extraction. Each release is bounded by `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` (default `10s`) and claims are released sequentially, so the worst-case release budget is `KNOWLEDGE_WORKER_BATCH * KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` (50s with defaults); Compose `stop_grace_period` must cover that budget or be paired with lower batch/shutdown values.
+
+The worker supports `knowledge-worker healthcheck`, which loads the worker-scoped production configuration, verifies `KNOWLEDGE_STORAGE_LOCAL_ROOT` is usable through the object store, and runs PostgreSQL `SELECT 1` with 3s open/query budgets. It prints only stable failure codes (`configuration`, `storage_unavailable`, `database_unavailable`) and has no API/JWT/Redis/WAHA config dependency.
 
 Focused worker tests:
 
@@ -138,7 +140,7 @@ The PostgreSQL-enabled run creates its own temporary schema and drops it afterwa
 
 `cmd/knowledge-embedding-worker` is a separate process from the same API image and does not mount knowledge storage. It only claims jobs when `KNOWLEDGE_EMBEDDING_ENABLED=true`; when enabled it claims queued/expired jobs per profile with `FOR UPDATE SKIP LOCKED`, leases, and fencing; validates published/non-archived status, content hash, title, unit, and non-empty content before any provider call (validity dates are ignored while indexing and always enforced at retrieval); batches transient retries up to `KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS`; and never changes document/version status on failure. Provider adapters are Voyage (`voyage-4-lite` primary, `voyage-4` evaluation comparison) and NeuralWatt OpenAI-compatible (`qwen3-embedding-8b` fallback), both 1024 dimensions; only stable codes are logged, never secrets, headers, content, or vectors.
 
-`cmd/knowledge-embedding-worker healthcheck` loads config and runs PostgreSQL `SELECT 1` with a 3s budget; it never contacts providers, prints only `configuration`/`database_unavailable`, and exits 0/non-zero for Compose healthchecks.
+`cmd/knowledge-embedding-worker healthcheck` loads the embedding-worker-scoped production config and runs PostgreSQL `SELECT 1` with a 3s budget; it never contacts providers, prints only `configuration`/`database_unavailable`, and exits 0/non-zero for Compose healthchecks. On SIGTERM/SIGINT release work is sequential per lease with `KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` each, so worst-case release budget is `KNOWLEDGE_EMBEDDING_BATCH * KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT` (160s with defaults); size Compose `stop_grace_period` to match or lower those settings.
 
 ```sh
 go run ./cmd/knowledge-embedding-worker
@@ -209,6 +211,8 @@ The inbound message and queued run are committed before ADK is called. The assis
 An identical idempotent submission in queued or running state returns `409 ACTIVE_EXECUTION` plus the original run identity and status. Completed submissions replay the final persisted answer and evidence as one SSE `text-delta`. Failed, cancelled, or timed-out submissions replay any partial persisted answer and a safe SSE `error`. Replay does not invoke ADK. A payload mismatch returns `409 IDEMPOTENCY_KEY_REUSED`. Intentional retries use a new key and may set `retry_of_run_id` to a prior failed, cancelled, or timed-out run in the same conversation.
 
 PostgreSQL is the durable idempotency and recovery source. Keys are conversation-scoped and retained for the conversation lifetime. Each ADK-connected API instance claims expired leases with `FOR UPDATE SKIP LOCKED`, queries the private runtime status endpoint, imports one terminal result, and records the decision in `agent_run_recovery_log`. A lease never authorizes another ADK submission. Runtime availability failures defer recovery without terminalizing the run. See [idempotency.md](docs/idempotency.md).
+
+`whatsapp-worker healthcheck` loads the worker-scoped production config and runs PostgreSQL `SELECT 1` with 3s open/query budgets; it never contacts WAHA or ADK and prints only `configuration`/`database_unavailable`. On shutdown the process waits up to `WHATSAPP_WORKER_SHUTDOWN_TIMEOUT` (default `10s`) for the inbound and outbox loops; an in-flight outbox send holds a shutdown-detached transaction budget of `WAHA_HTTP_TIMEOUT + 10s` (20s with default `WAHA_HTTP_TIMEOUT=10s`), so raise `WHATSAPP_WORKER_SHUTDOWN_TIMEOUT` to at least that and set Compose `stop_grace_period` above the worker timeout.
 
 The API renews execution leases every `AGENT_HEARTBEAT_INTERVAL` (default `5s`) while a run is active. The desired lease duration is `AGENT_LEASE_DURATION` (default `20s`). Recovery scans every `RECOVERY_INTERVAL`, waits until `RECOVERY_RUNTIME_GRACE` after the runtime deadline before cancelling, and processes at most `RECOVERY_BATCH_SIZE` rows per scan. PostgreSQL is authoritative even when Redis is unavailable.
 

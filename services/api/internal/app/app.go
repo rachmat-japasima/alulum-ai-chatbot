@@ -172,7 +172,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		WAHASession:           cfg.WAHASession,
 		Database:              db,
 		Schema:                database.NewSchemaChecker(db.SQL, expectedMigration),
-		Redis:                 redisClient,
 		Draining:              draining.Load,
 	})
 	return &App{

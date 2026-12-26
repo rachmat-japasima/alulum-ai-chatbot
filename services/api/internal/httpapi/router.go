@@ -59,7 +59,6 @@ type Dependencies struct {
 	WAHASession           string
 	Database              PingChecker
 	Schema                SchemaChecker
-	Redis                 PingChecker
 	Draining              func() bool
 }
 
@@ -78,7 +77,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	})
 
 	router.GET("/health/live", liveHandler)
-	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.Redis))
+	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
 	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
@@ -148,7 +147,6 @@ func readyHandler(
 	draining func() bool,
 	database PingChecker,
 	schema SchemaChecker,
-	redis PingChecker,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if draining != nil && draining() {
@@ -162,10 +160,6 @@ func readyHandler(
 			return
 		}
 		if schema == nil || schema.Check(ctx) != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
-			return
-		}
-		if redis == nil || redis.Ping(ctx) != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
 			return
 		}

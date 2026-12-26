@@ -102,6 +102,15 @@ def test_readiness_ok_when_config_and_engine_are_ready(config):
     assert response.json()["status"] == "ready"
 
 
+def test_readiness_reports_invalid_contracts_configuration(config):
+    broken = replace(config, agent_contracts_dir="/nonexistent/contracts-root")
+    with make_client(broken, FakeEngine([])) as client:
+        response = client.get("/health/ready")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["config"] == "invalid"
+
+
 def test_run_requires_bearer_token(config):
     with make_client(config, FakeEngine(completed_events())) as client:
         response = client.post("/internal/v1/runs", json=body())

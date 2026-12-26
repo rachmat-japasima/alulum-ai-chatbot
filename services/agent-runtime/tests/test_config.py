@@ -133,3 +133,54 @@ def test_persistent_storage_requirement_is_explicit():
     config = Config.from_env({**REQUIRED, "AGENT_REQUIRE_PERSISTENT_STORAGE": "true"})
 
     assert config.require_persistent_storage is True
+
+
+def test_contracts_directory_is_part_of_readiness(tmp_path):
+    config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
+
+    assert "invalid:AGENT_CONTRACTS_DIR" in config.problems()
+    assert config.ready is False
+
+    events = tmp_path / "events"
+    events.mkdir()
+    (events / "knowledge-search.request.v1.schema.json").write_text("{}", encoding="utf-8")
+    (events / "knowledge-search.response.v1.schema.json").write_text("{}", encoding="utf-8")
+    config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
+
+    assert "invalid:AGENT_CONTRACTS_DIR" not in config.problems()
+    assert config.agent_contracts_dir == str(tmp_path)
+    assert config.ready is True
+
+
+def test_unreachable_default_contracts_fail_readiness(monkeypatch):
+    monkeypatch.setattr("runtime.config.find_contracts_dir", lambda **kwargs: None)
+    config = Config.from_env(REQUIRED)
+
+    assert "missing:AGENT_CONTRACTS_DIR" in config.problems()
+    assert config.ready is False
+
+
+def test_vendored_contracts_are_found_without_env():
+    config = Config.from_env(REQUIRED)
+
+    assert config.agent_contracts_dir.endswith("services/agent-runtime/packages/contracts")
+    assert config.problems() == []
+    assert config.ready is True
+
+
+def test_container_layout_ancestor_walk_finds_baked_contracts(tmp_path):
+    from runtime.contracts import find_contracts_dir
+
+    app = tmp_path / "app"
+    events = app / "packages" / "contracts" / "events"
+    events.mkdir(parents=True)
+    (app / "tools").mkdir()
+    (events / "knowledge-search.request.v1.schema.json").write_text("{}", encoding="utf-8")
+    (events / "knowledge-search.response.v1.schema.json").write_text("{}", encoding="utf-8")
+
+    resolved = find_contracts_dir(
+        module_file=str(app / "tools" / "knowledge.py"),
+        configured="",
+    )
+
+    assert resolved == app / "packages" / "contracts"

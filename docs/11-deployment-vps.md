@@ -71,7 +71,7 @@ LLM menggunakan cloud API sehingga GPU lokal tidak diperlukan untuk model infere
 - Firewall.
 - TLS.
 - Monitoring disk, RAM, CPU, service health.
-- Graceful shutdown.
+- Graceful shutdown: Compose `stop_grace_period` must exceed each service's internal shutdown budget (API > `SHUTDOWN_TIMEOUT`; knowledge workers cover `batch * shutdown_timeout` lease-release budgets; WhatsApp worker covers `WAHA_HTTP_TIMEOUT + 10s` outbox outcome writes; ADK keeps existing grace).
 - Tested restore procedure.
 
 ## 7. Deployment sequence

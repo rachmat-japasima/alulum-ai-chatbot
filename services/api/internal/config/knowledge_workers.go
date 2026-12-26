@@ -1,0 +1,265 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	DefaultKnowledgeWorkerOwner           = ""
+	DefaultKnowledgeWorkerBatch           = 5
+	DefaultKnowledgeWorkerInterval        = 2 * time.Second
+	DefaultKnowledgeWorkerLease           = 60 * time.Second
+	DefaultKnowledgeWorkerShutdownTimeout = 10 * time.Second
+
+	DefaultEmbeddingWorkerBatch           = 16
+	DefaultEmbeddingWorkerMaxAttempts     = 5
+	DefaultEmbeddingWorkerLease           = 60 * time.Second
+	DefaultEmbeddingWorkerInterval        = 2 * time.Second
+	DefaultEmbeddingWorkerShutdownTimeout = 10 * time.Second
+	DefaultEmbeddingVectorBudget          = 2 * time.Second
+	DefaultEmbeddingProviderTimeout       = 10 * time.Second
+	DefaultEmbeddingProviderAttempts      = 3
+	DefaultEmbeddingRetryBaseDelay        = 200 * time.Millisecond
+)
+
+// KnowledgeWorkerConfig is loaded only by cmd/knowledge-worker. It carries the
+// extraction intake/storage settings and worker poll settings the worker
+// actually uses; API-only auth, Redis, webhook, and agent-runtime settings are
+// not required in production.
+type KnowledgeWorkerConfig struct {
+	Environment              string
+	DatabaseURL              string
+	LogLevel                 string
+	StorageDriver            string
+	StorageLocalRoot         string
+	MaxFileBytes             int64
+	MaxMultipartRequestBytes int64
+	MaxExtractionBytes       int64
+	MaxExtractionRunes       int
+	MaxExtractionJSONBytes   int64
+	MaxUploadAttempts        int
+	MaxChunkRunes            int
+	MaxChunks                int
+	MaxDOCXEntries           int
+	MaxDOCXEntryBytes        int64
+	MaxDOCXTotalBytes        int64
+	BodyReadTimeout          time.Duration
+	JobAttentionAfter        time.Duration
+	IdempotencyInProgressTTL time.Duration
+	WorkerOwner              string
+	WorkerBatch              int
+	WorkerInterval           time.Duration
+	WorkerLease              time.Duration
+	WorkerShutdownTimeout    time.Duration
+}
+
+func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
+	cfg := KnowledgeWorkerConfig{
+		Environment:      env("APP_ENV", "development"),
+		DatabaseURL:      strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		LogLevel:         strings.ToLower(env("LOG_LEVEL", "info")),
+		StorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
+		StorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		WorkerOwner:      strings.TrimSpace(os.Getenv("KNOWLEDGE_WORKER_OWNER")),
+	}
+	var err error
+	if cfg.MaxFileBytes, err = int64Env("KNOWLEDGE_MAX_FILE_BYTES", 25_000_000); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxMultipartRequestBytes, err = int64Env("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", 27_000_000); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_BYTES", 5_242_880); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionJSONBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES", 12_582_912); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXEntryBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_ENTRY_BYTES", 20*1024*1024); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXTotalBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_TOTAL_BYTES", 50*1024*1024); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionRunes, err = intEnv("KNOWLEDGE_MAX_EXTRACTION_RUNES", 1_200_000); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxUploadAttempts, err = intEnv("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", 3); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxChunkRunes, err = intEnv("KNOWLEDGE_MAX_CHUNK_RUNES", 1200); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxChunks, err = intEnv("KNOWLEDGE_MAX_CHUNKS", 1000); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXEntries, err = intEnv("KNOWLEDGE_MAX_DOCX_ENTRIES", 500); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.BodyReadTimeout, err = durationEnv("KNOWLEDGE_BODY_READ_TIMEOUT", 120*time.Second); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.JobAttentionAfter, err = durationEnv("KNOWLEDGE_JOB_ATTENTION_AFTER", 10*time.Minute); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.IdempotencyInProgressTTL, err = durationEnv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", 130*time.Second); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.WorkerBatch, err = boundedIntEnv("KNOWLEDGE_WORKER_BATCH", DefaultKnowledgeWorkerBatch, 1, 100); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.WorkerInterval, err = durationEnv("KNOWLEDGE_WORKER_INTERVAL", DefaultKnowledgeWorkerInterval); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.WorkerLease, err = durationEnv("KNOWLEDGE_WORKER_LEASE", DefaultKnowledgeWorkerLease); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.WorkerShutdownTimeout, err = durationEnv("KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT", DefaultKnowledgeWorkerShutdownTimeout); err != nil {
+		return KnowledgeWorkerConfig{}, err
+	}
+	if cfg.DatabaseURL == "" {
+		return KnowledgeWorkerConfig{}, errors.New("DATABASE_URL is required")
+	}
+	if _, err := url.ParseRequestURI(cfg.DatabaseURL); err != nil {
+		return KnowledgeWorkerConfig{}, fmt.Errorf("DATABASE_URL is invalid: %w", err)
+	}
+	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
+		return KnowledgeWorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
+	}
+	if cfg.StorageDriver != "fs" {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs")
+	}
+	if !filepath.IsAbs(cfg.StorageLocalRoot) {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+	}
+	if cfg.MaxMultipartRequestBytes <= cfg.MaxFileBytes {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed KNOWLEDGE_MAX_FILE_BYTES")
+	}
+	if cfg.MaxUploadAttempts > 3 {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS must not exceed 3")
+	}
+	if cfg.IdempotencyInProgressTTL < cfg.BodyReadTimeout+10*time.Second {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL must provide at least 10s after KNOWLEDGE_BODY_READ_TIMEOUT")
+	}
+	return cfg, nil
+}
+
+// KnowledgeEmbeddingWorkerConfig is loaded only by
+// cmd/knowledge-embedding-worker. It requires only database, embedding provider,
+// and worker poll settings; API auth/Redis/webhook settings are not required.
+type KnowledgeEmbeddingWorkerConfig struct {
+	Environment                        string
+	DatabaseURL                        string
+	LogLevel                           string
+	KnowledgeEmbeddingEnabled          bool
+	KnowledgeEmbeddingVectorBudget     time.Duration
+	KnowledgeEmbeddingProviderTimeout  time.Duration
+	KnowledgeEmbeddingProviderAttempts int
+	KnowledgeEmbeddingRetryBaseDelay   time.Duration
+	KnowledgeEmbeddingBatch            int
+	KnowledgeEmbeddingMaxAttempts      int
+	KnowledgeEmbeddingLease            time.Duration
+	KnowledgeEmbeddingInterval         time.Duration
+	KnowledgeEmbeddingShutdownTimeout  time.Duration
+	VoyageAPIKey                       string
+	VoyageAPIBaseURL                   string
+	NeuralWattAPIKey                   string
+	NeuralWattAPIBaseURL               string
+	WorkerOwner                        string
+}
+
+func LoadKnowledgeEmbeddingWorker() (KnowledgeEmbeddingWorkerConfig, error) {
+	cfg := KnowledgeEmbeddingWorkerConfig{
+		Environment:               env("APP_ENV", "development"),
+		DatabaseURL:               strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		LogLevel:                  strings.ToLower(env("LOG_LEVEL", "info")),
+		VoyageAPIKey:              strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
+		VoyageAPIBaseURL:          strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
+		NeuralWattAPIKey:          strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
+		NeuralWattAPIBaseURL:      strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
+		WorkerOwner:               strings.TrimSpace(os.Getenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER")),
+	}
+	var err error
+	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingVectorBudget, err = durationEnv("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", DefaultEmbeddingVectorBudget); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingProviderTimeout, err = durationEnv("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", DefaultEmbeddingProviderTimeout); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingProviderAttempts, err = intEnv("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", DefaultEmbeddingProviderAttempts); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingRetryBaseDelay, err = durationEnv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", DefaultEmbeddingRetryBaseDelay); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingBatch, err = intEnv("KNOWLEDGE_EMBEDDING_BATCH", DefaultEmbeddingWorkerBatch); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingMaxAttempts, err = intEnv("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", DefaultEmbeddingWorkerMaxAttempts); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingLease, err = durationEnv("KNOWLEDGE_EMBEDDING_LEASE", DefaultEmbeddingWorkerLease); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingInterval, err = durationEnv("KNOWLEDGE_EMBEDDING_INTERVAL", DefaultEmbeddingWorkerInterval); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.KnowledgeEmbeddingShutdownTimeout, err = durationEnv("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", DefaultEmbeddingWorkerShutdownTimeout); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if cfg.DatabaseURL == "" {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("DATABASE_URL is required")
+	}
+	if _, err := url.ParseRequestURI(cfg.DatabaseURL); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, fmt.Errorf("DATABASE_URL is invalid: %w", err)
+	}
+	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
+	}
+	if cfg.KnowledgeEmbeddingVectorBudget <= 0 || cfg.KnowledgeEmbeddingVectorBudget > 5*time.Second {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET must be positive and not exceed 5s")
+	}
+	if cfg.KnowledgeEmbeddingProviderTimeout <= 0 || cfg.KnowledgeEmbeddingProviderTimeout > 60*time.Second {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT must be positive and not exceed 60s")
+	}
+	if cfg.KnowledgeEmbeddingProviderAttempts < 1 || cfg.KnowledgeEmbeddingProviderAttempts > 5 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS must be between 1 and 5")
+	}
+	if cfg.KnowledgeEmbeddingRetryBaseDelay <= 0 || cfg.KnowledgeEmbeddingRetryBaseDelay > 10*time.Second {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE must be positive and not exceed 10s")
+	}
+	if cfg.KnowledgeEmbeddingBatch < 1 || cfg.KnowledgeEmbeddingBatch > 100 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_BATCH must be between 1 and 100")
+	}
+	if cfg.KnowledgeEmbeddingMaxAttempts < 1 || cfg.KnowledgeEmbeddingMaxAttempts > 5 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS must be between 1 and 5")
+	}
+	if cfg.KnowledgeEmbeddingLease <= 0 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_LEASE must be positive")
+	}
+	if cfg.KnowledgeEmbeddingInterval <= 0 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_INTERVAL must be positive")
+	}
+	if cfg.KnowledgeEmbeddingShutdownTimeout <= 0 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT must be positive")
+	}
+	if cfg.WorkerOwner != "" && len(cfg.WorkerOwner) > 128 {
+		return KnowledgeEmbeddingWorkerConfig{}, errors.New("KNOWLEDGE_EMBEDDING_WORKER_OWNER must not exceed 128 characters")
+	}
+	if err := validateOptionalHTTPURL("VOYAGE_API_BASE_URL", cfg.VoyageAPIBaseURL); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	if err := validateOptionalHTTPURL("NEURALWATT_API_BASE_URL", cfg.NeuralWattAPIBaseURL); err != nil {
+		return KnowledgeEmbeddingWorkerConfig{}, err
+	}
+	return cfg, nil
+}

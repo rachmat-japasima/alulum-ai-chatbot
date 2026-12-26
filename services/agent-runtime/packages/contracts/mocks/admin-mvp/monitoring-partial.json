@@ -1,0 +1,137 @@
+{
+  "data": {
+    "generated_at": "2026-12-23T08:00:00.000Z",
+    "duration_ms": 42,
+    "status": "partial",
+    "components": {
+      "postgres": {
+        "status": "ok",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "latency_ms": 14,
+        "error_code": null
+      },
+      "redis": {
+        "status": "unavailable",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "latency_ms": 0,
+        "error_code": "REDIS_UNAVAILABLE"
+      },
+      "waha": {
+        "status": "stale",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "observed_at": "2026-12-23T07:49:00.000Z",
+        "stale_after_seconds": 120,
+        "session_status": "connected",
+        "error_code": null
+      },
+      "queues": {
+        "inbound": {
+          "status": "unavailable",
+          "checked_at": "2026-12-23T08:00:00.000Z",
+          "counts": {
+            "queued": 0,
+            "leased": 0
+          },
+          "last_24h": {
+            "succeeded": 0,
+            "failed": 0,
+            "dead_lettered": 0,
+            "skipped": 0,
+            "cancelled": 0
+          },
+          "oldest_queued_age_seconds": null,
+          "expired_leases": 0,
+          "error_code": "QUEUE_AGGREGATE_FAILED"
+        },
+        "outbox": {
+          "status": "ok",
+          "checked_at": "2026-12-23T08:00:00.000Z",
+          "counts": {
+            "pending": 0,
+            "processing": 0
+          },
+          "last_24h": {
+            "sent": 5,
+            "failed": 0,
+            "dead_lettered": 0,
+            "cancelled": 0
+          },
+          "oldest_pending_age_seconds": null,
+          "expired_leases": 0,
+          "error_code": null
+        }
+      },
+      "agent_runs": {
+        "status": "ok",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "queued": 0,
+        "running": 0,
+        "oldest_active_age_seconds": null,
+        "last_24h": {
+          "completed": 14,
+          "failed": 0,
+          "cancelled": 0,
+          "timed_out": 0
+        },
+        "error_code": null
+      },
+      "knowledge_attention": {
+        "status": "ok",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "attention_count": 0,
+        "oldest_attention_age_seconds": null,
+        "error_code": null
+      },
+      "provider": {
+        "status": "unavailable",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "agent_runtime": {
+          "configured": true,
+          "status": "ok",
+          "last_success_at": "2026-12-23T08:00:00.000Z",
+          "last_failure_at": null,
+          "last_error_code": null
+        },
+        "chat": {
+          "provider": "deterministic",
+          "model": "local",
+          "last_success_at": "2026-12-23T08:00:00.000Z",
+          "last_failure_at": null,
+          "last_error_code": null
+        },
+        "error_code": "PROVIDER_STATUS_UNAVAILABLE"
+      },
+      "channel": {
+        "status": "ok",
+        "checked_at": "2026-12-23T08:00:00.000Z",
+        "items": [
+          {
+            "key": "web",
+            "type": "web",
+            "provider": "alulum",
+            "status": "active",
+            "updated_at": "2026-12-23T08:00:00.000Z"
+          },
+          {
+            "key": "whatsapp",
+            "type": "whatsapp",
+            "provider": "waha",
+            "status": "active",
+            "updated_at": "2026-12-23T08:00:00.000Z"
+          }
+        ],
+        "error_code": null
+      },
+      "embedding": {
+        "status": "disabled",
+        "enabled": false,
+        "mode": "fts_only",
+        "checked_at": "2026-12-23T08:00:00.000Z"
+      }
+    }
+  },
+  "meta": {
+    "request_id": "req-9",
+    "trace_id": "00000000000000000000000000000000"
+  }
+}

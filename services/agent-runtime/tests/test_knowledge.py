@@ -116,27 +116,65 @@ def test_repository_default_schemas_are_reachable(monkeypatch):
     assert resolved.parts[-2:] == ("packages", "contracts")
 
 
-async def test_container_layout_without_contracts_dir_returns_none_and_still_searches(monkeypatch):
+def test_vendored_contracts_match_repository_defaults_byte_for_byte():
+    repository = Path(__file__).resolve().parents[3] / "packages" / "contracts"
+    if not repository.is_dir():
+        pytest.skip("repository packages/contracts is not present in this checkout")
+
+    vendored = Path(__file__).resolve().parents[1] / "packages" / "contracts"
+    for required in (
+        "events/knowledge-search.request.v1.schema.json",
+        "events/knowledge-search.response.v1.schema.json",
+    ):
+        assert (vendored / required).is_file(), f"vendored schema missing: {required}"
+
+    expected = {
+        path.relative_to(repository): path for path in repository.rglob("*") if path.is_file()
+    }
+    actual = {path.relative_to(vendored): path for path in vendored.rglob("*") if path.is_file()}
+    assert actual.keys() == expected.keys()
+    for relative, source in expected.items():
+        assert actual[relative].read_bytes() == source.read_bytes(), f"drift: {relative}"
+
+
+async def test_container_layout_without_contracts_fails_closed(monkeypatch):
     monkeypatch.delenv("AGENT_CONTRACTS_DIR", raising=False)
-    monkeypatch.setattr(knowledge, "__file__", "/app/tools/knowledge.py")
+    monkeypatch.setattr(knowledge, "__file__", "/nonexistent-runtime-root/tools/knowledge.py")
 
-    assert knowledge._contracts_dir() is None
+    with pytest.raises(
+        RuntimeError, match="required knowledge search contract schemas are unreachable"
+    ):
+        knowledge._contracts_dir()
 
-    seen = {}
+    calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["body"] = json_body(request)
+        nonlocal calls
+        calls += 1
         return httpx.Response(200, json={"results": [VALID_RESULT]})
 
     client, http = make_client(handler)
     try:
-        result = await client.search(query="syarat ppdb", request_id="request-1")
+        with pytest.raises(
+            RuntimeError, match="required knowledge search contract schemas are unreachable"
+        ):
+            await client.search(query="syarat ppdb", request_id="request-1")
     finally:
         await http.aclose()
 
-    assert seen["body"] == {"request_id": "request-1", "query": "syarat ppdb", "limit": 5}
-    assert result["status"] == "ok"
-    assert result["results"] == [VALID_RESULT]
+    assert calls == 0
+
+
+async def test_configured_contracts_dir_requires_both_request_and_response_schemas(
+    tmp_path, monkeypatch
+):
+    events = tmp_path / "events"
+    events.mkdir()
+    (events / knowledge.REQUEST_SCHEMA).write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AGENT_CONTRACTS_DIR", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="missing required knowledge search schemas"):
+        knowledge._contracts_dir()
 
 
 async def test_container_layout_with_contracts_dir_validates_request_and_response(monkeypatch):
@@ -498,7 +536,7 @@ async def test_configured_contracts_dir_without_schemas_fails_loudly(tmp_path, m
     monkeypatch.setenv("AGENT_CONTRACTS_DIR", str(tmp_path))
     client, http = make_client(handler)
     try:
-        with pytest.raises(RuntimeError, match="no knowledge search schemas"):
+        with pytest.raises(RuntimeError, match="missing required knowledge search schemas"):
             await client.search(query="ppdb", request_id="request-1")
     finally:
         await http.aclose()

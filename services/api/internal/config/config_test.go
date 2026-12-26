@@ -362,3 +362,226 @@ func TestMonitoringThresholdConfiguration(t *testing.T) {
 		t.Fatalf("expected monitoring stale bound error, got %v", err)
 	}
 }
+
+func clearWorkerRelatedEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"APP_ENV", "DATABASE_URL", "LOG_LEVEL", "REDIS_URL", "HTTP_ADDR",
+		"AUTH_MODE", "AUTH_DEV_BEARER_TOKEN", "AUTH_DEV_USER_ID",
+		"AUTH_JWT_ISSUER", "AUTH_JWT_AUDIENCE", "AUTH_JWT_ALGORITHM", "AUTH_JWT_JWKS_URL",
+		"AGENT_RUNTIME_URL", "AGENT_RUNTIME_SERVICE_TOKEN", "AGENT_GO_INTERNAL_TOKEN",
+		"WAHA_WEBHOOK_SECRET", "WAHA_SESSION", "WAHA_BASE_URL", "WAHA_API_KEY",
+		"KNOWLEDGE_STORAGE_DRIVER", "KNOWLEDGE_STORAGE_LOCAL_ROOT",
+		"KNOWLEDGE_MAX_FILE_BYTES", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES",
+		"KNOWLEDGE_MAX_EXTRACTION_BYTES", "KNOWLEDGE_MAX_EXTRACTION_RUNES",
+		"KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES", "KNOWLEDGE_MAX_UPLOAD_ATTEMPTS",
+		"KNOWLEDGE_MAX_CHUNK_RUNES", "KNOWLEDGE_MAX_CHUNKS",
+		"KNOWLEDGE_MAX_DOCX_ENTRIES", "KNOWLEDGE_MAX_DOCX_ENTRY_BYTES", "KNOWLEDGE_MAX_DOCX_TOTAL_BYTES",
+		"KNOWLEDGE_BODY_READ_TIMEOUT", "KNOWLEDGE_JOB_ATTENTION_AFTER",
+		"KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL",
+		"KNOWLEDGE_WORKER_OWNER", "KNOWLEDGE_WORKER_BATCH", "KNOWLEDGE_WORKER_INTERVAL",
+		"KNOWLEDGE_WORKER_LEASE", "KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT",
+		"KNOWLEDGE_EMBEDDING_ENABLED", "KNOWLEDGE_EMBEDDING_EVAL_LIVE",
+		"KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT",
+		"KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", "KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE",
+		"KNOWLEDGE_EMBEDDING_BATCH", "KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS",
+		"KNOWLEDGE_EMBEDDING_LEASE", "KNOWLEDGE_EMBEDDING_INTERVAL",
+		"KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", "KNOWLEDGE_EMBEDDING_WORKER_OWNER",
+		"VOYAGE_API_KEY", "VOYAGE_API_BASE_URL", "NEURALWATT_API_KEY", "NEURALWATT_API_BASE_URL",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
+func TestKnowledgeWorkerConfigProductionMinimalEnv(t *testing.T) {
+	clearWorkerRelatedEnv(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://worker:worker-pass@db.internal:5432/alulum")
+
+	cfg, err := LoadKnowledgeWorker()
+	if err != nil {
+		t.Fatalf("minimal production knowledge-worker env must load: %v", err)
+	}
+	if cfg.Environment != "production" || cfg.DatabaseURL == "" ||
+		cfg.StorageDriver != "fs" || cfg.StorageLocalRoot != "/var/lib/alulum/knowledge" ||
+		cfg.MaxFileBytes != 25_000_000 || cfg.MaxMultipartRequestBytes != 27_000_000 ||
+		cfg.MaxExtractionBytes != 5_242_880 || cfg.MaxExtractionJSONBytes != 12_582_912 ||
+		cfg.MaxExtractionRunes != 1_200_000 || cfg.MaxUploadAttempts != 3 ||
+		cfg.MaxChunkRunes != 1200 || cfg.MaxChunks != 1000 ||
+		cfg.MaxDOCXEntries != 500 || cfg.MaxDOCXEntryBytes != 20*1024*1024 ||
+		cfg.MaxDOCXTotalBytes != 50*1024*1024 ||
+		cfg.BodyReadTimeout != 120*time.Second || cfg.JobAttentionAfter != 10*time.Minute ||
+		cfg.IdempotencyInProgressTTL != 130*time.Second || cfg.WorkerOwner != "" ||
+		cfg.WorkerBatch != DefaultKnowledgeWorkerBatch ||
+		cfg.WorkerInterval != DefaultKnowledgeWorkerInterval ||
+		cfg.WorkerLease != DefaultKnowledgeWorkerLease ||
+		cfg.WorkerShutdownTimeout != DefaultKnowledgeWorkerShutdownTimeout {
+		t.Fatalf("unexpected knowledge-worker defaults: %+v", cfg)
+	}
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "production requires AUTH_MODE=jwt") {
+		t.Fatalf("API config still requires production auth while worker config must not: %v", err)
+	}
+}
+
+func TestKnowledgeWorkerConfigParsingAndBounds(t *testing.T) {
+	clearWorkerRelatedEnv(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://worker:worker-pass@db.internal:5432/alulum")
+	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/tmp/knowledge-worker-test")
+	t.Setenv("KNOWLEDGE_MAX_FILE_BYTES", "1000")
+	t.Setenv("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", "2000")
+	t.Setenv("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", "2")
+	t.Setenv("KNOWLEDGE_BODY_READ_TIMEOUT", "30s")
+	t.Setenv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", "45s")
+	t.Setenv("KNOWLEDGE_WORKER_OWNER", "worker-owner")
+	t.Setenv("KNOWLEDGE_WORKER_BATCH", "7")
+	t.Setenv("KNOWLEDGE_WORKER_INTERVAL", "3s")
+	t.Setenv("KNOWLEDGE_WORKER_LEASE", "40s")
+	t.Setenv("KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT", "12s")
+	cfg, err := LoadKnowledgeWorker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LogLevel != "debug" || cfg.StorageLocalRoot != "/tmp/knowledge-worker-test" ||
+		cfg.MaxFileBytes != 1000 || cfg.MaxMultipartRequestBytes != 2000 ||
+		cfg.MaxUploadAttempts != 2 || cfg.BodyReadTimeout != 30*time.Second ||
+		cfg.IdempotencyInProgressTTL != 45*time.Second || cfg.WorkerOwner != "worker-owner" ||
+		cfg.WorkerBatch != 7 || cfg.WorkerInterval != 3*time.Second ||
+		cfg.WorkerLease != 40*time.Second || cfg.WorkerShutdownTimeout != 12*time.Second {
+		t.Fatalf("unexpected parsed knowledge-worker config: %+v", cfg)
+	}
+
+	invalid := []struct {
+		key, value, want string
+	}{
+		{"DATABASE_URL", "", "DATABASE_URL is required"},
+		{"DATABASE_URL", "not-a-url", "DATABASE_URL is invalid"},
+		{"LOG_LEVEL", "verbose", "LOG_LEVEL"},
+		{"KNOWLEDGE_STORAGE_DRIVER", "s3", "KNOWLEDGE_STORAGE_DRIVER must be fs"},
+		{"KNOWLEDGE_STORAGE_LOCAL_ROOT", "relative/path", "KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path"},
+		{"KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", "1000", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed"},
+		{"KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", "4", "KNOWLEDGE_MAX_UPLOAD_ATTEMPTS must not exceed 3"},
+		{"KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", "39s", "KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL"},
+		{"KNOWLEDGE_WORKER_BATCH", "0", "KNOWLEDGE_WORKER_BATCH"},
+		{"KNOWLEDGE_WORKER_BATCH", "101", "KNOWLEDGE_WORKER_BATCH"},
+		{"KNOWLEDGE_WORKER_INTERVAL", "0s", "KNOWLEDGE_WORKER_INTERVAL"},
+		{"KNOWLEDGE_WORKER_LEASE", "-1s", "KNOWLEDGE_WORKER_LEASE"},
+		{"KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT", "0s", "KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT"},
+	}
+	for _, test := range invalid {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			clearWorkerRelatedEnv(t)
+			t.Setenv("APP_ENV", "production")
+			t.Setenv("DATABASE_URL", "postgres://worker:worker-pass@db.internal:5432/alulum")
+			t.Setenv(test.key, test.value)
+			_, err := LoadKnowledgeWorker()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected error containing %q, got %v", test.want, err)
+			}
+			if strings.Contains(err.Error(), "worker-pass") {
+				t.Fatalf("configuration error leaked secret material: %v", err)
+			}
+		})
+	}
+}
+
+func TestKnowledgeEmbeddingWorkerConfigProductionMinimalEnv(t *testing.T) {
+	clearWorkerRelatedEnv(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://embed:embed-pass@db.internal:5432/alulum")
+
+	cfg, err := LoadKnowledgeEmbeddingWorker()
+	if err != nil {
+		t.Fatalf("minimal production embedding-worker env must load: %v", err)
+	}
+	if cfg.Environment != "production" || cfg.DatabaseURL == "" || cfg.LogLevel != "info" ||
+		cfg.KnowledgeEmbeddingEnabled || cfg.KnowledgeEmbeddingVectorBudget != 2*time.Second ||
+		cfg.KnowledgeEmbeddingProviderTimeout != 10*time.Second ||
+		cfg.KnowledgeEmbeddingProviderAttempts != 3 ||
+		cfg.KnowledgeEmbeddingRetryBaseDelay != 200*time.Millisecond ||
+		cfg.KnowledgeEmbeddingBatch != DefaultEmbeddingWorkerBatch ||
+		cfg.KnowledgeEmbeddingMaxAttempts != DefaultEmbeddingWorkerMaxAttempts ||
+		cfg.KnowledgeEmbeddingLease != DefaultEmbeddingWorkerLease ||
+		cfg.KnowledgeEmbeddingInterval != DefaultEmbeddingWorkerInterval ||
+		cfg.KnowledgeEmbeddingShutdownTimeout != DefaultEmbeddingWorkerShutdownTimeout ||
+		cfg.VoyageAPIBaseURL != "https://api.voyageai.com/v1" ||
+		cfg.NeuralWattAPIBaseURL != "" || cfg.WorkerOwner != "" {
+		t.Fatalf("unexpected embedding-worker defaults: %+v", cfg)
+	}
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "production requires AUTH_MODE=jwt") {
+		t.Fatalf("API config still requires production auth while worker config must not: %v", err)
+	}
+}
+
+func TestKnowledgeEmbeddingWorkerConfigParsingAndBounds(t *testing.T) {
+	clearWorkerRelatedEnv(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://embed:embed-pass@db.internal:5432/alulum")
+	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "true")
+	t.Setenv("KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "3s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", "20s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", "4")
+	t.Setenv("KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "300ms")
+	t.Setenv("KNOWLEDGE_EMBEDDING_BATCH", "8")
+	t.Setenv("KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", "2")
+	t.Setenv("KNOWLEDGE_EMBEDDING_LEASE", "45s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_INTERVAL", "3s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", "14s")
+	t.Setenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER", "embed-owner")
+	t.Setenv("VOYAGE_API_KEY", "voyage-key")
+	t.Setenv("VOYAGE_API_BASE_URL", "https://voyage.example.test/v1")
+	t.Setenv("NEURALWATT_API_KEY", "neural-key")
+	t.Setenv("NEURALWATT_API_BASE_URL", "https://neural.example.test/v1")
+	cfg, err := LoadKnowledgeEmbeddingWorker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.KnowledgeEmbeddingEnabled || cfg.KnowledgeEmbeddingVectorBudget != 3*time.Second ||
+		cfg.KnowledgeEmbeddingProviderTimeout != 20*time.Second ||
+		cfg.KnowledgeEmbeddingProviderAttempts != 4 ||
+		cfg.KnowledgeEmbeddingRetryBaseDelay != 300*time.Millisecond ||
+		cfg.KnowledgeEmbeddingBatch != 8 || cfg.KnowledgeEmbeddingMaxAttempts != 2 ||
+		cfg.KnowledgeEmbeddingLease != 45*time.Second || cfg.KnowledgeEmbeddingInterval != 3*time.Second ||
+		cfg.KnowledgeEmbeddingShutdownTimeout != 14*time.Second || cfg.WorkerOwner != "embed-owner" ||
+		cfg.VoyageAPIKey != "voyage-key" || cfg.VoyageAPIBaseURL != "https://voyage.example.test/v1" ||
+		cfg.NeuralWattAPIKey != "neural-key" || cfg.NeuralWattAPIBaseURL != "https://neural.example.test/v1" {
+		t.Fatalf("unexpected parsed embedding-worker config: %+v", cfg)
+	}
+
+	invalid := []struct {
+		key, value, want string
+	}{
+		{"DATABASE_URL", "", "DATABASE_URL is required"},
+		{"DATABASE_URL", "not-a-url", "DATABASE_URL is invalid"},
+		{"LOG_LEVEL", "verbose", "LOG_LEVEL"},
+		{"KNOWLEDGE_EMBEDDING_ENABLED", "yes", "KNOWLEDGE_EMBEDDING_ENABLED"},
+		{"KNOWLEDGE_EMBEDDING_VECTOR_BUDGET", "6s", "KNOWLEDGE_EMBEDDING_VECTOR_BUDGET"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT", "61s", "KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS", "6", "KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS"},
+		{"KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE", "11s", "KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE"},
+		{"KNOWLEDGE_EMBEDDING_BATCH", "101", "KNOWLEDGE_EMBEDDING_BATCH"},
+		{"KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS", "0", "KNOWLEDGE_EMBEDDING_MAX_ATTEMPTS"},
+		{"KNOWLEDGE_EMBEDDING_LEASE", "0s", "KNOWLEDGE_EMBEDDING_LEASE"},
+		{"KNOWLEDGE_EMBEDDING_INTERVAL", "-1s", "KNOWLEDGE_EMBEDDING_INTERVAL"},
+		{"KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", "0s", "KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT"},
+		{"KNOWLEDGE_EMBEDDING_WORKER_OWNER", strings.Repeat("x", 129), "KNOWLEDGE_EMBEDDING_WORKER_OWNER"},
+		{"VOYAGE_API_BASE_URL", "ftp://voyage.example.test", "VOYAGE_API_BASE_URL"},
+		{"NEURALWATT_API_BASE_URL", "ftp://neural.example.test", "NEURALWATT_API_BASE_URL"},
+	}
+	for _, test := range invalid {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			clearWorkerRelatedEnv(t)
+			t.Setenv("APP_ENV", "production")
+			t.Setenv("DATABASE_URL", "postgres://embed:embed-pass@db.internal:5432/alulum")
+			t.Setenv(test.key, test.value)
+			_, err := LoadKnowledgeEmbeddingWorker()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected error containing %q, got %v", test.want, err)
+			}
+			if strings.Contains(err.Error(), "embed-pass") {
+				t.Fatalf("configuration error leaked secret material: %v", err)
+			}
+		})
+	}
+}

@@ -148,6 +148,9 @@ embeddings remain unverified. Evidence contains sanitized metadata only.
   `trace_id`, `conversation_id`, `run_id`, durations, tool names, and error
   codes.
 - No explicit run registry or cancel endpoint.
-- Canonical knowledge retrieval schema is not yet in `packages/contracts`.
-- Readiness checks configuration/session construction, not a live provider or
-  database round-trip, to avoid expensive calls.
+- Canonical knowledge search schemas are in `packages/contracts` and baked into
+  the image at `/app/packages/contracts`; a missing schema fails readiness
+  closed (no validation skip).
+- Readiness checks configuration (including required contracts), persistent
+  storage, and session/engine construction, not a live provider or database
+  round-trip, to avoid expensive calls.

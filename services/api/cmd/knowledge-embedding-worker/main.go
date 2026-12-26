@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -28,7 +27,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: knowledge-embedding-worker [healthcheck]")
 		os.Exit(2)
 	}
-	cfg, err := config.Load()
+	cfg, err := config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		slog.Error("configuration_error", "error", err)
 		os.Exit(1)
@@ -37,11 +36,7 @@ func main() {
 		"service", "knowledge-embedding-worker", "environment", cfg.Environment,
 	)
 
-	owner := strings.TrimSpace(os.Getenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER"))
-	if owner == "" {
-		owner = knowledge.DefaultEmbeddingWorkerOwner()
-	}
-	options := workerOptions(cfg, owner)
+	options := workerOptions(cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -73,7 +68,11 @@ func main() {
 	}
 }
 
-func workerOptions(cfg config.Config, owner string) knowledge.EmbeddingWorkerOptions {
+func workerOptions(cfg config.KnowledgeEmbeddingWorkerConfig) knowledge.EmbeddingWorkerOptions {
+	owner := cfg.WorkerOwner
+	if owner == "" {
+		owner = knowledge.DefaultEmbeddingWorkerOwner()
+	}
 	return knowledge.EmbeddingWorkerOptions{
 		Owner: owner, Batch: cfg.KnowledgeEmbeddingBatch, Lease: cfg.KnowledgeEmbeddingLease,
 		Interval: cfg.KnowledgeEmbeddingInterval, ShutdownTimeout: cfg.KnowledgeEmbeddingShutdownTimeout,
@@ -84,7 +83,7 @@ func workerOptions(cfg config.Config, owner string) knowledge.EmbeddingWorkerOpt
 // healthcheck proves the worker configuration and database are reachable
 // without contacting embedding providers or logging secrets.
 func healthcheck() error {
-	cfg, err := config.Load()
+	cfg, err := config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		return fmt.Errorf("configuration")
 	}
