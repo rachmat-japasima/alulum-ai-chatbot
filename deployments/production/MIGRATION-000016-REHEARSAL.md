@@ -28,8 +28,8 @@ The rehearsal proves:
 3. **Actual migration using repository binary:** built from `services/api/cmd/migrate` in this worktree; runs `-direction up` on the restored target with only `postgres` running; verifies `16|f` and `-direction verify` output `version=16 dirty=false`.
 4. **Timing and locks:** wall duration plus PostgreSQL statement durations for every DDL/index/constraint/permission step (measured by replaying the exact repository migration up file through `psql` in a rolled-back transaction on a disposable v15 clone, because the migrate binary sends migration SQL as one query); records `lock_timeout` setting and zero observed lock waits with writers stopped.
 5. **Data preservation:** all affected table row counts and preserved-column checksums match before/after; 20,000 admin-sender messages remain; new columns take documented defaults; `messages_admin_sender_user_check` remains `NOT VALID`; `admin_idempotency_records` is empty; new permissions/grants match 000016.
-6. **Down guards/path:** clean pre-takeover clone down succeeds to `15|f` and preserves checksums/counts; clones with `whatsapp_inbound_jobs` `skipped` or `cancelled`, or `message_outbox` `cancelled`, are refused by the SQL down guards with the expected messages.
-7. **Dirty-state repair:** guarded SQL accepts pre-DDL dirty (`version=16, dirty=true`, zero 000016 markers → reset to `15, dirty=false`, then rerun up), accepts complete-schema dirty (all 000016 markers/grants present → clear dirty at 16), and refuses partial schema without changing `schema_migrations`.
+6. **Down guards/path:** clean pre-takeover clone down succeeds to `15|f` and preserves checksums/counts; clones with `whatsapp_inbound_jobs` `skipped` or `cancelled`, or `message_outbox` `cancelled`, are refused by the SQL down guards with the expected messages. A refused down attempt leaves `schema_migrations` at `(version=15, dirty=true)` while the complete 000016 schema remains; the guarded repair restores `16|f` only after proving all 56 markers/grants remain and preserves the synthetic skipped row.
+7. **Dirty-state repair:** guarded SQL accepts pre-DDL dirty (`version=16, dirty=true`, zero 000016 markers → reset to `15, dirty=false`, then rerun up), accepts complete-schema dirty (all 000016 markers/grants present → clear dirty at 16), accepts the failed-down-guard state (`version=15, dirty=true`, all 000016 markers/grants present → restore `16|f`), and refuses partial schema without changing `schema_migrations`.
 8. **Cleanup:** removes all disposable containers/networks/volumes and the temporary root; reports zero leaks.
 
 Run the disposable rehearsal (requires Docker, Go, `jq`, `openssl`, `rsync`, `tar`, `sha256sum`, `diff`, `flock`, and a local `pgvector/pgvector:pg16`; override `REHEARSAL_POSTGRES_IMAGE` if needed):
@@ -160,15 +160,16 @@ For auth readiness, confirm the `auth-migrate` one-shot completed and the auth t
    - `whatsapp_inbound_jobs` has zero rows with `status IN ('skipped','cancelled')`;
    - `message_outbox` has zero rows with `status = 'cancelled'`;
    - no human-takeover data: `conversations` has zero rows with `handling_mode = 'human' OR assigned_user_id IS NOT NULL`.
-   If all hold and the owner approves, `"${NEW_COMPOSE[@]}" run --rm --no-deps migrate -direction down -steps 1` may be used; verify `15|f` and preserved data/count checks. The down SQL itself refuses skipped/cancelled jobs and cancelled outbox rows; a failed down guard leaves the migration state requiring the dirty-repair/restore policy, not a forced retry.
+   If all hold and the owner approves, `"${NEW_COMPOSE[@]}" run --rm --no-deps migrate -direction down -steps 1` may be used; verify `15|f` and preserved data/count checks. The down SQL itself refuses skipped/cancelled jobs and cancelled outbox rows. A refused down attempt leaves `schema_migrations` at `(version=15, dirty=true)` while the schema still contains the complete 000016 objects; do not retry or start old/new app against that dirty state. Use the guarded dirty repair below (only if all 56 000016 markers/grants remain, restoring `16|f`) or restore the verified pre-migration backup; partial down state requires backup restore/forward-fix.
 
 ## Guarded dirty-state repair (disposable or owner-approved maintenance only)
 
-`scripts/backup/migration-16-dirty-repair.sql` is a guarded psql script. It requires `-v repair_confirm=1` and refuses unless `schema_migrations` has exactly one row `(version=16, dirty=true)`. It counts every 000016 column/constraint/index/table/permission/role-grant marker and only:
+`scripts/backup/migration-16-dirty-repair.sql` is a guarded psql script. It requires `-v repair_confirm=1` and refuses unless `schema_migrations` has exactly one row with `dirty=true` and version `15` or `16`. It counts every 000016 column/constraint/index/table/permission/role-grant marker and only:
 
-- **all zero markers** → resets `schema_migrations` to `(15, dirty=false)` and reports `repaired_dirty_state=pre_16_reset_to_15`; after fixing the failure cause, rerun migration 000016.
-- **all 56 markers present** → clears dirty while keeping version 16 and reports `repaired_dirty_state=complete_16_cleared_dirty`.
-- **partial markers** → raises `refusing dirty repair: partial 000016 schema state markers=...` and rolls back without changing `schema_migrations`.
+- **version=16, all zero markers** → resets `schema_migrations` to `(15, dirty=false)` and reports `repaired_dirty_state=pre_16_reset_to_15`; after fixing the failure cause, rerun migration 000016.
+- **version=16, all 56 markers present** → clears dirty while keeping version 16 and reports `repaired_dirty_state=complete_16_cleared_dirty`.
+- **version=15, all 56 markers present** (down guard refused before down DDL) → restores `(16, dirty=false)` and reports `repaired_dirty_state=failed_down_complete_16_restored`.
+- **partial markers, or version=15 with missing markers** → raises `partial`/`incomplete 000016 markers` and rolls back without changing `schema_migrations`.
 
 First inspect state read-only:
 

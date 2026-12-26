@@ -588,6 +588,20 @@ SQL
 
 CURRENT_STEP="down_guard_skipped_job"
 GUARD_SKIP_JSON="$(run_down_guard_case skipped_job "UPDATE whatsapp_inbound_jobs SET status = 'skipped', skip_reason = 'ws3 synthetic skipped' WHERE id = (SELECT id FROM whatsapp_inbound_jobs ORDER BY id LIMIT 1);" 'cannot roll back migration 000016: whatsapp_inbound_jobs contains skipped/cancelled rows')"
+# Down guard refusal rolls metadata to version=15 dirty=true (target version)
+# while the complete v16 schema remains. Verify the guarded recovery restores
+# 16|f only after proving all 000016 markers are present.
+if ! GUARD_SKIP_REPAIR_OUT="$(run_repair_sql "$TGT_DIR" ws3_down_skipped_job 2>&1)"; then
+  printf '%s\n' "$GUARD_SKIP_REPAIR_OUT" >&2
+  fail "failed-down-guard dirty recovery failed"
+fi
+grep -Fq 'repaired_dirty_state=failed_down_complete_16_restored' <<< "$GUARD_SKIP_REPAIR_OUT" \
+  || { printf '%s\n' "$GUARD_SKIP_REPAIR_OUT" >&2; fail "failed-down-guard recovery notice missing"; }
+[ "$(psql_db "$TGT_DIR" ws3_down_skipped_job -c 'SELECT version, dirty FROM schema_migrations')" = "16|f" ] \
+  || fail "failed-down-guard recovery did not restore 16|f"
+[ "$(psql_db "$TGT_DIR" ws3_down_skipped_job -c "SELECT count(*) FROM whatsapp_inbound_jobs WHERE status = 'skipped'")" = "1" ] \
+  || fail "failed-down-guard recovery lost synthetic skipped row"
+GUARD_RECOVERY_JSON="$(jq -n --arg before "$(jq -r '.observed_state' <<< "$GUARD_SKIP_JSON")" --arg after "16|f" '{scenario: "failed_down_guard_recovery", observed_after_refusal: $before, repaired_state: $after, markers_verified: "56/56", skipped_row_preserved: true, ok: true}')"
 CURRENT_STEP="down_guard_cancelled_job"
 GUARD_CANCEL_JOB_JSON="$(run_down_guard_case cancelled_job "UPDATE whatsapp_inbound_jobs SET status = 'cancelled', skip_reason = 'ws3 synthetic cancelled' WHERE id = (SELECT id FROM whatsapp_inbound_jobs ORDER BY id LIMIT 1);" 'cannot roll back migration 000016: whatsapp_inbound_jobs contains skipped/cancelled rows')"
 CURRENT_STEP="down_guard_cancelled_outbox"
@@ -693,6 +707,7 @@ REPORT_JSON="$(jq -n \
   --argjson guard_skip "$GUARD_SKIP_JSON" \
   --argjson guard_cancel_job "$GUARD_CANCEL_JOB_JSON" \
   --argjson guard_cancel_outbox "$GUARD_CANCEL_OUTBOX_JSON" \
+  --argjson guard_recovery "$GUARD_RECOVERY_JSON" \
   --argjson repair_pre "$REPAIR_PRE_JSON" \
   --argjson repair_complete "$REPAIR_COMPLETE_JSON" \
   --argjson repair_partial "$REPAIR_PARTIAL_JSON" \
@@ -749,6 +764,7 @@ REPORT_JSON="$(jq -n \
       guard_whatsapp_inbound_jobs_skipped: $guard_skip,
       guard_whatsapp_inbound_jobs_cancelled: $guard_cancel_job,
       guard_message_outbox_cancelled: $guard_cancel_outbox,
+      failed_down_guard_recovery: $guard_recovery,
       after_takeover_policy: "forward-fix or verified pre-migration backup restore only; never blind down"
     },
     dirty_repair: {
@@ -777,7 +793,7 @@ echo "PASS: WS2 encrypted backup + offsite verification + clean restore stayed a
 echo "PASS: migration 000016 completed at 16 dirty=false; preserved checksums/row counts matched"
 echo "PASS: per-statement + total timing recorded; lock_timeout probe failed closed without schema change"
 echo "PASS: down guards refused skipped/cancelled jobs and cancelled outbox; clean pre-takeover down passed"
-echo "PASS: dirty-state repair guarded pre-DDL, complete-16, and refused partial schema"
+echo "PASS: dirty-state repair guarded pre-DDL, complete-16, failed-down recovery, and refused partial schema"
 echo "PASS: cleanup_proof containers=0 networks=0 volumes=0"
 echo "PASS: rehearsal run duration_ms=$MIGRATION_TOTAL_MS statements=$MIGRATION_STEP_COUNT"
 [ -n "$REPORT_PATH" ] && echo "PASS: report_path=$REPORT_PATH sha256=$(sha256sum "$REPORT_PATH" | awk '{print $1}')"

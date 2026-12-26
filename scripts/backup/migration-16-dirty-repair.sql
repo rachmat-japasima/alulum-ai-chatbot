@@ -8,9 +8,11 @@
 --   1. pre-DDL failure: zero 000016 schema markers -> reset to v15 clean,
 --      then re-run migration 000016 only after the failure cause is fixed;
 --   2. complete post-DDL dirty state: every 000016 marker/grant is present ->
---      clear dirty while keeping v16.
--- Partial markers or a row other than (version=16, dirty=true) raise and roll
--- back. It never drops or rewrites application data.
+--      clear dirty while keeping v16;
+--   3. failed down-guard state (migration metadata rolled to version=15,
+--      dirty=true, while all 000016 markers remain) -> restore version=16 clean.
+-- Partial markers or any other metadata state raise and roll back. It never
+-- drops or rewrites application data.
 --
 -- Required psql variable: -v repair_confirm=1
 
@@ -37,8 +39,8 @@ BEGIN
     SELECT count(*), max(version), bool_or(dirty)
       INTO migration_rows, row_version, row_dirty
       FROM schema_migrations;
-    IF migration_rows <> 1 OR row_version IS DISTINCT FROM 16 OR row_dirty IS DISTINCT FROM true THEN
-        RAISE EXCEPTION 'refusing dirty repair: expected one schema_migrations row (version=16, dirty=true), got rows=%, version=%, dirty=%',
+    IF migration_rows <> 1 OR row_version NOT IN (15, 16) OR row_dirty IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'refusing dirty repair: expected one schema_migrations row (version=15 or 16, dirty=true), got rows=%, version=%, dirty=%',
             migration_rows, row_version, row_dirty;
     END IF;
 
@@ -204,7 +206,19 @@ BEGIN
     present_total := markers_present + grants_present;
     expected_total := markers_expected + grants_expected;
 
-    IF present_total = 0 THEN
+    IF row_version = 15 THEN
+        IF present_total = expected_total THEN
+            UPDATE schema_migrations
+               SET version = 16, dirty = false
+             WHERE version = 15 AND dirty = true;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'refusing dirty repair: schema_migrations changed concurrently';
+            END IF;
+            RAISE NOTICE 'repaired_dirty_state=failed_down_complete_16_restored markers=%/%', present_total, expected_total;
+        ELSE
+            RAISE EXCEPTION 'refusing dirty repair: dirty version=15 with incomplete 000016 markers=%/%; restore verified backup or forward-fix', present_total, expected_total;
+        END IF;
+    ELSIF present_total = 0 THEN
         UPDATE schema_migrations
            SET version = 15, dirty = false
          WHERE version = 16 AND dirty = true;
