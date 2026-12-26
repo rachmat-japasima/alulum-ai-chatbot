@@ -185,18 +185,20 @@ export type MonitoringSnapshot = {
       inbound: {
         status: MonitoringComponentStatus;
         checked_at: string;
-        counts: { queued: number; leased: number };
+        counts: { queued: number; leased: number; dead_lettered: number };
         last_24h: { succeeded: number; failed: number; dead_lettered: number; skipped: number; cancelled: number };
         oldest_queued_age_seconds: number | null;
+        oldest_dead_letter_age_seconds: number | null;
         expired_leases: number;
         error_code: string | null;
       };
       outbox: {
         status: MonitoringComponentStatus;
         checked_at: string;
-        counts: { pending: number; processing: number };
+        counts: { pending: number; processing: number; dead_lettered: number };
         last_24h: { sent: number; failed: number; dead_lettered: number; cancelled: number };
         oldest_pending_age_seconds: number | null;
+        oldest_dead_letter_age_seconds: number | null;
         expired_leases: number;
         error_code: string | null;
       };
@@ -599,7 +601,11 @@ function parseInboundQueue(value: unknown): MonitoringSnapshot["components"]["qu
   const last = reqRecord(item.last_24h);
   return {
     ...parseMonitoringBase(item),
-    counts: { queued: reqNumber(counts.queued), leased: reqNumber(counts.leased) },
+    counts: {
+      queued: reqNumber(counts.queued),
+      leased: reqNumber(counts.leased),
+      dead_lettered: reqNumber(counts.dead_lettered),
+    },
     last_24h: {
       succeeded: reqNumber(last.succeeded),
       failed: reqNumber(last.failed),
@@ -608,6 +614,7 @@ function parseInboundQueue(value: unknown): MonitoringSnapshot["components"]["qu
       cancelled: reqNumber(last.cancelled),
     },
     oldest_queued_age_seconds: nullableNumber(item.oldest_queued_age_seconds),
+    oldest_dead_letter_age_seconds: nullableNumber(item.oldest_dead_letter_age_seconds),
     expired_leases: reqNumber(item.expired_leases),
   };
 }
@@ -618,7 +625,11 @@ function parseOutboxQueue(value: unknown): MonitoringSnapshot["components"]["que
   const last = reqRecord(item.last_24h);
   return {
     ...parseMonitoringBase(item),
-    counts: { pending: reqNumber(counts.pending), processing: reqNumber(counts.processing) },
+    counts: {
+      pending: reqNumber(counts.pending),
+      processing: reqNumber(counts.processing),
+      dead_lettered: reqNumber(counts.dead_lettered),
+    },
     last_24h: {
       sent: reqNumber(last.sent),
       failed: reqNumber(last.failed),
@@ -626,6 +637,7 @@ function parseOutboxQueue(value: unknown): MonitoringSnapshot["components"]["que
       cancelled: reqNumber(last.cancelled),
     },
     oldest_pending_age_seconds: nullableNumber(item.oldest_pending_age_seconds),
+    oldest_dead_letter_age_seconds: nullableNumber(item.oldest_dead_letter_age_seconds),
     expired_leases: reqNumber(item.expired_leases),
   };
 }

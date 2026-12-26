@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/events/agent-runtime.event.v1.schema.json",
+  "title": "Python ADK to Go normalized event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "run_id", "event_type", "status", "timestamp"],
+  "properties": {
+    "contract_version": { "const": "1.1" },
+    "run_id": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "event_type": {
+      "enum": [
+        "run.started",
+        "agent.started",
+        "agent.status",
+        "tool.started",
+        "tool.completed",
+        "message.delta",
+        "message.completed",
+        "run.completed",
+        "run.failed",
+        "run.cancelled"
+      ]
+    },
+    "agent_id": { "type": "string" },
+    "status": { "enum": ["pending", "running", "streaming", "completed", "failed", "cancelled", "timed_out"] },
+    "content_delta": { "type": "string", "minLength": 1, "description": "User-visible answer text only. Never include hidden reasoning." },
+    "structured": {},
+    "tool_name": { "type": "string" },
+    "session_id": { "type": "string", "maxLength": 255, "description": "Opaque ADK session identifier mapped to the Go conversation." },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_id"],
+        "properties": {
+          "source_id": { "type": "string" },
+          "document_title": { "type": "string" },
+          "reference": { "type": "string" }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "estimated_cost_usd": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" }
+      }
+    },
+    "error_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "timestamp": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "message.delta" } }, "required": ["event_type"] },
+      "then": { "required": ["content_delta"] }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["tool.started", "tool.completed"] } }, "required": ["event_type"] },
+      "then": { "required": ["tool_name"] }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["run.failed", "run.cancelled"] } }, "required": ["event_type"] },
+      "then": { "required": ["error_code"] }
+    }
+  ]
+}

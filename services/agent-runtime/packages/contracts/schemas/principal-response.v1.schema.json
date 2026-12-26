@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alulum.local/contracts/schemas/principal-response.v1.schema.json",
+  "title": "Authenticated principal and effective access",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["data", "meta"],
+  "properties": {
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user", "roles", "permissions"],
+      "properties": {
+        "user": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "email", "display_name"],
+          "properties": {
+            "id": { "type": "string", "format": "uuid" },
+            "email": { "type": "string", "format": "email" },
+            "display_name": { "type": "string" }
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "role_key", "scope_type", "permissions"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "role_key": { "type": "string" },
+              "scope_type": { "enum": ["system", "all_units", "selected_units", "unit"] },
+              "education_unit_ids": {
+                "type": "array",
+                "items": { "type": "string", "format": "uuid" },
+                "uniqueItems": true
+              },
+              "permissions": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+            }
+          }
+        },
+        "permissions": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "trace_id"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "trace_id": { "type": "string" }
+      }
+    }
+  }
+}

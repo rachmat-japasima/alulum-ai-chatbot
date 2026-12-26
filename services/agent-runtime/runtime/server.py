@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from runtime.config import Config
@@ -357,6 +357,20 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
                     "registry": "ok",
                 },
             },
+        )
+
+    @app.get("/internal/metrics")
+    async def metrics(_: None = Depends(require_service_token(config))) -> Response:
+        ready_now = config.ready and engine.ready
+        values = (
+            ("alulum_agent_runtime_ready", ready_now),
+            ("alulum_agent_runtime_config_ready", config.ready),
+            ("alulum_agent_runtime_engine_ready", engine.ready),
+        )
+        body = "".join(f"{name} {1 if value else 0}\n" for name, value in values)
+        return Response(
+            content=body,
+            media_type="text/plain; version=0.0.4; charset=utf-8",
         )
 
     @app.post("/internal/v1/runs")

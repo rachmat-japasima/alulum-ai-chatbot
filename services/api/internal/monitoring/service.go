@@ -72,6 +72,15 @@ func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
 	}
 }
 
+// EmbeddingConfigured reports whether KNOWLEDGE_EMBEDDING_ENABLED was
+// configured at startup. The monitoring snapshot remains FTS-only while Gate 3A
+// is parked; parked production keeps this flag false with empty provider keys
+// so retrieval stays FTS-only with no provider calls. An accidental true is an
+// unparked configuration that fires the metrics guardrail and must be reverted.
+func (s *Service) EmbeddingConfigured() bool {
+	return s != nil && s.embeddingEnabled
+}
+
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	if s == nil || s.db == nil {
 		return Snapshot{}, ErrUnavailable
@@ -230,15 +239,17 @@ func (s *Service) probeQueues(ctx context.Context, now time.Time) QueuesComponen
 func (s *Service) probeInboundQueue(ctx context.Context, now time.Time) InboundQueueComponent {
 	component := InboundQueueComponent{Status: "unavailable", CheckedAt: now, ErrorCode: ptr("QUEUE_AGGREGATE_FAILED")}
 	var row struct {
-		Queued          int64
-		Leased          int64
-		Succeeded       int64
-		Failed          int64
-		DeadLettered    int64
-		Skipped         int64
-		Cancelled       int64
-		OldestQueuedAge *float64
-		ExpiredLeases   int64
+		Queued              int64
+		Leased              int64
+		Succeeded           int64
+		Failed              int64
+		DeadLettered        int64
+		Skipped             int64
+		Cancelled           int64
+		OldestQueuedAge     *float64
+		CurrentDeadLettered int64
+		OldestDeadLetterAge *float64
+		ExpiredLeases       int64
 	}
 	err := withQueryTimeout(ctx, s.db, func(tx *gorm.DB) error {
 		return tx.Raw(`
@@ -251,22 +262,25 @@ func (s *Service) probeInboundQueue(ctx context.Context, now time.Time) InboundQ
 				count(*) FILTER (WHERE status = 'skipped' AND updated_at >= now() - interval '24 hours') AS skipped,
 				count(*) FILTER (WHERE status = 'cancelled' AND updated_at >= now() - interval '24 hours') AS cancelled,
 				EXTRACT(EPOCH FROM (now() - min(created_at) FILTER (WHERE status = 'queued')))::float8 AS oldest_queued_age,
+				count(*) FILTER (WHERE status = 'dead_lettered') AS current_dead_lettered,
+				EXTRACT(EPOCH FROM (now() - min(updated_at) FILTER (WHERE status = 'dead_lettered')))::float8 AS oldest_dead_letter_age,
 				count(*) FILTER (WHERE status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()) AS expired_leases
 			FROM whatsapp_inbound_jobs`).Scan(&row).Error
 	})
 	if err != nil {
 		return component
 	}
-	component.Counts = InboundCounts{Queued: row.Queued, Leased: row.Leased}
+	component.Counts = InboundCounts{Queued: row.Queued, Leased: row.Leased, DeadLettered: row.CurrentDeadLettered}
 	component.Last24h = InboundLast24h{
 		Succeeded: row.Succeeded, Failed: row.Failed, DeadLettered: row.DeadLettered,
 		Skipped: row.Skipped, Cancelled: row.Cancelled,
 	}
 	component.OldestQueuedAgeSeconds = secondsOrNil(row.OldestQueuedAge)
+	component.OldestDeadLetterAgeSeconds = secondsOrNil(row.OldestDeadLetterAge)
 	component.ExpiredLeases = row.ExpiredLeases
 	component.ErrorCode = nil
 	component.Status = "ok"
-	if row.DeadLettered > 0 || row.ExpiredLeases > 0 ||
+	if row.CurrentDeadLettered > 0 || row.ExpiredLeases > 0 ||
 		(component.OldestQueuedAgeSeconds != nil && *component.OldestQueuedAgeSeconds > int64(s.queueWarn.Seconds())) {
 		component.Status = "degraded"
 	}
@@ -276,14 +290,16 @@ func (s *Service) probeInboundQueue(ctx context.Context, now time.Time) InboundQ
 func (s *Service) probeOutboxQueue(ctx context.Context, now time.Time) OutboxQueueComponent {
 	component := OutboxQueueComponent{Status: "unavailable", CheckedAt: now, ErrorCode: ptr("QUEUE_AGGREGATE_FAILED")}
 	var row struct {
-		Pending          int64
-		Processing       int64
-		Sent             int64
-		Failed           int64
-		DeadLettered     int64
-		Cancelled        int64
-		OldestPendingAge *float64
-		ExpiredLeases    int64
+		Pending             int64
+		Processing          int64
+		Sent                int64
+		Failed              int64
+		DeadLettered        int64
+		Cancelled           int64
+		OldestPendingAge    *float64
+		CurrentDeadLettered int64
+		OldestDeadLetterAge *float64
+		ExpiredLeases       int64
 	}
 	err := withQueryTimeout(ctx, s.db, func(tx *gorm.DB) error {
 		return tx.Raw(`
@@ -295,21 +311,24 @@ func (s *Service) probeOutboxQueue(ctx context.Context, now time.Time) OutboxQue
 				count(*) FILTER (WHERE status = 'dead_lettered' AND updated_at >= now() - interval '24 hours') AS dead_lettered,
 				count(*) FILTER (WHERE status = 'cancelled' AND updated_at >= now() - interval '24 hours') AS cancelled,
 				EXTRACT(EPOCH FROM (now() - min(created_at) FILTER (WHERE status = 'pending')))::float8 AS oldest_pending_age,
+				count(*) FILTER (WHERE status = 'dead_lettered') AS current_dead_lettered,
+				EXTRACT(EPOCH FROM (now() - min(updated_at) FILTER (WHERE status = 'dead_lettered')))::float8 AS oldest_dead_letter_age,
 				count(*) FILTER (WHERE status = 'processing' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()) AS expired_leases
 			FROM message_outbox`).Scan(&row).Error
 	})
 	if err != nil {
 		return component
 	}
-	component.Counts = OutboxCounts{Pending: row.Pending, Processing: row.Processing}
+	component.Counts = OutboxCounts{Pending: row.Pending, Processing: row.Processing, DeadLettered: row.CurrentDeadLettered}
 	component.Last24h = OutboxLast24h{
 		Sent: row.Sent, Failed: row.Failed, DeadLettered: row.DeadLettered, Cancelled: row.Cancelled,
 	}
 	component.OldestPendingAgeSeconds = secondsOrNil(row.OldestPendingAge)
+	component.OldestDeadLetterAgeSeconds = secondsOrNil(row.OldestDeadLetterAge)
 	component.ExpiredLeases = row.ExpiredLeases
 	component.ErrorCode = nil
 	component.Status = "ok"
-	if row.DeadLettered > 0 || row.ExpiredLeases > 0 ||
+	if row.CurrentDeadLettered > 0 || row.ExpiredLeases > 0 ||
 		(component.OldestPendingAgeSeconds != nil && *component.OldestPendingAgeSeconds > int64(s.queueWarn.Seconds())) {
 		component.Status = "degraded"
 	}

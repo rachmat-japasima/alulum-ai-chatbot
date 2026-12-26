@@ -2,6 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://alulum.local/contracts/events/agent-runtime.error.v1.schema.json",
   "title": "Python ADK to Go HTTP error response v1",
-  "description": "ADK non-2xx responses reuse the canonical API error envelope. Stable agent codes include ADK_UNAVAILABLE, INVALID_REQUEST, RUN_CONFLICT, TIMEOUT, and CANCELLED.",
+  "description": "ADK non-2xx responses reuse the canonical API error envelope. Stable agent codes include ADK_UNAVAILABLE, INVALID_REQUEST, REQUEST_TOO_LARGE, UNAUTHORIZED, RUN_CONFLICT, TIMEOUT, CANCELLED, and INTERNAL_ERROR.",
   "$ref": "../schemas/error-response.v1.schema.json"
 }

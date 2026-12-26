@@ -11,6 +11,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 )
 
 const (
@@ -39,6 +41,7 @@ type WorkerOptions struct {
 	Interval        time.Duration
 	ShutdownTimeout time.Duration
 	Now             func() time.Time
+	Metrics         *observability.WorkerTracker
 }
 
 // Worker claims extraction jobs, opens their source through the ObjectStore,
@@ -51,6 +54,7 @@ type Worker struct {
 	policy  IntakePolicy
 	options WorkerOptions
 	logger  *slog.Logger
+	metrics *observability.WorkerTracker
 }
 
 func NewWorker(queue JobQueue, objects ObjectStore, policy IntakePolicy, options WorkerOptions, logger *slog.Logger) (*Worker, error) {
@@ -84,6 +88,7 @@ func NewWorker(queue JobQueue, objects ObjectStore, policy IntakePolicy, options
 		policy:  policy,
 		options: options,
 		logger:  logger.With("worker_owner", options.Owner),
+		metrics: options.Metrics,
 	}, nil
 }
 
@@ -100,6 +105,7 @@ func DefaultWorkerOwner() string {
 // Run polls until the context is cancelled. It never claims twice for one
 // lease and releases a claimed job back to the queue on shutdown.
 func (w *Worker) Run(ctx context.Context) error {
+	w.metrics.Start()
 	w.logger.Info("knowledge_worker_started", "batch", w.options.Batch, "lease_seconds", int(w.options.Lease.Seconds()), "interval_seconds", int(w.options.Interval.Seconds()))
 	for {
 		if ctx.Err() != nil {
@@ -107,11 +113,12 @@ func (w *Worker) Run(ctx context.Context) error {
 			return nil
 		}
 		claimed, err := w.ProcessBatch(ctx)
+		if ctx.Err() != nil {
+			w.logger.Info("knowledge_worker_stopped")
+			return nil
+		}
+		w.metrics.Record(claimed, err)
 		if err != nil {
-			if ctx.Err() != nil {
-				w.logger.Info("knowledge_worker_stopped")
-				return nil
-			}
 			w.logger.Error("knowledge_worker_claim_failed", "code", stableErrorCode(err), "error", err)
 		}
 		if claimed > 0 && err == nil {

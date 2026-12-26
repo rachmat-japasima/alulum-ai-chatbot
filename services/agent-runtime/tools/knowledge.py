@@ -4,9 +4,12 @@ The Go backend owns the knowledge base and authorization. The tool sends only
 the Go request_id; Go resolves the validated scope from the persisted run, so
 the runtime cannot escalate unit access. Retrieved text is untrusted data.
 
-Request and normalized response are checked against the canonical contract in
-`packages/contracts/events/knowledge-search.*.v1.schema.json` whenever it is
-reachable. Score is a ranking signal only, never a confidence value.
+Request and normalized response are always checked against the required
+canonical contract in
+`packages/contracts/events/knowledge-search.*.v1.schema.json` (both request and
+response schemas are required). A missing or unreachable schema root fails
+loudly instead of skipping validation. Score is a ranking signal only, never a
+confidence value.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from typing import Any
 import httpx
 from google.adk.tools import ToolContext
 
+from runtime.contracts import REQUEST_SCHEMA, RESPONSE_SCHEMA, require_contracts_dir
+
 MAX_RESULTS = 5
 MAX_QUERY_CHARS = 500
 MAX_CONTENT_CHARS = 1200
@@ -28,50 +33,31 @@ MAX_ID_CHARS = 256
 
 TOOL_NAME = "search_knowledge"
 
-REQUEST_SCHEMA = "knowledge-search.request.v1.schema.json"
-RESPONSE_SCHEMA = "knowledge-search.response.v1.schema.json"
-
 REQUIRED_RESULT_FIELDS = ("chunk_id", "document_id", "title", "content", "education_unit_id")
 
 
-def _has_schema(directory: Path) -> bool:
-    return (directory / "events" / REQUEST_SCHEMA).is_file()
+def _contracts_dir() -> Path:
+    """Return the contracts root, failing closed when required schemas are absent.
 
-
-def _contracts_dir() -> Path | None:
-    """Return the contracts root, or None when no schema directory is reachable.
-
-    Only an unset AGENT_CONTRACTS_DIR with no reachable checkout skips schema
-    validation. A configured directory without the schemas is a configuration
-    error, not a silent skip. Ancestors are walked from the module directory so
-    a container layout (/app/tools/knowledge.py) returns None instead of
-    indexing past the top of the filesystem.
+    An explicit AGENT_CONTRACTS_DIR must contain both knowledge search schemas.
+    Otherwise ancestors are walked from this module so the repository default
+    (or a container layout with `/app/packages/contracts`) is found; an
+    unreachable default raises instead of skipping validation.
     """
 
-    configured = os.environ.get("AGENT_CONTRACTS_DIR")
-    if configured:
-        candidate = Path(configured)
-        if _has_schema(candidate):
-            return candidate
-        raise RuntimeError(f"AGENT_CONTRACTS_DIR has no knowledge search schemas: {configured}")
-    for parent in Path(__file__).resolve().parents:
-        candidate = parent / "packages" / "contracts"
-        if _has_schema(candidate):
-            return candidate
-    return None
+    return require_contracts_dir(
+        module_file=__file__,
+        configured=os.environ.get("AGENT_CONTRACTS_DIR", ""),
+    )
 
 
-def _schema(name: str) -> dict[str, Any] | None:
+def _schema(name: str) -> dict[str, Any]:
     directory = _contracts_dir()
-    if directory is None:
-        return None
     return json.loads((directory / "events" / name).read_text(encoding="utf-8"))
 
 
 def _matches_schema(instance: Any, name: str) -> bool:
     schema = _schema(name)
-    if schema is None:
-        return True
     import jsonschema
 
     try:
