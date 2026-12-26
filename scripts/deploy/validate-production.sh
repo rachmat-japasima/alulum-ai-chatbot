@@ -81,8 +81,8 @@ AUTH_JWT_AUDIENCE=dummy-audience
 AUTH_EMAIL_WEBHOOK_URL=https://mail.dummy.invalid/send
 AUTH_EMAIL_WEBHOOK_SECRET=dummy
 AUTH_EMAIL_FROM=security@dummy.invalid
-AGENT_RUNTIME_SERVICE_TOKEN=dummy
-AGENT_GO_INTERNAL_TOKEN=dummy
+AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service
+AGENT_GO_INTERNAL_TOKEN=dummy-go-internal
 AGENT_LLM_API_KEY=dummy
 AGENT_LLM_MODEL=dummy-model
 WAHA_API_KEY=dummy
@@ -212,11 +212,11 @@ jq -e '
   (.services["node-exporter"].expose == ["9100"]) and
   (.services["blackbox-exporter"].expose == ["9115"]) and
   (all(.services.prometheus, .services.alertmanager, .services["node-exporter"], .services["blackbox-exporter"]; .logging.driver == "json-file" and .logging.options."max-size" == "10m" and .logging.options."max-file" == "5")) and
-  (.services.prometheus.volumes | length) == 2 and
+  (.services.prometheus.volumes | length) == 3 and
   (.services.alertmanager.volumes | length) == 2 and
   (.services["node-exporter"].volumes | length) == 4 and
   (.services["blackbox-exporter"].volumes | length) == 2 and
-  (all(.services.prometheus.volumes[]; .read_only == true and (.target | IN("/etc/prometheus/prometheus.yml", "/etc/prometheus/alerts.yml")))) and
+  (all(.services.prometheus.volumes[]; .read_only == true and (.target | IN("/etc/prometheus/prometheus.yml", "/etc/prometheus/alerts.yml", "/etc/prometheus/render-template.sh")))) and
   (all(.services.alertmanager.volumes[]; .read_only == true)) and
   (all(.services["blackbox-exporter"].volumes[]; .read_only == true)) and
   (.services["node-exporter"].pid == "host") and
@@ -232,6 +232,13 @@ jq -e '
   (.services.alertmanager.environment.ALERT_SMTP_USERNAME == "dummy-user") and
   (.services.alertmanager.environment.ALERT_SMTP_PASSWORD == "dummy-pass-not-real") and
   (.services.alertmanager.environment.ALERT_SMTP_REQUIRE_TLS == "true") and
+  ((.services.prometheus.entrypoint | join(" ")) | contains("render-template.sh")) and
+  ((.services.prometheus.command | join(" ")) | contains("/tmp/prometheus.yml")) and
+  ((.services.prometheus.command | join(" ")) | contains("__AGENT_GO_INTERNAL_TOKEN__")) and
+  ((.services.prometheus.command | join(" ")) | contains("__AGENT_RUNTIME_SERVICE_TOKEN__")) and
+  (.services.prometheus.environment.AGENT_GO_INTERNAL_TOKEN == "dummy-go-internal") and
+  (.services.prometheus.environment.AGENT_RUNTIME_SERVICE_TOKEN == "dummy-runtime-service") and
+  (.services.prometheus.environment | has("WAHA_API_KEY") | not) and
   ((.services.alertmanager.entrypoint | join(" ")) | contains("render-template.sh")) and
   ((.services.alertmanager.command | join(" ")) | contains("__ALERT_ONCALL_NAME__")) and
   ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_HOST__")) and
@@ -341,7 +348,13 @@ done
 # validate every observability config using pinned local images (no network).
 OBS_TMP="$TMP/observability"
 install -d -m 700 "$OBS_TMP"
-cp "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_TMP/"
+cp "$OBS_DIR/alerts.yml" "$OBS_TMP/"
+env AGENT_GO_INTERNAL_TOKEN=dummy-go-internal \
+  AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service \
+  sh "$OBS_DIR/render-template.sh" \
+  "$OBS_DIR/prometheus.yml" "$OBS_TMP/prometheus.yml" \
+  __AGENT_GO_INTERNAL_TOKEN__ AGENT_GO_INTERNAL_TOKEN \
+  __AGENT_RUNTIME_SERVICE_TOKEN__ AGENT_RUNTIME_SERVICE_TOKEN -- /bin/true
 env ALERT_ONCALL_NAME=owner-oncall-dummy \
   ALERT_SMTP_HOST=smtp.dummy.invalid \
   ALERT_SMTP_PORT=587 \
@@ -368,7 +381,29 @@ env ALERT_ONCALL_NAME=owner-oncall-dummy \
  # images run unprivileged, so make the temporary read-only mount readable.
  chmod 755 "$OBS_TMP"
  chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
- if ! prom_output="$(docker run --rm --network none \
+ if grep -Eq "__[A-Z0-9_]+__" "$OBS_TMP/prometheus.yml"; then
+  fail "rendered Prometheus config still contains placeholders"
+fi
+job_block() {
+  awk -v job="$1" '
+    $0 == "  - job_name: " job {inside=1; print; next}
+    inside && /^  - job_name: / {exit}
+    inside {print}
+  ' "$2"
+}
+api_block="$(job_block api_metrics "$OBS_TMP/prometheus.yml")"
+grep -Fq "authorization:" <<<"$api_block" || fail "api_metrics scrape missing authorization"
+grep -Fq 'credentials: "dummy-go-internal"' <<<"$api_block" || fail "api_metrics scrape missing AGENT_GO_INTERNAL_TOKEN"
+runtime_block="$(job_block agent_runtime_metrics "$OBS_TMP/prometheus.yml")"
+grep -Fq "authorization:" <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing authorization"
+grep -Fq 'credentials: "dummy-runtime-service"' <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing AGENT_RUNTIME_SERVICE_TOKEN"
+for worker_job in knowledge_worker_metrics embedding_worker_metrics whatsapp_worker_metrics; do
+  worker_block="$(job_block "$worker_job" "$OBS_TMP/prometheus.yml")"
+  if grep -Fq "authorization:" <<<"$worker_block"; then
+    fail "$worker_job scrape must remain unauthenticated"
+  fi
+done
+if ! prom_output="$(docker run --rm --network none \
    -v "$OBS_TMP:/etc/prometheus:ro" --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
    check config /etc/prometheus/prometheus.yml 2>&1)"; then
    printf '%s\n' "$prom_output" >&2
@@ -482,4 +517,5 @@ done
  echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
  echo "PASS: observability services are internal backend-only except alertmanager/blackbox-exporter egress, digest-pinned, log-rotated, and expose no host ports"
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
+ echo "PASS: Prometheus API/ADK scrapes use bearer auth from rendered secrets; worker scrapes stay unauthenticated"
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"

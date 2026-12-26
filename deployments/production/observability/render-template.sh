@@ -70,7 +70,7 @@ while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
       printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' \
         || { echo "$key must be a bare email address (name@domain)" >&2; exit 1; }
       ;;
-    ALERT_SMTP_USERNAME|ALERT_SMTP_PASSWORD)
+    ALERT_SMTP_USERNAME|ALERT_SMTP_PASSWORD|AGENT_RUNTIME_SERVICE_TOKEN|AGENT_GO_INTERNAL_TOKEN)
       case "$value" in
         *'"'*|*'\'*|*'$'*)
           echo "$key must not contain double quotes, backslashes, or dollar signs" >&2

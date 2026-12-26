@@ -88,7 +88,7 @@ matching lines or secrets.
 All metrics endpoints are private backend-network only; no external telemetry
 sink or trace export is configured.
 
-- **API `/internal/metrics` (port 8080):** monitoring/PostgreSQL/Redis health,
+- **API `/internal/metrics` (port 8080; Bearer `AGENT_GO_INTERNAL_TOKEN`):** monitoring/PostgreSQL/Redis health,
   WAHA configured/ok/stale/observed/stale-after thresholds, inbound/outbox queue
   counts/dead-letters/expired leases/oldest age, agent run counts/failures/
   timeouts/active age, knowledge attention count/age, and
@@ -96,7 +96,10 @@ sink or trace export is configured.
   `KNOWLEDGE_EMBEDDING_ENABLED` flag; production keeps it `false` with empty
   provider keys so parked retrieval remains FTS-only; an accidental `1` is an
   unparked configuration that fires the guardrail and must be reverted).
-  WS6 additive dead-letter gauges (30 series total):
+  The API monitoring contract is 37 series total: seven monitoring-health series
+  (`alulum_monitoring_status{status=ok|degraded|partial}` and
+  `alulum_component_up{component=queues_inbound|queues_outbox|agent_runs|knowledge_attention}`)
+  plus the WS6 additive dead-letter gauges below:
   `alulum_inbound_dead_lettered`/`alulum_outbox_dead_lettered` (current
   unresolved `status='dead_lettered'` row counts, independent of the 24h
   window; primary signal) and
@@ -114,9 +117,10 @@ sink or trace export is configured.
   `components.queues.outbox.counts.dead_lettered`,
   `components.queues.inbound.oldest_dead_letter_age_seconds`, and
   `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when none).
-- **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
+- **ADK `/internal/metrics` (port 8081; Bearer `AGENT_INTERNAL_TOKEN`):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
-- **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
+- **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
+  private backend network only (never host-published); per-worker enabled,
   last success timestamp, cycles/errors counters, and last batch items for
   knowledge, embedding (dark/parked), WhatsApp inbound, and WhatsApp outbox.
 - **Infrastructure:** node-exporter host CPU/memory/disk/filesystem metrics plus

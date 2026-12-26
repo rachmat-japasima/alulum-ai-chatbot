@@ -407,14 +407,27 @@ services:
   prometheus:
     image: ${PROMETHEUS_IMAGE:?set PROMETHEUS_IMAGE}
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/prometheus/render-template.sh"]
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - /etc/prometheus/prometheus.yml
+      - /tmp/prometheus.yml
+      - __AGENT_GO_INTERNAL_TOKEN__
+      - AGENT_GO_INTERNAL_TOKEN
+      - __AGENT_RUNTIME_SERVICE_TOKEN__
+      - AGENT_RUNTIME_SERVICE_TOKEN
+      - --
+      - /bin/prometheus
+      - --config.file=/tmp/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
       - --web.listen-address=:9090
+    environment:
+      AGENT_GO_INTERNAL_TOKEN: ${AGENT_GO_INTERNAL_TOKEN:?set AGENT_GO_INTERNAL_TOKEN}
+      AGENT_RUNTIME_SERVICE_TOKEN: ${AGENT_RUNTIME_SERVICE_TOKEN:?set AGENT_RUNTIME_SERVICE_TOKEN}
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/render-template.sh:/etc/prometheus/render-template.sh:ro
     expose:
       - "9090"
     logging: *prod-logging

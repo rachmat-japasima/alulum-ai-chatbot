@@ -40,12 +40,18 @@ scrape_configs:
 
   - job_name: api_metrics
     metrics_path: /internal/metrics
+    authorization:
+      type: Bearer
+      credentials: "__AGENT_GO_INTERNAL_TOKEN__"
     static_configs:
       - targets:
           - api:8080
 
   - job_name: agent_runtime_metrics
     metrics_path: /internal/metrics
+    authorization:
+      type: Bearer
+      credentials: "__AGENT_RUNTIME_SERVICE_TOKEN__"
     static_configs:
       - targets:
           - agent-runtime:8081

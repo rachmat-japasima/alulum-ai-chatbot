@@ -52,10 +52,15 @@ closed and `AlulumTlsProbeFailed` fires; do not broaden observability to `edge`
 without owner/security review.
 
 API and ADK use their existing private HTTP ports for `/internal/metrics`
-(API `:8080`, ADK `:8081`). The three workers get
-`METRICS_ADDR: ":9090"` in Compose and expose `/internal/metrics` on that port
-inside `backend`. No observability endpoint is published by Caddy; Caddy still
-returns `404` for `/internal` and `/internal/*` at the public edge.
+(API `:8080`, ADK `:8081`). Both endpoints require a service Bearer token
+(API `AGENT_GO_INTERNAL_TOKEN`, ADK `AGENT_INTERNAL_TOKEN` mapped from the
+Compose `AGENT_RUNTIME_SERVICE_TOKEN`); Prometheus renders its scrape config
+from the container environment with those two tokens into a mode-`600`
+`/tmp/prometheus.yml` before starting, so tokens stay out of git and the static
+template. The three workers get `METRICS_ADDR: ":9090"` in Compose and expose
+`/internal/metrics` on that port inside `backend` without application auth
+(never publish those ports). No observability endpoint is published by Caddy;
+Caddy still returns `404` for `/internal` and `/internal/*` at the public edge.
 
 ## Alert delivery: owner-supplied Email SMTP inputs
 
@@ -119,6 +124,11 @@ Files under `deployments/production/observability/`:
   `whatsapp_worker_metrics`, `node_exporter`, `blackbox_exporter`,
   `prometheus`, `alertmanager`), blackbox readiness/TLS probe jobs, rule file
   `/etc/prometheus/alerts.yml`, and `alertmanagers: alertmanager:9093`.
+  `api_metrics` and `agent_runtime_metrics` carry bearer `authorization`
+  credentials (`AGENT_GO_INTERNAL_TOKEN` and `AGENT_RUNTIME_SERVICE_TOKEN`
+  respectively); worker scrape jobs remain unauthenticated. Prometheus renders
+  this template to `/tmp/prometheus.yml` at container start via
+  `render-template.sh`.
 - `alerts.yml` — all accepted alert classes/thresholds below; annotations point
   to runbooks in this file and never include secrets/message content.
 - `blackbox.yml.tmpl` — `http_ready` (expects `200`) and `https_tls` (SNI from
@@ -139,11 +149,11 @@ Files under `deployments/production/observability/`:
   (API monitoring unavailable/PostgreSQL unavailable).
 - `render-template.sh` — POSIX shell renderer. Reads template placeholders and
   values from the container environment (`ENVIRON`), validates SMTP
-  host/port/from/to/username/password, requires `ALERT_SMTP_REQUIRE_TLS=true`,
-  rejects missing/placeholder/unsafe values and on-call/hostname/email formats,
-  writes mode `600` only under `/tmp` with `umask 077`, and `exec`s the daemon.
-  Values are never printed or passed in argv; templates stay in git without
-  secrets.
+  host/port/from/to/username/password and service-token formats, requires
+  `ALERT_SMTP_REQUIRE_TLS=true`, rejects missing/placeholder/unsafe values and
+  on-call/hostname/email formats, writes mode `600` only under `/tmp` with
+  `umask 077`, and `exec`s the daemon. Values are never printed or passed in
+  argv; templates stay in git without secrets.
 - `scripts/observability/` — backup hook/wrapper/metrics library, log scanner,
   selftest, and owner-approved alert delivery test.
 
@@ -181,8 +191,15 @@ env PRODUCTION_HOSTNAME=app.dummy.invalid \
   sh deployments/production/observability/render-template.sh \
   deployments/production/observability/blackbox.yml.tmpl "$tmp/blackbox.yml" \
   __PRODUCTION_HOSTNAME__ PRODUCTION_HOSTNAME -- /bin/true
-chmod 755 "$tmp" && chmod 644 "$tmp/alertmanager.yml" "$tmp/blackbox.yml"
-docker run --rm --network none -v "$PWD/deployments/production/observability:/etc/prometheus:ro" \
+cp deployments/production/observability/alerts.yml "$tmp/alerts.yml"
+env AGENT_GO_INTERNAL_TOKEN=dummy-go-internal \
+  AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service \
+  sh deployments/production/observability/render-template.sh \
+  deployments/production/observability/prometheus.yml "$tmp/prometheus.yml" \
+  __AGENT_GO_INTERNAL_TOKEN__ AGENT_GO_INTERNAL_TOKEN \
+  __AGENT_RUNTIME_SERVICE_TOKEN__ AGENT_RUNTIME_SERVICE_TOKEN -- /bin/true
+chmod 755 "$tmp" && chmod 644 "$tmp/alerts.yml" "$tmp/prometheus.yml" "$tmp/alertmanager.yml" "$tmp/blackbox.yml"
+docker run --rm --network none -v "$tmp:/etc/prometheus:ro" \
   --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
 docker run --rm --network none -v "$tmp:/config:ro" --entrypoint /bin/amtool \
   prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml
@@ -221,7 +238,10 @@ provider keys so parked retrieval remains FTS-only; an accidental `1` is an
 unparked configuration that enters hybrid retrieval, fires the guardrail
 warning, and must be reverted; e5508).
 
-WS6 dead-letter gauges (additive; API contract 30 series total):
+The API monitoring contract is 37 series total: 30 WS6/WS5 series plus the
+seven monitoring-health series `alulum_monitoring_status{status=ok|degraded|partial}`
+and `alulum_component_up{component=queues_inbound|queues_outbox|agent_runs|knowledge_attention}`.
+WS6 dead-letter gauges (additive):
 
 - `alulum_inbound_dead_lettered` / `alulum_outbox_dead_lettered` — current
   unresolved rows with `status='dead_lettered'`, independent of the 24h window
