@@ -92,7 +92,7 @@ Catatan update owner 2026-12-26: `e5508` (item #360) memarkir Gate 3A hybrid/eva
 - Sesi absolut 8 jam R1 evidence: owner event `e5510`; kode `51cee0b1bf21d32a040bdd57aa06d98badf456d0` sudah merged via PR #39 (`931aac3`, sync head `07f0698`); test lokal 11/11 fokus + 187/187 npm test, lint/typecheck/build lulus.
 - Gate 3A parked evidence: owner event `e5508` (item #360); mode FTS-only tanpa provider call lebih lanjut; final 62-row test tidak dijalankan; bukan PASS teknis.
 - Referensi baseline saat ini (bukan approval): CI run `51771780689` pada `b72676f`; push CI `51853926210` pada `c9f85a67`; audit WS8 2026-12-26 §3/§4.
-- Status merge pasca-sync master 2026-12-27 (master `24492e2`): PR #32 (`d06ac91`), PR #34 (`817212a`), PR #35 (`9762155`, termasuk fix `92eac00` Prometheus API/ADK metrics scrape bearer auth N1), PR #36 (`24492e2`), PR #37 (`e7cef89`), PR #38 (`bf70eb1`), dan PR #39 (`931aac3`) sudah merged. PR #33 dan PR #40 belum merged (menunggu Gate 5 batch 2). Merge/CI bukan approval Gate 6; status tetap **NOT APPROVED — TEMPLATE**.
+- Status merge pasca-sync master 2026-12-27 (master `d92b33c`; sebelumnya `24492e2`): PR #32 (`d06ac91`), PR #34 (`817212a`), PR #35 (`9762155`, termasuk fix `92eac00` Prometheus API/ADK metrics scrape bearer auth N1), PR #36 (`24492e2`), PR #37 (`e7cef89`), PR #38 (`bf70eb1`), PR #39 (`931aac3`), dan PR #33 (`d92b33c5d1951fc03e6c3d45aabca61d092d9c58`, head `9e3e928`, sync `46b948d`, F4 `4dca6c1`) sudah merged. PR #40 masih belum merged (menunggu final Gate 5 batch 2). Merge/CI bukan approval Gate 6; status tetap **NOT APPROVED — TEMPLATE**.
 
 ## 8. Residual risks / unknowns accepted
 

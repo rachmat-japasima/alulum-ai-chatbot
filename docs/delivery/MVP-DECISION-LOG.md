@@ -3,7 +3,7 @@
 Catatan keputusan delivery. Ini bukan ADR arsitektur; keputusan arsitektur tetap di [docs/adr](../adr/README.md). Setiap baris hanya mencatat keputusan yang didukung evidence. Tidak ada approval yang dikarang.
 
 - Baseline: `6be5f167cda8d2ac9b51fbb7960b2b5b68d4e21e`
-- Tanggal pencatatan: 2026-12-07; rekonsiliasi WS8 Gate 6: 2026-12-26; sync master pasca-merge: 2026-12-27 (`24492e2`: PR #32 `d06ac91`, #34 `817212a`, #35 `9762155` termasuk fix `92eac00` Prometheus API/ADK metrics scrape bearer auth N1, #36 `24492e2`, #37 `e7cef89`, #38 `bf70eb1`, #39 `931aac3` merged; PR #33 dan #40 belum merged — Gate 5 batch 2)
+- Tanggal pencatatan: 2026-12-07; rekonsiliasi WS8 Gate 6: 2026-12-26; sync master pasca-merge: 2026-12-27 (`d92b33c`; sebelumnya `24492e2`: PR #32 `d06ac91`, #34 `817212a`, #35 `9762155` termasuk fix `92eac00` Prometheus API/ADK metrics scrape bearer auth N1, #36 `24492e2`, #37 `e7cef89`, #38 `bf70eb1`, #39 `931aac3`, #33 `d92b33c` merged; PR #40 masih belum merged — final Gate 5 batch 2)
 - Status Gate 6 saat ini: **NOT APPROVED** — belum ada record approval owner; lihat [GATE-6-APPROVAL-RECORD.md](GATE-6-APPROVAL-RECORD.md).
 - Evidence rekonsiliasi 2026-12-26: owner event `e5439` (D1–D11), `e5463` (ADR-008 R1 dan R-01 Opsi A), `e5194` (Gate 3 assignees, item #379), `e5508` (Gate 3A hybrid diparkir/FTS-only), `e5510` (session 8 jam, kode `51cee0b` merged via PR #39 `931aac3`; R-01 fresh production store + D9 exception); audit WS8 2026-12-26 SHA-256 `537e748366b9f6c81e08c598f0e3278f6b0460bcdbda8f48549f5a325083e22e`; inventaris legacy Rig 2026-12-26 SHA-256 `1abdf73cf4dcff2df6aa414f2ba501c8a77e8566106c4b9e1af2e5390ac48b58` (artefak audit lokal non-repo).
 
