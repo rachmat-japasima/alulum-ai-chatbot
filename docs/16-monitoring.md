@@ -149,10 +149,12 @@ restarting Alertmanager through the normal approved production procedure
 (ephemeral storage, no data migration). The synthetic test observes only the
 email integration (`integration="email"` filtered internally) and then enforces
 a configurable post-attempt settle window (`ALERT_TEST_SETTLE_SECONDS`, default
-`30`); a late increase in the email failed counter fails closed, and failure
-evidence must be sanitized (no labels, addresses, credentials, or raw errors). A
-late-failure result must not be retried with a second synthetic alert. Only
-after the owner confirms receipt of the synthetic `Gate6AlertPathTest-*` email
+`30`; set above Alertmanager's SMTP timeout, default `30s` covers the default
+email timeout). A late increase in the email failed counter within that window
+fails closed, and failure evidence must be sanitized (no labels, addresses,
+credentials, or raw errors). A late-failure result must not be retried with a
+second synthetic alert. Only after the owner confirms receipt of the synthetic
+`Gate6AlertPathTest-*` email
 in the configured inbox is the alert path considered verified; `test-alert.sh`
 proves only Alertmanager acceptance and an observed notification attempt with
 the email failed counter unchanged through the settle window, not delivery or

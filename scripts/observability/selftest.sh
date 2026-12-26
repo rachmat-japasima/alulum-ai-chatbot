@@ -181,6 +181,27 @@ SETTLED_OUT="$(alert_wait_email_attempt selftest_alert_metrics_settled 1 1 0 0 2
   || fail "settled output leaked synthetic credential or address"
 echo "PASS: alert test settle race fails closed on late email failed_total increment without leaking labels/secrets"
 
+# Invalid test timings must fail before any path setup or docker/alert submission.
+FAKEBIN="$TMP/fakebin"
+DOCKER_MARKER="$TMP/docker-called"
+mkdir -p "$FAKEBIN"
+printf '#!/usr/bin/env bash\ntouch "$SELFTEST_DOCKER_MARKER"\nexit 99\n' > "$FAKEBIN/docker"
+chmod 700 "$FAKEBIN/docker"
+for setting in ALERT_TEST_WAIT_SECONDS ALERT_TEST_SETTLE_SECONDS; do
+  rm -f "$DOCKER_MARKER"
+  set +e
+  BAD_TIMING_OUT="$(env CONFIRM_ALERT_TEST=1 "$setting=0" \
+    PATH="$FAKEBIN:$PATH" SELFTEST_DOCKER_MARKER="$DOCKER_MARKER" \
+    bash "$ROOT/scripts/observability/test-alert.sh" 2>&1)"
+  BAD_TIMING_RC=$?
+  set -e
+  [ "$BAD_TIMING_RC" -ne 0 ] || fail "invalid $setting did not fail closed"
+  [[ "$BAD_TIMING_OUT" == *"$setting must be a positive integer"* ]] \
+    || fail "invalid $setting failed after other work instead of at env validation"
+  [ ! -e "$DOCKER_MARKER" ] || fail "invalid $setting invoked docker before failing"
+done
+echo "PASS: invalid alert test timings fail before submission without docker side effects"
+
 # Egress exposure check: backend stays internal; only alertmanager and
 # blackbox-exporter join the non-internal egress bridge.
 COMPOSE="$ROOT/deployments/production/docker-compose.yml"

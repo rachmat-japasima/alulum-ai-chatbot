@@ -16,6 +16,10 @@ source "$ROOT/scripts/observability/alert-test-lib.sh"
 
 [[ "${CONFIRM_ALERT_TEST:-}" == "1" ]] \
   || fail "refusing alert test: set CONFIRM_ALERT_TEST=1 only after owner approval and SMTP recipient confirmation"
+WAIT_SECONDS="${ALERT_TEST_WAIT_SECONDS:-90}"
+[[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "ALERT_TEST_WAIT_SECONDS must be a positive integer"
+SETTLE_SECONDS="${ALERT_TEST_SETTLE_SECONDS:-30}"
+[[ "$SETTLE_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "ALERT_TEST_SETTLE_SECONDS must be a positive integer"
 require_cmd docker
 
 DEPLOY_DIR="${PRODUCTION_DEPLOY_DIR:-}"
@@ -73,10 +77,7 @@ done
 [ "$ACCEPTED" = "1" ] || fail "synthetic alert was not visible in Alertmanager after submission"
 
 # Alertmanager group_wait is 30s by default. Wait for an email notification
-# attempt, then enforce a post-attempt settle window so a late failed counter
-# increment cannot produce a false PASS. Only integration="email" is observed.
-WAIT_SECONDS="${ALERT_TEST_WAIT_SECONDS:-90}"
-[[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "ALERT_TEST_WAIT_SECONDS must be a positive integer"
-SETTLE_SECONDS="${ALERT_TEST_SETTLE_SECONDS:-30}"
-[[ "$SETTLE_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "ALERT_TEST_SETTLE_SECONDS must be a positive integer"
+# attempt, then enforce the pre-validated post-attempt settle window so a late
+# failed counter increment within that window cannot produce a false PASS. Only
+# integration="email" is observed.
 alert_wait_email_attempt metrics "$WAIT_SECONDS" "$SETTLE_SECONDS" "$BEFORE_TOTAL" "$BEFORE_FAILED"

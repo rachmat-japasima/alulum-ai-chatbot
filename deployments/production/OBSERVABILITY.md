@@ -443,9 +443,12 @@ Alertmanager API, and waits for an email-integration notification attempt
 (`integration="email"` filtered internally, never printed). After the attempt
 is observed, it re-reads metrics for a configurable post-attempt settle window
 (`ALERT_TEST_SETTLE_SECONDS`, default `30`) and fails closed if the email
-`alertmanager_notifications_failed_total` counter increases during that window;
-a late failed-counter increment therefore cannot produce a false PASS.
-Unrelated integration counters are ignored. It never prints SMTP credentials,
+`alertmanager_notifications_failed_total` counter increases during that window.
+A late failed-counter increment within the configured settle window cannot
+produce a false PASS; set the settle window above Alertmanager's SMTP timeout
+(default `30` covers the default email timeout). Owner inbox confirmation
+remains the delivery proof. Unrelated integration counters are ignored. It
+never prints SMTP credentials,
 receiver labels, recipient addresses, rendered config, or raw errors; failures
 report only sanitized generic status. The script's `PASS_ATTEMPT` output is not
 delivery proof: the owner must confirm receipt of the synthetic email in the
