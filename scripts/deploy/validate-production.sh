@@ -391,6 +391,69 @@ if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
  fi
  rm -f "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
 
+# WS6 dead-letter alert/runbook contract: current unresolved count and age
+# alerts must exist alongside the 24h flow alerts, and docs must reference the
+# exact CLI/policy contract without stale WS6-pending wording.
+for required in \
+  'alert: AlulumInboundDeadLetters' \
+  'expr: alulum_inbound_dead_lettered > 0' \
+  'alert: AlulumOutboxDeadLetters' \
+  'expr: alulum_outbox_dead_lettered > 0' \
+  'alert: AlulumInboundDeadLetters24h' \
+  'expr: alulum_inbound_dead_lettered_24h > 0' \
+  'alert: AlulumOutboxDeadLetters24h' \
+  'expr: alulum_outbox_dead_lettered_24h > 0' \
+  'alert: AlulumInboundDeadLetterAgeHigh' \
+  'expr: alulum_inbound_oldest_dead_letter_age_seconds > 3600' \
+  'alert: AlulumOutboxDeadLetterAgeHigh' \
+  'expr: alulum_outbox_oldest_dead_letter_age_seconds > 3600'; do
+  grep -Fq -- "$required" "$OBS_DIR/alerts.yml" \
+    || fail "alerts.yml is missing WS6 dead-letter contract: $required"
+done
+for doc in "$OBS_DIR/alerts.yml" "$ROOT/deployments/production/OBSERVABILITY.md" \
+  "$ROOT/docs/16-monitoring.md" "$ROOT/deployments/production/README.md"; do
+  if grep -Fq 'WS6 tooling pending' "$doc"; then
+    fail "stale WS6-pending wording in $doc"
+  fi
+done
+OBS_DOC="$ROOT/deployments/production/OBSERVABILITY.md"
+MON_DOC="$ROOT/docs/16-monitoring.md"
+for required in \
+  '### Dead-letter triage' \
+  '/app/dead-letter' \
+  '--dry-run' \
+  'AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL' \
+  'SKIPPED_REQUIRES_OWNER_RESOLUTION' \
+  'CANCELLED_REQUIRES_OWNER_RESOLUTION' \
+  'UNCLASSIFIED_OUTBOX_ERROR' \
+  'NOT_DEAD_LETTERED' \
+  'whatsapp.dead_letter.requeue' \
+  'audit_logs' \
+  'alulum_inbound_dead_lettered' \
+  'alulum_outbox_dead_lettered' \
+  'alulum_inbound_oldest_dead_letter_age_seconds' \
+  'alulum_outbox_oldest_dead_letter_age_seconds' \
+  'components.queues.inbound.counts.dead_lettered' \
+  'components.queues.outbox.counts.dead_lettered'; do
+  grep -Fq -- "$required" "$OBS_DOC" \
+    || fail "OBSERVABILITY.md is missing WS6 runbook/metric contract: $required"
+done
+for required in \
+  'alulum_inbound_dead_lettered' \
+  'alulum_outbox_dead_lettered' \
+  'alulum_inbound_oldest_dead_letter_age_seconds' \
+  'alulum_outbox_oldest_dead_letter_age_seconds' \
+  'components.queues.inbound.counts.dead_lettered' \
+  'components.queues.outbox.counts.dead_lettered' \
+  'AlulumInboundDeadLetterAgeHigh' \
+  'AlulumOutboxDeadLetterAgeHigh' \
+  '/app/dead-letter' \
+  'AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL' \
+  'UNCLASSIFIED_OUTBOX_ERROR'; do
+  grep -Fq -- "$required" "$MON_DOC" \
+    || fail "docs/16-monitoring.md is missing WS6 contract: $required"
+done
+
  echo "PASS: production Compose config validated with dummy local values"
  echo "PASS: private services have no published ports; only proxy exposes 80/443"
  echo "PASS: image references are immutable @sha256 digests; no build contexts"
@@ -399,3 +462,4 @@ if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
  echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
  echo "PASS: observability services are internal backend-only except alertmanager/blackbox-exporter egress, digest-pinned, log-rotated, and expose no host ports"
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
+ echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"

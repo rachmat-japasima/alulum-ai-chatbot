@@ -120,9 +120,11 @@ in GitHub repository/environment configuration:
    data or blindly restore over a dirty database.
 7. **Auth/worker/observability prerequisites:** D4 worker/readiness contracts
    (including agent-runtime contract packaging and Redis readiness decision),
-   D5 alert/monitoring channel and named owner, and WS6 dead-letter recovery
-   procedure must be ready; live WAHA/provider/email smoke remains unverified
-   until separately approved (D7/D10).
+   D5 alert/monitoring channel and named owner, and the WS6 dead-letter
+   recovery procedure/operator CLI (`/app/dead-letter`, alerts and runbook)
+   must be ready; WS6 tooling is reviewable code on branch only (Gate 6 closed,
+   no deployment); live WAHA/provider/email smoke remains unverified until
+   separately approved (D7/D10).
 8. **GitHub protection:** owner creates the GitHub Environment `production`
    with required reviewers (and deployment branch restriction to `master`),
    sets repository variables/secrets above, and confirms branch protection.
@@ -275,8 +277,11 @@ exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
   `/health/ready` for agent-runtime and explicit healthchecks for workers.
 - WS2/WS3: verified backup/restore drill and migration 16 maintenance/rehearsal
   policy must exist before first deploy.
-- WS5/WS6: monitoring/alert channel + owner, dead-letter requeue/recovery
-  tooling and alerts.
+- WS5/WS6: monitoring/alert channel + owner; observability stack, WS6
+  dead-letter `/app/dead-letter` operator CLI, dead-letter alerts and triage
+  runbook are in the repo as reviewable code only (Gate 6 closed, not
+  deployed). Owner approval is still required for SMTP activation, the
+  synthetic test alert, and any production dead-letter action.
 - WS7: bounded live WAHA/LLM/email/admin smoke approvals and evidence.
 - **Gate 6 owner approval** and any owner waivers remain closed until signed in
   the Gate 6 record; this directory must not be applied from a code merge alone.

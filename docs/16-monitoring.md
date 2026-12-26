@@ -1,8 +1,9 @@
 # 16 — Monitoring, Logging, and Operations
 
-This document reflects the WS5 Gate 6 observability contract. **Gate 6 remains
-CLOSED / NOT APPROVED**: production deployment, alert delivery configuration,
-activation, and live test alerts require separate owner approval. See
+This document reflects the WS5/WS6 Gate 6 observability contract. **Gate 6
+remains CLOSED / NOT APPROVED**: production deployment, alert delivery
+configuration, activation, live test alerts, and production use of the WS6
+dead-letter CLI require separate owner approval. See
 [`deployments/production/OBSERVABILITY.md`](../deployments/production/OBSERVABILITY.md)
 for the concrete Compose stack, configuration validation, alert catalog, runbooks,
 owner inputs, and activation procedure.
@@ -86,6 +87,20 @@ sink or trace export is configured.
   `KNOWLEDGE_EMBEDDING_ENABLED` flag; production keeps it `false` with empty
   provider keys so parked retrieval remains FTS-only; an accidental `1` is an
   unparked configuration that fires the guardrail and must be reverted).
+  WS6 additive dead-letter gauges (30 series total):
+  `alulum_inbound_dead_lettered`/`alulum_outbox_dead_lettered` (current
+  unresolved `status='dead_lettered'` row counts, independent of the 24h
+  window), `alulum_inbound_oldest_dead_letter_age_seconds`/
+  `alulum_outbox_oldest_dead_letter_age_seconds` (`now() - min(updated_at)`,
+  `0` when none), alongside the existing 24h flow counters
+  `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h`.
+  Monitoring snapshot additive fields:
+  `components.queues.inbound.counts.dead_lettered`,
+  `components.queues.outbox.counts.dead_lettered`,
+  `components.queues.inbound.oldest_dead_letter_age_seconds`, and
+  `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when none).
+  Any current unresolved dead-letter row keeps the queue component `degraded`
+  even after the 24h flow counter drops to `0`.
 - **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
@@ -165,7 +180,14 @@ Accepted threshold baseline:
 - API/web/ADK canonical readiness failure: 2m, critical.
 - Worker loop no successful cycle while enabled: >600s for 5m, critical;
   worker scrape target down: 5m, warning.
-- Inbound/outbox dead letters or expired leases >0 for 5m, critical.
+- Inbound/outbox current unresolved dead-letter count >0 for 5m, critical
+  (`AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`); does not stop firing
+  for rows older than 24h.
+- Inbound/outbox 24h dead-letter flow >0 for 5m, warning
+  (`AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`).
+- Oldest unresolved dead-letter age >3600s (1h) for 5m, warning
+  (`AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`).
+- Inbound/outbox expired leases >0 for 5m, critical.
 - Oldest inbound queued / outbox pending age >300s (`MONITORING_QUEUE_AGE_WARN_SECONDS=300`)
   for 5m, warning; oldest active agent run >900s warning.
 - WAHA unavailable `waha_ok=0` for 5m critical; stale flag beyond
@@ -211,14 +233,31 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
 
 - API/web/ADK readiness and Redis degraded (D11).
 - Worker loop stalled/target down.
-- Dead-letter triage: read-only classify, never bulk/auto-requeue,
-  `delivery_ambiguous` never auto-resend; WS6 requeue tooling pending.
+- Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
+  (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
+  `list` -> `inspect`/classify policy -> `requeue --dry-run` -> single explicit-ID
+  `requeue` (with `--actor`/`--reason`, never bulk/range/all) -> verify row,
+  `audit_logs` audit row (`whatsapp.dead_letter.requeue`), metrics, and queue
+  component. Never bulk/auto-requeue, never dump message content/secrets.
+  `DELIVERY_AMBIGUOUS` is refused
+  (`AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL`) and requires owner
+  dual-control/manual provider verification; never auto-resend. Inbound
+  `skipped`/`cancelled` and outbox `cancelled` rows are refused
+  (`SKIPPED_REQUIRES_OWNER_RESOLUTION`/`CANCELLED_REQUIRES_OWNER_RESOLUTION`)
+  as retained migration-000016 rollback blockers needing owner-approved
+  forward-fix or verified backup restore. Unknown outbox error codes fail closed
+  (`UNCLASSIFIED_OUTBOX_ERROR`); non-dead-lettered rows are refused
+  (`NOT_DEAD_LETTERED`). Dry-run validates policy without mutation or audit;
+  every real requeue is one transaction that rolls back if the audit insert
+  fails. See `deployments/production/OBSERVABILITY.md#dead-letter-triage` for
+  exact commands and audit/metric verification.
 - Backup failure and verified restore.
 - Dirty migration / schema 16 repair / forward-fix policy.
 - Image rollback (existing rollback script; no volume deletion).
 - WAHA reconnect without public dashboard/QR/session logs; stop worker under
-  approval, verify internal session status, resume; ambiguous outbox remains
-  dead-lettered for WS6.
+  approval, verify internal session status, resume; `DELIVERY_AMBIGUOUS`
+  outbox rows stay dead-lettered, are refused by `/app/dead-letter`, and
+  require owner dual-control/manual provider verification (never auto-resend).
 - Disk/RAM pressure, TLS probe/expiry, and log rotation/secret-free log scan.
 
 ## 9. Cost monitoring

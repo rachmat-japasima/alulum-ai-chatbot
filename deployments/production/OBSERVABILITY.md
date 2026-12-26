@@ -1,10 +1,11 @@
-# Production Observability — WS5 (Gate 6)
+# Production Observability — WS5/WS6 (Gate 6)
 
 **Status: NOT APPLIED / Gate 6 remains CLOSED and NOT APPROVED.** This is
 reviewable configuration and runbook material only. Deploying it, configuring a
-real Email SMTP alert receiver, or sending a live test alert requires separate owner
-approval. No production host, owner stack, DNS/TLS, or secret was accessed in
-creating this document.
+real Email SMTP alert receiver, sending a live test alert, or using the WS6
+dead-letter CLI against production requires separate owner approval. No
+production host, owner stack, DNS/TLS, or secret was accessed in creating this
+document.
 
 ## Architecture and exposure
 
@@ -199,14 +200,18 @@ Internal metric endpoints are private and require the backend network; they are
 not a public API and must never expose secrets, message content, prompts, or
 raw auth session IDs.
 
-API `/internal/metrics` (port 8080) exports the D5 contract, including:
+API `/internal/metrics` (port 8080) exports the D5 + WS6 contract including:
 `alulum_monitoring_up`, `alulum_postgres_up`, `alulum_redis_up`,
 `alulum_waha_configured`, `alulum_waha_ok`, `alulum_waha_stale`,
 `alulum_waha_observed_timestamp_seconds`, `alulum_waha_stale_after_seconds`,
-`alulum_inbound_jobs{status}`/`alulum_inbound_dead_lettered_24h`/
-`alulum_inbound_expired_leases`/`alulum_inbound_oldest_queued_age_seconds`,
-`alulum_outbox_jobs{status}`/`alulum_outbox_dead_lettered_24h`/
-`alulum_outbox_expired_leases`/`alulum_outbox_oldest_pending_age_seconds`,
+`alulum_inbound_jobs{status}`/`alulum_inbound_dead_lettered`/
+`alulum_inbound_dead_lettered_24h`/`alulum_inbound_expired_leases`/
+`alulum_inbound_oldest_queued_age_seconds`/
+`alulum_inbound_oldest_dead_letter_age_seconds`,
+`alulum_outbox_jobs{status}`/`alulum_outbox_dead_lettered`/
+`alulum_outbox_dead_lettered_24h`/`alulum_outbox_expired_leases`/
+`alulum_outbox_oldest_pending_age_seconds`/
+`alulum_outbox_oldest_dead_letter_age_seconds`,
 `alulum_agent_runs{status}`/`alulum_agent_runs_failed_24h`/
 `alulum_agent_runs_timed_out_24h`/`alulum_agent_runs_oldest_active_age_seconds`,
 `alulum_knowledge_attention_count`/`alulum_knowledge_oldest_attention_age_seconds`,
@@ -215,6 +220,23 @@ and `alulum_embedding_enabled` (reports the configured
 provider keys so parked retrieval remains FTS-only; an accidental `1` is an
 unparked configuration that enters hybrid retrieval, fires the guardrail
 warning, and must be reverted; e5508).
+
+WS6 dead-letter gauges (additive; API contract 30 series total):
+
+- `alulum_inbound_dead_lettered` / `alulum_outbox_dead_lettered` — current
+  unresolved rows with `status='dead_lettered'`, independent of the 24h window.
+- `alulum_inbound_oldest_dead_letter_age_seconds` /
+  `alulum_outbox_oldest_dead_letter_age_seconds` — `now() - min(updated_at)`
+  over current dead-lettered rows; metric value `0` when none exist.
+- Existing `alulum_inbound_dead_lettered_24h` / `alulum_outbox_dead_lettered_24h`
+  remain the 24h flow counters and are kept alongside the current-count gauges.
+- Monitoring snapshot additive JSON fields:
+  `components.queues.inbound.counts.dead_lettered`,
+  `components.queues.outbox.counts.dead_lettered`,
+  `components.queues.inbound.oldest_dead_letter_age_seconds`,
+  `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when no
+  dead-lettered row). Any current unresolved dead-letter row keeps the queue
+  component `degraded` even after the 24h flow counter drops to `0`.
 
 ADK `/internal/metrics` (port 8081) exports
 `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
@@ -249,7 +271,7 @@ defaults unless stated. `for` durations reduce transient noise.
 | Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_monitoring_up == 1` and `alulum_redis_up == 0` for `5m` (a missing monitoring snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness must stay 200 | warning (never readiness failure) |
 | Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m` | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
-| Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | dead-letter count `>0` for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / warning / critical / critical / warning / warning / warning |
+| Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (does not expire after 24h); 24h dead-letter flow `>0` for `5m`; oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
 | Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
@@ -357,16 +379,132 @@ without changing backup/restore behavior:
 
 ### Dead-letter triage
 
-1. Use read-only admin/monitoring surfaces or psql read-only queries to count
-   and classify dead-lettered inbound jobs/outbox rows by safe status/error
-   codes. Do not dump message content, phone numbers, credentials, or tokens.
-2. `delivery_ambiguous` (and any unknown send outcome) must **never** be
-   auto-resent or bulk-requeued; classify as manual-owner review. WS6 requeue
-   tooling is still pending; until it exists, only owner-approved targeted
-   remediation with idempotency proof is allowed.
-3. Record before/after counts and error classes in the incident record; verify
-   `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h` and
-   expired-lease gauges recover.
+The WS6 operator CLI is baked into the API image at `/app/dead-letter`. It runs
+database queries only (requires the API service `DATABASE_URL`; no
+WAHA/provider/email/ADK calls), performs no message send, and is not exposed on
+any port. Every real requeue targets exactly one explicit UUID; there is no
+bulk/range/all/filter requeue flag. Never manually edit queue rows, bulk requeue,
+or auto-requeue. Never print payloads, recipients, message content, lease
+owners, free-form legacy errors, credentials, or tokens. Gate 4/5/6 remain
+closed: production use requires owner approval under the incident/change policy.
+
+Run all commands from the production deploy directory against the active
+release manifest via a private temporary merged env (the same merge pattern as
+the deploy scripts; never print env values):
+
+```bash
+export PRODUCTION_DEPLOY_DIR=/owner/production/dir
+export PRODUCTION_ENV_FILE=/owner/production/dir/production.env
+umask 077
+DEAD_LETTER_WORK="$(mktemp -d "$PRODUCTION_DEPLOY_DIR/releases/.dead-letter.XXXXXX")"
+chmod 700 "$DEAD_LETTER_WORK"
+trap 'rm -rf -- "$DEAD_LETTER_WORK"' EXIT
+grep -Ev '^(RELEASE_CANDIDATE_SHA|API_IMAGE|WEB_IMAGE|WEB_TOOLS_IMAGE|AGENT_RUNTIME_IMAGE)=' \
+  "$PRODUCTION_ENV_FILE" > "$DEAD_LETTER_WORK/active.env"
+cat "$PRODUCTION_DEPLOY_DIR/releases/current.env" >> "$DEAD_LETTER_WORK/active.env"
+chmod 600 "$DEAD_LETTER_WORK/active.env"
+
+prod_compose() {
+  docker compose -f "$PRODUCTION_DEPLOY_DIR/docker-compose.yml" \
+    --env-file "$DEAD_LETTER_WORK/active.env" "$@"
+}
+dead_letter() { prod_compose exec -T api /app/dead-letter "$@"; }
+```
+
+If the `api` container is not running, use the same active image without
+dependencies: `prod_compose run --rm --no-deps --entrypoint /app/dead-letter api <args>`
+(after readiness is restored). All commands are bounded/JSON and print only
+redacted fields; `--limit` is 1-200 (default 50).
+
+1. **List current dead letters** (or filter by queue/status/safe error code):
+
+   ```bash
+   dead_letter list --queue all --status dead_lettered --limit 50
+   ```
+
+   Output has IDs, status, attempts, timestamps, `education_unit_id`, and
+   normalized `last_error_code`/`skip_reason` only. For rollback blockers use
+   `dead_letter list --queue inbound --status skipped --limit 50` or
+   `--status cancelled` on `inbound`/`outbox`.
+
+2. **Inspect and classify each candidate** before any mutation; read
+   `requeue_policy {allowed, code, reason}`:
+
+   ```bash
+   dead_letter inspect --queue outbox --id <uuid>
+   dead_letter inspect --queue inbound --id <uuid>
+   ```
+
+   Policy (D6):
+
+   | Row | Condition | Decision |
+   |---|---|---|
+   | inbound | `dead_lettered` | Allowed (`ALLOWED`) |
+   | outbox | `dead_lettered` with `DELIVERY_RETRY_EXHAUSTED` or `DELIVERY_RETRYABLE` | Allowed (`ALLOWED`) |
+   | outbox | `dead_lettered` with `DELIVERY_AMBIGUOUS` | Refused `AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL` — fail closed; no CLI resend path; escalate to owner for dual control and manual provider-side verification before any separate resolution. Never retry, requeue, or delete. |
+   | inbound | `skipped` | Refused `SKIPPED_REQUIRES_OWNER_RESOLUTION` |
+   | inbound/outbox | `cancelled` | Refused `CANCELLED_REQUIRES_OWNER_RESOLUTION` |
+   | outbox | unknown/unclassified dead-letter error code | Refused `UNCLASSIFIED_OUTBOX_ERROR` — fail closed; owner/Anvil classification first |
+   | any | non-`dead_lettered` | Refused `NOT_DEAD_LETTERED` |
+
+   `skipped`/`cancelled` rows are migration-000016 rollback blockers
+   (`000016_human_takeover_admin_read.down.sql` refuses down while they exist).
+   They are retained; resolution is owner-approved forward-fix or restore from a
+   verified backup, with any rollback decision recorded before attempting `000016 down`.
+
+3. **Dry run** with named actor and reason (validates state/policy only; no
+   mutation, no audit row; refused rows still return the policy error):
+
+   ```bash
+   dead_letter requeue --queue outbox --id <uuid> \
+     --actor 'ops:<name>' --reason '<why>' --dry-run
+   ```
+
+4. **Requeue one row** (only after classification and owner/incident approval;
+   same command without `--dry-run`; use inbound or outbox matching the row):
+
+   ```bash
+   dead_letter requeue --queue outbox --id <uuid> \
+     --actor 'ops:<name>' --reason '<why>'
+   ```
+
+   Capture `audit_log_id` from the JSON result. One DB transaction locks the
+   conversation then the target row, re-checks state/policy, resets the row
+   (inbound `queued` / outbox `pending`, `attempts=0`, `available_at=now()`,
+   fencing generation `+1`, stale lease/error fields cleared, linked message
+   `queued`), and inserts the audit row; any audit failure rolls back the whole
+   transaction. The CLI does not send messages; workers pick the row up
+   normally. Never put message content, secrets, or recipient data in `--reason`.
+
+5. **Verify** (audit, row state, workers, metrics, component status):
+
+   - `dead_letter inspect --queue <queue> --id <uuid>` shows `queued`/`pending`
+     with `attempts` reset to 0 (before/after fields in the JSON result).
+   - Audit row exists and is safe-metadata only (`whatsapp.dead_letter.requeue`,
+     resource_type `whatsapp_inbound_job`/`message_outbox`, `actor_user_id`
+     null, named operator in `metadata.actor`, prior status/attempts/error code):
+
+     ```bash
+     prod_compose exec -T postgres sh -c \
+       'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, action, resource_type, resource_id, actor_user_id, metadata FROM audit_logs WHERE id = '\''<audit_log_id>'\'';"'
+     ```
+
+   - Confirm workers drain the row and no new dead-letter/expired-lease rows
+     appear. Verify current count/age gauges drop (0 when none) and the queue
+     component returns non-degraded in the monitoring snapshot (it stays
+     `degraded` while any unresolved dead-letter row or expired lease exists,
+     even if the 24h flow counter is `0`):
+
+     ```bash
+     prod_compose exec -T api wget -q -O - http://127.0.0.1:8080/internal/metrics \
+       | grep -E 'alulum_(inbound|outbox)_(dead_lettered|dead_lettered_24h|oldest_dead_letter_age_seconds|expired_leases)'
+     ```
+
+   - Record before/after counts, error classes, actor/reason, and
+     `audit_log_id` in the incident record; never include message content,
+     recipients, or secrets. The 24h flow counter may remain `>0` for rows
+     dead-lettered within the last 24h; the current-count gauge and oldest-age
+     gauge must drop to `0` once no unresolved row remains.
 
 ### Backup failure and restore
 
@@ -418,8 +556,11 @@ rollback. Confirm API/web/ADK readiness and worker queues after rollback.
   material. With owner approval, stop the WhatsApp worker to prevent concurrent
   sends, use the approved private/internal repair path for WAHA session status,
   verify `alulum_waha_ok`/staleness and `alulum_waha_observed_timestamp_seconds`,
-  then resume the worker. Any `delivery_ambiguous` outbox rows stay
-  dead-lettered for WS6/manual owner review; never auto-resend them.
+  then resume the worker. Any `DELIVERY_AMBIGUOUS` outbox rows stay
+  dead-lettered and are refused by `/app/dead-letter`
+  (`AMBIGUOUS_DELIVERY_REQUIRES_OWNER_DUAL_CONTROL`); they require owner
+  dual-control review and manual provider-side verification before any separate
+  resolution. Never auto-resend them.
 
 ### Activation and synthetic alert test
 
