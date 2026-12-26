@@ -48,7 +48,7 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := WriteExposition(&out, MonitoringSamples(snapshot, true)); err != nil {
+	if err := WriteExposition(&out, MonitoringSamples(snapshot, true, false)); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{
@@ -117,7 +117,7 @@ func TestMonitoringSamplesHandleWAHAStatesAndMissingAges(t *testing.T) {
 				WAHA:     testCase.waha,
 			}}
 			var out bytes.Buffer
-			if err := WriteExposition(&out, MonitoringSamples(snapshot, true)); err != nil {
+			if err := WriteExposition(&out, MonitoringSamples(snapshot, true, false)); err != nil {
 				t.Fatal(err)
 			}
 			body := out.String()
@@ -143,7 +143,7 @@ func TestMonitoringSamplesHandleWAHAStatesAndMissingAges(t *testing.T) {
 
 func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 	var out bytes.Buffer
-	if err := WriteExposition(&out, MonitoringSamples(monitoring.Snapshot{}, false)); err != nil {
+	if err := WriteExposition(&out, MonitoringSamples(monitoring.Snapshot{}, false, true)); err != nil {
 		t.Fatal(err)
 	}
 	body := out.String()
@@ -173,7 +173,7 @@ func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 		"alulum_agent_runs_oldest_active_age_seconds 0",
 		"alulum_knowledge_attention_count 0",
 		"alulum_knowledge_oldest_attention_age_seconds 0",
-		"alulum_embedding_enabled 0",
+		"alulum_embedding_enabled 1",
 	} {
 		if !strings.Contains(body, line+"\n") {
 			t.Fatalf("missing %q in unavailable exposition:\n%s", line, body)

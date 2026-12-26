@@ -14,11 +14,17 @@ import (
 func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, testCase := range []struct {
-		name       string
-		monitoring *monitoring.Service
+		name          string
+		monitoring    *monitoring.Service
+		wantEmbedding string
 	}{
-		{name: "unconfigured monitoring", monitoring: nil},
-		{name: "unavailable snapshot", monitoring: monitoring.NewService(nil, nil, monitoring.Config{})},
+		{name: "unconfigured monitoring", monitoring: nil, wantEmbedding: "0"},
+		{name: "unavailable snapshot", monitoring: monitoring.NewService(nil, nil, monitoring.Config{}), wantEmbedding: "0"},
+		{
+			name:          "unavailable snapshot with configured embedding flag",
+			monitoring:    monitoring.NewService(nil, nil, monitoring.Config{EmbeddingEnabled: true}),
+			wantEmbedding: "1",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			router := NewRouter(Dependencies{Logger: logger, Environment: "test", Monitoring: testCase.monitoring})
@@ -58,7 +64,7 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 				"alulum_agent_runs_oldest_active_age_seconds 0",
 				"alulum_knowledge_attention_count 0",
 				"alulum_knowledge_oldest_attention_age_seconds 0",
-				"alulum_embedding_enabled 0",
+				"alulum_embedding_enabled " + testCase.wantEmbedding,
 			} {
 				if !strings.Contains(body, line+"\n") {
 					t.Fatalf("missing %q in exposition:\n%s", line, body)

@@ -7,7 +7,7 @@ import "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/moni
 // no user identifiers, content, object keys, URLs, error text, or secrets.
 // An unavailable snapshot still returns the full known series so scrapers and
 // alerts can distinguish "zero" from "monitoring/PostgreSQL unreachable".
-func MonitoringSamples(snapshot monitoring.Snapshot, available bool) []Sample {
+func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigured bool) []Sample {
 	if !available {
 		snapshot = monitoring.Snapshot{}
 	}
@@ -50,8 +50,9 @@ func MonitoringSamples(snapshot monitoring.Snapshot, available bool) []Sample {
 		{Name: "alulum_agent_runs_oldest_active_age_seconds", Value: ageValue(agentRuns.OldestActiveAgeSeconds)},
 		{Name: "alulum_knowledge_attention_count", Value: float64(knowledge.AttentionCount)},
 		{Name: "alulum_knowledge_oldest_attention_age_seconds", Value: ageValue(knowledge.OldestAttentionAgeSeconds)},
-		// Gate 3A is parked: embedding is FTS-only, so this series stays 0.
-		{Name: "alulum_embedding_enabled", Value: 0},
+		// Guardrail: report the configured flag even though Gate 3A keeps
+		// retrieval and the monitoring snapshot FTS-only while parked.
+		{Name: "alulum_embedding_enabled", Value: boolValue(embeddingConfigured)},
 	}
 }
 

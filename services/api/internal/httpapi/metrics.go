@@ -12,10 +12,11 @@ import (
 // unauthenticated beyond private network isolation and Caddy's /internal/*
 // denial; it never returns snapshot JSON, error text, or secrets.
 func (h handlers) metrics(c *gin.Context) {
-	samples := observability.MonitoringSamples(monitoring.Snapshot{}, false)
+	embeddingConfigured := h.monitoring != nil && h.monitoring.EmbeddingConfigured()
+	samples := observability.MonitoringSamples(monitoring.Snapshot{}, false, embeddingConfigured)
 	if h.monitoring != nil {
 		if snapshot, err := h.monitoring.Snapshot(c.Request.Context()); err == nil {
-			samples = observability.MonitoringSamples(snapshot, true)
+			samples = observability.MonitoringSamples(snapshot, true, embeddingConfigured)
 		}
 	}
 	c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

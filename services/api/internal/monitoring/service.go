@@ -72,6 +72,14 @@ func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
 	}
 }
 
+// EmbeddingConfigured reports whether KNOWLEDGE_EMBEDDING_ENABLED was
+// configured at startup. Snapshot stays FTS-only while Gate 3A is parked; the
+// metrics guardrail exposes this configured flag so accidental activation is
+// visible without changing snapshot behavior or calling providers.
+func (s *Service) EmbeddingConfigured() bool {
+	return s != nil && s.embeddingEnabled
+}
+
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	if s == nil || s.db == nil {
 		return Snapshot{}, ErrUnavailable
