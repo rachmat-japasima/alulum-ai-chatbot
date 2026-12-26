@@ -23,16 +23,18 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 			},
 			Queues: monitoring.QueuesComponent{
 				Inbound: monitoring.InboundQueueComponent{
-					Counts:                 monitoring.InboundCounts{Queued: 3, Leased: 2},
-					Last24h:                monitoring.InboundLast24h{DeadLettered: 4},
-					ExpiredLeases:          1,
-					OldestQueuedAgeSeconds: int64Ptr(45),
+					Counts:                     monitoring.InboundCounts{Queued: 3, Leased: 2, DeadLettered: 14},
+					Last24h:                    monitoring.InboundLast24h{DeadLettered: 4},
+					ExpiredLeases:              1,
+					OldestQueuedAgeSeconds:     int64Ptr(45),
+					OldestDeadLetterAgeSeconds: int64Ptr(3600),
 				},
 				Outbox: monitoring.OutboxQueueComponent{
-					Counts:                  monitoring.OutboxCounts{Pending: 6, Processing: 7},
-					Last24h:                 monitoring.OutboxLast24h{DeadLettered: 8},
-					ExpiredLeases:           2,
-					OldestPendingAgeSeconds: int64Ptr(90),
+					Counts:                     monitoring.OutboxCounts{Pending: 6, Processing: 7, DeadLettered: 15},
+					Last24h:                    monitoring.OutboxLast24h{DeadLettered: 8},
+					ExpiredLeases:              2,
+					OldestPendingAgeSeconds:    int64Ptr(90),
+					OldestDeadLetterAgeSeconds: int64Ptr(7200),
 				},
 			},
 			AgentRuns: monitoring.AgentRunsComponent{
@@ -62,14 +64,18 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 		"alulum_waha_stale_after_seconds 120",
 		`alulum_inbound_jobs{status="queued"} 3`,
 		`alulum_inbound_jobs{status="leased"} 2`,
+		"alulum_inbound_dead_lettered 14",
 		"alulum_inbound_dead_lettered_24h 4",
 		"alulum_inbound_expired_leases 1",
 		"alulum_inbound_oldest_queued_age_seconds 45",
+		"alulum_inbound_oldest_dead_letter_age_seconds 3600",
 		`alulum_outbox_jobs{status="pending"} 6`,
 		`alulum_outbox_jobs{status="processing"} 7`,
+		"alulum_outbox_dead_lettered 15",
 		"alulum_outbox_dead_lettered_24h 8",
 		"alulum_outbox_expired_leases 2",
 		"alulum_outbox_oldest_pending_age_seconds 90",
+		"alulum_outbox_oldest_dead_letter_age_seconds 7200",
 		`alulum_agent_runs{status="queued"} 9`,
 		`alulum_agent_runs{status="running"} 10`,
 		"alulum_agent_runs_failed_24h 11",
@@ -128,8 +134,12 @@ func TestMonitoringSamplesHandleWAHAStatesAndMissingAges(t *testing.T) {
 				"alulum_waha_ok " + testCase.wantOK,
 				"alulum_waha_stale " + testCase.wantStale,
 				"alulum_waha_observed_timestamp_seconds " + testCase.wantTS,
+				"alulum_inbound_dead_lettered 0",
 				"alulum_inbound_oldest_queued_age_seconds 0",
+				"alulum_inbound_oldest_dead_letter_age_seconds 0",
+				"alulum_outbox_dead_lettered 0",
 				"alulum_outbox_oldest_pending_age_seconds 0",
+				"alulum_outbox_oldest_dead_letter_age_seconds 0",
 				"alulum_agent_runs_oldest_active_age_seconds 0",
 				"alulum_knowledge_oldest_attention_age_seconds 0",
 			} {
@@ -158,14 +168,18 @@ func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 		"alulum_waha_stale_after_seconds 0",
 		`alulum_inbound_jobs{status="queued"} 0`,
 		`alulum_inbound_jobs{status="leased"} 0`,
+		"alulum_inbound_dead_lettered 0",
 		"alulum_inbound_dead_lettered_24h 0",
 		"alulum_inbound_expired_leases 0",
 		"alulum_inbound_oldest_queued_age_seconds 0",
+		"alulum_inbound_oldest_dead_letter_age_seconds 0",
 		`alulum_outbox_jobs{status="pending"} 0`,
 		`alulum_outbox_jobs{status="processing"} 0`,
+		"alulum_outbox_dead_lettered 0",
 		"alulum_outbox_dead_lettered_24h 0",
 		"alulum_outbox_expired_leases 0",
 		"alulum_outbox_oldest_pending_age_seconds 0",
+		"alulum_outbox_oldest_dead_letter_age_seconds 0",
 		`alulum_agent_runs{status="queued"} 0`,
 		`alulum_agent_runs{status="running"} 0`,
 		"alulum_agent_runs_failed_24h 0",
@@ -179,8 +193,8 @@ func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 			t.Fatalf("missing %q in unavailable exposition:\n%s", line, body)
 		}
 	}
-	if strings.Count(body, "\n") != 26 {
-		t.Fatalf("expected 26 series, got %d:\n%s", strings.Count(body, "\n"), body)
+	if strings.Count(body, "\n") != 30 {
+		t.Fatalf("expected 30 series, got %d:\n%s", strings.Count(body, "\n"), body)
 	}
 }
 

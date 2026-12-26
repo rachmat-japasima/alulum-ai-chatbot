@@ -49,14 +49,18 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 				"alulum_waha_stale_after_seconds 0",
 				`alulum_inbound_jobs{status="queued"} 0`,
 				`alulum_inbound_jobs{status="leased"} 0`,
+				"alulum_inbound_dead_lettered 0",
 				"alulum_inbound_dead_lettered_24h 0",
 				"alulum_inbound_expired_leases 0",
 				"alulum_inbound_oldest_queued_age_seconds 0",
+				"alulum_inbound_oldest_dead_letter_age_seconds 0",
 				`alulum_outbox_jobs{status="pending"} 0`,
 				`alulum_outbox_jobs{status="processing"} 0`,
+				"alulum_outbox_dead_lettered 0",
 				"alulum_outbox_dead_lettered_24h 0",
 				"alulum_outbox_expired_leases 0",
 				"alulum_outbox_oldest_pending_age_seconds 0",
+				"alulum_outbox_oldest_dead_letter_age_seconds 0",
 				`alulum_agent_runs{status="queued"} 0`,
 				`alulum_agent_runs{status="running"} 0`,
 				"alulum_agent_runs_failed_24h 0",
@@ -70,8 +74,8 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 					t.Fatalf("missing %q in exposition:\n%s", line, body)
 				}
 			}
-			if strings.Count(body, "\n") != 26 {
-				t.Fatalf("expected 26 series, got %d:\n%s", strings.Count(body, "\n"), body)
+			if strings.Count(body, "\n") != 30 {
+				t.Fatalf("expected 30 series, got %d:\n%s", strings.Count(body, "\n"), body)
 			}
 			for _, forbidden := range []string{"request_id", "password", "secret", "error", "AUTH_", `"error"`} {
 				if strings.Contains(body, forbidden) {
