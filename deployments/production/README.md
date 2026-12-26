@@ -34,6 +34,9 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   remains closed).
 - `backup.env.example` — placeholder-only backup key/offsite/retention/failure
   hook configuration contract.
+- `MIGRATION-000016-REHEARSAL.md` — WS3 controlled maintenance window,
+  000016 rehearsal/rollback policy, guarded dirty-state repair, and owner-input
+  runbook (Gate 6 remains closed).
 
 ## Topology and security boundaries
 
@@ -118,8 +121,9 @@ in GitHub repository/environment configuration:
    by host access controls/backups per owner policy.
 6. **Migration policy:** WS3 controlled maintenance window, pre-migration
    verified backup, migration 16 rehearsal/rollback policy, and dirty-state
-   repair procedure must be approved. Never run destructive `down` on live
-   data or blindly restore over a dirty database.
+   repair procedure must be approved; see `MIGRATION-000016-REHEARSAL.md` and
+   `scripts/backup/rehearse-migration-16.sh`. Never run destructive `down` on
+   live data or blindly restore over a dirty database.
 7. **Auth/worker/observability prerequisites:** D4 worker/readiness contracts
    (including agent-runtime contract packaging and Redis readiness decision),
    D5 alert/monitoring channel and named owner, and WS6 dead-letter recovery
@@ -275,8 +279,9 @@ exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
 - WS4: agent-runtime contract schema packaging (`AGENT_CONTRACTS_DIR`) and
   final worker readiness/health contract review; this WS1 manifest already uses
   `/health/ready` for agent-runtime and explicit healthchecks for workers.
-- WS2/WS3: verified backup/restore drill and migration 16 maintenance/rehearsal
-  policy must exist before first deploy.
+- WS2/WS3: verified backup/restore drill (`BACKUP-RESTORE.md`) and migration 16
+  maintenance/rehearsal policy (`MIGRATION-000016-REHEARSAL.md`) must exist
+  before first deploy.
 - WS5/WS6: monitoring/alert channel + owner, dead-letter requeue/recovery
   tooling and alerts.
 - WS7: bounded live WAHA/LLM/email/admin smoke approvals and evidence.
