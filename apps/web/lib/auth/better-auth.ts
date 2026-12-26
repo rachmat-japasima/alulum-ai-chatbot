@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { sendSecurityEmail, validateEmailConfiguration } from "./email.ts";
 
 export const SESSION_IDLE_SECONDS = 30 * 60;
-export const SESSION_ABSOLUTE_SECONDS = 12 * 60 * 60;
+export const SESSION_ABSOLUTE_SECONDS = 8 * 60 * 60;
 export const JWT_MAX_LIFETIME_SECONDS = 60;
 export const YAYASAN_AL_ULUM_ORGANIZATION_ID =
   "10000000-0000-0000-0000-000000000001";
