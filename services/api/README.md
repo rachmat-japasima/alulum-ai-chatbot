@@ -9,12 +9,14 @@ Go + Gin application API for the Al-Ulum platform. It owns authorization, busine
 - `cmd/knowledge-worker` runs the knowledge extraction worker against the PostgreSQL ingestion queue.
 - `cmd/knowledge-embedding-worker` runs the separate embedding worker against the PostgreSQL embedding queue.
 - `cmd/knowledge-embed` provides backfill, status, requeue, offline fixture evaluation, and owner-triggered real-corpus evaluation commands.
+- `cmd/dead-letter` provides read-only list/inspect and explicit single-ID requeue of WAHA inbound/outbox dead letters with dry-run and audit (see [docs/dead-letter-cli.md](docs/dead-letter-cli.md)).
 - `internal/httpapi` owns transport concerns and standard response envelopes.
 - `internal/access` owns role, permission, and scope evaluation plus the PostgreSQL access repository.
 - `internal/education` is the first scoped application service.
 - `internal/conversations` owns durable conversations, messages, the execution state machine, and scoped chat orchestration.
 - `internal/agent_gateway` contains the internal ADK client and frontend stream translator.
 - `internal/whatsapp` contains the provider-neutral channel boundary.
+- `internal/deadletter` implements WAHA dead-letter listing, inspection, policy classification, and audited single-row requeue.
 - `migrations` contains reversible PostgreSQL migrations.
 
 Contracts are in `../../packages/contracts`. PostgreSQL is the source of truth and is required for readiness. Redis is optional cache/queue wiring, not a conversation store: a malformed `REDIS_URL` fails startup, but an unreachable Redis does not fail startup or `/health/ready` and is reported as degraded by the monitoring snapshot.
@@ -101,6 +103,24 @@ The API does not run migrations automatically, so replicas cannot race each othe
 During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart. Compose `stop_grace_period` must exceed `SHUTDOWN_TIMEOUT` (minimum 16s for the default 15s timeout; 20s recommended).
 
 Current migration version is 15. Early migrations add conversation ownership, agent-run linkage, execution tool policy, durable idempotency, execution leases/heartbeats/fencing, authentication, and WhatsApp WAHA support. Migrations 12-13 add knowledge intake, validation metadata, and version notes. Migration 14 adds WAHA. Migration 15 adds Gate 3A dark embedding storage (`embedding_configs` profile registry, `knowledge_chunk_embeddings`, and `knowledge_embedding_jobs`) without activating any profile; legacy `knowledge_chunks.embedding` stays untouched and always NULL.
+
+## WAHA dead-letter CLI (WS6)
+
+`cmd/dead-letter` is a database-only internal operator CLI for `whatsapp_inbound_jobs` and
+`message_outbox` rows. It never sends WhatsApp messages or calls WAHA/ADK. No bulk requeue:
+list/filter, inspect, then explicit single-ID requeue with `--actor`, `--reason`, and
+`--dry-run`. `DELIVERY_AMBIGUOUS` and `skipped`/`cancelled` migration-blocker rows are
+refused fail-closed; every real requeue writes `audit_logs` in the same transaction.
+
+```sh
+go run ./cmd/dead-letter list --queue all --status dead_lettered --limit 50
+go run ./cmd/dead-letter inspect --queue outbox --id <uuid>
+go run ./cmd/dead-letter requeue --queue outbox --id <uuid> \
+  --actor 'ops:name' --reason 'provider rate limit cleared' --dry-run
+```
+
+Full flags, JSON fields, policies, audit metadata, and Rig runbook handoff contract:
+[docs/dead-letter-cli.md](docs/dead-letter-cli.md).
 
 ## Knowledge worker
 
