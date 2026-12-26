@@ -90,12 +90,17 @@ port `465`) is not supported. Certificate validation must never be disabled.
   delivery test (`CONFIRM_ALERT_TEST=1`), and for any production log scan or
   incident action. The owner must confirm actual receipt in the configured
   Rachmat/on-call inbox; the script can only verify Alertmanager acceptance and
-  a successful email notification attempt. Delivery is not verified by the
-  script alone.
+  an observed email-integration notification attempt whose failed counter
+  stays unchanged through a post-attempt settle window. Alertmanager counters
+  do not prove delivery or receipt; the owner confirms the inbox.
 
-**Failure and rollback:** if any SMTP input is missing/placeholder/insecure or
-the one synthetic notification attempt fails, keep Gate 6 CLOSED, do not
-activate the alert path, and fix the root-only runtime env. To roll back a bad
+**Failure and rollback:** if any SMTP input is missing/placeholder/insecure,
+the alert-acceptance/email-attempt path fails, or the email failed counter
+increases during the post-attempt settle window, keep Gate 6 CLOSED, do not
+activate the alert path, and fix the root-only runtime env. Do not retry with
+a second synthetic alert; capture only sanitized failure evidence (generic
+reason and aggregate counter status, never labels, addresses, credentials, or
+raw errors). To roll back a bad
 SMTP configuration, restore the previous owner-approved root-only env values and
 recreate/restart Alertmanager through the normal owner-approved production
 procedure; Alertmanager has ephemeral container storage, so there is no volume
@@ -434,16 +439,22 @@ PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
 The script rejects anything without explicit confirmation, validates the
 root-only SMTP contract, submits one synthetic `Gate6AlertPathTest-*` alert
 (`gate6_test=synthetic`) through Alertmanager, verifies it appears in the
-Alertmanager API, waits for a successful email notification attempt (checking
-`alertmanager_notifications_total` vs `alertmanager_notifications_failed_total`
-without printing receiver labels or secrets), and never prints SMTP credentials,
-recipient addresses, or rendered config. The owner must confirm receipt of the
-synthetic email in the configured Rachmat/on-call inbox and record that
-confirmation; the script alone cannot prove inbox delivery. If SMTP setup,
-receiver config, certificate validation, or the notification attempt fails, the
-script exits non-zero and the alert path remains blocked; follow the failure and
-rollback steps above. The synthetic alert has an automatic expiry so it resolves
-promptly (`send_resolved: true`).
+Alertmanager API, and waits for an email-integration notification attempt
+(`integration="email"` filtered internally, never printed). After the attempt
+is observed, it re-reads metrics for a configurable post-attempt settle window
+(`ALERT_TEST_SETTLE_SECONDS`, default `30`) and fails closed if the email
+`alertmanager_notifications_failed_total` counter increases during that window;
+a late failed-counter increment therefore cannot produce a false PASS.
+Unrelated integration counters are ignored. It never prints SMTP credentials,
+receiver labels, recipient addresses, rendered config, or raw errors; failures
+report only sanitized generic status. The script's `PASS_ATTEMPT` output is not
+delivery proof: the owner must confirm receipt of the synthetic email in the
+configured Rachmat/on-call inbox and record that confirmation. If SMTP setup,
+receiver config, certificate validation, the attempt, or the settle check fails,
+the script exits non-zero, the alert path remains blocked, and no second
+synthetic alert is sent; follow the failure and rollback steps above. The
+synthetic alert has an automatic expiry so it resolves promptly
+(`send_resolved: true`).
 
 ### Log rotation, retention, and secret-free scan
 

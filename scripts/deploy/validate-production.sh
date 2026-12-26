@@ -27,6 +27,7 @@ for f in "$COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
   "$ROOT/scripts/observability/backup-failure-hook.sh" \
   "$ROOT/scripts/observability/backup-with-metrics.sh" \
   "$ROOT/scripts/observability/backup-metrics-lib.sh" \
+  "$ROOT/scripts/observability/alert-test-lib.sh" \
   "$ROOT/scripts/observability/scan-logs.sh" \
   "$ROOT/scripts/observability/test-alert.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"

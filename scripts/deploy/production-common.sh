@@ -141,6 +141,7 @@ prepare_deploy_paths() {
     scripts/observability/backup-metrics-lib.sh \
     scripts/observability/backup-failure-hook.sh \
     scripts/observability/backup-with-metrics.sh \
+    scripts/observability/alert-test-lib.sh \
     scripts/observability/scan-logs.sh \
     scripts/observability/test-alert.sh; do
     [[ -f "$deploy_dir/$rel" ]] || fail "production observability file is missing from deploy directory: $rel"

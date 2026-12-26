@@ -124,6 +124,63 @@ fi
 echo "PASS: selftest rejects dollar signs in SMTP auth values"
 echo "PASS: production alert validator accepts dummy SMTP and fails closed on insecure/placeholder config"
 
+# Alert email-path settle race regression: deterministic fake metrics provider
+# (no container/network). A late email failed_total increment must fail closed,
+# and output must never include receiver labels, synthetic credentials, or
+# addresses. Unrelated integration counters must be ignored.
+# shellcheck source=alert-test-lib.sh
+source "$ROOT/scripts/observability/alert-test-lib.sh"
+ALERT_TEST_SECRET='selftest-alert-secret-987654321'
+ALERT_TEST_ADDRESS='oncall-selftest@example.invalid'
+EMAIL_COUNTER_OUT="$(alert_email_counter alertmanager_notifications_total \
+  "$(printf 'alertmanager_notifications_total{integration="email",receiver="%s",secret="%s"} 2\nalertmanager_notifications_total{integration="webhook",receiver="%s"} 9\n' \
+    "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET" "$ALERT_TEST_ADDRESS")")"
+[ "$EMAIL_COUNTER_OUT" = "2" ] || fail "email counter filter included unrelated integration or missed email integration"
+
+ALERT_TEST_CALLS="$TMP/alert-test-calls"
+printf '0\n' > "$ALERT_TEST_CALLS"
+selftest_alert_metrics_late_fail() {
+  local n
+  n="$(cat "$ALERT_TEST_CALLS")"
+  n=$((n + 1))
+  printf '%s\n' "$n" > "$ALERT_TEST_CALLS"
+  printf 'alertmanager_notifications_total{integration="email",receiver="%s",secret="%s"} 1\n' \
+    "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET"
+  if [ "$n" -ge 2 ]; then
+    printf 'alertmanager_notifications_failed_total{integration="email",receiver="%s",secret="%s"} 1\n' \
+      "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET"
+  else
+    printf 'alertmanager_notifications_failed_total{integration="email",receiver="%s",secret="%s"} 0\n' \
+      "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET"
+  fi
+  printf 'alertmanager_notifications_total{integration="webhook",receiver="%s"} 9\n' "$ALERT_TEST_ADDRESS"
+  printf 'alertmanager_notifications_failed_total{integration="webhook",receiver="%s"} 9\n' "$ALERT_TEST_ADDRESS"
+}
+set +e
+LATE_FAIL_OUT="$(alert_wait_email_attempt selftest_alert_metrics_late_fail 1 1 0 0 2>&1)"
+LATE_FAIL_RC=$?
+set -e
+[ "$LATE_FAIL_RC" -ne 0 ] || fail "late email failed_total increment did not fail the settle window"
+[[ "$LATE_FAIL_OUT" == *"during the 1s post-attempt settle window"* ]] || fail "late-failure output missing settle-window reason"
+[[ "$LATE_FAIL_OUT" != *"$ALERT_TEST_SECRET"* ]] || fail "late-failure output leaked synthetic credential"
+[[ "$LATE_FAIL_OUT" != *"$ALERT_TEST_ADDRESS"* ]] || fail "late-failure output leaked synthetic address"
+
+selftest_alert_metrics_settled() {
+  printf 'alertmanager_notifications_total{integration="email",receiver="%s",secret="%s"} 1\n' \
+    "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET"
+  printf 'alertmanager_notifications_failed_total{integration="email",receiver="%s",secret="%s"} 0\n' \
+    "$ALERT_TEST_ADDRESS" "$ALERT_TEST_SECRET"
+  printf 'alertmanager_notifications_total{integration="webhook",receiver="%s"} 9\n' "$ALERT_TEST_ADDRESS"
+  printf 'alertmanager_notifications_failed_total{integration="webhook",receiver="%s"} 0\n' "$ALERT_TEST_ADDRESS"
+}
+SETTLED_OUT="$(alert_wait_email_attempt selftest_alert_metrics_settled 1 1 0 0 2>&1)" \
+  || fail "email attempt with unchanged failed_total failed during settle window"
+[[ "$SETTLED_OUT" == *"PASS_ATTEMPT"* && "$SETTLED_OUT" == *"PENDING_OWNER_RECEIPT"* ]] \
+  || fail "settled output did not distinguish observed attempt from owner-confirmed receipt"
+[[ "$SETTLED_OUT" != *"$ALERT_TEST_SECRET"* && "$SETTLED_OUT" != *"$ALERT_TEST_ADDRESS"* ]] \
+  || fail "settled output leaked synthetic credential or address"
+echo "PASS: alert test settle race fails closed on late email failed_total increment without leaking labels/secrets"
+
 # Egress exposure check: backend stays internal; only alertmanager and
 # blackbox-exporter join the non-internal egress bridge.
 COMPOSE="$ROOT/deployments/production/docker-compose.yml"
