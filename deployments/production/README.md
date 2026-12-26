@@ -29,6 +29,9 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   workflow; builds/pushes immutable app images, records exact candidate SHA and
   digests, and invokes host deploy/rollback only after the `production`
   environment gate.
+- `RELEASE-ACCEPTANCE.md` — WS7 owner-facing Gate 6 release acceptance, bounded
+  live-smoke control sheet, rollback policy reference, and written waiver
+  register template (status NOT APPROVED).
 
 ## Topology and security boundaries
 
