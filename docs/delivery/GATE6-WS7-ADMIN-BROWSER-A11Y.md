@@ -128,7 +128,7 @@ Notice: `apps/web/playwright.config.ts` has no browser projects; `admin-mvp.spec
 Use a dedicated disposable Compose project and ports — never the persistent `alulum-local-core` project. Example (operator may change the disposable names/ports, but must keep them distinct and record them):
 
 ```bash
-export ALULUM_ACCEPT_PROJECT=alulum-gate6-ws7
+export ALULUM_ACCEPT_PROJECT="alulum-gate6-ws7-$(date -u +%Y%m%d%H%M%S)"   # fresh unique name per candidate run
 export ALULUM_ACCEPT_WEB_PORT=33000
 export ALULUM_ACCEPT_API_PORT=38080
 export ALULUM_ACCEPT_PG_PORT=35432
@@ -141,7 +141,7 @@ export EVIDENCE_DIR=/tmp/gate6-ws7-admin-evidence   # unique dir outside repo/ho
 make local-config   # writes mode-600 .env.local; never commit, copy to evidence, or print secrets
 ```
 
-Build the web/API/tool images from the exact candidate tree before starting, so an older local image tag cannot be reused. Images are project-scoped (`${ALULUM_LOCAL_PROJECT}-api:local`, `-web:local`, `-web-tools:local`), so building under the unique disposable project name ensures every service starts from the candidate tree. `web-tools` is an image anchor (`x-web-tools-image`), not a Compose service; building `auth-migrate` builds that `tools` target, and `seed`/harnesses reuse the same `web-tools` image:
+Build the web/API/tool/agent-runtime images from the exact candidate tree before starting, so an older local image tag cannot be reused. Images are project-scoped (`${ALULUM_LOCAL_PROJECT}-api:local`, `-web:local`, `-web-tools:local`, `-agent:local`), so building under the unique disposable project name ensures every service starts from the candidate tree. `web-tools` is an image anchor (`x-web-tools-image`), not a Compose service; building `auth-migrate` builds that `tools` target, and `seed`/harnesses reuse the same `web-tools` image. `agent-runtime` has its own build context (`services/agent-runtime`) and must be named explicitly in `build` — `docker compose build <service>` does not build `depends_on` services, so omitting it can reuse a stale `-agent:local` image on a same-project rerun:
 
 ```bash
 ALULUM_LOCAL_PROJECT="$ALULUM_ACCEPT_PROJECT" \
@@ -153,8 +153,10 @@ ALULUM_LOCAL_WAHA_CONTROL_PORT="$ALULUM_ACCEPT_WAHA_CONTROL_PORT" \
 docker compose --project-name "$ALULUM_ACCEPT_PROJECT" \
   -f deployments/compose/docker-compose.yml \
   -f deployments/compose/docker-compose.waha-test.yml \
-  --env-file .env.local build api web auth-migrate
+  --env-file .env.local build api web auth-migrate agent-runtime
 ```
+
+Record the exact disposable project name in the evidence record. Using a fresh timestamped project name per candidate run avoids reusing any prior candidate's images/volumes; if the same project name is deliberately reused, rebuild all four images first and remove its resources/images after the run.
 
 Start the disposable stack and run the deterministic API-level baseline (it protects the persistent stack via project/port/volume guards, seeds local identities, enrolls admin TOTP for its API checks, and leaves the stack running when `KEEP=1`):
 
@@ -194,7 +196,21 @@ Choose one of these during the exact-candidate run (record which one in the evid
    ```
 
    Before running, confirm the target container is the disposable project's `postgres` (e.g. `docker compose --project-name "$ALULUM_ACCEPT_PROJECT" ... exec -T postgres psql ...`) and record the fixture reset. Keep any TOTP secret/enrollment JSON and `storageState` in mode-600 temp files outside evidence, and delete them before finishing. The #383 harness is not committed; it must be supplied/approved for the candidate.
-2. **Disposable test-only identity for the committed suite:** against the **disposable project DB only**, seed `staff-a@alulum.test` via `npm run e2e:seed` (with host-reachable `AUTH_DATABASE_URL` pointing to the disposable Postgres port and candidate `.env.local` auth settings; do not print secrets) and grant the required permissions to the test-only role, for example:
+2. **Disposable test-only identity for the committed suite:** against the **disposable project DB only**, seed `staff-a@alulum.test` via `npm run e2e:seed` (with host-reachable `AUTH_DATABASE_URL` pointing to the disposable Postgres port and candidate `.env.local` auth settings; do not print secrets) and grant the required permissions to the test-only role. `setup.ts` requires `E2E_STAFF_PASSWORD` and Node does not auto-load `.env.local`; from the repo root, load it with `set -a` and run the seed without echoing secrets:
+
+   ```bash
+   set -a; . ./.env.local; set +a
+   (
+     cd apps/web
+     AUTH_DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${ALULUM_ACCEPT_PG_PORT}/${POSTGRES_DB:-alulum}?sslmode=disable" \
+     BETTER_AUTH_URL="http://localhost:${ALULUM_ACCEPT_WEB_PORT}" \
+     AUTH_JWT_ISSUER="http://localhost:${ALULUM_ACCEPT_WEB_PORT}" \
+     E2E_STAFF_PASSWORD="$LOCAL_SEED_STAFF_PASSWORD" \
+     npm run e2e:seed
+   )
+   ```
+
+   Then grant the required permissions to the test-only role on the disposable project DB, for example:
 
    ```sql
    INSERT INTO role_permissions (role_id, permission_id)
@@ -260,14 +276,24 @@ done
 
 # Remove only the disposable project network if present:
 docker network rm "${ALULUM_ACCEPT_PROJECT}-internal" 2>/dev/null || true
+
+# Remove the four exact project-scoped candidate image tags after containers are gone:
+for image in "${ALULUM_ACCEPT_PROJECT}-api:local" "${ALULUM_ACCEPT_PROJECT}-web:local" \
+             "${ALULUM_ACCEPT_PROJECT}-web-tools:local" "${ALULUM_ACCEPT_PROJECT}-agent:local"; do
+  if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
+done
 ```
 
-Verify zero residual resources for the disposable project and unchanged persistent/legacy resources (capture read-only before/after snapshots in the evidence dir):
+Verify zero residual resources (containers, volumes, network, and the four project-scoped image tags) for the disposable project and unchanged persistent/legacy resources (capture read-only before/after snapshots in the evidence dir). If any image tag is deliberately retained for audit, report each exact tag in the evidence record; stale project images must not survive a rerun:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=${ALULUM_ACCEPT_PROJECT}" --format '{{.Names}}'
 docker volume ls --filter "label=com.docker.compose.project=${ALULUM_ACCEPT_PROJECT}" --format '{{.Name}}'
 docker network ls --filter "label=com.docker.compose.project=${ALULUM_ACCEPT_PROJECT}" --format '{{.Name}}'
+for image in "${ALULUM_ACCEPT_PROJECT}-api:local" "${ALULUM_ACCEPT_PROJECT}-web:local" \
+             "${ALULUM_ACCEPT_PROJECT}-web-tools:local" "${ALULUM_ACCEPT_PROJECT}-agent:local"; do
+  docker image inspect "$image" --format '{{.RepoTags}}' 2>/dev/null || true
+done
 ```
 
 Also delete: temp TOTP secrets/enrollment JSON/backup codes, browser `storageState`/session cookies, disposable `.env.local` if created only for this run, and any failed-run artifacts that may contain secrets. Confirm evidence dir contains no secret patterns (`BETTER_AUTH_SECRET`, `LOCAL_SEED_*_PASSWORD`, `WAHA_*_TOKEN`, `AUTH_INGRESS_SECRET`, TOTP URIs, cookies, real PII) and that `git status --porcelain` in the candidate checkout is clean.
@@ -316,8 +342,8 @@ Copy this block into the exact-candidate evidence record (or link a sanitized Ma
 - Notable failures/gaps: <...>
 
 ## Cleanup and residual verification
-- Disposable project containers/volumes/network removed: <yes/no, counts>
-- Residual query result for disposable project: <0 / ...>
+- Disposable project name and containers/volumes/network/images removed: <name; yes/no, counts; exact retained image tags if any>
+- Residual query result for disposable project (incl. four project-scoped image tags): <0 / ...>
 - Persistent alulum-local-core / legacy before-after: <identical / differences>
 - Temp secrets, TOTP data, storageState/cookies deleted: <yes/no>
 - Worktree clean after run: <yes/no>
