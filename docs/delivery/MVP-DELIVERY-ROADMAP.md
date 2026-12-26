@@ -9,14 +9,14 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - Rekonsiliasi K10: 2026-12-14 (termasuk evidence K8 browser/axe lokal dengan API knowledge di-mock)
 - Rekonsiliasi DLV-02: 2026-12-15 (PR #17 merged di `9e259ba`; commit E2E `1ab2bfb`; rekonsiliasi docs `8cff5bc`; UI nyata PR #12 dan CI `p84-b1` PR #16 tetap berlaku)
 - Rekonsiliasi DLV-03: 2026-12-15 (PR #13 merged di `1910539` dari head `59713db`; 12 checks green; test parity OpenAPI lulus lokal)
-- Rekonsiliasi WS8 Gate 6: 2026-12-26 (PR #27 merged di `b72676f`; master `c9f85a67` = PR #31 merge; CI run `51771780689` dan `51853926210`; owner event `e5439` D1–D11, `e5463` ADR-008 R1 & R-01 Opsi A, `e5194` Gate 3 assignees item #379; Gate 6 NOT APPROVED)
+- Rekonsiliasi WS8 Gate 6: 2026-12-26 (PR #27 merged di `b72676f`; master `c9f85a67` = PR #31 merge; CI run `51771780689` dan `51853926210`; owner event `e5439` D1–D11, `e5463` ADR-008 R1 & R-01 Opsi A (historis; disuperseded D-13/e5510), `e5194` Gate 3 assignees item #379; pembaruan `e5508` Gate 3A hybrid diparkir/FTS-only, `e5510` sesi absolut 8 jam kode lokal `51cee0b` belum merged dan R-01 fresh production store + D9 exception; Gate 6 NOT APPROVED)
 
 ## Prinsip urutan
 
 1. Stack lokal yang dapat diulang lebih dulu; tanpa itu acceptance lokal tidak dapat dibuktikan.
 2. Permukaan produk yang sudah punya API dikerjakan sebelum pipeline baru.
 3. Kontrak OpenAPI diselaraskan sebelum menambah rute publik baru.
-4. Implementasi gelap Gate 3A sudah merged dengan default `KNOWLEDGE_EMBEDDING_ENABLED=false`/FTS-only; aktivasi produksi/cutover dan provider spend tetap owner checkpoint terpisah.
+4. Gate 3A hybrid/evaluasi diparkir owner event `e5508`; `KNOWLEDGE_EMBEDDING_ENABLED=false`/FTS-only tetap berlaku, kode gelap PR #25/#26 merged disabled, tanpa provider call lebih lanjut; final 62-row test tidak dijalankan; hybrid riset masa depan terpisah (bukan PASS teknis).
 5. WhatsApp, takeover, dan admin read surfaces menyusul setelah conversation benar-benar dapat dipakai.
 6. Acceptance A–E lokal dan release report adalah langkah terakhir, bukan pengganti bukti per area.
 
@@ -29,7 +29,7 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 | DLV-03 | OpenAPI reconciliation untuk auth/staff/recovery/internal | — (DLV-02 bukan blocker; rute conversation sudah stabil) | `CI VERIFIED` (PR #13 merged di `1910539` dari head `59713db`; 12 checks green; test parity lokal lulus) | Forge |
 | DLV-04 | Knowledge intake v1 dan publish loop | DLV-01 | `LOCALLY VERIFIED` (deterministic FTS; K8 browser+axe lulus dengan API knowledge di-mock) | Anvil + Forge |
 | DLV-05 | Real provider spike dan evaluasi grounded Indonesian | DLV-04, keputusan kredensial owner | `PARTIAL` (spike lokal terbatas; live end-to-end belum) | Anvil |
-| DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 (untuk evaluasi provider live) | `IMPLEMENTED` (gelap; flag `KNOWLEDGE_EMBEDDING_ENABLED=false`, default FTS-only; deterministic embedding acceptance CI run `51771780689`); aktivasi produksi/cutover owner checkpoint terpisah | Anvil + owner |
+| DLV-06 | Gate 3A embedding/hybrid retrieval | DLV-04, DLV-05 (untuk evaluasi provider live) | `IMPLEMENTED` (kode gelap PR #25/#26 merged disabled; flag `KNOWLEDGE_EMBEDDING_ENABLED=false`, FTS-only; deterministic embedding acceptance historis CI run `51771780689`); hybrid/evaluasi diparkir owner `e5508`, tanpa provider call lebih lanjut, final 62-row test tidak dijalankan, riset masa depan terpisah (bukan PASS teknis) | Anvil + owner |
 | DLV-07 | WAHA adapter, webhook, inbound, outbox, delivery status | DLV-01 | `LOCALLY VERIFIED` deterministik (CI run `51771780689`); live WAHA session/nomor/ACK/reconnect `UNVERIFIED` | Anvil + Rig |
 | DLV-08 | Human takeover dan return-to-AI | DLV-02; DLV-07 untuk live end-to-end | `LOCALLY VERIFIED` deterministik (migration 000016; CI run `51771780689`); live WAHA end-to-end `UNVERIFIED` | Forge + Anvil |
 | DLV-09 | Admin read surfaces dan operational monitoring | DLV-02, DLV-07 | `LOCALLY VERIFIED` deterministik (users/roles/assignments, audit, conversation ops, monitoring snapshot; CI run `51771780689`); production monitoring/alerting/backup gap | Forge + Anvil |
@@ -89,13 +89,13 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 
 ### DLV-06 — Gate 3A embedding/hybrid retrieval
 
-- **Dependensi:** DLV-04; DLV-05 untuk evaluasi provider live jika aktivasi produksi disetujui.
-- **Unblock condition:** implementasi gelap sudah berjalan tanpa approval aktivasi; aktivasi produksi/cutover dan provider spend memerlukan owner checkpoint terpisah (ADR-009).
-- **Lingkup:** embedding provider/model/dimensi gelap (1024 dimensi; Voyage primary, NeuralWatt fallback, Voyage comparison), strategi re-index, backfill, hybrid retrieval (FTS + pgvector), dan evaluasi kualitas retrieval Indonesia.
-- **Exit criteria:** implementasi gelap: migration `000015`, worker/CLI, flag default `false`, deterministic acceptance lulus. Aktivasi produksi: owner checkpoint terpisah; index konsisten dengan dimensi yang disetujui; eval retrieval membaik tanpa menurunkan citation/refusal.
-- **Status:** `IMPLEMENTED` (gelap) dan deterministic locally/CI verified (CI run `51771780689`); default `KNOWLEDGE_EMBEDDING_ENABLED=false`, retrieval FTS-only, profile seed `candidate`. Provider live (Voyage/NeuralWatt), kualitas/biaya produksi, dan aktivasi/cutover `UNVERIFIED`; ADR-009 tetap Partially Open.
-- **Owner/stream:** Anvil + owner (aktivasi Gate 3A); review Lens.
-- **Referensi:** [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [docs/06](../06-knowledge-rag.md), [migration 000015](../../services/api/migrations/000015_knowledge_embeddings.up.sql), [embedding worker](../../services/api/cmd/knowledge-embedding-worker/main.go), [embedding acceptance](../../scripts/local/acceptance-embedding.sh), [keputusan D-04](MVP-DECISION-LOG.md), [risk R-05](MVP-RISK-REGISTER.md), audit WS8 2026-12-26.
+- **Dependensi:** DLV-04; DLV-05 untuk evaluasi provider live jika riset hybrid dilanjutkan kelak.
+- **Unblock condition:** tidak ada pekerjaan aktif; owner event `e5508` memarkir hybrid/evaluasi dan melanjutkan FTS-only. Kode gelap sudah merged disabled; kelanjutan hybrid adalah riset masa depan terpisah.
+- **Lingkup:** embedding provider/model/dimensi gelap (1024 dimensi; Voyage primary, NeuralWatt fallback, Voyage comparison), strategi re-index, backfill, hybrid retrieval (FTS + pgvector), dan evaluasi kualitas retrieval Indonesia — saat ini dihentikan/diparkir.
+- **Exit criteria:** kode gelap: migration `000015`, worker/CLI, flag default `false`; deterministic acceptance historis lulus (CI run `51771780689`). Hybrid/evaluasi: diparkir owner `e5508`; final 62-row test tidak dijalankan; bukan PASS teknis; riset masa depan terpisah.
+- **Status:** `IMPLEMENTED` (kode gelap PR #25/#26 merged disabled) dan deterministic historically verified; `KNOWLEDGE_EMBEDDING_ENABLED=false`, retrieval FTS-only, profile seed `candidate`; hybrid/evaluasi diparkir owner `e5508`, tanpa provider call lebih lanjut, final 62-row test tidak dijalankan, hybrid adalah riset masa depan terpisah (bukan PASS teknis). ADR-009 tetap Partially Open.
+- **Owner/stream:** Anvil + owner (parked; riset hybrid terpisah); review Lens.
+- **Referensi:** [ADR-009](../adr/ADR-009-llm-and-embedding-providers.md), [docs/06](../06-knowledge-rag.md), [migration 000015](../../services/api/migrations/000015_knowledge_embeddings.up.sql), [embedding worker](../../services/api/cmd/knowledge-embedding-worker/main.go), [embedding acceptance](../../scripts/local/acceptance-embedding.sh), [keputusan D-04 dan D-11](MVP-DECISION-LOG.md), [risk R-05](MVP-RISK-REGISTER.md), audit WS8 2026-12-26.
 
 ### DLV-07 — WAHA adapter, webhook validation/dedup, inbound, outbound outbox, delivery status
 
@@ -133,13 +133,15 @@ Dokumen ini adalah urutan delivery dependency-first untuk MVP lokal. Sumber kebe
 - **Unblock condition:** seluruh prasyarat scenario tersedia dan stack lokal dapat dijalankan ulang dari clean state.
 - **Lingkup:** eksekusi Scenario A–E di environment lokal, pengumpulan bukti, klasifikasi PASS/FAIL, dan release report.
 - **Exit criteria:** setiap scenario memiliki bukti lokal yang dapat direproduksi; tidak ada verdict yang bersandar pada CI hosted saja; release report mencatat gap yang tersisa.
-- **Status:** `PARTIAL` — deterministic lokal/CI lulus: A hosted CI + subset MFA lokal A38; B A38 deterministik + K8 browser mock; C browser conversation/chat deterministik (PR #17, `1ab2bfb`; ADK deterministik, provider live belum); D deterministic WAHA harness; E deterministic takeover/admin/monitoring; Gate 3A embedding gelap deterministic acceptance (CI run `51771780689`; push CI `51853926210`). Belum: live WAHA/LLM/email smoke, production monitoring/alerting/backup/restore, rehearsal migration 000016 pada data produksi, bukti browser/a11y admin di repo/CI, dan WebKit gap; release report final pending. Gate 6 NOT APPROVED.
+- **Status:** `PARTIAL` — deterministic lokal/CI lulus: A hosted CI + subset MFA lokal A38; B A38 deterministik + K8 browser mock; C browser conversation/chat deterministik (PR #17, `1ab2bfb`; ADK deterministik, provider live belum); D deterministic WAHA harness; E deterministic takeover/admin/monitoring; embedding acceptance deterministik historis (CI run `51771780689`; push CI `51853926210`), hybrid/evaluasi diparkir `e5508` dan final 62-row test tidak dijalankan. Belum: live WAHA/LLM/email smoke, production monitoring/alerting/backup/restore, rehearsal migration 000016 pada data produksi, bukti browser/a11y admin di repo/CI, dan WebKit gap; release report final pending. Gate 6 NOT APPROVED.
 - **Owner/stream:** Rig + Lens.
 - **Referensi:** [acceptance plan](MVP-ACCEPTANCE-TEST-PLAN.md), [docs/13](../13-testing-acceptance.md), [progress report](PROGRESS-REPORT.md).
 
 ## Gate dan keputusan yang mengikat roadmap
 
-- Gate 3A sudah diimplementasikan gelap (migration `000015`, worker/CLI, default `KNOWLEDGE_EMBEDDING_ENABLED=false`, retrieval FTS-only); aktivasi produksi/cutover, provider spend, dan evaluasi kualitas live adalah owner checkpoint terpisah. DLV-04 sudah dibuktikan lokal dengan FTS-only.
+- Gate 3A hybrid/evaluasi diparkir owner event `e5508`: kode gelap PR #25/#26 merged disabled, `KNOWLEDGE_EMBEDDING_ENABLED=false`, retrieval FTS-only; tanpa provider call lebih lanjut, final 62-row test tidak dijalankan; hybrid riset masa depan terpisah (bukan PASS teknis). DLV-04 sudah dibuktikan lokal dengan FTS-only.
+- Sesi absolut 8 jam tanpa refresh + idle 30 menit dipilih owner event `e5510`; kode lokal commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` (branch `feature/alulum-ai-chatbot-logic-gate6-auth-session-8h`) belum merged/pushed; 12 jam bukan perilaku aktif.
+- R-01 ditutup di bawah D9 written owner exception (`e5510`): database/volume produksi Gate 6 fresh kosong tanpa reuse/import store lokal/legacy; residual risk production store belum diinspeksi dan limitasi agentdata transient sidecar diterima; WS2 backup/restore tetap wajib; `pr27mon-pg-634568` untouched/running.
 - Nomor WhatsApp resmi, instance WAHA live, kredensial provider, dan transport email produksi adalah keputusan owner (D7); core stack deterministik tidak menunggu.
 - Human takeover dan return-to-AI berada dalam scope MVP sesuai keputusan owner D-03; unified multi-channel inbox tetap di luar scope. Gate 3 assignees addendum disetujui owner pada item #379 event `e5194`.
 - Rekonsiliasi WS8 2026-12-26 memperbarui dokumen delivery dan memisahkan bukti deterministic dari live; panduan lokal untuk DLV-01 tetap dimiliki Rig di [LOCAL-DEVELOPMENT-GUIDE.md](LOCAL-DEVELOPMENT-GUIDE.md).
