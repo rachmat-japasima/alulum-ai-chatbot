@@ -30,7 +30,19 @@ ALERT_ONCALL_NAME='owner-oncall-test' \
   __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
 assert_file_has "$OUT" "selftest-secret-123"
 assert_file_has "$OUT" "owner-oncall-test"
+[ "$(stat -c '%a' "$OUT")" = "600" ] || fail "rendered Alertmanager config is not mode 0600"
 OUT_PREV="$(cat "$OUT")"
+OUT_PERMISSIVE="$TMP/render/alertmanager-permissive-umask.yml"
+(
+  umask 000
+  ALERT_WEBHOOK_URL='https://alerts.example.invalid/hook?token=selftest-secret-123' \
+  ALERT_ONCALL_NAME='owner-oncall-test' \
+    sh "$ROOT/deployments/production/observability/render-template.sh" \
+    "$TMPL" "$OUT_PERMISSIVE" __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
+    __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
+)
+[ "$(stat -c '%a' "$OUT_PERMISSIVE")" = "600" ] || fail "rendered config is not mode 0600 under permissive umask"
+assert_file_has "$OUT_PERMISSIVE" "selftest-secret-123"
 if ALERT_WEBHOOK_URL='http://insecure.invalid/hook' ALERT_ONCALL_NAME='x' \
   sh "$ROOT/deployments/production/observability/render-template.sh" \
   "$TMPL" "$TMP/render/bad.yml" __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
@@ -40,7 +52,7 @@ fi
 if ! printf '%s' "$OUT_PREV" | grep -Fq "selftest-secret-123"; then
   fail "template output lost the test value"
 fi
-echo "PASS: render-template HTTPS/placeholder validation and ENVIRON-only rendering"
+echo "PASS: render-template HTTPS/placeholder validation, ENVIRON-only rendering, and 0600 output"
 
 # Backup failure hook contract + textfile metric.
 HOOK_OUT="$(bash "$ROOT/scripts/observability/backup-failure-hook.sh" backup selftest-run selftest-step 9)"

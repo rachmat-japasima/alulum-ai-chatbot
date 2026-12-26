@@ -20,13 +20,19 @@ route:
       repeat_interval: 1h
 
 inhibit_rules:
+  # Paired critical/warning rules carry the same inhibit_group and Prometheus
+  # instance labels (for example root_disk, host_memory, public_tls,
+  # scrape_target, agent_runtime_ready, waha_status, api_monitoring). Matching
+  # on those labels suppresses the warning while its critical pair is firing.
   - source_matchers:
       - severity="critical"
+      - inhibit_group=~".+"
     target_matchers:
       - severity="warning"
+      - inhibit_group=~".+"
     equal:
-      - alertname
-      - service
+      - inhibit_group
+      - instance
 
 receivers:
   - name: "owner-webhook-__ALERT_ONCALL_NAME__"

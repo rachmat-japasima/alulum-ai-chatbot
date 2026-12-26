@@ -91,8 +91,14 @@ Files under `deployments/production/observability/`:
   307/308 accepted).
 - `alertmanager.yml.tmpl` — `webhook_configs` with `send_resolved: true`,
   `group_wait: 30s`, `group_interval: 5m`, repeat `4h` (`1h` for critical),
-  grouping by `alertname/service/severity`, critical→warning inhibition for the
-  same alert/service, and max 20 alerts per webhook payload.
+  grouping by `alertname/service/severity`, critical→warning inhibition for
+  paired rules sharing the same `inhibit_group` and `instance` labels, and max
+  20 alerts per webhook payload. Paired rules cover `root_disk` (root disk
+  warning/critical), `host_memory` (memory warning/critical), `public_tls` (TLS
+  probe failure, expiry warning/critical), `scrape_target` (generic target down
+  vs API/ADK/worker targets), `agent_runtime_ready` (ADK ready/config/engine),
+  `waha_status` (WAHA unavailable/stale/observed threshold), and `api_monitoring`
+  (API monitoring unavailable/PostgreSQL unavailable).
 - `render-template.sh` — POSIX shell renderer. Reads template placeholders and
   values from the container environment (`ENVIRON`), requires an HTTPS webhook,
   rejects missing/placeholder/whitespace values and unsafe on-call/hostname
@@ -155,8 +161,9 @@ API `/internal/metrics` (port 8080) exports the D5 contract, including:
 `alulum_agent_runs{status}`/`alulum_agent_runs_failed_24h`/
 `alulum_agent_runs_timed_out_24h`/`alulum_agent_runs_oldest_active_age_seconds`,
 `alulum_knowledge_attention_count`/`alulum_knowledge_oldest_attention_age_seconds`,
-and `alulum_embedding_enabled` (must remain `0` while Gate 3A is parked
-FTS-only; e5508).
+and `alulum_embedding_enabled` (reports the configured
+`KNOWLEDGE_EMBEDDING_ENABLED` flag: `0` in the parked FTS-only production
+setting; an accidental `1` fires the guardrail warning; e5508).
 
 ADK `/internal/metrics` (port 8081) exports
 `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
@@ -188,16 +195,16 @@ defaults unless stated. `for` durations reduce transient noise.
 | API/web/ADK readiness | `AlulumApiReadinessFailed`, `AlulumWebReadinessFailed`, `AlulumAdkReadinessFailed` | blackbox `/health/ready`/`/api/health/ready` probe failed for `2m` | critical |
 | API monitoring / PostgreSQL | `AlulumApiMonitoringUnavailable`, `AlulumPostgresUnavailable` | monitoring down `5m`; PostgreSQL down `2m` | warning / critical |
 | ADK internal readiness | `AlulumAgentRuntimeNotReady`, `AlulumAgentRuntimeConfigNotReady`, `AlulumAgentRuntimeEngineNotReady` | gauge `==0` for `2m` | critical / warning / critical |
-| Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_redis_up == 0` for `5m`; API/web readiness must stay 200 | warning (never readiness failure) |
+| Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_monitoring_up == 1` and `alulum_redis_up == 0` for `5m` (a missing monitoring snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness must stay 200 | warning (never readiness failure) |
 | Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m` | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
 | Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | dead-letter count `>0` for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / warning / critical / critical / warning / warning / warning |
 | Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
-| TLS expiry | `AlulumTlsCertificateExpiryWarning`, `AlulumTlsCertificateExpiryCritical` | earliest cert expiry `<21d` for `30m`; `<7d` for `15m` | warning / critical |
+| TLS probe / expiry | `AlulumTlsProbeFailed`, `AlulumTlsCertificateExpiryWarning`, `AlulumTlsCertificateExpiryCritical` | public TLS probe failed for `5m`; earliest cert expiry `<21d` for `30m`; `<7d` for `15m` | critical / warning / critical |
 | WAHA | `AlulumWahaUnavailable`, `AlulumWahaStale` | configured + `waha_ok ==0` for `5m`; configured + `waha_stale ==1` (120s default threshold) for `5m` | critical / warning |
-| Guardrail | `AlulumEmbeddingConfiguredUnexpectedly` | `alulum_embedding_enabled ==1` for `5m` while Gate 3A is parked | warning |
+| Guardrail | `AlulumEmbeddingConfiguredUnexpectedly` | configured `KNOWLEDGE_EMBEDDING_ENABLED` reports `alulum_embedding_enabled == 1` for `5m` (parked production is `false`/`0`; accidental `1` fires) | warning |
 
 Note: the worker-stalled rule is gated by
 `alulum_worker_enabled == 1`; `knowledge-embedding-worker` therefore does not
@@ -287,8 +294,9 @@ without changing backup/restore behavior:
    and container state/logs (redacted).
 2. Verify PostgreSQL and `METRICS_ADDR`; for knowledge storage check writable
    UID/GID `65532` volume access. Do not enable Gate 3A embedding/hybrid while
-   parked; embedding metrics are dark and `alulum_embedding_enabled` must stay
-   `0`.
+   parked; embedding metrics are dark and `alulum_embedding_enabled` reports
+   the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (`0` in parked production;
+   an accidental `1` is a guardrail warning).
 3. Restart only the affected worker through approved Compose operations after
    capturing safe evidence; verify cycles/last-success timestamp advances and
    queue ages return below thresholds. No bulk requeue.
@@ -346,9 +354,11 @@ rollback. Confirm API/web/ADK readiness and worker queues after rollback.
   not delete backups/logs outside approved retention. Rotate/clean only through
   documented owner procedures; restarting services may increase pressure.
 - **TLS:** check Caddy ACME logs, DNS records, ports `80/443`, and certificate
-  expiry metric. Renewal/DNS changes require owner approval; never disable TLS
-  verification or expose private observability ports. The blackbox TLS probe
-  uses `https://proxy:443` with `PRODUCTION_HOSTNAME` SNI.
+  expiry metric and the `AlulumTlsProbeFailed` critical alert (5m) when the
+  probe itself fails; expiry metrics may be absent during a TLS/ingress break.
+  Renewal/DNS changes require owner approval; never disable TLS verification or
+  expose private observability ports. The blackbox TLS probe uses
+  `https://proxy:443` with `PRODUCTION_HOSTNAME` SNI.
 - **WAHA reconnect:** do not enable a public WAHA dashboard or log QR/session
   material. With owner approval, stop the WhatsApp worker to prevent concurrent
   sends, use the approved private/internal repair path for WAHA session status,

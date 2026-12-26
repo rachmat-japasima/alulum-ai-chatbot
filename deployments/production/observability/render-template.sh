@@ -3,6 +3,8 @@
 # then exec the target process. Values are read from the container environment
 # and are never printed, written to the repository, or passed on a command line.
 set -eu
+# Keep rendered files and temporary writes private before any output is made.
+umask 077
 
 [ "$#" -ge 4 ] || {
   echo "usage: render-template.sh <template> <output> <placeholder> <env-key> [<placeholder> <env-key> ...] -- <command> [args...]" >&2

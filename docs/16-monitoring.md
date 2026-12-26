@@ -75,7 +75,8 @@ sink or trace export is configured.
   WAHA configured/ok/stale/observed/stale-after thresholds, inbound/outbox queue
   counts/dead-letters/expired leases/oldest age, agent run counts/failures/
   timeouts/active age, knowledge attention count/age, and
-  `alulum_embedding_enabled` (must be `0` while Gate 3A is parked FTS-only).
+  `alulum_embedding_enabled` (configured `KNOWLEDGE_EMBEDDING_ENABLED` flag:
+  `0` in parked FTS-only production; accidental `1` fires the guardrail).
 - **ADK `/internal/metrics` (port 8081):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** per-worker enabled,
@@ -105,8 +106,9 @@ Rules and runbook links are in
 [`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml);
 Alertmanager delivers generic HTTPS webhook notifications with
 `send_resolved: true`, grouping by alertname/service/severity, repeat intervals
-`4h` (`1h` critical), and critical→warning inhibition per alert/service. Owner
-channel URL and named on-call slug remain owner inputs; never commit/print them.
+`4h` (`1h` critical), and critical→warning inhibition for paired rules carrying
+matching `inhibit_group` and `instance` labels. Owner channel URL and named
+on-call slug remain owner inputs; never commit/print them.
 
 Accepted threshold baseline:
 
@@ -118,17 +120,21 @@ Accepted threshold baseline:
   for 5m, warning; oldest active agent run >900s warning.
 - WAHA unavailable `waha_ok=0` for 5m critical; stale flag beyond
   `MONITORING_WAHA_STALE_SECONDS=120` for 5m warning.
-- Redis unavailable for 5m warning/degraded only; API/web readiness must remain
-  200 (D11).
+- Redis unavailable for 5m warning/degraded only, gated by
+  `alulum_monitoring_up == 1` and `alulum_redis_up == 0` (a missing monitoring
+  snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness
+  must remain 200 (D11).
 - Backup failure `alulum_backup_failed=1` for 1m critical; no successful backup
   >28h (RPO target <=24h) for 5m critical; success metric absent for 10m
   critical.
 - Root disk available <15% warning / <5% critical; available memory <15%
   warning / <8% critical.
-- TLS certificate expiry <21 days warning / <7 days critical.
-- Embedding unexpectedly enabled (`alulum_embedding_enabled=1`) warning while
-  Gate 3A is owner-parked under e5508 (production remains FTS-only with
-  `KNOWLEDGE_EMBEDDING_ENABLED=false`; no provider/evaluation calls).
+- Public TLS probe failure (`probe_success{job="blackbox_tls_expiry"} == 0`)
+  for 5m critical; certificate expiry <21 days warning / <7 days critical.
+- Embedding guardrail warning for `alulum_embedding_enabled=1` for 5m: this
+  metric reports the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (`0` in
+  parked FTS-only production under e5508; an accidental `1` fires the guardrail;
+  no provider/evaluation calls).
 
 The full table and operator actions are in `OBSERVABILITY.md`; runbooks cover
 readiness/Redis degraded, backup failure/restore, worker loop/target down,
@@ -160,7 +166,7 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
 - WAHA reconnect without public dashboard/QR/session logs; stop worker under
   approval, verify internal session status, resume; ambiguous outbox remains
   dead-lettered for WS6.
-- Disk/RAM pressure, TLS expiry, and log rotation/secret-free log scan.
+- Disk/RAM pressure, TLS probe/expiry, and log rotation/secret-free log scan.
 
 ## 9. Cost monitoring
 

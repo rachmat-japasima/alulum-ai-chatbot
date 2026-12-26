@@ -42,6 +42,7 @@ groups:
         labels:
           severity: warning
           service: api
+          inhibit_group: api_monitoring
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: API monitoring snapshot is unavailable
@@ -53,6 +54,7 @@ groups:
         labels:
           severity: critical
           service: postgres
+          inhibit_group: api_monitoring
           runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
         annotations:
           summary: PostgreSQL check failed
@@ -64,6 +66,7 @@ groups:
         labels:
           severity: critical
           service: agent-runtime
+          inhibit_group: agent_runtime_ready
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: Agent runtime reports not ready
@@ -75,6 +78,7 @@ groups:
         labels:
           severity: warning
           service: agent-runtime
+          inhibit_group: agent_runtime_ready
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: ADK configuration readiness false
@@ -86,13 +90,14 @@ groups:
         labels:
           severity: critical
           service: agent-runtime
+          inhibit_group: agent_runtime_ready
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: ADK engine readiness false
           description: "ADK reports engine readiness false for 2m."
 
       - alert: AlulumRedisUnavailableDegraded
-        expr: alulum_redis_up == 0
+        expr: alulum_monitoring_up == 1 and alulum_redis_up == 0
         for: 5m
         labels:
           severity: warning
@@ -100,7 +105,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: Redis unavailable (degraded, not API readiness failure)
-          description: "D11: Redis is non-authoritative cache/monitoring. API/web readiness must remain 200; investigate monitoring partial/degraded status."
+          description: "D11: Redis is non-authoritative cache/monitoring; gated by alulum_monitoring_up==1 so a missing snapshot fires AlulumApiMonitoringUnavailable instead. API/web readiness must remain 200; investigate monitoring partial/degraded status."
 
   - name: alulum-gate6-scrape-targets
     rules:
@@ -110,6 +115,7 @@ groups:
         labels:
           severity: warning
           service: observability
+          inhibit_group: scrape_target
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Prometheus scrape target unavailable
@@ -121,6 +127,7 @@ groups:
         labels:
           severity: critical
           service: api
+          inhibit_group: scrape_target
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
           summary: API or ADK metrics endpoint unavailable
@@ -132,6 +139,7 @@ groups:
         labels:
           severity: warning
           service: workers
+          inhibit_group: scrape_target
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Worker metrics target unavailable
@@ -305,6 +313,7 @@ groups:
         labels:
           severity: warning
           service: host
+          inhibit_group: root_disk
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Root filesystem available space below 15%
@@ -316,6 +325,7 @@ groups:
         labels:
           severity: critical
           service: host
+          inhibit_group: root_disk
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Root filesystem available space below 5%
@@ -327,6 +337,7 @@ groups:
         labels:
           severity: warning
           service: host
+          inhibit_group: host_memory
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Host available memory below 15%
@@ -338,6 +349,7 @@ groups:
         labels:
           severity: critical
           service: host
+          inhibit_group: host_memory
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Host available memory below 8%
@@ -349,6 +361,7 @@ groups:
         labels:
           severity: warning
           service: proxy
+          inhibit_group: public_tls
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Public TLS certificate expires within 21 days
@@ -360,10 +373,23 @@ groups:
         labels:
           severity: critical
           service: proxy
+          inhibit_group: public_tls
           runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
         annotations:
           summary: Public TLS certificate expires within 7 days
           description: "Certificate expiry is {{ printf \"%.1f\" $value }} days away (7-day critical window); renew/test the approved ACME path immediately."
+
+      - alert: AlulumTlsProbeFailed
+        expr: probe_success{job="blackbox_tls_expiry"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: proxy
+          inhibit_group: public_tls
+          runbook: deployments/production/OBSERVABILITY.md#capacity-tls-and-waha
+        annotations:
+          summary: Public TLS probe failed
+          description: "Blackbox HTTPS probe to https://proxy:443 with PRODUCTION_HOSTNAME SNI failed for 5m (TLS/certificate/DNS/ingress); expiry metrics may be absent, so do not wait for expiry alerts. Check Caddy ACME logs, DNS, ports, and certificate chain."
 
       - alert: AlulumWahaUnavailable
         expr: alulum_waha_configured == 1 and alulum_waha_ok == 0
@@ -371,6 +397,7 @@ groups:
         labels:
           severity: critical
           service: waha
+          inhibit_group: waha_status
           runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
         annotations:
           summary: WAHA connection is not OK
@@ -382,6 +409,7 @@ groups:
         labels:
           severity: warning
           service: waha
+          inhibit_group: waha_status
           runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
         annotations:
           summary: WAHA observation is stale
@@ -393,6 +421,7 @@ groups:
         labels:
           severity: warning
           service: waha
+          inhibit_group: waha_status
           runbook: deployments/production/OBSERVABILITY.md#waha-reconnect
         annotations:
           summary: WAHA last observation is older than its stale threshold
@@ -407,4 +436,4 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Embedding enabled outside Gate 3A park
-          description: "alulum_embedding_enabled=1 while Gate 3A is parked FTS-only (e5508); verify owner decision and provider/embedding flags immediately."
+          description: "alulum_embedding_enabled reports the configured KNOWLEDGE_EMBEDDING_ENABLED flag; 1 while Gate 3A is parked FTS-only (e5508) means the flag was accidentally enabled outside the parked production setting. Verify owner decision and provider/embedding flags immediately."
