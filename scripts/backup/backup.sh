@@ -77,8 +77,10 @@ CURRENT_STEP="postgres_dump"
 [ -s "$STAGING_DIR/postgres.dump.enc" ] || fail "PostgreSQL backup artifact is empty"
 
 CURRENT_STEP="postgres_dump_verify"
+# --list may stop after reading the TOC; drain stdin so OpenSSL never gets SIGPIPE
+# on production-sized dumps while still failing when pg_restore rejects the archive.
 decrypt_stream "$STAGING_DIR/postgres.dump.enc" \
-  | "${COMPOSE[@]}" exec -T postgres pg_restore --list >/dev/null \
+  | "${COMPOSE[@]}" exec -T postgres sh -eu -c 'pg_restore --list >/dev/null; cat >/dev/null' \
   || fail "PostgreSQL encrypted dump validation failed"
 
 CURRENT_STEP="postgres_metadata"
