@@ -78,7 +78,7 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `NEURALWATT_API_KEY` | with NeuralWatt provider | none | NeuralWatt bearer token; secret, never commit a value. |
 | `NEURALWATT_API_BASE_URL` | for NeuralWatt provider | empty | NeuralWatt API base URL; required before the fallback profile can call a provider. |
 
-Production authentication is intentionally not implemented until ADR-008 is decided. With no development token, private routes return `503 AUTH_UNAVAILABLE`. The development token is rejected when `APP_ENV` is neither `development` nor `test`.
+Production authentication uses the merged Better Auth architecture (ADR-008 R1, owner event `e5463`): Better Auth runs in the Next.js BFF, Go verifies the short-lived server-issued JWT via JWKS with `AUTH_MODE=jwt`, and an unenrolled staff identity receives `403 MFA_REQUIRED` on protected routes. Development bearer `AUTH_DEV_BEARER_TOKEN` is accepted only when `APP_ENV` is `development` or `test`; production startup fails closed unless JWT authentication is configured. With authentication unconfigured, private routes return `503 AUTH_UNAVAILABLE`.
 
 Copy [`.env.example`](.env.example) into your own process environment. The
 example contains development-only placeholders and must not be deployed as-is.
@@ -99,7 +99,7 @@ The API does not run migrations automatically, so replicas cannot race each othe
 
 During termination, the API first marks draining so `/health/ready` returns `503` while `/health/live` remains `200`. It stops admitting work, allows in-flight requests to drain for `SHUTDOWN_DRAIN`, then shuts down the HTTP server, execution monitor, and recovery worker within `SHUTDOWN_TIMEOUT`. A process that exceeds this budget remains subject to PostgreSQL lease recovery on restart.
 
-Current migration version is 15. Early migrations add conversation ownership, agent-run linkage, execution tool policy, durable idempotency, execution leases/heartbeats/fencing, authentication, and WhatsApp WAHA support. Migrations 12-13 add knowledge intake, validation metadata, and version notes. Migration 14 adds WAHA. Migration 15 adds Gate 3A dark embedding storage (`embedding_configs` profile registry, `knowledge_chunk_embeddings`, and `knowledge_embedding_jobs`) without activating any profile; legacy `knowledge_chunks.embedding` stays untouched and always NULL.
+Current migration version is 16. Early migrations add conversation ownership, agent-run linkage, execution tool policy, durable idempotency, execution leases/heartbeats/fencing, authentication, and WhatsApp WAHA support. Migrations 12-13 add knowledge intake, validation metadata, and version notes. Migration 14 adds WAHA. Migration 15 adds Gate 3A dark embedding storage (`embedding_configs` profile registry, `knowledge_chunk_embeddings`, and `knowledge_embedding_jobs`) without activating any profile; legacy `knowledge_chunks.embedding` stays untouched and always NULL. Migration 16 adds human takeover/admin read fields, statuses, audit and idempotency tables/indexes; its down guard refuses rollback while `whatsapp_inbound_jobs` has skipped/cancelled rows or `message_outbox` has cancelled rows.
 
 ## Knowledge worker
 
@@ -115,7 +115,7 @@ docker run --rm --env-file .env \
   alulum-api:dev
 ```
 
-The image creates `/var/lib/alulum/knowledge` owned by UID/GID 65532 and keeps the API as the default entrypoint. Compose wiring for the worker is owned by K9 and is not started automatically by the current local stack.
+The image creates `/var/lib/alulum/knowledge` owned by UID/GID 65532 and keeps the API as the default entrypoint. Local Compose starts `knowledge-worker` automatically with the shared `knowledgedata` volume (service at `deployments/compose/docker-compose.yml:195`); manual `go run ./cmd/knowledge-worker` remains for development.
 
 Queue and lease behavior: the worker polls `KNOWLEDGE_WORKER_INTERVAL`, claims up to `KNOWLEDGE_WORKER_BATCH` jobs that are queued or whose lease has expired using `FOR UPDATE SKIP LOCKED`, and leases each claim for `KNOWLEDGE_WORKER_LEASE`. A claim increments `attempts` and `fencing_generation` and records `KNOWLEDGE_WORKER_OWNER`. Every completion or failure write is fenced by the claimed generation and also verifies the version is still processing and the document is not archived, so a reclaim, archive, or stale worker cannot write.
 
@@ -232,7 +232,7 @@ docker build --tag alulum-api:dev .
 - The web app calls only Go at `/api/v1` and must use server authorization results.
 - ADK is called internally by `internal/agent_gateway` with service authentication; the browser never receives its URL or credentials.
 - Python calls the internal knowledge endpoint with `AGENT_GO_INTERNAL_TOKEN`. The proxy must not route `/internal/*` from the public internet.
-- Production authentication remains blocked by ADR-008. See [authentication-decision.md](docs/authentication-decision.md).
+- Production authentication implementation is merged (Better Auth JWT/JWKS; ADR-008 Revision R1 accepted by owner event `e5463`). Production deployment prerequisites — TLS/ingress, secret injection/rotation, production email verification, backup/recovery, and operational ownership — remain to be verified; see [ADR-008](../../docs/adr/ADR-008-authentication-strategy.md).
 - Docker Compose coordination details are in [docker-compose-plan.md](docs/docker-compose-plan.md).
 - Public message submission idempotency and terminal replay are durable in PostgreSQL. See [idempotency.md](docs/idempotency.md).
 - WAHA implementation must satisfy `internal/whatsapp.Adapter`; public APIs must not expose WAHA payloads.

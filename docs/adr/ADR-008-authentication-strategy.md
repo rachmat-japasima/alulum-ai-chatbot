@@ -1,7 +1,10 @@
 # ADR-008 — Authentication Strategy
 
-- Status: Open
+- Status: Accepted — Revision R1, owner event `e5463` (2026-12-26)
 - Date: 2026-12-03
+- Decision: Better Auth hosted in the Next.js BFF; server-issued short-lived JWT verified by Go via JWKS; mandatory TOTP MFA for privileged staff; Go remains the sole authorization authority.
+- Proposal and disposition: [ADR-008 Production Authentication Proposal](ADR-008-PRODUCTION-AUTHENTICATION-PROPOSAL.md)
+- Recorded in `docs/delivery/MVP-DECISION-LOG.md` D-09 (owner event `e5463`). Acceptance is an architecture decision, not production deployment or live verification.
 
 ## Context
 
@@ -26,4 +29,4 @@ PRD awal mempertimbangkan Better Auth, tetapi Go kini menjadi pemilik public API
 
 ## Rule
 
-Jangan mulai implementasi auth production sebelum keputusan ini ditetapkan. Authorization dan scope enforcement tetap dilakukan di Go.
+Aturan historis (sebelum keputusan 2026-12-26): jangan mulai implementasi auth production sebelum keputusan ini ditetapkan. Keputusan kini ditetapkan melalui owner event `e5463` (Revision R1). Authorization dan scope enforcement tetap dilakukan di Go; prasyarat deployment produksi (TLS/ingress, injeksi dan rotasi secret, verifikasi email produksi, backup/pemulihan, kepemilikan operasional) tetap harus dipenuhi dan belum terverifikasi live.

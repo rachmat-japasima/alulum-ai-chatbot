@@ -1,15 +1,18 @@
 # ADR-008 Proposal: Production Authentication with Better Auth
 
-- Status: Proposed, Revision R1 for Owner approval
+- Status: Accepted — Revision R1, owner event `e5463` (2026-12-26)
+- Original status: Proposed, Revision R1 for Owner approval (2026-12-04)
 - Date: 2026-12-04
 - Verified baseline:
   16651f49ccbfef70e7a4801ed20fc78160c9f6d0
 - Original P8.4-A1 audit documentation commit:
   c76fc8eebcb55695e652e0db5e84a5f378b5cfdd
 - Existing ADR:
-  docs/adr/ADR-008-authentication-strategy.md remains Open and is not modified
+  `docs/adr/ADR-008-authentication-strategy.md` is now Accepted (owner event `e5463`, 2026-12-26); at proposal baseline it was Open and unmodified
 - Superseded proposal:
   the external OIDC provider recommendation in Revision R0 is withdrawn
+
+> Disposition (2026-12-26): Owner accepted Revision R1 (owner event `e5463`; recorded in `docs/delivery/MVP-DECISION-LOG.md` D-09). The historical planning text below remains for traceability. Acceptance records the architecture and R1 decisions, including Better Auth in the Next.js BFF, Go JWT/JWKS verification with Go as sole authorization authority, mandatory TOTP MFA, the R1 eight-hour absolute session with no refresh, one organization, same-origin deployment, invitation/bootstrap flow, email verification/provider, break-glass recovery, secret manager/rotation, audit retention, and alert ownership. Production prerequisites and live deployment verification remain outstanding; acceptance is not production deployment or Gate 6 approval.
 
 ## Context
 
@@ -35,8 +38,8 @@ Go remains the sole authority for application authorization. PostgreSQL remains
 the source of truth for application users, roles, permissions, assignments,
 organization membership, and education-unit scopes.
 
-This ADR does not authorize implementation. It requests Owner approval of the
-architecture and the decisions identified below.
+This ADR did not authorize implementation when this proposal was written. The
+Project Owner accepted Revision R1 on 2026-12-26 (owner event `e5463`).
 
 ## Owner-approved decisions
 
@@ -703,6 +706,8 @@ Implementation is acceptable only when all of the following are demonstrated:
 - No frontend permission check is treated as authorization.
 
 ## Open Owner decisions required for implementation
+
+> Disposition (2026-12-26): Owner accepted Revision R1 (owner event `e5463`); these planning-time decisions are preserved for history. Deployment prerequisites such as TLS/ingress, secret injection/rotation, production email verification, backup/recovery, and operational ownership remain required and are not claimed verified.
 
 1. Approve the Next.js BFF plus server-side Better Auth JWT design.
 2. Require mandatory TOTP MFA for Super Admin and Administrator accounts before

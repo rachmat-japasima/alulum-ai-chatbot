@@ -11,7 +11,7 @@ ADRs mencatat keputusan arsitektur yang berdampak lintas modul.
 | [ADR-005](ADR-005-docker-compose-single-vps.md) | Docker Compose pada satu VPS | Accepted for MVP |
 | [ADR-006](ADR-006-flexible-rbac-scope.md) | Flexible RBAC dan scope | Accepted |
 | [ADR-007](ADR-007-whatsapp-adapter.md) | WhatsApp adapter: WAHA first | Accepted for MVP |
-| [ADR-008](ADR-008-authentication-strategy.md) | Authentication strategy | Open |
+| [ADR-008](ADR-008-authentication-strategy.md) | Authentication strategy | Accepted (R1, 2026-12-26) |
 | [ADR-009](ADR-009-llm-and-embedding-providers.md) | LLM dan embedding provider | Partially open |
 
 Status:
