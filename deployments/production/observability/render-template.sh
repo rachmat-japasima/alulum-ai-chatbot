@@ -39,23 +39,47 @@ while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
   eval "value=\${$key-}"
   [ -n "$value" ] || { echo "required environment value is missing: $key" >&2; exit 1; }
   case "$value" in
-    __OWNER_*) echo "placeholder value is not configured: $key" >&2; exit 1 ;;
+    __OWNER_*|__ALERT_*|__PRODUCTION_*|__SMTP_*)
+      echo "placeholder value is not configured: $key" >&2
+      exit 1
+      ;;
   esac
-  if printf '%s' "$value" | grep -q '[[:space:]]'; then
-    echo "environment value must not contain whitespace: $key" >&2
+  if printf '%s' "$value" | grep -q '[[:cntrl:][:space:]]'; then
+    echo "environment value must be single-line without control characters: $key" >&2
     exit 1
   fi
   case "$key" in
-    ALERT_WEBHOOK_URL)
-      case "$value" in
-        https://*) ;;
-        *) echo "ALERT_WEBHOOK_URL must be an HTTPS URL" >&2; exit 1 ;;
-      esac
-      ;;
     ALERT_ONCALL_NAME)
       case "$value" in
         *[!A-Za-z0-9._-]*) echo "ALERT_ONCALL_NAME must be a simple slug" >&2; exit 1 ;;
       esac
+      ;;
+    ALERT_SMTP_HOST)
+      case "$value" in
+        *[!A-Za-z0-9._-]*|.*|*..*|*.) echo "ALERT_SMTP_HOST must be a hostname or IPv4 address" >&2; exit 1 ;;
+      esac
+      ;;
+    ALERT_SMTP_PORT)
+      case "$value" in
+        ''|*[!0-9]*) echo "ALERT_SMTP_PORT must be a numeric TCP port" >&2; exit 1 ;;
+      esac
+      [ "$value" -ge 1 ] && [ "$value" -le 65535 ] \
+        || { echo "ALERT_SMTP_PORT must be between 1 and 65535" >&2; exit 1; }
+      ;;
+    ALERT_SMTP_FROM|ALERT_SMTP_TO)
+      printf '%s' "$value" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' \
+        || { echo "$key must be a bare email address (name@domain)" >&2; exit 1; }
+      ;;
+    ALERT_SMTP_USERNAME|ALERT_SMTP_PASSWORD)
+      case "$value" in
+        *'"'*|*'\'*)
+          echo "$key must not contain double quotes or backslashes" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    ALERT_SMTP_REQUIRE_TLS)
+      [ "$value" = "true" ] || { echo "ALERT_SMTP_REQUIRE_TLS must be true" >&2; exit 1; }
       ;;
     PRODUCTION_HOSTNAME)
       case "$value" in

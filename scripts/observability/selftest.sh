@@ -14,45 +14,98 @@ fail() { echo "SELFTEST FAIL: $*" >&2; exit 1; }
 assert_file_has() { grep -Fq -- "$2" "$1" || fail "$1 missing: $2"; }
 assert_file_lacks() { ! grep -Fq -- "$2" "$1" || fail "$1 unexpectedly contains: $2"; }
 
-# Template rendering: secret value must be read from ENVIRON, rendered only to
-# the tmp path, rejected when non-HTTPS/missing/placeholder, and not printed.
+# Template rendering: SMTP values must be read from ENVIRON, rendered only to
+# the tmp path, rejected when missing/placeholder/insecure, and never printed.
 TMPL="$TMP/alertmanager.yml.tmpl"
 OUT="$TMP/render/alertmanager.yml"
 mkdir -p "$TMP/render"
 cat > "$TMPL" <<'EOF'
-url: "__ALERT_WEBHOOK_URL__"
+host: "__ALERT_SMTP_HOST__"
+port: "__ALERT_SMTP_PORT__"
+from: "__ALERT_SMTP_FROM__"
+to: "__ALERT_SMTP_TO__"
+username: "__ALERT_SMTP_USERNAME__"
+password: "__ALERT_SMTP_PASSWORD__"
+require_tls: __ALERT_SMTP_REQUIRE_TLS__
 oncall: "__ALERT_ONCALL_NAME__"
 EOF
-ALERT_WEBHOOK_URL='https://alerts.example.invalid/hook?token=selftest-secret-123' \
-ALERT_ONCALL_NAME='owner-oncall-test' \
+export ALERT_ONCALL_NAME='owner-oncall-test'
+export ALERT_SMTP_HOST='smtp.example.invalid'
+export ALERT_SMTP_PORT='587'
+export ALERT_SMTP_FROM='alerts@example.invalid'
+export ALERT_SMTP_TO='oncall@example.invalid'
+export ALERT_SMTP_USERNAME='selftest-user'
+export ALERT_SMTP_PASSWORD='selftest-secret-123'
+export ALERT_SMTP_REQUIRE_TLS='true'
+render_alertmanager() {
   sh "$ROOT/deployments/production/observability/render-template.sh" \
-  "$TMPL" "$OUT" __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
-  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
+    "$TMPL" "$1" \
+    __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME \
+    __ALERT_SMTP_HOST__ ALERT_SMTP_HOST \
+    __ALERT_SMTP_PORT__ ALERT_SMTP_PORT \
+    __ALERT_SMTP_FROM__ ALERT_SMTP_FROM \
+    __ALERT_SMTP_TO__ ALERT_SMTP_TO \
+    __ALERT_SMTP_USERNAME__ ALERT_SMTP_USERNAME \
+    __ALERT_SMTP_PASSWORD__ ALERT_SMTP_PASSWORD \
+    __ALERT_SMTP_REQUIRE_TLS__ ALERT_SMTP_REQUIRE_TLS -- /bin/true
+}
+render_alertmanager "$OUT"
 assert_file_has "$OUT" "selftest-secret-123"
 assert_file_has "$OUT" "owner-oncall-test"
+assert_file_has "$OUT" "require_tls: true"
 [ "$(stat -c '%a' "$OUT")" = "600" ] || fail "rendered Alertmanager config is not mode 0600"
-OUT_PREV="$(cat "$OUT")"
 OUT_PERMISSIVE="$TMP/render/alertmanager-permissive-umask.yml"
 (
   umask 000
-  ALERT_WEBHOOK_URL='https://alerts.example.invalid/hook?token=selftest-secret-123' \
-  ALERT_ONCALL_NAME='owner-oncall-test' \
-    sh "$ROOT/deployments/production/observability/render-template.sh" \
-    "$TMPL" "$OUT_PERMISSIVE" __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
-    __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
+  render_alertmanager "$OUT_PERMISSIVE"
 )
 [ "$(stat -c '%a' "$OUT_PERMISSIVE")" = "600" ] || fail "rendered config is not mode 0600 under permissive umask"
 assert_file_has "$OUT_PERMISSIVE" "selftest-secret-123"
-if ALERT_WEBHOOK_URL='http://insecure.invalid/hook' ALERT_ONCALL_NAME='x' \
-  sh "$ROOT/deployments/production/observability/render-template.sh" \
-  "$TMPL" "$TMP/render/bad.yml" __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
-  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true >/dev/null 2>&1; then
-  fail "render-template accepted a non-HTTPS webhook"
+if ( ALERT_SMTP_REQUIRE_TLS=false; render_alertmanager "$TMP/render/bad-tls.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted insecure TLS setting"
 fi
-if ! printf '%s' "$OUT_PREV" | grep -Fq "selftest-secret-123"; then
-  fail "template output lost the test value"
+if ( ALERT_SMTP_HOST='__OWNER_SMTP_HOST__'; render_alertmanager "$TMP/render/bad-host.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted placeholder SMTP host"
 fi
-echo "PASS: render-template HTTPS/placeholder validation, ENVIRON-only rendering, and 0600 output"
+if ( ALERT_SMTP_PORT=abc; render_alertmanager "$TMP/render/bad-port.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted non-numeric SMTP port"
+fi
+if ( ALERT_SMTP_FROM=not-an-email; render_alertmanager "$TMP/render/bad-from.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted invalid SMTP from address"
+fi
+LEAK_OUT="$( ( unset ALERT_SMTP_PASSWORD; render_alertmanager "$TMP/render/bad-missing.yml" ) 2>&1 || true )"
+[[ "$LEAK_OUT" != *"selftest-secret-123"* ]] || fail "render-template leaked SMTP password in error output"
+if ( unset ALERT_SMTP_PASSWORD; render_alertmanager "$TMP/render/bad-missing.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted missing SMTP password"
+fi
+echo "PASS: render-template SMTP validation, ENVIRON-only rendering, and 0600 output"
+
+# Production alert-contract validation: valid dummy SMTP passes; insecure,
+# placeholder, or malformed values fail closed without printing values.
+ALERT_VALID="$TMP/alert-valid.env"
+cat > "$ALERT_VALID" <<'EOF'
+ALERT_ONCALL_NAME=Rachmat
+ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_PORT=587
+ALERT_SMTP_FROM=alerts@dummy.invalid
+ALERT_SMTP_TO=oncall@dummy.invalid
+ALERT_SMTP_USERNAME=dummy-user
+ALERT_SMTP_PASSWORD=dummy-pass-not-real
+ALERT_SMTP_REQUIRE_TLS=true
+EOF
+chmod 600 "$ALERT_VALID"
+if ! ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$ALERT_VALID" ); then
+  fail "production alert validator rejected valid dummy SMTP contract"
+fi
+sed 's/^ALERT_SMTP_REQUIRE_TLS=true$/ALERT_SMTP_REQUIRE_TLS=false/' "$ALERT_VALID" > "$TMP/alert-insecure.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-insecure.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted insecure SMTP TLS=false"
+fi
+sed 's/^ALERT_SMTP_HOST=.*/ALERT_SMTP_HOST=__OWNER_SMTP_HOST__/' "$ALERT_VALID" > "$TMP/alert-placeholder.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-placeholder.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted placeholder SMTP host"
+fi
+echo "PASS: production alert validator accepts dummy SMTP and fails closed on insecure/placeholder config"
 
 # Backup failure hook contract + textfile metric.
 HOOK_OUT="$(bash "$ROOT/scripts/observability/backup-failure-hook.sh" backup selftest-run selftest-step 9)"
@@ -94,7 +147,7 @@ echo "PASS: backup-with-metrics preserves exit code and records success/failure 
 # Log scanner: clean logs pass; env secret and raw session_id fail closed and
 # output never includes matching values/lines.
 printf '%s\n' \
-  'ALERT_WEBHOOK_URL=https://alerts.example.invalid/hook?token=scan-secret-987654321' \
+  'ALERT_SMTP_PASSWORD=scan-secret-987654321' \
   'WAHA_API_KEY=scan-api-key-123456789' \
   'ALERT_ONCALL_NAME=owner-oncall-test' > "$TMP/log-scan.env"
 printf '%s\n' \

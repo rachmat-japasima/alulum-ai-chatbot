@@ -50,15 +50,42 @@ validate_release_manifest() {
   validate_digest_ref AGENT_RUNTIME_IMAGE "$agent"
 }
 
+validate_alert_token() {
+  local name="$1" value="$2"
+  [ -n "$value" ] && [[ "$value" != __OWNER_* ]] \
+    || fail "$name must be configured (placeholder/empty values are refused)"
+  if [[ "$value" == *[[:space:]]* || "$value" == *\"* || "$value" == *\\* ]]; then
+    fail "$name must be single-line without whitespace, double quotes, or backslash"
+  fi
+}
+
 validate_alert_contract() {
-  local file="$1" url oncall
-  url="$(env_value "$file" ALERT_WEBHOOK_URL)"
+  local file="$1" oncall host port from to username password require_tls
   oncall="$(env_value "$file" ALERT_ONCALL_NAME)"
-  [[ "$url" == https://* ]] || fail "ALERT_WEBHOOK_URL must be an HTTPS URL"
-  [[ "$url" != *__OWNER_* && "$url" != *[[:space:]]* ]] \
-    || fail "ALERT_WEBHOOK_URL must be configured without placeholders/whitespace"
+  host="$(env_value "$file" ALERT_SMTP_HOST)"
+  port="$(env_value "$file" ALERT_SMTP_PORT)"
+  from="$(env_value "$file" ALERT_SMTP_FROM)"
+  to="$(env_value "$file" ALERT_SMTP_TO)"
+  username="$(env_value "$file" ALERT_SMTP_USERNAME)"
+  password="$(env_value "$file" ALERT_SMTP_PASSWORD)"
+  require_tls="$(env_value "$file" ALERT_SMTP_REQUIRE_TLS)"
+
   [[ "$oncall" =~ ^[A-Za-z0-9._-]{1,64}$ && "$oncall" != __OWNER_* ]] \
     || fail "ALERT_ONCALL_NAME must be a configured simple on-call slug"
+  case "$host" in
+    ''|__OWNER_*|.*|*..*|*.|*[!A-Za-z0-9._-]*)
+      fail "ALERT_SMTP_HOST must be a configured hostname or IPv4 address without scheme/port" ;;
+  esac
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
+    || fail "ALERT_SMTP_PORT must be a configured TCP port between 1 and 65535"
+  [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
+    || fail "ALERT_SMTP_FROM must be a configured bare email address"
+  [[ "$to" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$to" != __OWNER_* ]] \
+    || fail "ALERT_SMTP_TO must be a configured bare email address"
+  validate_alert_token ALERT_SMTP_USERNAME "$username"
+  validate_alert_token ALERT_SMTP_PASSWORD "$password"
+  [[ "$require_tls" == "true" ]] \
+    || fail "ALERT_SMTP_REQUIRE_TLS must be true (STARTTLS is required; insecure SMTP is refused)"
 }
 
 validate_base_env() {

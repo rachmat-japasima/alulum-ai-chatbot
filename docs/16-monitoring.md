@@ -1,7 +1,7 @@
 # 16 — Monitoring, Logging, and Operations
 
 This document reflects the WS5 Gate 6 observability contract. **Gate 6 remains
-CLOSED / NOT APPROVED**: production deployment, alert channel configuration,
+CLOSED / NOT APPROVED**: production deployment, alert delivery configuration,
 activation, and live test alerts require separate owner approval. See
 [`deployments/production/OBSERVABILITY.md`](../deployments/production/OBSERVABILITY.md)
 for the concrete Compose stack, configuration validation, alert catalog, runbooks,
@@ -52,7 +52,8 @@ Use JSON logs with:
 - `duration_ms`, `error_code` (stable codes, not raw payloads)
 
 Never log:
-- API keys, passwords, webhook URLs/credentials, or provider tokens.
+- API keys, passwords, SMTP credentials/recipient addresses, webhook
+  URLs/credentials, or provider tokens.
 - Full authorization headers, raw session cookies, or raw auth `session_id`
   values. Auth session IDs are opaque credentials; never log them raw. Durable
   audit records/tables may store session references under their protected access
@@ -105,12 +106,39 @@ without owner review.
 ## 6. Alerts and thresholds (D5)
 
 Rules and runbook links are in
-[`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml);
-Alertmanager delivers generic HTTPS webhook notifications with
-`send_resolved: true`, grouping by alertname/service/severity, repeat intervals
-`4h` (`1h` critical), and critical→warning inhibition for paired rules carrying
-matching `inhibit_group` and `instance` labels. Owner channel URL and named
-on-call slug remain owner inputs; never commit/print them.
+[`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml).
+Alertmanager delivers native Email SMTP notifications through the owner relay
+(`email_configs`, receiver `owner-email-<ALERT_ONCALL_NAME>`, owner on-call
+Rachmat) with `send_resolved: true`, grouping by alertname/service/severity,
+repeat intervals `4h` (`1h` critical), and critical→warning inhibition for
+paired rules carrying matching `inhibit_group` and `instance` labels. The
+receiver has no public port; only outbound SMTP to the relay is used.
+
+Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
+in `.env.example`; never commit, print, or log them):
+
+- `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
+- `ALERT_SMTP_HOST`: relay hostname or IPv4 only (no scheme/path/port).
+- `ALERT_SMTP_PORT`: numeric `1..65535`; use a STARTTLS-capable relay port
+  (for example `587`; implicit SMTPS/465 is not part of this contract).
+- `ALERT_SMTP_FROM`: bare sender email address.
+- `ALERT_SMTP_TO`: bare recipient email address for Rachmat/on-call inbox.
+- `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env).
+- `ALERT_SMTP_PASSWORD`: relay auth password/app secret (root-only runtime env;
+  never print/commit/log).
+- `ALERT_SMTP_REQUIRE_TLS`: must be exactly `true`; STARTTLS is required and
+  `tls_config.insecure_skip_verify: false` keeps certificate validation enabled.
+
+Missing, placeholder, malformed, or insecure values (including non-`true` TLS)
+fail closed in `render-template.sh` and `production-common.sh`; there is no
+plaintext fallback. If SMTP validation or the one synthetic notification attempt
+fails, keep Gate 6 CLOSED and do not activate alerts; fix the root-only env, or
+roll back by restoring the previous owner-approved root-only SMTP env and
+restarting Alertmanager through the normal approved production procedure
+(ephemeral storage, no data migration). Only after the owner confirms receipt
+of the synthetic `Gate6AlertPathTest-*` email in the configured inbox is the
+alert path considered verified; `test-alert.sh` proves only Alertmanager
+acceptance and attempted delivery.
 
 Accepted threshold baseline:
 

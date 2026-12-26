@@ -57,8 +57,14 @@ PROMETHEUS_IMAGE=dummy.invalid/prometheus@sha256:$DUMMY_DIGEST
 ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
 NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
 BLACKBOX_EXPORTER_IMAGE=dummy.invalid/blackbox-exporter@sha256:$DUMMY_DIGEST
-ALERT_WEBHOOK_URL=https://alerts.dummy.invalid/owner-hook
 ALERT_ONCALL_NAME=owner-oncall-dummy
+ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_PORT=587
+ALERT_SMTP_FROM=alerts@dummy.invalid
+ALERT_SMTP_TO=oncall@dummy.invalid
+ALERT_SMTP_USERNAME=dummy-user
+ALERT_SMTP_PASSWORD=dummy-pass-not-real
+ALERT_SMTP_REQUIRE_TLS=true
 API_IMAGE=dummy.invalid/api@sha256:$DUMMY_DIGEST
 WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
 WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
@@ -91,7 +97,8 @@ required_names=(
   CADDY_TRUSTED_PROXIES AUTH_TRUSTED_PROXIES
    CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
   PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE
-  ALERT_WEBHOOK_URL ALERT_ONCALL_NAME
+  ALERT_ONCALL_NAME ALERT_SMTP_HOST ALERT_SMTP_PORT ALERT_SMTP_FROM ALERT_SMTP_TO
+  ALERT_SMTP_USERNAME ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS
    API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL
   BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
@@ -212,12 +219,23 @@ jq -e '
   (.services["node-exporter"].volumes | map(.target) | sort) == ["/host","/host/proc","/host/sys","/host/textfile"] and
   (all(.services["node-exporter"].volumes[]; .read_only == true)) and
   (any(.services["node-exporter"].volumes[]; .target == "/host/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
-  (.services.alertmanager.environment.ALERT_WEBHOOK_URL == "https://alerts.dummy.invalid/owner-hook") and
   (.services.alertmanager.environment.ALERT_ONCALL_NAME == "owner-oncall-dummy") and
+  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_PORT == "587") and
+  (.services.alertmanager.environment.ALERT_SMTP_FROM == "alerts@dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_TO == "oncall@dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_USERNAME == "dummy-user") and
+  (.services.alertmanager.environment.ALERT_SMTP_PASSWORD == "dummy-pass-not-real") and
+  (.services.alertmanager.environment.ALERT_SMTP_REQUIRE_TLS == "true") and
   ((.services.alertmanager.entrypoint | join(" ")) | contains("render-template.sh")) and
-  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_WEBHOOK_URL__")) and
-  ((.services.alertmanager.command | join(" ")) | contains("ALERT_WEBHOOK_URL")) and
   ((.services.alertmanager.command | join(" ")) | contains("__ALERT_ONCALL_NAME__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_HOST__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_PORT__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_FROM__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_TO__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_USERNAME__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_PASSWORD__")) and
+  ((.services.alertmanager.command | join(" ")) | contains("__ALERT_SMTP_REQUIRE_TLS__")) and
   ((.services["blackbox-exporter"].entrypoint | join(" ")) | contains("render-template.sh")) and
   ((.services["blackbox-exporter"].command | join(" ")) | contains("__PRODUCTION_HOSTNAME__")) and
   ((.services["blackbox-exporter"].command | join(" ")) | contains("PRODUCTION_HOSTNAME")) and
@@ -313,12 +331,24 @@ done
 OBS_TMP="$TMP/observability"
 install -d -m 700 "$OBS_TMP"
 cp "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_TMP/"
-env ALERT_WEBHOOK_URL=https://alerts.dummy.invalid/owner-hook \
-  ALERT_ONCALL_NAME=owner-oncall-dummy \
+env ALERT_ONCALL_NAME=owner-oncall-dummy \
+  ALERT_SMTP_HOST=smtp.dummy.invalid \
+  ALERT_SMTP_PORT=587 \
+  ALERT_SMTP_FROM=alerts@dummy.invalid \
+  ALERT_SMTP_TO=oncall@dummy.invalid \
+  ALERT_SMTP_USERNAME=dummy-user \
+  ALERT_SMTP_PASSWORD=dummy-pass-not-real \
+  ALERT_SMTP_REQUIRE_TLS=true \
   sh "$OBS_DIR/render-template.sh" \
   "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_TMP/alertmanager.yml" \
-  __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL \
-  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
+  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME \
+  __ALERT_SMTP_HOST__ ALERT_SMTP_HOST \
+  __ALERT_SMTP_PORT__ ALERT_SMTP_PORT \
+  __ALERT_SMTP_FROM__ ALERT_SMTP_FROM \
+  __ALERT_SMTP_TO__ ALERT_SMTP_TO \
+  __ALERT_SMTP_USERNAME__ ALERT_SMTP_USERNAME \
+  __ALERT_SMTP_PASSWORD__ ALERT_SMTP_PASSWORD \
+  __ALERT_SMTP_REQUIRE_TLS__ ALERT_SMTP_REQUIRE_TLS -- /bin/true
  env PRODUCTION_HOSTNAME=app.dummy.invalid \
    sh "$OBS_DIR/render-template.sh" \
    "$OBS_DIR/blackbox.yml.tmpl" "$OBS_TMP/blackbox.yml" \

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Owner-approved synthetic Gate 6 alert delivery test through production
-# Alertmanager. Requires CONFIRM_ALERT_TEST=1. Never prints the webhook URL,
-# env values, or Alertmanager receiver config. Production relay receipt must be
-# confirmed by the owner in the alert channel; this script verifies acceptance
-# and that Alertmanager attempted a successful webhook notification.
+# Alertmanager. Requires CONFIRM_ALERT_TEST=1. Never prints SMTP credentials,
+# recipient addresses, env values, or Alertmanager receiver config. Production
+# email receipt must be confirmed by the owner in the configured inbox; this
+# script verifies acceptance and that Alertmanager attempted a successful SMTP
+# email notification.
 set -euo pipefail
 umask 077
 
@@ -12,7 +13,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/deploy/production-common.sh"
 
 [[ "${CONFIRM_ALERT_TEST:-}" == "1" ]] \
-  || fail "refusing alert test: set CONFIRM_ALERT_TEST=1 only after owner approval and channel confirmation"
+  || fail "refusing alert test: set CONFIRM_ALERT_TEST=1 only after owner approval and SMTP recipient confirmation"
 require_cmd docker
 
 DEPLOY_DIR="${PRODUCTION_DEPLOY_DIR:-}"
@@ -35,11 +36,11 @@ amtool_cmd() {
   compose_in_dir "$DEPLOY_DIR" "$MERGED" exec -T alertmanager \
     /bin/amtool --alertmanager.url=http://127.0.0.1:9093 "$@"
 }
-ALERT_NAME="Gate6SyntheticAlert-$RANDOM-$$"
+ALERT_NAME="Gate6AlertPathTest-$RANDOM-$$"
 END_TIME="$(date -u -d '+5 minutes' '+%Y-%m-%dT%H:%M:%SZ')"
 START_TIME="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
-# Baseline notification counters (sum across all webhook integrations) without
+# Baseline notification counters (sum across all integrations) without
 # printing any metric labels that might identify a receiver/channel.
 metrics() {
   compose_in_dir "$DEPLOY_DIR" "$MERGED" exec -T alertmanager \
@@ -73,8 +74,8 @@ for _ in $(seq 1 15); do
 done
 [ "$ACCEPTED" = "1" ] || fail "synthetic alert was not visible in Alertmanager after submission"
 
-# Alertmanager group_wait is 30s by default; wait for a webhook notification
-# attempt. A failed counter increase fails closed (receiver/HTTP problem).
+# Alertmanager group_wait is 30s by default; wait for an email notification
+# attempt. A failed counter increase fails closed (SMTP/receiver problem).
 WAIT_SECONDS="${ALERT_TEST_WAIT_SECONDS:-90}"
 [[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "ALERT_TEST_WAIT_SECONDS must be a positive integer"
 NOTIFIED=0
@@ -85,13 +86,13 @@ for _ in $(seq 1 "$WAIT_SECONDS"); do
   NOW_FAILED="$(counter alertmanager_notifications_failed_total "$NOW")"
   if [ "$NOW_TOTAL" -gt "$BEFORE_TOTAL" ]; then
     if [ "$NOW_FAILED" -gt "$BEFORE_FAILED" ]; then
-      fail "Alertmanager attempted a notification but failed counter increased; check receiver/webhook without printing the URL"
+      fail "Alertmanager attempted a notification but failed counter increased; check SMTP/receiver config without printing credentials"
     fi
     NOTIFIED=1
     break
   fi
 done
-[ "$NOTIFIED" = "1" ] || fail "no Alertmanager webhook notification attempt observed within ${WAIT_SECONDS}s; owner must confirm channel and receiver config"
+[ "$NOTIFIED" = "1" ] || fail "no Alertmanager email notification attempt observed within ${WAIT_SECONDS}s; owner must confirm SMTP receiver config"
 
-echo "PASS: Alertmanager accepted synthetic alert and recorded a successful webhook notification attempt"
-echo "PASS: owner must confirm receipt in the approved alert channel; no URL or secret was printed"
+echo "PASS: Alertmanager accepted synthetic alert and recorded a successful email notification attempt"
+echo "PASS: owner must confirm receipt in the configured inbox; no SMTP credential or secret was printed"

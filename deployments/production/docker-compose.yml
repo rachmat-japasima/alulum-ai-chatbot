@@ -424,17 +424,35 @@ services:
     command:
       - /etc/alertmanager/alertmanager.yml.tmpl
       - /tmp/alertmanager.yml
-      - __ALERT_WEBHOOK_URL__
-      - ALERT_WEBHOOK_URL
       - __ALERT_ONCALL_NAME__
       - ALERT_ONCALL_NAME
+      - __ALERT_SMTP_HOST__
+      - ALERT_SMTP_HOST
+      - __ALERT_SMTP_PORT__
+      - ALERT_SMTP_PORT
+      - __ALERT_SMTP_FROM__
+      - ALERT_SMTP_FROM
+      - __ALERT_SMTP_TO__
+      - ALERT_SMTP_TO
+      - __ALERT_SMTP_USERNAME__
+      - ALERT_SMTP_USERNAME
+      - __ALERT_SMTP_PASSWORD__
+      - ALERT_SMTP_PASSWORD
+      - __ALERT_SMTP_REQUIRE_TLS__
+      - ALERT_SMTP_REQUIRE_TLS
       - "--"
       - /bin/alertmanager
       - --config.file=/tmp/alertmanager.yml
       - --storage.path=/alertmanager
     environment:
-      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:?set ALERT_WEBHOOK_URL}
       ALERT_ONCALL_NAME: ${ALERT_ONCALL_NAME:?set ALERT_ONCALL_NAME}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:?set ALERT_SMTP_HOST}
+      ALERT_SMTP_PORT: ${ALERT_SMTP_PORT:?set ALERT_SMTP_PORT}
+      ALERT_SMTP_FROM: ${ALERT_SMTP_FROM:?set ALERT_SMTP_FROM}
+      ALERT_SMTP_TO: ${ALERT_SMTP_TO:?set ALERT_SMTP_TO}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:?set ALERT_SMTP_USERNAME}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:?set ALERT_SMTP_PASSWORD}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:?set ALERT_SMTP_REQUIRE_TLS}
     volumes:
       - ./observability/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
       - ./observability/render-template.sh:/etc/alertmanager/render-template.sh:ro

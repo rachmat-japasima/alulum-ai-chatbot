@@ -2,7 +2,7 @@
 
 **Status: NOT APPLIED / Gate 6 remains CLOSED and NOT APPROVED.** This is
 reviewable configuration and runbook material only. Deploying it, configuring a
-real alert channel, or sending a live test alert requires separate owner
+real Email SMTP alert receiver, or sending a live test alert requires separate owner
 approval. No production host, owner stack, DNS/TLS, or secret was accessed in
 creating this document.
 
@@ -48,32 +48,53 @@ API and ADK use their existing private HTTP ports for `/internal/metrics`
 inside `backend`. No observability endpoint is published by Caddy; Caddy still
 returns `404` for `/internal` and `/internal/*` at the public edge.
 
-## Owner-supplied inputs still pending
+## Alert delivery: owner-supplied Email SMTP inputs
 
-Atlas asked on #389; these values are intentionally absent from git and this
-task:
+Owner decision `e5556` selects native Alertmanager Email SMTP delivery to owner
+on-call **Rachmat**. All values below are intentionally absent from git and this
+task; the owner supplies them in the root-only runtime env (`.env.example`
+holds placeholders only). Artifact, report, log, and build output must never
+print the SMTP credentials, recipient address, or rendered config.
 
-- `ALERT_WEBHOOK_URL` — owner-approved HTTPS webhook receiver URL. It is
-  root-only in the runtime env (`__OWNER_ALERT_WEBHOOK_URL__` placeholder in
-  `.env.example`) and is rendered only inside the Alertmanager container
-  `/tmp` config by `render-template.sh`. Never put it in git, reports, logs, or
-  build artifacts.
-- `ALERT_ONCALL_NAME` — simple `[A-Za-z0-9._-]` owner/on-call slug used in the
-  Alertmanager receiver name and routing context (`__OWNER_ONCALL_NAME__`
-  placeholder). A real named person/team is still pending.
+| Input | Format / expectation (values absent) |
+|---|---|
+| `ALERT_ONCALL_NAME` | Simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`. Used in receiver/routing name `owner-email-<name>`. |
+| `ALERT_SMTP_HOST` | Relay hostname or IPv4 only; no scheme, path, or `:port` embedded. |
+| `ALERT_SMTP_PORT` | Numeric TCP port `1..65535`; use a relay port supporting STARTTLS (for example `587`). |
+| `ALERT_SMTP_FROM` | Bare sender email address (`name@domain`, no display name). |
+| `ALERT_SMTP_TO` | Bare recipient email address for Rachmat/on-call inbox (`name@domain`). |
+| `ALERT_SMTP_USERNAME` | Relay auth username; root-only runtime env, no whitespace/double quote/backslash. |
+| `ALERT_SMTP_PASSWORD` | Relay auth password/app secret; root-only runtime env, no whitespace/double quote/backslash. Never print, commit, or log. |
+| `ALERT_SMTP_REQUIRE_TLS` | Must be exactly `true`. STARTTLS is required; certificate validation remains enabled (`tls_config.insecure_skip_verify: false`). |
+
+TLS is fail-closed: `render-template.sh` and `production-common.sh` reject
+missing, placeholder, malformed, non-`true` TLS, or insecure configurations;
+there is no plaintext SMTP fallback. The validated contract requires a relay
+endpoint supporting STARTTLS; implicit-TLS/SMTPS (for example port `465`) is
+not part of the tested contract. Certificate validation must never be disabled.
+
 - Image digests: `PROMETHEUS_IMAGE`, `ALERTMANAGER_IMAGE`,
   `NODE_EXPORTER_IMAGE`, `BLACKBOX_EXPORTER_IMAGE` — owner-pinned immutable
   digests. Suggested upstream references (for owner to pin digests) are
   `prom/prometheus:v3.5.0`, `prom/alertmanager:v0.28.1`,
   `prom/node-exporter:v1.9.1`, `prom/blackbox-exporter:v0.27.0`.
-- Owner approval for activation, for the one synthetic alert delivery test
-  (`CONFIRM_ALERT_TEST=1`), and for any production log scan or incident action.
-  The owner must confirm actual receipt in the alert channel; the script can
-  only verify Alertmanager acceptance and a successful webhook attempt.
+- Owner approval is required for activation, for the one synthetic alert
+  delivery test (`CONFIRM_ALERT_TEST=1`), and for any production log scan or
+  incident action. The owner must confirm actual receipt in the configured
+  Rachmat/on-call inbox; the script can only verify Alertmanager acceptance and
+  a successful email notification attempt. Delivery is not verified by the
+  script alone.
 
-If the owner chooses a non-webhook channel later, replace the `webhook_configs`
-block in `observability/alertmanager.yml.tmpl`; routing/grouping/inhibit rules
-stay unchanged. Never add channel credentials to templates.
+**Failure and rollback:** if any SMTP input is missing/placeholder/insecure or
+the one synthetic notification attempt fails, keep Gate 6 CLOSED, do not
+activate the alert path, and fix the root-only runtime env. To roll back a bad
+SMTP configuration, restore the previous owner-approved root-only env values and
+recreate/restart Alertmanager through the normal owner-approved production
+procedure; Alertmanager has ephemeral container storage, so there is no volume
+or data migration. Never print credentials while diagnosing. If the owner later
+selects another receiver, replace the `email_configs` block in
+`observability/alertmanager.yml.tmpl` in a reviewed change; routing, grouping,
+and inhibition stay unchanged. Never add receiver credentials to templates.
 
 ## Configuration as code and validation
 
@@ -89,21 +110,26 @@ Files under `deployments/production/observability/`:
 - `blackbox.yml.tmpl` — `http_ready` (expects `200`) and `https_tls` (SNI from
   `PRODUCTION_HOSTNAME`, certificate verification enabled, status 200/301/302/
   307/308 accepted).
-- `alertmanager.yml.tmpl` — `webhook_configs` with `send_resolved: true`,
+- `alertmanager.yml.tmpl` — native `email_configs` receiver named
+  `owner-email-<ALERT_ONCALL_NAME>` with `to`, `from`, `smarthost`,
+  `auth_username`, `auth_password`, `require_tls: true`,
+  `tls_config.insecure_skip_verify: false`, and `send_resolved: true`.
   `group_wait: 30s`, `group_interval: 5m`, repeat `4h` (`1h` for critical),
-  grouping by `alertname/service/severity`, critical→warning inhibition for
-  paired rules sharing the same `inhibit_group` and `instance` labels, and max
-  20 alerts per webhook payload. Paired rules cover `root_disk` (root disk
-  warning/critical), `host_memory` (memory warning/critical), `public_tls` (TLS
-  probe failure, expiry warning/critical), `scrape_target` (generic target down
-  vs API/ADK/worker targets), `agent_runtime_ready` (ADK ready/config/engine),
+  grouping by `alertname/service/severity`, and critical→warning inhibition for
+  paired rules sharing the same `inhibit_group` and `instance` labels remain
+  unchanged. Paired rules cover `root_disk` (root disk warning/critical),
+  `host_memory` (memory warning/critical), `public_tls` (TLS probe failure,
+  expiry warning/critical), `scrape_target` (generic target down vs
+  API/ADK/worker targets), `agent_runtime_ready` (ADK ready/config/engine),
   `waha_status` (WAHA unavailable/stale/observed threshold), and `api_monitoring`
   (API monitoring unavailable/PostgreSQL unavailable).
 - `render-template.sh` — POSIX shell renderer. Reads template placeholders and
-  values from the container environment (`ENVIRON`), requires an HTTPS webhook,
-  rejects missing/placeholder/whitespace values and unsafe on-call/hostname
-  slugs, writes mode `600` only under `/tmp`, and `exec`s the daemon. Values are
-  never printed or passed in argv; templates stay in git without secrets.
+  values from the container environment (`ENVIRON`), validates SMTP
+  host/port/from/to/username/password, requires `ALERT_SMTP_REQUIRE_TLS=true`,
+  rejects missing/placeholder/unsafe values and on-call/hostname/email formats,
+  writes mode `600` only under `/tmp` with `umask 077`, and `exec`s the daemon.
+  Values are never printed or passed in argv; templates stay in git without
+  secrets.
 - `scripts/observability/` — backup hook/wrapper/metrics library, log scanner,
   selftest, and owner-approved alert delivery test.
 
@@ -123,10 +149,19 @@ with `--network none`. Manual equivalent checks:
 ```bash
 # Render templates with dummy values (output stays in a mode-700 temp dir).
 tmp=$(mktemp -d) && chmod 700 "$tmp"
-env ALERT_WEBHOOK_URL=https://alerts.dummy.invalid/hook ALERT_ONCALL_NAME=owner-oncall-dummy \
+env ALERT_ONCALL_NAME=owner-oncall-dummy \
+  ALERT_SMTP_HOST=smtp.dummy.invalid ALERT_SMTP_PORT=587 \
+  ALERT_SMTP_FROM=alerts@dummy.invalid ALERT_SMTP_TO=oncall@dummy.invalid \
+  ALERT_SMTP_USERNAME=dummy-user ALERT_SMTP_PASSWORD=dummy-pass-not-real \
+  ALERT_SMTP_REQUIRE_TLS=true \
   sh deployments/production/observability/render-template.sh \
   deployments/production/observability/alertmanager.yml.tmpl "$tmp/alertmanager.yml" \
-  __ALERT_WEBHOOK_URL__ ALERT_WEBHOOK_URL __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME -- /bin/true
+  __ALERT_ONCALL_NAME__ ALERT_ONCALL_NAME \
+  __ALERT_SMTP_HOST__ ALERT_SMTP_HOST __ALERT_SMTP_PORT__ ALERT_SMTP_PORT \
+  __ALERT_SMTP_FROM__ ALERT_SMTP_FROM __ALERT_SMTP_TO__ ALERT_SMTP_TO \
+  __ALERT_SMTP_USERNAME__ ALERT_SMTP_USERNAME \
+  __ALERT_SMTP_PASSWORD__ ALERT_SMTP_PASSWORD \
+  __ALERT_SMTP_REQUIRE_TLS__ ALERT_SMTP_REQUIRE_TLS -- /bin/true
 env PRODUCTION_HOSTNAME=app.dummy.invalid \
   sh deployments/production/observability/render-template.sh \
   deployments/production/observability/blackbox.yml.tmpl "$tmp/blackbox.yml" \
@@ -141,8 +176,8 @@ docker run --rm --network none -v "$tmp:/config:ro" --entrypoint /bin/blackbox_e
 rm -rf "$tmp"
 ```
 
-Never pass a real `ALERT_WEBHOOK_URL` or other secret in shell command text in
-production; use the root-only runtime env and `environment:`.
+Never pass real SMTP credentials, recipient addresses, or other secrets in shell
+command text in production; use the root-only runtime env and `environment:`.
 
 ## Metrics and correlation contract
 
@@ -373,9 +408,11 @@ rollback. Confirm API/web/ADK readiness and worker queues after rollback.
 
 ### Activation and synthetic alert test
 
-Before first activation, owner supplies the alert channel URL, named on-call
-slug, digest-pinned observability images, and approves the test. Then run on the
-production host (after deployment and only with `CONFIRM_ALERT_TEST=1`):
+Before first activation, owner supplies the SMTP inputs above, the named on-call
+slug (`ALERT_ONCALL_NAME`; owner on-call Rachmat), digest-pinned observability
+images, and approves the one synthetic test. The owner must set
+`ALERT_SMTP_REQUIRE_TLS=true` and keep certificate validation enabled. Then run
+on the production host (after deployment and only with `CONFIRM_ALERT_TEST=1`):
 
 ```bash
 CONFIRM_ALERT_TEST=1 \
@@ -384,15 +421,19 @@ PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
   bash scripts/observability/test-alert.sh
 ```
 
-The script rejects anything without explicit confirmation, submits a synthetic
-`gate6_test=synthetic` alert through Alertmanager, verifies it appears in the
-Alertmanager API, waits for a successful webhook notification attempt (checking
+The script rejects anything without explicit confirmation, validates the
+root-only SMTP contract, submits one synthetic `Gate6AlertPathTest-*` alert
+(`gate6_test=synthetic`) through Alertmanager, verifies it appears in the
+Alertmanager API, waits for a successful email notification attempt (checking
 `alertmanager_notifications_total` vs `alertmanager_notifications_failed_total`
-without printing receiver labels/URL), and never prints the webhook URL or
-secret. The owner must confirm receipt in the actual alert channel and record
-that confirmation. If receiver/HTTP fails, the script exits non-zero and the
-channel remains blocked. The synthetic alert has an automatic expiry so it
-resolves promptly (`send_resolved: true`).
+without printing receiver labels or secrets), and never prints SMTP credentials,
+recipient addresses, or rendered config. The owner must confirm receipt of the
+synthetic email in the configured Rachmat/on-call inbox and record that
+confirmation; the script alone cannot prove inbox delivery. If SMTP setup,
+receiver config, certificate validation, or the notification attempt fails, the
+script exits non-zero and the alert path remains blocked; follow the failure and
+rollback steps above. The synthetic alert has an automatic expiry so it resolves
+promptly (`send_resolved: true`).
 
 ### Log rotation, retention, and secret-free scan
 

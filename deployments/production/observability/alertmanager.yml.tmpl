@@ -1,11 +1,11 @@
-# Alertmanager webhook receiver template. __ALERT_WEBHOOK_URL__ and
-# __ALERT_ONCALL_NAME__ are rendered inside the container from owner-supplied
-# runtime environment values; never commit or log the rendered URL.
+# Alertmanager native email SMTP receiver template. Owner-supplied SMTP and
+# on-call placeholders are rendered inside the container from root-only runtime
+# env values; never commit or log the rendered credentials.
 global:
   resolve_timeout: 5m
 
 route:
-  receiver: "owner-webhook-__ALERT_ONCALL_NAME__"
+  receiver: "owner-email-__ALERT_ONCALL_NAME__"
   group_by:
     - alertname
     - service
@@ -16,7 +16,7 @@ route:
   routes:
     - matchers:
         - severity="critical"
-      receiver: "owner-webhook-__ALERT_ONCALL_NAME__"
+      receiver: "owner-email-__ALERT_ONCALL_NAME__"
       repeat_interval: 1h
 
 inhibit_rules:
@@ -35,10 +35,14 @@ inhibit_rules:
       - instance
 
 receivers:
-  - name: "owner-webhook-__ALERT_ONCALL_NAME__"
-    webhook_configs:
-      - url: "__ALERT_WEBHOOK_URL__"
+  - name: "owner-email-__ALERT_ONCALL_NAME__"
+    email_configs:
+      - to: "__ALERT_SMTP_TO__"
+        from: "__ALERT_SMTP_FROM__"
+        smarthost: "__ALERT_SMTP_HOST__:__ALERT_SMTP_PORT__"
+        auth_username: "__ALERT_SMTP_USERNAME__"
+        auth_password: "__ALERT_SMTP_PASSWORD__"
+        require_tls: __ALERT_SMTP_REQUIRE_TLS__
+        tls_config:
+          insecure_skip_verify: false
         send_resolved: true
-        max_alerts: 20
-        http_config:
-          follow_redirects: false
