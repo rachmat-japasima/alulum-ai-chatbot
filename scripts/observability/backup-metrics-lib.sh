@@ -45,8 +45,11 @@ write_backup_metrics() {
   if [ -d "$dir" ]; then
     :
   else
-    install -d -m 700 "$dir" 2>/dev/null || { echo "backup metrics: cannot create textfile directory" >&2; return 1; }
+    install -d -m 755 "$dir" 2>/dev/null || { echo "backup metrics: cannot create textfile directory" >&2; return 1; }
   fi
+  # node-exporter runs as uid/gid 65534 and must traverse the textfile mount;
+  # metrics contain only safe aggregate labels/timestamps (never secrets).
+  chmod 755 "$dir" 2>/dev/null || { echo "backup metrics: cannot make textfile directory readable" >&2; return 1; }
   [ -w "$dir" ] || { echo "backup metrics: textfile directory is not writable" >&2; return 1; }
   lock="$dir/.backup-metrics.lock"
   exec 9>"$lock"
@@ -93,7 +96,8 @@ write_backup_metrics() {
       echo "alulum_backup_last_failure_timestamp_seconds $last_failure"
     fi
   } > "$tmp"
+  chmod 644 "$tmp"
   mv -f "$tmp" "$file"
   trap - RETURN
-  chmod 600 "$file"
+  chmod 644 "$file"
 }

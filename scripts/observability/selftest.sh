@@ -47,7 +47,9 @@ HOOK_OUT="$(bash "$ROOT/scripts/observability/backup-failure-hook.sh" backup sel
 assert_file_has "$METRICS" "alulum_backup_failed 1"
 assert_file_has "$METRICS" 'alulum_backup_last_failure_info{operation="backup",run_id="selftest-run",step="selftest-step",exit_code="9"} 1'
 [[ "$HOOK_OUT" == *"backup_failure_metric=1"* ]] || fail "hook did not report safe status"
-echo "PASS: backup-failure-hook records failure metric and safe labels"
+[ "$(stat -c '%a' "$OBSERVABILITY_TEXTFILE_DIR")" = "755" ] || fail "textfile directory is not mode 0755 for node-exporter uid 65534"
+[ "$(stat -c '%a' "$METRICS")" = "644" ] || fail "metrics file is not mode 0644 for node-exporter uid 65534"
+echo "PASS: backup-failure-hook records failure metric and safe labels (dir 0755, file 0644)"
 
 # Wrapper success records failed=0 and success timestamp.
 cat > "$TMP/fake-backup-success.sh" <<'EOF'
@@ -74,7 +76,8 @@ set -e
 assert_file_has "$METRICS" "alulum_backup_failed 1"
 assert_file_has "$METRICS" 'step="backup_script_exit"'
 assert_file_has "$METRICS" "alulum_backup_last_success_timestamp_seconds $SUCCESS_TS"
-echo "PASS: backup-with-metrics preserves exit code and records success/failure state"
+[ "$(stat -c '%a' "$METRICS")" = "644" ] || fail "wrapper failure metrics file is not mode 0644"
+echo "PASS: backup-with-metrics preserves exit code and records success/failure state (file 0644)"
 
 # Log scanner: clean logs pass; env secret and raw session_id fail closed and
 # output never includes matching values/lines.

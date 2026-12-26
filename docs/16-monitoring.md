@@ -85,6 +85,8 @@ sink or trace export is configured.
   textfile metrics from WS5 backup hook/wrapper (`alulum_backup_failed`,
   `alulum_backup_last_success_timestamp_seconds`,
   `alulum_backup_last_failure_timestamp_seconds`, safe failure info labels).
+  The textfile bind directory is mode `0755` and the `.prom` file mode `0644`
+  (root-owned, read-only to node-exporter uid/gid `65534`; no secrets).
 - Prometheus retention is 15 days while the container runs; Prometheus and
   Alertmanager use ephemeral container storage (not WS2 backup scope). No named
   volume was added.

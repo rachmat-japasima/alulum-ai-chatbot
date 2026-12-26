@@ -294,9 +294,16 @@ done
  for required in \
    'deployments/production/observability/.' \
    'scripts/observability/.' \
-   'observability/textfile'; do
+   'observability/textfile' \
+   'chmod 755 "$deploy_dir/observability/textfile"'; do
    grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow does not upload/install: $required"
  done
+ grep -Fq 'chmod 755 "$deploy_dir/observability/textfile"' \
+   "$ROOT/scripts/deploy/production-common.sh" \
+   || fail "production-common.sh does not set textfile directory mode 0755"
+ grep -Fq 'chmod 644 "$tmp"' \
+   "$ROOT/scripts/observability/backup-metrics-lib.sh" \
+   || fail "backup metrics library does not make final metrics readable (0644)"
  if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
    fail "production release workflow must remain manual only"
  fi

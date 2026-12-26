@@ -24,10 +24,13 @@ the `backend` network only, publishes no host ports, uses the shared
 Prometheus and Alertmanager do not add named volumes, so they are **not** part
 of the WS2 backup scope; losing their ephemeral state on recreate loses only
 local metric history/silences, not application data. The host
-`./observability/textfile` directory is created mode `700` by the deployment
-scripts and mounted read-only into node-exporter. WS5 backup metrics are written
-atomically there by the root-only backup wrapper/hook; node-exporter exposes
-them through `--collector.textfile.directory=/host/textfile`.
+`./observability/textfile` directory is created mode `0755` (readable/traversable
+by the node-exporter uid `65534`/gid `65534`) and mounted read-only into
+node-exporter. WS5 backup metrics are written atomically there by the root
+backup wrapper/hook with final file mode `0644` (root-owned, not writable by
+node-exporter; only safe aggregate labels/timestamps, no secrets or backup
+data). node-exporter exposes them through
+`--collector.textfile.directory=/host/textfile`.
 
 `node-exporter` runs with `pid: host` and read-only root/proc/sys mounts for
 host CPU, memory, filesystem, and container metrics. It has no host port.
@@ -245,7 +248,10 @@ without changing backup/restore behavior:
   handling; no backup content or secrets are written to metrics.
 - `OBSERVABILITY_TEXTFILE_DIR` must point at the host directory mounted by
   Compose (for example `$PRODUCTION_DEPLOY_DIR/observability/textfile`), mode
-  `700`, owned by the root backup operator; node-exporter reads it read-only.
+  `0755`, root-owned by the backup operator; `alulum_backup.prom` is atomically
+  written with mode `0644` so node-exporter (uid/gid `65534`, read-only mount)
+  can read it. The directory must not be group/world-writable; the lock and
+  temporary files remain root-only and are not `.prom` files.
 - RPO target is `<=24h` (daily scheduled encrypted backup; pre-maintenance
   RPO `0` with writers stopped and a verified backup). Restore RTO design target
   is `<=60 minutes` on a prepared host; see

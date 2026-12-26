@@ -206,7 +206,7 @@ jobs:
           install -d -m 700 "$deploy_dir" "$deploy_dir/releases" "$deploy_dir/scripts/deploy" \
             "$deploy_dir/observability" "$deploy_dir/observability/textfile" \
             "$deploy_dir/scripts/observability"
-          chmod 700 "$deploy_dir/observability/textfile"
+          chmod 755 "$deploy_dir/observability/textfile"
           REMOTE
 
           scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"

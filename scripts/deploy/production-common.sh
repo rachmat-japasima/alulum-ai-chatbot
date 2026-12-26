@@ -118,6 +118,7 @@ prepare_deploy_paths() {
     scripts/observability/test-alert.sh; do
     [[ -f "$deploy_dir/$rel" ]] || fail "production observability file is missing from deploy directory: $rel"
   done
-  install -d -m 700 "$deploy_dir/releases" "$deploy_dir/observability" "$deploy_dir/observability/textfile" "$deploy_dir/scripts/observability"
-  chmod 700 "$deploy_dir/observability/textfile" || fail "cannot secure observability textfile directory"
+  install -d -m 700 "$deploy_dir/releases" "$deploy_dir/observability" "$deploy_dir/scripts/observability"
+  install -d -m 755 "$deploy_dir/observability/textfile"
+  chmod 755 "$deploy_dir/observability/textfile" || fail "cannot secure observability textfile directory"
 }
