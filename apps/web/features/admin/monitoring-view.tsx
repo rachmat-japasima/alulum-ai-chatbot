@@ -27,6 +27,7 @@ import {
   type MonitoringSnapshot,
 } from "@/lib/api/admin.ts";
 import { formatDateTime } from "@/lib/api/conversations.ts";
+import { formatCurrentDeadLetter } from "@/lib/ui/dead-letter.ts";
 
 export function MonitoringView() {
   const [snapshot, setSnapshot] = useState<MonitoringSnapshot | null>(null);
@@ -166,6 +167,10 @@ export function MonitoringView() {
           checkedAt={components.queues.inbound.checked_at}
           errorCode={components.queues.inbound.error_code}
           note={`24 jam: ${components.queues.inbound.last_24h.succeeded} selesai · ${components.queues.inbound.last_24h.failed} gagal · ${components.queues.inbound.last_24h.dead_lettered} dead-letter`}
+          deadLetter={formatCurrentDeadLetter({
+            count: components.queues.inbound.counts.dead_lettered,
+            oldestAgeSeconds: components.queues.inbound.oldest_dead_letter_age_seconds,
+          })}
         />
 
         <MonitoringCard
@@ -177,6 +182,10 @@ export function MonitoringView() {
           checkedAt={components.queues.outbox.checked_at}
           errorCode={components.queues.outbox.error_code}
           note={`24 jam: ${components.queues.outbox.last_24h.sent} terkirim · ${components.queues.outbox.last_24h.failed} gagal · ${components.queues.outbox.last_24h.dead_lettered} dead-letter`}
+          deadLetter={formatCurrentDeadLetter({
+            count: components.queues.outbox.counts.dead_lettered,
+            oldestAgeSeconds: components.queues.outbox.oldest_dead_letter_age_seconds,
+          })}
         />
 
         <MonitoringCard
@@ -277,6 +286,7 @@ function MonitoringCard({
   observedAt,
   errorCode,
   note,
+  deadLetter,
 }: {
   icon: ReactNode;
   title: string;
@@ -287,6 +297,7 @@ function MonitoringCard({
   observedAt?: string | null;
   errorCode?: string | null;
   note?: string;
+  deadLetter?: string;
 }) {
   return (
     <Card className="min-w-0">
@@ -319,6 +330,11 @@ function MonitoringCard({
           </p>
         ) : null}
         {note ? <p className="text-xs leading-relaxed text-muted-foreground break-words">{note}</p> : null}
+        {deadLetter ? (
+          <p className="text-xs font-medium leading-relaxed text-muted-foreground break-words">
+            {deadLetter}
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   );
