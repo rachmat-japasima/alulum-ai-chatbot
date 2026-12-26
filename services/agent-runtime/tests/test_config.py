@@ -7,6 +7,7 @@ REQUIRED = {
     "AGENT_LLM_API_KEY": "llm-key",
     "AGENT_GO_INTERNAL_TOKEN": "go-token",
 }
+VALID_SCHEMA = '{"type": "object", "properties": {"value": {}}}'
 
 
 def test_missing_secrets_are_reported_without_values():
@@ -143,8 +144,25 @@ def test_contracts_directory_is_part_of_readiness(tmp_path):
 
     events = tmp_path / "events"
     events.mkdir()
-    (events / "knowledge-search.request.v1.schema.json").write_text("{}", encoding="utf-8")
-    (events / "knowledge-search.response.v1.schema.json").write_text("{}", encoding="utf-8")
+    request_schema = events / "knowledge-search.request.v1.schema.json"
+    response_schema = events / "knowledge-search.response.v1.schema.json"
+    request_schema.write_text("{}", encoding="utf-8")
+    response_schema.write_text(VALID_SCHEMA, encoding="utf-8")
+    config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
+    assert "invalid:AGENT_CONTRACTS_DIR" in config.problems()
+    assert config.ready is False
+
+    request_schema.write_text("{not-json", encoding="utf-8")
+    config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
+    assert "invalid:AGENT_CONTRACTS_DIR" in config.problems()
+    assert config.ready is False
+
+    request_schema.write_text('{"type": "not-a-json-schema-type"}', encoding="utf-8")
+    config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
+    assert "invalid:AGENT_CONTRACTS_DIR" in config.problems()
+    assert config.ready is False
+
+    request_schema.write_text(VALID_SCHEMA, encoding="utf-8")
     config = Config.from_env({**REQUIRED, "AGENT_CONTRACTS_DIR": str(tmp_path)})
 
     assert "invalid:AGENT_CONTRACTS_DIR" not in config.problems()
@@ -175,8 +193,8 @@ def test_container_layout_ancestor_walk_finds_baked_contracts(tmp_path):
     events = app / "packages" / "contracts" / "events"
     events.mkdir(parents=True)
     (app / "tools").mkdir()
-    (events / "knowledge-search.request.v1.schema.json").write_text("{}", encoding="utf-8")
-    (events / "knowledge-search.response.v1.schema.json").write_text("{}", encoding="utf-8")
+    (events / "knowledge-search.request.v1.schema.json").write_text(VALID_SCHEMA, encoding="utf-8")
+    (events / "knowledge-search.response.v1.schema.json").write_text(VALID_SCHEMA, encoding="utf-8")
 
     resolved = find_contracts_dir(
         module_file=str(app / "tools" / "knowledge.py"),

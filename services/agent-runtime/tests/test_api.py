@@ -14,6 +14,7 @@ HEADERS = {
     "Authorization": "Bearer test-internal-token",
     "Idempotency-Key": REQUEST_ID,
 }
+METRICS_HEADERS = {"Authorization": "Bearer test-internal-token"}
 
 
 class FakeEngine:
@@ -111,9 +112,19 @@ def test_readiness_reports_invalid_contracts_configuration(config):
     assert response.json()["checks"]["config"] == "invalid"
 
 
+def test_metrics_require_service_authentication(config):
+    with make_client(config, FakeEngine([])) as client:
+        for headers in (None, {"Authorization": "Bearer wrong-token"}):
+            response = client.get("/internal/metrics", headers=headers)
+            assert response.status_code == 401
+            assert response.json()["error"]["code"] == "UNAUTHORIZED"
+            assert response.json()["error"]["request_id"]
+            assert "alulum_agent_runtime_" not in response.text
+
+
 def test_metrics_report_ready_runtime(config):
     with make_client(config, FakeEngine([])) as client:
-        response = client.get("/internal/metrics")
+        response = client.get("/internal/metrics", headers=METRICS_HEADERS)
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain; version=0.0.4")
@@ -129,7 +140,7 @@ def test_metrics_report_ready_runtime(config):
 def test_metrics_report_invalid_config_without_secrets(config):
     broken = replace(config, agent_contracts_dir="/nonexistent/contracts-root")
     with make_client(broken, FakeEngine([])) as client:
-        response = client.get("/internal/metrics")
+        response = client.get("/internal/metrics", headers=METRICS_HEADERS)
 
     assert response.status_code == 200
     assert response.text == (
@@ -143,7 +154,7 @@ def test_metrics_report_invalid_config_without_secrets(config):
 
 def test_metrics_report_unavailable_engine(config):
     with make_client(config, FakeEngine([], ready=False)) as client:
-        response = client.get("/internal/metrics")
+        response = client.get("/internal/metrics", headers=METRICS_HEADERS)
 
     assert response.status_code == 200
     assert response.text == (

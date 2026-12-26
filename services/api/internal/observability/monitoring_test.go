@@ -23,6 +23,7 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 			},
 			Queues: monitoring.QueuesComponent{
 				Inbound: monitoring.InboundQueueComponent{
+					Status:                     "ok",
 					Counts:                     monitoring.InboundCounts{Queued: 3, Leased: 2, DeadLettered: 14},
 					Last24h:                    monitoring.InboundLast24h{DeadLettered: 4},
 					ExpiredLeases:              1,
@@ -30,6 +31,7 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 					OldestDeadLetterAgeSeconds: int64Ptr(3600),
 				},
 				Outbox: monitoring.OutboxQueueComponent{
+					Status:                     "ok",
 					Counts:                     monitoring.OutboxCounts{Pending: 6, Processing: 7, DeadLettered: 15},
 					Last24h:                    monitoring.OutboxLast24h{DeadLettered: 8},
 					ExpiredLeases:              2,
@@ -38,12 +40,12 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 				},
 			},
 			AgentRuns: monitoring.AgentRunsComponent{
-				Queued: 9, Running: 10,
+				Status: "ok", Queued: 9, Running: 10,
 				Last24h:                monitoring.AgentRunsLast24h{Failed: 11, TimedOut: 12},
 				OldestActiveAgeSeconds: int64Ptr(30),
 			},
 			KnowledgeAttention: monitoring.KnowledgeAttentionComponent{
-				AttentionCount: 13, OldestAttentionAgeSeconds: int64Ptr(300),
+				Status: "ok", AttentionCount: 13, OldestAttentionAgeSeconds: int64Ptr(300),
 			},
 			Embedding: monitoring.EmbeddingComponent{Enabled: true, Mode: "vector"},
 		},
@@ -55,6 +57,13 @@ func TestMonitoringSamplesExposeFullAggregateContract(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		"alulum_monitoring_up 1",
+		`alulum_monitoring_status{status="ok"} 0`,
+		`alulum_monitoring_status{status="degraded"} 1`,
+		`alulum_monitoring_status{status="partial"} 0`,
+		`alulum_component_up{component="queues_inbound"} 1`,
+		`alulum_component_up{component="queues_outbox"} 1`,
+		`alulum_component_up{component="agent_runs"} 1`,
+		`alulum_component_up{component="knowledge_attention"} 1`,
 		"alulum_postgres_up 1",
 		"alulum_redis_up 0",
 		"alulum_waha_configured 1",
@@ -159,6 +168,13 @@ func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 	body := out.String()
 	for _, line := range []string{
 		"alulum_monitoring_up 0",
+		`alulum_monitoring_status{status="ok"} 0`,
+		`alulum_monitoring_status{status="degraded"} 0`,
+		`alulum_monitoring_status{status="partial"} 0`,
+		`alulum_component_up{component="queues_inbound"} 0`,
+		`alulum_component_up{component="queues_outbox"} 0`,
+		`alulum_component_up{component="agent_runs"} 0`,
+		`alulum_component_up{component="knowledge_attention"} 0`,
 		"alulum_postgres_up 0",
 		"alulum_redis_up 0",
 		"alulum_waha_configured 0",
@@ -193,8 +209,8 @@ func TestMonitoringSamplesUnavailableSnapshotKeepsKnownSeries(t *testing.T) {
 			t.Fatalf("missing %q in unavailable exposition:\n%s", line, body)
 		}
 	}
-	if strings.Count(body, "\n") != 30 {
-		t.Fatalf("expected 30 series, got %d:\n%s", strings.Count(body, "\n"), body)
+	if strings.Count(body, "\n") != 37 {
+		t.Fatalf("expected 37 series, got %d:\n%s", strings.Count(body, "\n"), body)
 	}
 }
 

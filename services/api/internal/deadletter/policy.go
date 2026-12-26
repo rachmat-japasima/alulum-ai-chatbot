@@ -2,6 +2,7 @@ package deadletter
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -33,13 +34,20 @@ type RequeuePolicy struct {
 	Reason  string `json:"reason"`
 }
 
-func inboundPolicy(status string) RequeuePolicy {
+func inboundPolicy(status, handlingMode string) RequeuePolicy {
 	switch status {
 	case StatusDeadLettered:
+		if handlingMode != "ai" {
+			return RequeuePolicy{
+				Allowed: false,
+				Code:    "INBOUND_HUMAN_MODE_REQUIRES_OWNER_RESOLUTION",
+				Reason:  "conversation handling_mode is " + handlingMode + "; requeued inbound jobs in non-ai mode are immediately skipped as HUMAN_MODE and become migration-000016 rollback blockers; use an owner-approved forward-fix plan",
+			}
+		}
 		return RequeuePolicy{
 			Allowed: true,
 			Code:    PolicyAllowed,
-			Reason:  "dead-lettered inbound job may be explicitly requeued; attempts reset, prior lease fenced, message returned to queued",
+			Reason:  "dead-lettered inbound job in ai handling mode may be explicitly requeued; attempts reset, prior lease fenced, message returned to queued",
 		}
 	case "skipped":
 		return RequeuePolicy{
@@ -62,7 +70,7 @@ func inboundPolicy(status string) RequeuePolicy {
 	}
 }
 
-func outboxPolicy(status string, lastErrorCode string) RequeuePolicy {
+func outboxPolicy(status string, lastErrorCode, senderType, handlingMode string, conversationRevision int64, runRevision *int64) RequeuePolicy {
 	if status == "cancelled" {
 		return RequeuePolicy{
 			Allowed: false,
@@ -85,10 +93,17 @@ func outboxPolicy(status string, lastErrorCode string) RequeuePolicy {
 			Reason:  "delivery outcome is ambiguous; automatic and single-operator resend are refused to avoid duplicate WhatsApp sends; requires owner/operator dual control and manual provider verification",
 		}
 	case OutboxErrorRetryable, OutboxErrorRetryExhausted:
+		if senderType == "agent" && (handlingMode != "ai" || runRevision == nil || *runRevision != conversationRevision) {
+			return RequeuePolicy{
+				Allowed: false,
+				Code:    "OUTBOX_AGENT_FENCED_REQUIRES_OWNER_RESOLUTION",
+				Reason:  "agent-sender outbox row is not requeue-safe (handling_mode=" + handlingMode + ", conversation handling_revision=" + strconv.FormatInt(conversationRevision, 10) + ", linked agent_run handling_revision is missing or stale); requeued rows could be cancelled by dispatcher fencing and become migration-000016 rollback blockers; use an owner-approved forward-fix plan",
+			}
+		}
 		return RequeuePolicy{
 			Allowed: true,
 			Code:    PolicyAllowed,
-			Reason:  "retryable outbox failure exhausted retries without ambiguous delivery; explicit requeue returns the row to pending with attempts reset",
+			Reason:  "retryable outbox failure exhausted retries without ambiguous delivery and dispatcher fencing will not cancel it; explicit requeue returns the row to pending with attempts reset",
 		}
 	default:
 		return RequeuePolicy{

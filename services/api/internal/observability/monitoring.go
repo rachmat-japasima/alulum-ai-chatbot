@@ -23,9 +23,23 @@ func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigu
 	if waha.ObservedAt != nil {
 		wahaObserved = waha.ObservedAt.Unix()
 	}
+	status := ""
+	if available {
+		status = snapshot.Status
+	}
+	componentUp := func(componentStatus string) float64 {
+		return boolValue(available && componentStatus == "ok")
+	}
 
 	return []Sample{
 		{Name: "alulum_monitoring_up", Value: boolValue(available)},
+		{Name: "alulum_monitoring_status", Labels: []Label{{Name: "status", Value: "ok"}}, Value: boolValue(status == "ok")},
+		{Name: "alulum_monitoring_status", Labels: []Label{{Name: "status", Value: "degraded"}}, Value: boolValue(status == "degraded")},
+		{Name: "alulum_monitoring_status", Labels: []Label{{Name: "status", Value: "partial"}}, Value: boolValue(status == "partial")},
+		{Name: "alulum_component_up", Labels: []Label{{Name: "component", Value: "queues_inbound"}}, Value: componentUp(inbound.Status)},
+		{Name: "alulum_component_up", Labels: []Label{{Name: "component", Value: "queues_outbox"}}, Value: componentUp(outbox.Status)},
+		{Name: "alulum_component_up", Labels: []Label{{Name: "component", Value: "agent_runs"}}, Value: componentUp(agentRuns.Status)},
+		{Name: "alulum_component_up", Labels: []Label{{Name: "component", Value: "knowledge_attention"}}, Value: componentUp(knowledge.Status)},
 		{Name: "alulum_postgres_up", Value: boolValue(available && components.Postgres.Status == "ok")},
 		{Name: "alulum_redis_up", Value: boolValue(components.Redis.Status == "ok")},
 		{Name: "alulum_waha_configured", Value: boolValue(wahaConfigured)},

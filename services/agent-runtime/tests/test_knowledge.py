@@ -170,10 +170,25 @@ async def test_configured_contracts_dir_requires_both_request_and_response_schem
 ):
     events = tmp_path / "events"
     events.mkdir()
-    (events / knowledge.REQUEST_SCHEMA).write_text("{}", encoding="utf-8")
+    (events / knowledge.REQUEST_SCHEMA).write_text(
+        '{"type": "object", "properties": {"query": {}}}', encoding="utf-8"
+    )
     monkeypatch.setenv("AGENT_CONTRACTS_DIR", str(tmp_path))
 
     with pytest.raises(RuntimeError, match="missing required knowledge search schemas"):
+        knowledge._contracts_dir()
+
+
+async def test_configured_contracts_dir_with_invalid_schema_fails_loudly(tmp_path, monkeypatch):
+    events = tmp_path / "events"
+    events.mkdir()
+    (events / knowledge.REQUEST_SCHEMA).write_text("{not-json", encoding="utf-8")
+    (events / knowledge.RESPONSE_SCHEMA).write_text(
+        '{"type": "object", "properties": {"results": {}}}', encoding="utf-8"
+    )
+    monkeypatch.setenv("AGENT_CONTRACTS_DIR", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="invalid required knowledge search schemas"):
         knowledge._contracts_dir()
 
 

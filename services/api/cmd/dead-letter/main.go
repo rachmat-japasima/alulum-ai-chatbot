@@ -57,6 +57,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	)
 	switch command {
 	case "list":
+		if *limit < 1 || *limit > 200 {
+			return errors.New("--limit must be between 1 and 200")
+		}
 		listParams = deadletter.ListParams{Queue: *queue, Status: *status, ErrorCode: *errorCode, Limit: *limit}
 	case "inspect":
 		if strings.TrimSpace(*queue) == "" {

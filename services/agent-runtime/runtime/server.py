@@ -360,7 +360,7 @@ def create_app(config: Config | None = None, engine: AgentEngine | None = None) 
         )
 
     @app.get("/internal/metrics")
-    async def metrics() -> Response:
+    async def metrics(_: None = Depends(require_service_token(config))) -> Response:
         ready_now = config.ready and engine.ready
         values = (
             ("alulum_agent_runtime_ready", ready_now),

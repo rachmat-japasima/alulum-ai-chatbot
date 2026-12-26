@@ -8,9 +8,9 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 )
 
-// metrics serves the backend-only Prometheus exposition for the API. It is
-// unauthenticated beyond private network isolation and Caddy's /internal/*
-// denial; it never returns snapshot JSON, error text, or secrets.
+// metrics serves the backend-only Prometheus exposition for the API behind
+// requireServiceAuthentication; it never returns snapshot JSON, error text, or
+// secrets.
 func (h handlers) metrics(c *gin.Context) {
 	embeddingConfigured := h.monitoring != nil && h.monitoring.EmbeddingConfigured()
 	samples := observability.MonitoringSamples(monitoring.Snapshot{}, false, embeddingConfigured)

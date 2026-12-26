@@ -27,9 +27,11 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			router := NewRouter(Dependencies{Logger: logger, Environment: "test", Monitoring: testCase.monitoring})
+			router := NewRouter(Dependencies{Logger: logger, Environment: "test", Monitoring: testCase.monitoring, KnowledgeServiceToken: "service-secret"})
 			recorder := httptest.NewRecorder()
-			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
+			request := httptest.NewRequest(http.MethodGet, "/internal/metrics", nil)
+			request.Header.Set("Authorization", "Bearer service-secret")
+			router.ServeHTTP(recorder, request)
 
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("status = %d, body=%s", recorder.Code, recorder.Body.String())
@@ -40,6 +42,13 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 			body := recorder.Body.String()
 			for _, line := range []string{
 				"alulum_monitoring_up 0",
+				`alulum_monitoring_status{status="ok"} 0`,
+				`alulum_monitoring_status{status="degraded"} 0`,
+				`alulum_monitoring_status{status="partial"} 0`,
+				`alulum_component_up{component="queues_inbound"} 0`,
+				`alulum_component_up{component="queues_outbox"} 0`,
+				`alulum_component_up{component="agent_runs"} 0`,
+				`alulum_component_up{component="knowledge_attention"} 0`,
 				"alulum_postgres_up 0",
 				"alulum_redis_up 0",
 				"alulum_waha_configured 0",
@@ -74,8 +83,8 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 					t.Fatalf("missing %q in exposition:\n%s", line, body)
 				}
 			}
-			if strings.Count(body, "\n") != 30 {
-				t.Fatalf("expected 30 series, got %d:\n%s", strings.Count(body, "\n"), body)
+			if strings.Count(body, "\n") != 37 {
+				t.Fatalf("expected 37 series, got %d:\n%s", strings.Count(body, "\n"), body)
 			}
 			for _, forbidden := range []string{"request_id", "password", "secret", "error", "AUTH_", `"error"`} {
 				if strings.Contains(body, forbidden) {
@@ -86,8 +95,44 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 	}
 }
 
+func TestMetricsEndpointRequiresServiceAuthentication(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, testCase := range []struct {
+		name       string
+		token      string
+		header     string
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "missing token", token: "service-secret", wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED"},
+		{name: "wrong token", token: "service-secret", header: "Bearer wrong", wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED"},
+		{name: "unconfigured token", wantStatus: http.StatusServiceUnavailable, wantCode: "INTERNAL_AUTH_UNAVAILABLE"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			router := NewRouter(Dependencies{Logger: logger, Environment: "test", KnowledgeServiceToken: testCase.token})
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/internal/metrics", nil)
+			if testCase.header != "" {
+				request.Header.Set("Authorization", testCase.header)
+			}
+			router.ServeHTTP(recorder, request)
+
+			if recorder.Code != testCase.wantStatus {
+				t.Fatalf("status = %d, body=%s", recorder.Code, recorder.Body.String())
+			}
+			body := recorder.Body.String()
+			if !strings.Contains(body, `"code":"`+testCase.wantCode+`"`) || !strings.Contains(body, `"request_id"`) {
+				t.Fatalf("unexpected error envelope: %s", body)
+			}
+			if strings.Contains(body, "alulum_") {
+				t.Fatalf("unauthenticated request received metrics: %s", body)
+			}
+		})
+	}
+}
+
 func TestMetricsEndpointRejectsWrongMethodWithEnvelope(t *testing.T) {
-	router := NewRouter(Dependencies{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test"})
+	router := NewRouter(Dependencies{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test", KnowledgeServiceToken: "service-secret"})
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/internal/metrics", nil))
 

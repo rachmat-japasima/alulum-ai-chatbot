@@ -43,10 +43,10 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `HTTP_ADDR` | no | `:8080` | API listen address |
 | `APP_ENV` | no | `development` | Runtime environment |
 | `LOG_LEVEL` | no | `info` | Structured JSON log level |
-| `METRICS_ADDR` | no | empty | Optional internal Prometheus listener for worker processes only (e.g. `:9090`); empty disables it. Never started by `healthcheck`. |
+| `METRICS_ADDR` | no | empty | Optional internal Prometheus listener for worker processes only (bind loopback or a private interface, e.g. `127.0.0.1:9090`); empty disables it. The listener has no application authentication and must not be exposed publicly. Never started by `healthcheck`. |
 | `CORS_ALLOWED_ORIGINS` | no | `http://localhost:3000` | Comma-separated exact origins |
-| `AGENT_RUNTIME_URL` | no | empty | Internal ADK base URL |
-| `AGENT_RUNTIME_SERVICE_TOKEN` | with URL | none | Internal service bearer token |
+| `AGENT_RUNTIME_URL` | yes | none | Internal ADK base URL (absolute http or https URL) |
+| `AGENT_RUNTIME_SERVICE_TOKEN` | yes | none | Internal service bearer token shared with ADK `AGENT_INTERNAL_TOKEN` |
 | `AGENT_GO_INTERNAL_TOKEN` | with runtime URL | none | Bearer token Python presents to the Go knowledge endpoint |
 | `AGENT_RUNTIME_TIMEOUT` | no | `60s` | Whole agent-run timeout |
 | `AGENT_HEARTBEAT_INTERVAL` | no | `5s` | Active-run lease renewal interval |
@@ -109,8 +109,12 @@ Current migration version is 15. Early migrations add conversation ownership, ag
 `cmd/dead-letter` is a database-only internal operator CLI for `whatsapp_inbound_jobs` and
 `message_outbox` rows. It never sends WhatsApp messages or calls WAHA/ADK. No bulk requeue:
 list/filter, inspect, then explicit single-ID requeue with `--actor`, `--reason`, and
-`--dry-run`. `DELIVERY_AMBIGUOUS` and `skipped`/`cancelled` migration-blocker rows are
-refused fail-closed; every real requeue writes `audit_logs` in the same transaction.
+`--dry-run`. `DELIVERY_AMBIGUOUS`, existing `skipped`/`cancelled` migration-blocker rows,
+human-mode inbound rows, and dispatcher-fenced agent outbox rows (non-AI handling mode,
+missing/stale linked run handling revision) are refused fail-closed; every real requeue
+writes `audit_logs` in the same transaction. Inspect exposes safe `policy_context` fields
+(`handling_mode`, `handling_revision`, outbox `sender_type`, nullable
+`agent_run_handling_revision`) without content or secrets.
 
 ```sh
 go run ./cmd/dead-letter list --queue all --status dead_lettered --limit 50
@@ -241,11 +245,11 @@ The internal knowledge endpoint resolves `request_id` to an active run, verifies
 
 ## Internal observability
 
-The API exposes `GET /internal/metrics` on the existing internal HTTP listener (`HTTP_ADDR`, default `:8080`) as Prometheus text exposition. It has no application authentication and relies on private backend network isolation; Caddy already denies `/internal/*` from public ingress. Never route `/internal/*` publicly.
+The API exposes `GET /internal/metrics` on the existing internal HTTP listener (`HTTP_ADDR`, default `:8080`) as Prometheus text exposition. It requires `Authorization: Bearer <token>` matching `AGENT_GO_INTERNAL_TOKEN` in constant time; a missing or wrong token returns `401 UNAUTHORIZED` and an unconfigured server token returns `503 INTERNAL_AUTH_UNAVAILABLE`. The route must never be exposed publicly; denying `/internal/*` at the reverse proxy (Caddy) remains a deployment prerequisite not implemented in this repository.
 
-The exposition is derived only from the monitoring snapshot aggregate counters and states: `alulum_monitoring_up`, `alulum_postgres_up`, `alulum_redis_up`, WAHA state/timestamp, inbound and outbox queue gauges (`alulum_inbound_dead_lettered`, `alulum_outbox_dead_lettered`, `alulum_inbound_oldest_dead_letter_age_seconds`, `alulum_outbox_oldest_dead_letter_age_seconds`, plus the existing 24-hour flow gauges), agent-run gauges, knowledge-attention gauges, and `alulum_embedding_enabled` (reports the configured `KNOWLEDGE_EMBEDDING_ENABLED` guardrail flag: `0` in parked production, `1` if the flag is accidentally enabled; the monitoring snapshot remains FTS-only while Gate 3A is parked, and parked production keeps the flag false with provider keys empty so retrieval stays FTS-only with no provider calls; an accidental `1` is an unparked configuration that fires this guardrail and must be reverted). It never exposes user identifiers, message content, object keys, URLs, raw errors, error codes, or secrets. When the monitoring snapshot is unavailable the endpoint still returns HTTP `200` with all known series and `alulum_monitoring_up 0` / `alulum_postgres_up 0`.
+The exposition is derived only from the monitoring snapshot aggregate counters and states: `alulum_monitoring_up`, bounded one-hot `alulum_monitoring_status{status="ok|degraded|partial"}`, `alulum_component_up{component="queues_inbound|queues_outbox|agent_runs|knowledge_attention"}`, `alulum_postgres_up`, `alulum_redis_up`, WAHA state/timestamp, inbound and outbox queue gauges (`alulum_inbound_dead_lettered`, `alulum_outbox_dead_lettered`, `alulum_inbound_oldest_dead_letter_age_seconds`, `alulum_outbox_oldest_dead_letter_age_seconds`, plus `alulum_inbound_dead_lettered_24h`/`alulum_outbox_dead_lettered_24h`: currently unresolved `dead_lettered` rows updated within the last 24h, a 24h window count, not event history), agent-run gauges, knowledge-attention gauges, and `alulum_embedding_enabled` (reports the configured `KNOWLEDGE_EMBEDDING_ENABLED` guardrail flag: `0` in parked production, `1` if the flag is accidentally enabled; the monitoring snapshot remains FTS-only while Gate 3A is parked, and parked production keeps the flag false with provider keys empty so retrieval stays FTS-only with no provider calls; an accidental `1` is an unparked configuration that fires this guardrail and must be reverted). It never exposes user identifiers, message content, object keys, URLs, raw errors, error codes, or secrets. When the monitoring snapshot is unavailable the endpoint still returns HTTP `200` with all known series and all status/component/availability gauges `0`, so alerts can distinguish unreachable monitoring from healthy zero counters.
 
-Worker processes (`knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker`) start an optional internal Prometheus listener at `/internal/metrics` only when `METRICS_ADDR` is non-empty (for example `:9090`), only in long-running mode, and shut it down cleanly. It is disabled by default and is never started by `healthcheck`. Each loop exposes `alulum_worker_enabled{worker="..."}`, `alulum_worker_last_success_timestamp_seconds{worker="..."}`, `alulum_worker_cycles_total{worker="..."}`, `alulum_worker_errors_total{worker="..."}`, and `alulum_worker_last_batch_items{worker="..."}` for `knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker-inbound`, and `whatsapp-worker-outbox`. A disabled embedding worker reports `enabled=0` and makes no provider calls. Metrics never include error text, URLs, or secrets.
+Worker processes (`knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker`) start an optional internal Prometheus listener at `/internal/metrics` only when `METRICS_ADDR` is non-empty (bind loopback or a private interface, for example `127.0.0.1:9090`; never expose it publicly), only in long-running mode, and shut it down cleanly. The listener has no application authentication. It is disabled by default and is never started by `healthcheck`. Each loop exposes `alulum_worker_enabled{worker="..."}`, `alulum_worker_last_success_timestamp_seconds{worker="..."}`, `alulum_worker_cycles_total{worker="..."}`, `alulum_worker_errors_total{worker="..."}`, and `alulum_worker_last_batch_items{worker="..."}` for `knowledge-worker`, `knowledge-embedding-worker`, `whatsapp-worker-inbound`, and `whatsapp-worker-outbox`. A disabled embedding worker reports `enabled=0` and makes no provider calls. Metrics never include error text, URLs, or secrets.
 
 Authentication logs omit the raw token `session_id`; event names and correlation fields such as `security_event`, `user_id`, `auth_subject`, `request_id`, and `trace_id` are preserved.
 

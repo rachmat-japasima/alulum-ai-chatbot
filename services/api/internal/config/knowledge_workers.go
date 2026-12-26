@@ -143,6 +143,9 @@ func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
 	if cfg.MaxMultipartRequestBytes <= cfg.MaxFileBytes {
 		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed KNOWLEDGE_MAX_FILE_BYTES")
 	}
+	if len(cfg.WorkerOwner) > 128 {
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_WORKER_OWNER must not exceed 128 characters")
+	}
 	if cfg.MaxUploadAttempts > 3 {
 		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS must not exceed 3")
 	}

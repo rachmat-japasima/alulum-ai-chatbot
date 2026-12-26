@@ -63,9 +63,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("configuration_error")
 	}
-	if cfg.AgentRuntimeURL == "" {
-		return fmt.Errorf("configuration_error: AGENT_RUNTIME_URL is required")
-	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: map[string]slog.Level{
 			"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError,
