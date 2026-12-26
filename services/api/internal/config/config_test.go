@@ -240,6 +240,8 @@ func baseWorkerEnv(t *testing.T) {
 	} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("AGENT_RUNTIME_URL", "http://agent-runtime:8000")
+	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "test-runtime-token")
 }
 
 func TestWorkerConfigDefaultsAndSplit(t *testing.T) {
@@ -314,18 +316,17 @@ func TestWorkerConfigEnvParsingAndBounds(t *testing.T) {
 		{"WHATSAPP_WORKER_MAX_ATTEMPTS", "0", "WHATSAPP_WORKER_MAX_ATTEMPTS"},
 		{"WHATSAPP_WORKER_INTERVAL", "0s", "must be a positive duration"},
 		{"WAHA_HTTP_TIMEOUT", "-1s", "must be a positive duration"},
+		{"AGENT_RUNTIME_URL", "", "AGENT_RUNTIME_URL is required"},
+		{"AGENT_RUNTIME_URL", "/relative", "AGENT_RUNTIME_URL must be an absolute"},
+		{"AGENT_RUNTIME_URL", "ftp://agent-runtime:8000", "AGENT_RUNTIME_URL must be an absolute"},
+		{"AGENT_RUNTIME_SERVICE_TOKEN", "", "AGENT_RUNTIME_SERVICE_TOKEN is required"},
 		{"AGENT_RUNTIME_TIMEOUT", "301s", "AGENT_RUNTIME_TIMEOUT"},
 		{"LOG_LEVEL", "verbose", "LOG_LEVEL"},
 	}
 	for _, test := range invalid {
 		t.Run(test.key+"="+test.value, func(t *testing.T) {
 			baseWorkerEnv(t)
-			if test.key == "DATABASE_URL" {
-				t.Setenv(test.key, test.value)
-			} else {
-				t.Setenv("AGENT_RUNTIME_URL", "")
-				t.Setenv(test.key, test.value)
-			}
+			t.Setenv(test.key, test.value)
 			_, err := LoadWorker()
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected error containing %q, got %v", test.want, err)
@@ -465,6 +466,7 @@ func TestKnowledgeWorkerConfigParsingAndBounds(t *testing.T) {
 		{"KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", "1000", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed"},
 		{"KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", "4", "KNOWLEDGE_MAX_UPLOAD_ATTEMPTS must not exceed 3"},
 		{"KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", "39s", "KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL"},
+		{"KNOWLEDGE_WORKER_OWNER", strings.Repeat("x", 129), "KNOWLEDGE_WORKER_OWNER"},
 		{"KNOWLEDGE_WORKER_BATCH", "0", "KNOWLEDGE_WORKER_BATCH"},
 		{"KNOWLEDGE_WORKER_BATCH", "101", "KNOWLEDGE_WORKER_BATCH"},
 		{"KNOWLEDGE_WORKER_INTERVAL", "0s", "KNOWLEDGE_WORKER_INTERVAL"},

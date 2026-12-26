@@ -8,8 +8,10 @@ schemas is reachable.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+from typing import Any
 
 REQUEST_SCHEMA = "knowledge-search.request.v1.schema.json"
 RESPONSE_SCHEMA = "knowledge-search.response.v1.schema.json"
@@ -21,8 +23,21 @@ class ContractsUnavailable(RuntimeError):
     """Raised when required contracts are configured but missing or unreachable."""
 
 
+def _valid_schema(path: Path) -> bool:
+    try:
+        schema: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(schema, dict)
+        and schema.get("type") == "object"
+        and isinstance(schema.get("properties"), dict)
+        and bool(schema["properties"])
+    )
+
+
 def has_required_schemas(directory: Path) -> bool:
-    return all((directory / "events" / name).is_file() for name in REQUIRED_SCHEMAS)
+    return all(_valid_schema(directory / "events" / name) for name in REQUIRED_SCHEMAS)
 
 
 def find_contracts_dir(
@@ -46,12 +61,17 @@ def find_contracts_dir(
         candidate = Path(configured)
         if has_required_schemas(candidate):
             return candidate
-        missing = ", ".join(
+        missing = [
             name for name in REQUIRED_SCHEMAS if not (candidate / "events" / name).is_file()
-        )
+        ]
+        if missing:
+            raise ContractsUnavailable(
+                f"AGENT_CONTRACTS_DIR is missing required knowledge search schemas "
+                f"({', '.join(missing)}): {configured}"
+            )
         raise ContractsUnavailable(
-            f"AGENT_CONTRACTS_DIR is missing required knowledge search schemas "
-            f"({missing}): {configured}"
+            f"AGENT_CONTRACTS_DIR has invalid required knowledge search schemas "
+            f"({', '.join(REQUIRED_SCHEMAS)}): {configured}"
         )
 
     start = Path(module_file or __file__).resolve()

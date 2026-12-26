@@ -116,21 +116,30 @@ paths:
         - Internal
       operationId: getInternalMetrics
       summary: Internal Prometheus metrics exposition
-      description: "Backend-only Prometheus text exposition for the API process.\nIt exposes only bounded aggregate values derived from the monitoring\nsnapshot: queue/runtime/KNOWLEDGE attention counters, WAHA state,\nPostgreSQL/Redis availability, and the parked FTS-only embedding flag.\nIt never exposes user identifiers, message content, object keys, URLs,\nraw errors, error codes, or secrets. The route has no application\nauthentication and relies on private backend network isolation; Caddy\ndenies `/internal/*` from public ingress.\n"
-      security: []
+      description: "Backend-only Prometheus text exposition for the API process.\nIt requires `Authorization: Bearer <AGENT_GO_INTERNAL_TOKEN>` compared in\nconstant time; missing or wrong credentials return `401 UNAUTHORIZED` and\nan unconfigured token returns `503 INTERNAL_AUTH_UNAVAILABLE`. Caddy still\ndenies `/internal/*` from public ingress and the route must never be\nrouted publicly. It exposes only bounded aggregate values derived from the\nmonitoring snapshot: queue/runtime/KNOWLEDGE attention counters,\n`alulum_monitoring_status{status=...}` and `alulum_component_up{component=...}`\nhealth gauges that distinguish partial/unavailable monitoring from healthy\nzero counters, WAHA state, PostgreSQL/Redis availability, and the parked\nFTS-only embedding flag. It never exposes user identifiers, message content,\nobject keys, URLs, raw errors, error codes, or secrets.\n"
+      security:
+        - serviceToken: []
       responses:
         '200':
-          description: Prometheus text exposition, including `alulum_monitoring_up 0` and `alulum_postgres_up 0` when the monitoring snapshot is unavailable
+          description: Prometheus text exposition, including `alulum_monitoring_up 0`, `alulum_monitoring_status` gauges at `0`, `alulum_component_up` gauges at `0`, and `alulum_postgres_up 0` when the monitoring snapshot is unavailable
           content:
             text/plain:
               schema:
                 type: string
               example: |
                 alulum_monitoring_up 1
+                alulum_monitoring_status{status="ok"} 1
+                alulum_monitoring_status{status="degraded"} 0
+                alulum_monitoring_status{status="partial"} 0
+                alulum_component_up{component="queues_inbound"} 1
                 alulum_postgres_up 1
                 alulum_redis_up 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /webhooks/whatsapp:
     post:
       tags:

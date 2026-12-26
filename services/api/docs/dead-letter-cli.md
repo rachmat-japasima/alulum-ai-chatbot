@@ -140,8 +140,7 @@ Every real requeue writes one row in existing `audit_logs` in the same transacti
   in metadata as `actor`; no auth/user session is claimed)
 - `metadata`: `{queue, actor, reason, prior_status, prior_attempts, prior_error_code?}`
 
-No payload, recipient, message content, secret, or free-form legacy error text is stored.
-If audit insert fails, the requeue update rolls back.
+Queue payloads, recipients, message content, and free-form legacy error text are never copied into the audit row. Operator-supplied `--actor` (up to 200 characters) and `--reason` (up to 2000 characters) are stored in metadata after trimming surrounding whitespace, so never put secrets, credentials, recipient PII, or message content in them. If audit insert fails, the requeue update rolls back.
 
 ## Operator flow for Rig runbook
 

@@ -112,14 +112,15 @@ func LoadWorker() (WorkerConfig, error) {
 	if cfg.AgentRuntimeTimeout <= 0 || cfg.AgentRuntimeTimeout > 5*time.Minute {
 		return WorkerConfig{}, errors.New("AGENT_RUNTIME_TIMEOUT must be between 1ns and 5m")
 	}
-	if cfg.AgentRuntimeURL != "" {
-		parsed, parseErr := url.ParseRequestURI(cfg.AgentRuntimeURL)
-		if parseErr != nil || parsed.Host == "" {
-			return WorkerConfig{}, errors.New("AGENT_RUNTIME_URL must be an absolute URL")
-		}
-		if cfg.AgentRuntimeToken == "" {
-			return WorkerConfig{}, errors.New("AGENT_RUNTIME_SERVICE_TOKEN is required when AGENT_RUNTIME_URL is set")
-		}
+	if cfg.AgentRuntimeURL == "" {
+		return WorkerConfig{}, errors.New("AGENT_RUNTIME_URL is required")
+	}
+	parsed, parseErr := url.ParseRequestURI(cfg.AgentRuntimeURL)
+	if parseErr != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return WorkerConfig{}, errors.New("AGENT_RUNTIME_URL must be an absolute http or https URL")
+	}
+	if cfg.AgentRuntimeToken == "" {
+		return WorkerConfig{}, errors.New("AGENT_RUNTIME_SERVICE_TOKEN is required")
 	}
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return WorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
