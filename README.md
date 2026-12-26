@@ -9,7 +9,7 @@ A modular education service platform with WhatsApp AI customer service as its fi
 - **Agent runtime:** Python + Google Agent Development Kit (ADK)
 - **Database:** PostgreSQL + pgvector
 - **Queue/cache:** Redis
-- **Object storage:** Cloudflare R2
+- **Object storage:** Cloudflare R2 (future; v1 uses filesystem storage)
 - **WhatsApp:** WAHA initially; adapter boundary for a future WhatsApp Business Cloud API integration
 - **Deployment:** Docker Compose on an Ubuntu VPS
 - **Repository:** Monorepo; independently built and deployed containers
@@ -84,7 +84,12 @@ make local-down
 
 The stack is loopback-only, uses project `alulum-local-core`, and must never
 touch the legacy Alulum Docker containers or volumes. `make local-reset
-CONFIRM=1` removes only this project's three named volumes.
+CONFIRM=1` requires explicit confirmation, checks the `alulum-local-core`
+project label and name prefix, and removes only this project's four named
+volumes: `alulum-local-core-pgdata`, `alulum-local-core-redisdata`,
+`alulum-local-core-agentdata`, and `alulum-local-core-knowledgedata` (plus
+the optional project-labeled `alulum-local-core-wahasessiondata` when
+present). Legacy containers and volumes remain untouched.
 
 ## Getting started
 

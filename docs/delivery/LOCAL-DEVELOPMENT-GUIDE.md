@@ -15,8 +15,8 @@ The optional `docker-compose.waha.yml` real-WAHA override is manual only
 (owner-supplied credentials/QR pairing) and is never started by default,
 `make local-test`, `make local-waha-test`, `make local-embedding-test`, or CI.
 Out of scope without a separate owner-approved evaluation check: live embedding
-provider calls, R2/object storage, OCR, notifications, Kubernetes, and
-production infrastructure.
+provider calls, Cloudflare R2/object storage (future; v1 uses filesystem
+storage), OCR, notifications, Kubernetes, and production infrastructure.
 
 ## Prerequisites
 
@@ -70,9 +70,9 @@ key is readiness-only; no external model call is part of acceptance.
 | `make local-status` | Show Compose service state. |
 | `make local-logs` | Show the last 200 log lines from every service. |
 | `make local-test` | Run `scripts/local/acceptance.sh` (fresh volumes required). |
-| `make local-waha-test` | Explicit test-only deterministic WAHA acceptance using `docker-compose.waha-test.yml`; requires integrated `services/api/cmd/whatsapp-worker`. No live provider. |
-| `make local-embed ARGS='status'` | Run the Gate 3A admin CLI (`knowledge-embed`) inside the API image; requires integrated `services/api/cmd/knowledge-embed`. Use `ARGS='backfill --profile <uuid> --dry-run'` first, then without `--dry-run`, or `ARGS='requeue --profile <uuid>'` / `ARGS='evaluate --manifest <path>'`. |
-| `make local-embedding-test` | Explicit test-only deterministic embedding acceptance hook; prints SKIP until Anvil's `cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` are integrated. Uses only `embedding-harness`, a guarded project reset (`ACCEPT_RESET=1`), and no live provider. |
+| `make local-waha-test` | Explicit test-only deterministic WAHA acceptance using `docker-compose.waha-test.yml`; the merged repo includes `services/api/cmd/whatsapp-worker`, built by the API image and started by default local Compose/CI. No live provider. |
+| `make local-embed ARGS='status'` | Run the Gate 3A admin CLI (`knowledge-embed`) inside the API image; the merged repo includes `services/api/cmd/knowledge-embed`. Use `ARGS='backfill --profile <uuid> --dry-run'` first, then without `--dry-run`, or `ARGS='requeue --profile <uuid>'` / `ARGS='evaluate --manifest <path>'`. |
+| `make local-embedding-test` | Explicit test-only deterministic embedding acceptance hook using `embedding-harness`; the merged repo includes `cmd/knowledge-embedding-worker` and `cmd/knowledge-embed`, and CI's `local-stack` job runs this target. Uses a guarded project reset (`ACCEPT_RESET=1`) and no live provider; a checkout without those binaries gets a clear SKIP fallback. |
 | `make local-seed` | Re-run the idempotent seed job. |
 | `make local-down` | Stop and remove project containers and network; **volumes are preserved**. |
 | `make local-reset CONFIRM=1` | Remove only this project's containers, network, four core volumes, and the optional real-WAHA volume when present and project-labeled. |
@@ -93,13 +93,13 @@ inbound before AI, dedup, ACK monotonicity/ERROR terminal rule, 503 retry,
 ambiguous timeout no-resend, API-key precedence, knowledge citation/exclusions,
 session status, and log leak scan. It writes `waha.txt` evidence markers under
 `EVIDENCE_DIR`, stops preserving named volumes unless `KEEP=1`, and never uses a
-live WAHA/provider. It requires the integrated Anvil DLV-07 binary
-`services/api/cmd/whatsapp-worker/main.go`; CI skips the step clearly until that
-integrated tree exists and runs it automatically afterwards. Until that binary
-is integrated, `services/api/Dockerfile` conditionally skips building/copying
-`/app/whatsapp-worker`, and `make local-up` will not have a healthy
-`whatsapp-worker`; core CI acceptance still runs its existing checks without
-the runtime worker check.
+live WAHA/provider. The merged repo includes the Go worker at
+`services/api/cmd/whatsapp-worker/main.go`; `services/api/Dockerfile` builds and
+copies `/app/whatsapp-worker`, default Compose/local-up starts and healthchecks
+`whatsapp-worker`, and CI's `local-stack` job runs `make local-waha-test`. The
+script and CI retain a clear SKIP fallback only for an older checkout missing
+that binary. Live real-WAHA smoke remains unverified and requires explicit
+Gate 6/owner action; it is never default or CI.
 
 A browser should use <http://localhost:13000>. The host port is bound to
 `127.0.0.1`, and the Better Auth origin is `http://localhost:13000`; do not mix
@@ -201,7 +201,7 @@ real-WAHA override volume: `alulum-local-core-wahasessiondata` (defined only in
 | PostgreSQL | `pg_isready -U alulum -d alulum` | exit 0 |
 | Redis | `redis-cli ping` | `PONG` |
 | API | `GET /health/live` | 200 `{"status":"ok"}` |
-| API | `GET /health/ready` | 200 `{"status":"ready"}` when PostgreSQL, schema, and Redis are ready (schema version 13 on base; 14 when DLV-07 migration is integrated) |
+| API | `GET /health/ready` | 200 `{"status":"ready"}` when PostgreSQL, schema, and Redis are ready (schema version 16, the latest embedded migration) |
 | ADK | `GET /health/live` | 200 `{"status":"ok","service":"agent-runtime"}` |
 | ADK | `GET /health/ready` | 200 `{"status":"ready"}` when config and engine initialize |
 | whatsapp-worker | `/app/whatsapp-worker healthcheck` | exit 0 when PostgreSQL `SELECT 1` succeeds (3s timeout); never calls WAHA/ADK; never logs secrets |
@@ -217,8 +217,9 @@ dependency names, diagnostics, or secrets.
 
 1. `postgres` and `redis` start and become healthy.
 2. `migrate` (Go API image, `/app/migrate -direction up`) applies Go migrations
-   and exits. Expected version: **13** on base (**14** once DLV-07 migration
-   `000014_whatsapp_waha` is integrated).
+   and exits. Expected version: **16** (latest embedded migration, including
+   `000014_whatsapp_waha`, `000015_knowledge_embeddings`, and
+   `000016_human_takeover_admin_read`).
 3. `auth-migrate` (web tools image, `node --experimental-strip-types
    scripts/auth-migrate.ts`) creates/repairs the Better Auth `auth` schema and
    exits. It runs after Go migrations so the shared trigger migration sees the
@@ -239,12 +240,13 @@ dependency names, diagnostics, or secrets.
    `18081` (host-published loopback-only, token-gated with
    `X-WAHA-Control-Token`). The worker uses `/app/whatsapp-worker healthcheck`.
    `embedding-harness` runs `scripts/local/fake-embedding.mjs` on the internal
-   network port `8090` (no host port, no persistent volume). When Anvil's
-   `services/api/cmd/knowledge-embedding-worker` binary is integrated,
-   `knowledge-embedding-worker` starts after PostgreSQL is healthy and `migrate`
-   completes, with no Redis and no knowledge storage mount; before integration
-   the acceptance scripts skip only that runtime worker and still check its
-   static wiring.
+   network port `8090` (no host port, no persistent volume). The merged repo
+   includes `services/api/cmd/knowledge-embedding-worker` and
+   `services/api/cmd/knowledge-embed`; `knowledge-embedding-worker` starts
+   after PostgreSQL is healthy and `migrate` completes, with no Redis and no
+   knowledge storage mount. Default Compose/CI start and healthcheck it, and
+   acceptance also checks its static wiring. If a checkout lacks those
+   binaries, acceptance prints a clear SKIP only for that runtime worker.
 8. `web` starts after API readiness, ADK health, Better Auth migration, and
    `seed` completion. `/api/health` proxies Go `/health/ready`, so web
    readiness also means API readiness.
@@ -506,16 +508,16 @@ node scripts/local/fake-embedding-selftest.mjs
 `knowledge-embedding-worker` uses the API image, entrypoint
 `/app/knowledge-embedding-worker`, PostgreSQL-only dependencies (no Redis, no
 knowledge storage mount), and a `/app/knowledge-embedding-worker healthcheck`
-command that proves config/PostgreSQL `SELECT 1` without calling providers. Its
-binary and `/app/knowledge-embed` are built conditionally by
-`services/api/Dockerfile` only when Anvil's `cmd/knowledge-embedding-worker` and
-`cmd/knowledge-embed` exist; existing image builds stay valid before
-integration. Migration `000015` seeds candidate profiles
+command that proves config/PostgreSQL `SELECT 1` without calling providers. The
+merged repo includes `services/api/cmd/knowledge-embedding-worker` and
+`services/api/cmd/knowledge-embed`; `services/api/Dockerfile` builds and copies
+both when present (the conditional keeps older checkouts buildable).
+Migration `000015` seeds candidate profiles
 (`11111111-1111-4111-8111-111111111111` voyage-4-lite primary,
 `22222222-2222-4222-8222-222222222222` qwen3-embedding-8b fallback, and
 `33333333-3333-4333-8333-333333333333` voyage-4 evaluation), all inactive until
 a separate owner activation checkpoint. Backfill/status/requeue/evaluate flow
-after integration (always dry-run first):
+(always dry-run first):
 
 ```bash
 make local-config
@@ -530,18 +532,17 @@ make local-embed ARGS='evaluate --manifest <manifest.json> --output <report.json
 `--dry-run` must make no provider calls and only report counts; default local
 acceptance asserts flag false, blank provider keys, local-harness URLs, no host
 port, no Redis, and no storage mount for the embedding worker, and writes
-`$EVIDENCE_DIR/embedding.txt`. Until Anvil's binaries integrate, acceptance
-prints `SKIP: runtime knowledge-embedding-worker check awaits integrated
-services/api/cmd/knowledge-embedding-worker` and `make local-embedding-test`
-prints a clear SKIP. After integration, `ACCEPT_RESET=1 make
-local-embedding-test` creates a test-only published fixture, activates the
-primary profile only in the disposable project database, proves backfill
-dry-run enqueues nothing, runs the backfill and worker through the local fake
-provider, verifies a 1024-dimensional stored vector with matching content hash,
-and proves the API hybrid search returns that chunk (the query has no FTS
-match, so the vector path is exercised). It scans service logs for ephemeral
-provider keys and fixture content. Full product acceptance still requires
-Anvil's merged branch; no live provider evaluation runs in CI or local
+`$EVIDENCE_DIR/embedding.txt`. In the merged repo the required Gate 3A binaries
+are present, so `make local-test` checks the runtime worker and
+`ACCEPT_RESET=1 make local-embedding-test` creates a test-only published fixture,
+activates the primary profile only in the disposable project database, proves
+backfill dry-run enqueues nothing, runs the backfill and worker through the
+local fake provider, verifies a 1024-dimensional stored vector with matching
+content hash, and proves the API hybrid search returns that chunk (the query
+has no FTS match, so the vector path is exercised). It scans service logs for
+ephemeral provider keys and fixture content. If a checkout lacks those
+binaries, acceptance and `make local-embedding-test` print a clear SKIP fallback
+for the runtime step. No live provider evaluation runs in CI or local
 acceptance. Real provider credentials or external base URLs require a separate
 owner-approved evaluation checkpoint and must never be committed or logged.
 
@@ -577,11 +578,13 @@ lease `10s`, retry interval `1s`, shutdown timeout `5s`, max attempts `5`,
 `WAHA_HTTP_TIMEOUT=2s`), keeps all host ports unchanged, and stops preserving
 the four core volumes unless `KEEP=1`. Evidence markers are written to
 `EVIDENCE_DIR/waha.txt`. Default `local-test`, `KNOWLEDGE_A38=0`, and CI never
-include these mounts or a live provider; the WAHA step activates in CI only
-after Anvil's `services/api/cmd/whatsapp-worker` is integrated.
+include these mounts or a live provider; the merged repo includes
+`services/api/cmd/whatsapp-worker/main.go`, so CI's `local-stack` job runs this
+WAHA step (with a SKIP fallback only when that binary is absent from a checkout).
 
 Optional real-WAHA manual smoke only (never default, never CI, owner-supplied
-credentials/QR pairing; no production or legacy resources):
+credentials/QR pairing; no production or legacy resources). Live real-WAHA
+smoke remains unverified and requires explicit Gate 6/owner action before use:
 ```bash
 make local-config
 docker compose --project-name alulum-local-core \
@@ -629,20 +632,22 @@ loopback-only ports, worker/harness shapes including dark embedding worker and
 local embedding harness with empty provider keys, API/worker/web WAHA env
 isolation, embedding provider env isolation, no deterministic mounts), validates
 rendered `docker-compose.waha-test.yml` and `docker-compose.waha.yml` shapes,
-proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect
-the project, and proves `make local-reset` without `CONFIRM=1` exits non-zero
-before touching Docker. If both Anvil embedding binaries exist, it first runs
-the deterministic embedding acceptance with
-`ACCEPT_RESET=1 make local-embedding-test`; otherwise it prints a clear SKIP
-awaiting the integrated Gate 3A binaries. It then runs the isolated core
-acceptance stack with `ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. If the
-integrated `services/api/cmd/whatsapp-worker/main.go` exists, it runs the
-deterministic `ACCEPT_RESET=1 make local-waha-test` step; otherwise it prints a
-clear SKIP awaiting the integrated Anvil binary. Embedding acceptance starts a
-subset stack that does not create the `agentdata` volume, so it is ordered
-before the full-stack acceptances and never last before the reset proof. It
-never starts real WAHA or calls live embedding providers in CI. Finally it runs
-`scripts/local/reset-acceptance.sh`,
+proves `COMPOSE_PROJECT_NAME=hostile make local-project-check` cannot redirect the
+project, and proves `make local-reset` without `CONFIRM=1` exits non-zero
+before touching Docker. In the merged repo the Gate 3A embedding binaries are
+present, so it first runs `ACCEPT_RESET=1 make local-embedding-test` (with a
+clear SKIP fallback only for a checkout missing those binaries). It then runs
+the isolated core acceptance stack with
+`ACCEPT_RESET=1 EVIDENCE_DIR=... make local-test`. Because
+`services/api/cmd/whatsapp-worker/main.go` is present in the merged repo, it
+next runs `ACCEPT_RESET=1 make local-waha-test` (same SKIP fallback if that
+binary is absent). It also runs
+`ACCEPT_RESET=1 bash scripts/local/acceptance-admin.sh` against the disposable
+acceptance project for deterministic takeover/admin/monitoring. Embedding
+acceptance starts a subset stack that does not create the `agentdata` volume,
+so it is ordered before the full-stack acceptances and never last before the
+reset proof. It never starts real WAHA or calls live embedding providers in CI.
+Finally it runs `scripts/local/reset-acceptance.sh`,
 which creates a synthetic project-labeled
 `alulum-local-core-wahasessiondata`, invokes
 `COMPOSE_PROJECT_NAME=hostile CONFIRM=1 make local-reset`, and proves the four

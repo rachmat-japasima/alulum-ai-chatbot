@@ -16,9 +16,9 @@ make local-status
 make local-logs
 make local-test     # fresh volumes required; KEEP=1 to leave running
 make local-waha-test  # explicit test-only deterministic WAHA acceptance
-bash scripts/local/acceptance-admin.sh  # test-only takeover/admin/monitoring; SKIP until DLV-08/09 integrates
-make local-embed ARGS='status'  # explicit Gate 3A admin CLI (requires integrated Anvil binaries)
-make local-embedding-test  # explicit test-only embedding hook; SKIP until Anvil binaries integrate
+bash scripts/local/acceptance-admin.sh  # test-only deterministic takeover/admin/monitoring (merged migration 000016, routes, BFF, worker)
+make local-embed ARGS='status'  # explicit Gate 3A admin CLI (merged knowledge-embed binary)
+make local-embedding-test  # explicit test-only deterministic embedding acceptance (merged Gate 3A binaries)
 make local-down     # preserves named volumes
 make local-reset CONFIRM=1
 ```
@@ -113,11 +113,13 @@ adds missing defaults to fresh or existing `.env.local` without overwriting
 owner values. No monitoring variable is passed to `web`, workers, harnesses, or
 `agent-runtime`.
 
-`bash scripts/local/acceptance-admin.sh` is gated on the
-integrated DLV-08/09 migration `000016`, admin/monitoring Go routes, Forge BFF
-allowlist, and Anvil `whatsapp-worker`. Before integration it prints `SKIP` and
-exits 0, so no E2E claim is made. Once integrated it uses base Compose plus
-`docker-compose.waha-test.yml` and checks:
+`bash scripts/local/acceptance-admin.sh` is the test-only deterministic
+takeover/admin/monitoring acceptance. In the merged repo its prerequisites are
+present: migration `000016`, the admin/monitoring Go routes, Forge BFF
+allowlist, and Anvil `whatsapp-worker`; CI's `local-stack` job runs it. The
+script still prints `SKIP` and exits 0 only if a checkout is missing those
+prerequisites, so pre-integration trees do not claim E2E. In the merged repo it
+uses base Compose plus `docker-compose.waha-test.yml` and checks:
 
 - existing API/ADK/web liveness and readiness bodies;
 - `local-admin` real TOTP enrollment and required admin/monitoring permissions;
@@ -160,12 +162,13 @@ internal Compose network with `mem_limit: 256m`, `restart: unless-stopped`, and
 `/app/knowledge-embedding-worker healthcheck` (timeout `10s`, covering both 3s
 config/PostgreSQL budgets), which exits 0 only when config loads and
 PostgreSQL `SELECT 1` succeeds; it never calls any provider. The worker image
-packaging is conditional while the
-Anvil tree is not yet integrated: `services/api/Dockerfile` builds and copies
-`/app/knowledge-embedding-worker` and `/app/knowledge-embed` only when
+packaging is conditional on the binaries:
+`services/api/Dockerfile` builds and copies `/app/knowledge-embedding-worker`
+and `/app/knowledge-embed` when
 `services/api/cmd/knowledge-embedding-worker/main.go` and
-`services/api/cmd/knowledge-embed/main.go` exist; existing api, migrate,
-knowledge-worker, and WhatsApp-worker packaging is unchanged.
+`services/api/cmd/knowledge-embed/main.go` exist. Both are present in the
+merged repo; the conditional branch keeps older checkouts buildable. The API
+image also packages api, migrate, knowledge-worker, and WhatsApp-worker.
 
 Shared Gate 3A provider settings are dark by default:
 `KNOWLEDGE_EMBEDDING_ENABLED=false`,
@@ -204,8 +207,8 @@ secrets, and never overwrites an existing user value. Real Voyage/NeuralWatt
 credentials and external base URLs are owner-supplied only for an explicit
 evaluation checkpoint, never in the default stack or CI.
 
-Backfill/status/evaluation CLI flow after the Anvil branch is integrated (dry
-run first, no provider calls on `--dry-run`):
+Backfill/status/evaluation CLI flow (merged binaries; dry run first, no
+provider calls on `--dry-run`):
 ```bash
 make local-config
 make local-up
@@ -215,11 +218,12 @@ make local-embed ARGS='backfill --profile 11111111-1111-4111-8111-111111111111'
 make local-embed ARGS='requeue --profile 11111111-1111-4111-8111-111111111111'
 ```
 Profiles are seeded as candidates by migration `000015`; activation/cutover is
-a separate owner checkpoint, never changed by default acceptance. Until Anvil's
-`services/api/cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` integrate
-into master, `make local-test` checks the static dark wiring, runs the harness
-contract self-test, starts `embedding-harness`, and prints a clear SKIP for the
-runtime embedding worker; CI gates runtime embedding acceptance on those paths.
+a separate owner checkpoint, never changed by default acceptance. In the merged
+repo `services/api/cmd/knowledge-embedding-worker` and `cmd/knowledge-embed` are
+present: `make local-test` checks the static dark wiring, runs the harness
+contract self-test, starts `embedding-harness`, and asserts the runtime
+embedding worker; CI's `local-stack` job runs `make local-embedding-test` with
+the SKIP fallback only for a checkout missing those binaries.
 Ownership boundary: Rig owns Compose/overrides, harness, env generation,
 acceptance/reset scripts, Makefile, CI, local guide, and API Dockerfile worker
 packaging; Anvil owns Go embedding providers, worker, backfill/evaluation CLI,
@@ -293,9 +297,10 @@ HMAC secrets, headers, webhook bodies, or message text.
 
 `whatsapp-worker` uses the same API image with entrypoint `/app/whatsapp-worker`
 and healthcheck `["CMD", "/app/whatsapp-worker", "healthcheck"]`. The binary is
-packaged from `services/api/cmd/whatsapp-worker`; on a base tree without that
-integrated Anvil binary the Dockerfile skips it and the worker is not runnable
-until integration (CI gates the deterministic WAHA step on its presence). It depends on
+packaged from `services/api/cmd/whatsapp-worker`, which is present in the
+merged repo; `services/api/Dockerfile` builds and copies it (with a conditional
+fallback for an older checkout missing the file). Default Compose/local-up and
+CI's `local-stack` job start and healthcheck the worker. It depends on
 `postgres` healthy and `migrate` completed, publishes no host port, uses the
 internal network only, has no Redis, and never receives `WAHA_WEBHOOK_SECRET`.
 Default worker environment (matching section 5 of the Gate 3 contract):
@@ -330,10 +335,11 @@ overrides worker values to `WHATSAPP_WORKER_OWNER=local-core-whatsapp-worker`,
 `WHATSAPP_WORKER_LEASE=10s`, `WHATSAPP_WORKER_RETRY_INTERVAL=1s`,
 `WHATSAPP_WORKER_SHUTDOWN_TIMEOUT=5s`, `WHATSAPP_WORKER_MAX_ATTEMPTS=5`, and
 `WAHA_HTTP_TIMEOUT=2s`. No host ports change. Default `make local-up` and
-`KNOWLEDGE_A38=0` never include these deterministic mounts or a live provider;
-`acceptance-waha.sh` requires the integrated
-`services/api/cmd/whatsapp-worker/main.go` and is gated in CI until that tree
-is present.
+`KNOWLEDGE_A38=0` never include these deterministic mounts or a live provider.
+`acceptance-waha.sh` requires `services/api/cmd/whatsapp-worker/main.go`; it is
+present in the merged repo, and CI's `local-stack` job runs
+`make local-waha-test` (with a SKIP fallback only when that file is absent from
+a checkout).
 
 Optional manual real-WAHA override: `deployments/compose/docker-compose.waha.yml`
 adds `waha-real` using pinned image `devlikeapro/waha:chrome-2026.11.1` (exact
@@ -342,8 +348,9 @@ version tag; observed digest documented in the local guide), loopback port
 `alulum-local-core-wahasessiondata` at `/app/.sessions`, env mapping
 `WAHA_API_KEY` to WAHA `WAHA_API_KEY` and `WAHA_WEBHOOK_SECRET` to
 `WHATSAPP_HOOK_HMAC_KEY`, and points `whatsapp-worker` `WAHA_BASE_URL` to
-`http://waha-real:3000`. It is never default and never CI. Manual smoke only
-after owner-supplied credentials/QR pairing; first smoke validates the WAHA
+`http://waha-real:3000`. It is never default and never CI. Live real-WAHA smoke
+remains unverified and requires explicit Gate 6/owner action; manual smoke only
+after owner-supplied credentials/QR pairing. First smoke validates the WAHA
 envelope fields before any adapter mapping change. Never use it with live
 customer data in automated tests. Stop with `make local-down`; remove the
 optional volume only through guarded `make local-reset CONFIRM=1`.
