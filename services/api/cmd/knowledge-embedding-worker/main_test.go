@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,22 +84,36 @@ func TestHealthcheckDatabaseSelectOne(t *testing.T) {
 }
 
 func TestWorkerOptionsUseEmbeddingFlag(t *testing.T) {
-	t.Setenv("APP_ENV", "development")
+	t.Setenv("APP_ENV", "production")
 	t.Setenv("DATABASE_URL", "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable")
 	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "false")
-	cfg, err := config.Load()
+	cfg, err := config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if options := workerOptions(cfg, "owner"); options.Enabled {
-		t.Fatal("disabled flag produced enabled worker options")
+	if options := workerOptions(cfg); options.Enabled || options.Owner == "" {
+		t.Fatalf("disabled flag produced enabled or ownerless worker options: %+v", options)
 	}
 	t.Setenv("KNOWLEDGE_EMBEDDING_ENABLED", "true")
-	cfg, err = config.Load()
+	t.Setenv("KNOWLEDGE_EMBEDDING_WORKER_OWNER", "owner")
+	cfg, err = config.LoadKnowledgeEmbeddingWorker()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if options := workerOptions(cfg, "owner"); !options.Enabled {
-		t.Fatal("enabled flag produced disabled worker options")
+	if options := workerOptions(cfg); !options.Enabled || options.Owner != "owner" {
+		t.Fatalf("enabled flag produced wrong worker options: %+v", options)
+	}
+}
+
+func TestHealthcheckNeverStartsMetricsServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	setHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable&connect_timeout=1", "http://127.0.0.1:1")
+	t.Setenv("METRICS_ADDR", listener.Addr().String())
+	if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
+		t.Fatalf("healthcheck used METRICS_ADDR or failed unsafely: %v", err)
 	}
 }

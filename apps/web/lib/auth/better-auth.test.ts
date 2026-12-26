@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readAppAuthConfig } from "./better-auth.ts";
+import {
+  createAppAuth,
+  SESSION_ABSOLUTE_SECONDS,
+  SESSION_IDLE_SECONDS,
+  readAppAuthConfig,
+} from "./better-auth.ts";
 
 const validEnvironment = {
   BETTER_AUTH_URL: "https://auth.alulum.test",
@@ -94,4 +99,21 @@ test("versioned Better Auth secrets preserve the current first key for rotation"
       }),
     /valid versioned secrets/u,
   );
+});
+
+test("Better Auth session uses an 8-hour absolute lifetime with no refresh and 30-minute idle", async () => {
+  assert.equal(SESSION_IDLE_SECONDS, 30 * 60);
+  assert.equal(SESSION_ABSOLUTE_SECONDS, 8 * 60 * 60);
+  const config = readAppAuthConfig(validEnvironment);
+  const { auth, pool } = createAppAuth(config);
+  try {
+    const session = auth.options.session as {
+      expiresIn?: number;
+      disableSessionRefresh?: boolean;
+    };
+    assert.equal(session.expiresIn, 8 * 60 * 60);
+    assert.equal(session.disableSessionRefresh, true);
+  } finally {
+    await pool.end();
+  }
 });

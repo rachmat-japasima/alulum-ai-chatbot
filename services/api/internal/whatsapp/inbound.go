@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/agent_gateway"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/conversations"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 	"gorm.io/gorm"
 )
 
@@ -46,6 +47,7 @@ type InboundWorkerConfig struct {
 	MaxAttempts    int
 	RuntimeTimeout time.Duration
 	Logger         *slog.Logger
+	Metrics        *observability.WorkerTracker
 }
 
 type InboundWorker struct {
@@ -107,10 +109,16 @@ type InboundJob struct {
 }
 
 func (w *InboundWorker) Run(ctx context.Context) {
+	w.config.Metrics.Start()
 	ticker := time.NewTicker(w.config.Interval)
 	defer ticker.Stop()
 	for {
-		if _, err := w.ProcessOnce(ctx); err != nil && ctx.Err() == nil {
+		processed, err := w.ProcessOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		w.config.Metrics.Record(processed, err)
+		if err != nil {
 			w.config.Logger.ErrorContext(ctx, "whatsapp_inbound_scan_failed", "owner", w.config.Owner, "error", err)
 		}
 		select {

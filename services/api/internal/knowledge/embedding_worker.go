@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 )
 
 const (
@@ -28,6 +29,7 @@ type EmbeddingWorkerOptions struct {
 	ShutdownTimeout time.Duration
 	Enabled         bool
 	Now             func() time.Time
+	Metrics         *observability.WorkerTracker
 }
 
 type EmbeddingWorker struct {
@@ -35,6 +37,7 @@ type EmbeddingWorker struct {
 	providers embedding.ProviderFactory
 	options   EmbeddingWorkerOptions
 	logger    *slog.Logger
+	metrics   *observability.WorkerTracker
 }
 
 func DefaultEmbeddingWorkerOwner() string {
@@ -72,29 +75,32 @@ func NewEmbeddingWorker(queue EmbeddingJobQueue, providers embedding.ProviderFac
 	}
 	return &EmbeddingWorker{
 		queue: queue, providers: providers, options: options,
-		logger: logger.With("worker_owner", options.Owner),
+		logger: logger.With("worker_owner", options.Owner), metrics: options.Metrics,
 	}, nil
 }
 
 func (w *EmbeddingWorker) Run(ctx context.Context) error {
 	w.logger.Info("knowledge_embedding_worker_started", "batch", w.options.Batch, "lease_seconds", int(w.options.Lease.Seconds()), "interval_seconds", int(w.options.Interval.Seconds()), "enabled", w.options.Enabled)
+	w.metrics.SetEnabled(w.options.Enabled)
 	if !w.options.Enabled {
 		w.logger.Info("knowledge_embedding_worker_disabled")
 		<-ctx.Done()
 		w.logger.Info("knowledge_embedding_worker_stopped")
 		return nil
 	}
+	w.metrics.Start()
 	for {
 		if ctx.Err() != nil {
 			w.logger.Info("knowledge_embedding_worker_stopped")
 			return nil
 		}
 		claimed, err := w.ProcessBatch(ctx)
+		if ctx.Err() != nil {
+			w.logger.Info("knowledge_embedding_worker_stopped")
+			return nil
+		}
+		w.metrics.Record(claimed, err)
 		if err != nil {
-			if ctx.Err() != nil {
-				w.logger.Info("knowledge_embedding_worker_stopped")
-				return nil
-			}
 			w.logger.Error("knowledge_embedding_worker_claim_failed", "code", embedding.ErrorCode(err), "error", err)
 		}
 		if claimed > 0 && err == nil {

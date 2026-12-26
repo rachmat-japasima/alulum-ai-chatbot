@@ -27,8 +27,9 @@ owner inputs, and activation procedure.
 - **Go API:** `/health/live` is process liveness; `/health/ready` requires
   PostgreSQL, exact migration schema `16`, and not-draining. Redis is not a
   readiness dependency (D11); `/health/ready` remains `200` during a Redis
-  outage, and monitoring reports partial/degraded status. API has no Redis
-  `depends_on` startup gate.
+  outage, and the monitoring snapshot reports partial/degraded status with
+  `REDIS_UNAVAILABLE` or `REDIS_TIMEOUT`. API has no Redis `depends_on`
+  startup gate.
 - **Web:** `/api/health/live` is process liveness; `/api/health/ready` proxies Go
   readiness and returns `200 {"status":"ok"}` or an error/503; `/api/health` is a
   compatibility alias only and must not be used or documented as a process
@@ -36,12 +37,20 @@ owner inputs, and activation procedure.
 - **ADK runtime:** `/health/live` and `/health/ready` are internal; readiness
   verifies required configuration and engine health without making LLM/provider
   calls. Compose healthchecks use `/health/ready`.
-- **Workers:** `/app/knowledge-worker healthcheck`, `/app/knowledge-embedding-worker healthcheck`,
-  and `/app/whatsapp-worker healthcheck` verify configuration/storage/PostgreSQL
-  `SELECT 1` (binary healthchecks). They are not message/prompt processing.
-- **Infrastructure:** PostgreSQL healthy; Redis ping is monitored but non-fatal
-  for API readiness; WAHA status is observed through API metrics and bounded
-  read-only probes. Do not expose detailed dependency diagnostics publicly.
+- **Workers (one-shot binary healthchecks, stable failure codes only):**
+  `/app/knowledge-worker healthcheck` verifies configuration, writable storage
+  root, and PostgreSQL `SELECT 1`; `/app/knowledge-embedding-worker healthcheck`
+  verifies configuration and PostgreSQL `SELECT 1` without provider calls;
+  `/app/whatsapp-worker healthcheck` verifies configuration and PostgreSQL
+  `SELECT 1` without WAHA/ADK calls. Poll-loop/queue liveness is observed through
+  worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when
+  `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on
+  `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by
+  `healthcheck` and must not be published on the host).
+- **Infrastructure:** PostgreSQL healthy; Redis ping is monitored as a
+  non-fatal alert and never blocks API readiness; WAHA status is observed through
+  API metrics and bounded read-only probes. Do not expose detailed dependency
+  diagnostics publicly.
 - **Observability:** Prometheus, Alertmanager, node-exporter, and
   blackbox-exporter run on the internal `backend` network with no host ports;
   `backend` stays `internal: true`. Only Alertmanager (outbound SMTP) and

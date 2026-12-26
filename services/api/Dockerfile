@@ -22,6 +22,11 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/knowledge-embed ./cmd/knowledge-embed; \
        else \
          echo "services/api/cmd/knowledge-embed not present; skipping Gate 3A backfill CLI binary"; \
+       fi \
+    && if [ -f ./cmd/dead-letter/main.go ]; then \
+         CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dead-letter ./cmd/dead-letter; \
+       else \
+         echo "services/api/cmd/dead-letter not present; skipping WS6 dead-letter CLI binary"; \
        fi
 
 FROM alpine:3.22

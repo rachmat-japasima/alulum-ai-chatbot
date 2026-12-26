@@ -134,3 +134,16 @@ func TestTopLevelStatusRollup(t *testing.T) {
 		t.Fatalf("unavailable status = %q, want partial", got)
 	}
 }
+
+func TestEmbeddingConfiguredReportsStartupFlag(t *testing.T) {
+	var nilService *Service
+	if nilService.EmbeddingConfigured() {
+		t.Fatal("nil service must report embedding unconfigured")
+	}
+	if NewService(nil, nil, Config{}).EmbeddingConfigured() {
+		t.Fatal("default config must report embedding unconfigured")
+	}
+	if !NewService(nil, nil, Config{EmbeddingEnabled: true}).EmbeddingConfigured() {
+		t.Fatal("enabled config must report embedding configured")
+	}
+}
