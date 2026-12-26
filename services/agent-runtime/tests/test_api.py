@@ -110,6 +110,7 @@ def test_readiness_reports_invalid_contracts_configuration(config):
     assert response.status_code == 503
     assert response.json()["checks"]["config"] == "invalid"
 
+
 def test_metrics_report_ready_runtime(config):
     with make_client(config, FakeEngine([])) as client:
         response = client.get("/internal/metrics")
