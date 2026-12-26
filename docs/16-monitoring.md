@@ -14,8 +14,10 @@ owner inputs, and activation procedure.
   report them.
 - Correlate a message from channel ingress through agent execution to delivery
   using `request_id`/`trace_id` without exporting sensitive content.
-- Keep observability internal-only and non-authoritative dependencies (Redis)
-  from blocking auth-first startup/readiness.
+- Keep observability internal-only with no public monitor ports and keep
+  non-authoritative dependencies (Redis) from blocking auth-first
+  startup/readiness. Only `alertmanager` and `blackbox-exporter` get an
+  explicit outbound `egress` network.
 - Support recovery from container/VPS restart, backup failure, dirty migration,
   and prior-image rollback with owner approval.
 
@@ -40,8 +42,12 @@ owner inputs, and activation procedure.
   for API readiness; WAHA status is observed through API metrics and bounded
   read-only probes. Do not expose detailed dependency diagnostics publicly.
 - **Observability:** Prometheus, Alertmanager, node-exporter, and
-  blackbox-exporter run internal-only on the `backend` network with no host
-  ports; Caddy denies public `/internal` and `/internal/*`.
+  blackbox-exporter run on the internal `backend` network with no host ports;
+  `backend` stays `internal: true`. Only Alertmanager (outbound SMTP) and
+  blackbox-exporter (host-gateway TLS probe route) also join a dedicated
+  non-internal `egress` bridge; Postgres, Redis, API, ADK, WAHA, and
+  node-exporter do not join `egress`, and blackbox does not join the public
+  `edge` network. Caddy denies public `/internal` and `/internal/*`.
 
 ## 3. Structured logging and redaction
 
@@ -112,7 +118,8 @@ Alertmanager delivers native Email SMTP notifications through the owner relay
 Rachmat) with `send_resolved: true`, grouping by alertname/service/severity,
 repeat intervals `4h` (`1h` critical), and critical→warning inhibition for
 paired rules carrying matching `inhibit_group` and `instance` labels. The
-receiver has no public port; only outbound SMTP to the relay is used.
+receiver has no public port and uses the dedicated `egress` bridge for outbound
+SMTP to the relay; the `backend` network remains internal.
 
 Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
 in `.env.example`; never commit, print, or log them):
@@ -120,12 +127,16 @@ in `.env.example`; never commit, print, or log them):
 - `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
 - `ALERT_SMTP_HOST`: relay hostname or IPv4 only (no scheme/path/port).
 - `ALERT_SMTP_PORT`: numeric `1..65535`; use a STARTTLS-capable relay port
-  (for example `587`; implicit SMTPS/465 is not part of this contract).
+  (for example `587`); implicit-TLS/SMTPS (for example port `465`) is not
+  supported.
 - `ALERT_SMTP_FROM`: bare sender email address.
 - `ALERT_SMTP_TO`: bare recipient email address for Rachmat/on-call inbox.
-- `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env).
+- `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env; no
+  whitespace, double quote, backslash, or dollar sign).
 - `ALERT_SMTP_PASSWORD`: relay auth password/app secret (root-only runtime env;
-  never print/commit/log).
+  no whitespace, double quote, backslash, or dollar sign; never
+  print/commit/log). Dollar signs are rejected because Compose env
+  interpolation can expand or truncate them.
 - `ALERT_SMTP_REQUIRE_TLS`: must be exactly `true`; STARTTLS is required and
   `tls_config.insecure_skip_verify: false` keeps certificate validation enabled.
 

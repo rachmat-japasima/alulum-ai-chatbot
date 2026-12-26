@@ -36,11 +36,15 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   PostgreSQL, Redis, API, agent-runtime, WAHA, workers, and one-shot jobs
   publish **no host ports**. Caddy terminates HTTPS and automatically redirects
   HTTP to HTTPS; certificates live in the `caddy-data` volume, not in git.
-- **Networks:** `edge` is the bridge network used by Caddy and by services that
-  need public egress (web, agent-runtime, WAHA). `backend` is an internal
-  bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
-  migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
-  WAHA. No service on `backend` publishes a port.
+ - **Networks:** `edge` is the bridge network used by Caddy and by services that
+   need public egress (web, agent-runtime, WAHA). `backend` is an internal
+   bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
+   migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
+   WAHA. `egress` is a dedicated non-internal bridge attached only to
+   `alertmanager` (outbound email SMTP) and `blackbox-exporter` (host-gateway
+   path for the public TLS probe); it does not carry PostgreSQL, Redis, API,
+   ADK, WAHA, Prometheus, or node-exporter. All observability services still
+   publish no host ports, and no service on `backend` publishes a port.
 - **Trusted proxies and ingress identity:** Caddy trusts only the
   owner-supplied `CADDY_TRUSTED_PROXIES` (`trusted_proxies static`), deletes
   browser-supplied `X-Alulum-Ingress-Secret` / `X-Alulum-Client-IP`, then

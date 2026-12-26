@@ -54,8 +54,8 @@ validate_alert_token() {
   local name="$1" value="$2"
   [ -n "$value" ] && [[ "$value" != __OWNER_* ]] \
     || fail "$name must be configured (placeholder/empty values are refused)"
-  if [[ "$value" == *[[:space:]]* || "$value" == *\"* || "$value" == *\\* ]]; then
-    fail "$name must be single-line without whitespace, double quotes, or backslash"
+  if [[ "$value" == *[[:space:]]* || "$value" == *\"* || "$value" == *\\* || "$value" == *'$'* ]]; then
+    fail "$name must be single-line without whitespace, double quotes, backslash, or dollar sign"
   fi
 }
 

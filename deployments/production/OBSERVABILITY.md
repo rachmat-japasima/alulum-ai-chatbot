@@ -9,17 +9,20 @@ creating this document.
 ## Architecture and exposure
 
 The production Compose addendum (`deployments/production/docker-compose.yml`)
-runs four additional internal-only, digest-pinned services. Every service is on
-the `backend` network only, publishes no host ports, uses the shared
-`x-prod-logging` json-file rotation (`max-size: 10m`, `max-file: 5`), and has no
-`build:` context:
+runs four additional internal-only, digest-pinned services. All four are on the
+internal `backend` network, publish no host ports, use the shared
+`x-prod-logging` json-file rotation (`max-size: 10m`, `max-file: 5`), and have
+no `build:` context. A dedicated non-internal `egress` bridge is attached only
+to `alertmanager` (outbound SMTP) and `blackbox-exporter` (host-gateway TLS
+probe path); `backend` stays `internal: true`, and Postgres, Redis, API, ADK,
+WAHA, Prometheus, and node-exporter are not on `egress`:
 
-| Service | Image variable | Internal endpoint | Storage |
-|---|---|---|---|
-| `prometheus` | `PROMETHEUS_IMAGE` | `prometheus:9090` | ephemeral container filesystem; retention `15d` while running |
-| `alertmanager` | `ALERTMANAGER_IMAGE` | `alertmanager:9093` | ephemeral container filesystem (in-memory/container state) |
-| `node-exporter` | `NODE_EXPORTER_IMAGE` | `node-exporter:9100` | read-only host bind mounts `/proc`, `/sys`, `/`, and `./observability/textfile` |
-| `blackbox-exporter` | `BLACKBOX_EXPORTER_IMAGE` | `blackbox-exporter:9115` | ephemeral container filesystem |
+| Service | Image variable | Networks | Internal endpoint | Storage |
+|---|---|---|---|---|
+| `prometheus` | `PROMETHEUS_IMAGE` | `backend` | `prometheus:9090` | ephemeral container filesystem; retention `15d` while running |
+| `alertmanager` | `ALERTMANAGER_IMAGE` | `backend`, `egress` | `alertmanager:9093` | ephemeral container filesystem (in-memory/container state) |
+| `node-exporter` | `NODE_EXPORTER_IMAGE` | `backend` | `node-exporter:9100` | read-only host bind mounts `/proc`, `/sys`, `/`, and `./observability/textfile` |
+| `blackbox-exporter` | `BLACKBOX_EXPORTER_IMAGE` | `backend`, `egress` | `blackbox-exporter:9115` | ephemeral container filesystem |
 
 Prometheus and Alertmanager do not add named volumes, so they are **not** part
 of the WS2 backup scope; losing their ephemeral state on recreate loses only
@@ -34,13 +37,18 @@ data). node-exporter exposes them through
 
 `node-exporter` runs with `pid: host` and read-only root/proc/sys mounts for
 host CPU, memory, filesystem, and container metrics. It has no host port.
-`blackbox-exporter` remains on `backend`; its TLS probe target is
-`https://proxy:443` with `server_name=PRODUCTION_HOSTNAME`. The `proxy` name is
-mapped to `host-gateway` in that container only (`extra_hosts:
-proxy:host-gateway`) so it probes the published HTTPS ingress without joining
-the `edge` network or publishing a monitor port. On a host where the Docker
-bridge cannot reach a host-published port, the TLS probe will fail closed; do
-not broaden observability to `edge` without owner/security review.
+`blackbox-exporter` is on `backend` for internal readiness/API/web/ADK probes
+and on `egress` for the host-gateway route. Its TLS probe target is
+`https://proxy:443` with `server_name=PRODUCTION_HOSTNAME`; `proxy` is mapped
+to `host-gateway` in that container only (`extra_hosts: proxy:host-gateway`).
+An internal-only bridge cannot reliably reach that host-gateway (verified as a
+disposable negative control); the non-internal `egress` membership gives it
+the outbound route without joining the public `edge` network or publishing a
+monitor port. Disposable dual-network verification reached both the host
+published port and the internal service alias. If the host firewall or Docker
+host routing blocks `egress` to the published `443` port, the TLS probe fails
+closed and `AlulumTlsProbeFailed` fires; do not broaden observability to `edge`
+without owner/security review.
 
 API and ADK use their existing private HTTP ports for `/internal/metrics`
 (API `:8080`, ADK `:8081`). The three workers get
@@ -63,15 +71,15 @@ print the SMTP credentials, recipient address, or rendered config.
 | `ALERT_SMTP_PORT` | Numeric TCP port `1..65535`; use a relay port supporting STARTTLS (for example `587`). |
 | `ALERT_SMTP_FROM` | Bare sender email address (`name@domain`, no display name). |
 | `ALERT_SMTP_TO` | Bare recipient email address for Rachmat/on-call inbox (`name@domain`). |
-| `ALERT_SMTP_USERNAME` | Relay auth username; root-only runtime env, no whitespace/double quote/backslash. |
-| `ALERT_SMTP_PASSWORD` | Relay auth password/app secret; root-only runtime env, no whitespace/double quote/backslash. Never print, commit, or log. |
+| `ALERT_SMTP_USERNAME` | Relay auth username; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). |
+| `ALERT_SMTP_PASSWORD` | Relay auth password/app secret; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). Never print, commit, or log. |
 | `ALERT_SMTP_REQUIRE_TLS` | Must be exactly `true`. STARTTLS is required; certificate validation remains enabled (`tls_config.insecure_skip_verify: false`). |
 
 TLS is fail-closed: `render-template.sh` and `production-common.sh` reject
-missing, placeholder, malformed, non-`true` TLS, or insecure configurations;
-there is no plaintext SMTP fallback. The validated contract requires a relay
-endpoint supporting STARTTLS; implicit-TLS/SMTPS (for example port `465`) is
-not part of the tested contract. Certificate validation must never be disabled.
+missing, placeholder, malformed, non-`true` TLS, dollar signs in SMTP auth
+values, or insecure configurations; there is no plaintext SMTP fallback. A
+STARTTLS relay such as port `587` is required; implicit-TLS/SMTPS (for example
+port `465`) is not supported. Certificate validation must never be disabled.
 
 - Image digests: `PROMETHEUS_IMAGE`, `ALERTMANAGER_IMAGE`,
   `NODE_EXPORTER_IMAGE`, `BLACKBOX_EXPORTER_IMAGE` — owner-pinned immutable
@@ -140,8 +148,9 @@ container-local validators only; no network/production contact):
 bash scripts/deploy/validate-production.sh
 ```
 
-That script validates production Compose shape/digests/backend-only access,
-renders templates with dummy values into a mode-700 temporary directory, runs
+That script validates production Compose shape/digests/internal and egress
+network bounds, renders templates with dummy values into a mode-700 temporary
+directory, runs
 `promtool check config` and `promtool check rules`, `amtool check-config`, and
 `blackbox_exporter --config.file=... --config.check` using pinned local images
 with `--network none`. Manual equivalent checks:
@@ -398,7 +407,8 @@ rollback. Confirm API/web/ADK readiness and worker queues after rollback.
   probe itself fails; expiry metrics may be absent during a TLS/ingress break.
   Renewal/DNS changes require owner approval; never disable TLS verification or
   expose private observability ports. The blackbox TLS probe uses
-  `https://proxy:443` with `PRODUCTION_HOSTNAME` SNI.
+  `https://proxy:443` with `PRODUCTION_HOSTNAME` SNI over the `egress`
+  `host-gateway` path; verify `egress` attachment if it fails.
 - **WAHA reconnect:** do not enable a public WAHA dashboard or log QR/session
   material. With owner approval, stop the WhatsApp worker to prevent concurrent
   sends, use the approved private/internal repair path for WAHA session status,

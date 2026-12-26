@@ -396,11 +396,14 @@ services:
     logging: *prod-logging
     networks: [edge, backend]
 
-  # WS5 internal observability stack. All services are backend-only, digest
-  # pinned, unpublished, and rotate logs via x-prod-logging. Prometheus and
-  # Alertmanager use ephemeral container storage (no new named volume, no change
-  # to WS2 backup scope); textfile metrics are a read-only host bind mount
-  # written by the WS5 backup hook/wrapper. See OBSERVABILITY.md.
+  # WS5 internal observability stack. All services run on the internal backend
+  # network, are digest pinned, unpublished, and rotate logs via x-prod-logging.
+  # Only alertmanager and blackbox-exporter also join the dedicated non-internal
+  # egress bridge: alertmanager needs outbound SMTP and blackbox-exporter needs
+  # a host-gateway route for the public TLS probe. No other service joins egress.
+  # Prometheus and Alertmanager use ephemeral container storage (no new named
+  # volume, no change to WS2 backup scope); textfile metrics are a read-only host
+  # bind mount written by the WS5 backup hook/wrapper. See OBSERVABILITY.md.
   prometheus:
     image: ${PROMETHEUS_IMAGE:?set PROMETHEUS_IMAGE}
     restart: unless-stopped
@@ -459,7 +462,7 @@ services:
     expose:
       - "9093"
     logging: *prod-logging
-    networks: [backend]
+    networks: [backend, egress]
 
   node-exporter:
     image: ${NODE_EXPORTER_IMAGE:?set NODE_EXPORTER_IMAGE}
@@ -496,8 +499,9 @@ services:
       - --web.listen-address=:9115
     environment:
       PRODUCTION_HOSTNAME: ${PRODUCTION_HOSTNAME:?set PRODUCTION_HOSTNAME}
-    # Stay on backend only while resolving proxy:443 through the host-published
-    # ingress port for the TLS certificate probe.
+    # backend serves internal readiness/API/web/ADK probes; egress provides the
+    # reachable host-gateway route to the host-published proxy:443 TLS endpoint.
+    # Do not attach the public edge network or publish a monitor port.
     extra_hosts:
       - "proxy:host-gateway"
     volumes:
@@ -506,7 +510,7 @@ services:
     expose:
       - "9115"
     logging: *prod-logging
-    networks: [backend]
+    networks: [backend, egress]
 
   # One-shot production bootstrap; opt in explicitly with --profile bootstrap.
   # Supply one-time AUTH_BOOTSTRAP_* values in the root-only production env
@@ -583,3 +587,6 @@ networks:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-backend"
     driver: bridge
     internal: true
+  egress:
+    name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-egress"
+    driver: bridge

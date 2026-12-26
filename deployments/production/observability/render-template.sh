@@ -72,8 +72,8 @@ while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
       ;;
     ALERT_SMTP_USERNAME|ALERT_SMTP_PASSWORD)
       case "$value" in
-        *'"'*|*'\'*)
-          echo "$key must not contain double quotes or backslashes" >&2
+        *'"'*|*'\'*|*'$'*)
+          echo "$key must not contain double quotes, backslashes, or dollar signs" >&2
           exit 1
           ;;
       esac

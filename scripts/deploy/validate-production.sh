@@ -129,6 +129,8 @@ jq -e '
     ["443->443","80->80"] and
   (.networks.backend.internal == true) and
   (.networks.edge != null) and
+  (.networks.egress != null) and
+  ((.networks.egress.internal // false) == false) and
   ([.services | to_entries[] | select(.key != "proxy") |
     (.value.networks // {}) | has("edge")] | any) and
   (.services.proxy.networks | has("edge")) and
@@ -195,9 +197,11 @@ jq -e '
   (.services["whatsapp-worker"].environment.METRICS_ADDR == ":9090") and
   (.services.api.environment.HTTP_ADDR == ":8080") and
   (.services.prometheus.networks | keys) == ["backend"] and
-  (.services.alertmanager.networks | keys) == ["backend"] and
+  (.services.alertmanager.networks | keys | sort) == ["backend","egress"] and
   (.services["node-exporter"].networks | keys) == ["backend"] and
-  (.services["blackbox-exporter"].networks | keys) == ["backend"] and
+  (.services["blackbox-exporter"].networks | keys | sort) == ["backend","egress"] and
+  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
+    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
   (.services.prometheus.ports == null) and
   (.services.alertmanager.ports == null) and
   (.services["node-exporter"].ports == null) and
@@ -268,9 +272,15 @@ jq -e '
   (.services.recovery.environment | has("AUTH_RECOVERY_TOKEN_EXPECTED")) and
   (.services.recovery.environment | has("AUTH_RECOVERY_OPERATION_ID")) and
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
+  (.networks.egress != null) and
+  ((.networks.egress.internal // false) == false) and
+  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
+    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    select(((.value.networks // {}) | has("edge")))] | any) and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.ports // []) | length) > 0)] | length) == 0
-' "$RENDERED_ALL" >/dev/null || fail "bootstrap/recovery profile assertions failed"
+ ' "$RENDERED_ALL" >/dev/null || fail "bootstrap/recovery profile assertions failed"
 
 # Caddy proxy invariants.
 for required in \
@@ -386,5 +396,5 @@ if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
  echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
  echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
  echo "PASS: release workflow is manual, protected, master-only, digest-recording, and non-push triggered"
- echo "PASS: observability services are backend-only, digest-pinned, log-rotated, and expose no host ports"
+ echo "PASS: observability services are internal backend-only except alertmanager/blackbox-exporter egress, digest-pinned, log-rotated, and expose no host ports"
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"

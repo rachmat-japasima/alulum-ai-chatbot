@@ -70,6 +70,12 @@ fi
 if ( ALERT_SMTP_PORT=abc; render_alertmanager "$TMP/render/bad-port.yml" ) >/dev/null 2>&1; then
   fail "render-template accepted non-numeric SMTP port"
 fi
+if ( ALERT_SMTP_USERNAME='selftest$user'; render_alertmanager "$TMP/render/bad-dollar-user.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted dollar sign in SMTP username"
+fi
+if ( ALERT_SMTP_PASSWORD='selftest$secret'; render_alertmanager "$TMP/render/bad-dollar-pass.yml" ) >/dev/null 2>&1; then
+  fail "render-template accepted dollar sign in SMTP password"
+fi
 if ( ALERT_SMTP_FROM=not-an-email; render_alertmanager "$TMP/render/bad-from.yml" ) >/dev/null 2>&1; then
   fail "render-template accepted invalid SMTP from address"
 fi
@@ -105,7 +111,46 @@ sed 's/^ALERT_SMTP_HOST=.*/ALERT_SMTP_HOST=__OWNER_SMTP_HOST__/' "$ALERT_VALID" 
 if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-placeholder.env" ) >/dev/null 2>&1; then
   fail "production alert validator accepted placeholder SMTP host"
 fi
+sed 's/^ALERT_SMTP_USERNAME=.*/ALERT_SMTP_USERNAME=selftest$user/' "$ALERT_VALID" > "$TMP/alert-dollar-user.env"
+chmod 600 "$TMP/alert-dollar-user.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-dollar-user.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted dollar sign in SMTP username"
+fi
+sed 's/^ALERT_SMTP_PASSWORD=.*/ALERT_SMTP_PASSWORD=selftest$secret/' "$ALERT_VALID" > "$TMP/alert-dollar-pass.env"
+chmod 600 "$TMP/alert-dollar-pass.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-dollar-pass.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted dollar sign in SMTP password"
+fi
+echo "PASS: selftest rejects dollar signs in SMTP auth values"
 echo "PASS: production alert validator accepts dummy SMTP and fails closed on insecure/placeholder config"
+
+# Egress exposure check: backend stays internal; only alertmanager and
+# blackbox-exporter join the non-internal egress bridge.
+COMPOSE="$ROOT/deployments/production/docker-compose.yml"
+NET_MEMBERSHIP="$(awk '
+  /^  [A-Za-z0-9_-]+:$/ { svc=$1; sub(/:$/, "", svc); next }
+  /^    networks: \[/ {
+    line=$0
+    sub(/^    networks: \[/, "", line)
+    sub(/\].*/, "", line)
+    n=split(line, nets, /, */)
+    for (i=1; i<=n; i++) print svc " " nets[i]
+  }
+' "$COMPOSE" | sort -u)"
+if ! grep -qx 'alertmanager egress' <<<"$NET_MEMBERSHIP" \
+  || ! grep -qx 'blackbox-exporter egress' <<<"$NET_MEMBERSHIP"; then
+  fail "egress network is missing alertmanager or blackbox-exporter"
+fi
+if [ "$(grep ' egress$' <<<"$NET_MEMBERSHIP" | awk '{print $1}' | sort | tr '\n' ' ')" != "alertmanager blackbox-exporter " ]; then
+  fail "egress network has unexpected service membership"
+fi
+if ! awk '/^  backend:$/{in_backend=1; next} in_backend && /^  [a-z]/ {exit} in_backend && /internal: true/ {found=1} END {exit !found}' "$COMPOSE"; then
+  fail "backend network is not internal: true"
+fi
+if awk '/^  egress:$/{in_egress=1; next} in_egress && /^  [a-z]/ {exit} in_egress && /internal: true/ {found=1} END {exit found?0:1}' "$COMPOSE"; then
+  fail "egress network must not be internal"
+fi
+echo "PASS: selftest confirms limited egress membership and internal backend"
 
 # Backup failure hook contract + textfile metric.
 HOOK_OUT="$(bash "$ROOT/scripts/observability/backup-failure-hook.sh" backup selftest-run selftest-step 9)"
