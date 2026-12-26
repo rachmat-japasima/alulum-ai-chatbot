@@ -1,0 +1,48 @@
+# Alertmanager native email SMTP receiver template. Owner-supplied SMTP and
+# on-call placeholders are rendered inside the container from root-only runtime
+# env values; never commit or log the rendered credentials.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: "owner-email-__ALERT_ONCALL_NAME__"
+  group_by:
+    - alertname
+    - service
+    - severity
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: "owner-email-__ALERT_ONCALL_NAME__"
+      repeat_interval: 1h
+
+inhibit_rules:
+  # Paired critical/warning rules carry the same inhibit_group and Prometheus
+  # instance labels (for example root_disk, host_memory, public_tls,
+  # scrape_target, agent_runtime_ready, waha_status, api_monitoring). Matching
+  # on those labels suppresses the warning while its critical pair is firing.
+  - source_matchers:
+      - severity="critical"
+      - inhibit_group=~".+"
+    target_matchers:
+      - severity="warning"
+      - inhibit_group=~".+"
+    equal:
+      - inhibit_group
+      - instance
+
+receivers:
+  - name: "owner-email-__ALERT_ONCALL_NAME__"
+    email_configs:
+      - to: "__ALERT_SMTP_TO__"
+        from: "__ALERT_SMTP_FROM__"
+        smarthost: "__ALERT_SMTP_HOST__:__ALERT_SMTP_PORT__"
+        auth_username: "__ALERT_SMTP_USERNAME__"
+        auth_password: "__ALERT_SMTP_PASSWORD__"
+        require_tls: __ALERT_SMTP_REQUIRE_TLS__
+        tls_config:
+          insecure_skip_verify: false
+        send_resolved: true

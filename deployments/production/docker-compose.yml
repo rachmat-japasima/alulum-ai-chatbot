@@ -178,8 +178,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
       migrate:
         condition: service_completed_successfully
       auth-migrate:
@@ -190,6 +188,7 @@ services:
       timeout: 3s
       retries: 12
       start_period: 15s
+    stop_grace_period: 20s
     logging: *prod-logging
     networks: [backend]
 
@@ -206,6 +205,7 @@ services:
       KNOWLEDGE_WORKER_INTERVAL: 2s
       KNOWLEDGE_WORKER_LEASE: 60s
       KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: 10s
+      METRICS_ADDR: ":9090"
       <<: *prod-knowledge-env
     volumes:
       - knowledgedata:/var/lib/alulum/knowledge
@@ -215,12 +215,12 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "test -w \"$${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}\""]
+      test: ["CMD", "/app/knowledge-worker", "healthcheck"]
       interval: 10s
-      timeout: 3s
+      timeout: 10s
       retries: 12
       start_period: 10s
-    stop_grace_period: 15s
+    stop_grace_period: 60s
     logging: *prod-logging
     networks: [backend]
 
@@ -246,6 +246,7 @@ services:
       KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: 200ms
       VOYAGE_API_KEY: ""
       NEURALWATT_API_KEY: ""
+      METRICS_ADDR: ":9090"
     depends_on:
       postgres:
         condition: service_healthy
@@ -257,7 +258,7 @@ services:
       timeout: 10s
       retries: 12
       start_period: 10s
-    stop_grace_period: 15s
+    stop_grace_period: 170s
     logging: *prod-logging
     networks: [backend]
 
@@ -282,8 +283,9 @@ services:
       WHATSAPP_WORKER_INTERVAL: 2s
       WHATSAPP_WORKER_LEASE: 30s
       WHATSAPP_WORKER_RETRY_INTERVAL: 5s
-      WHATSAPP_WORKER_SHUTDOWN_TIMEOUT: 10s
+      WHATSAPP_WORKER_SHUTDOWN_TIMEOUT: 25s
       WHATSAPP_WORKER_MAX_ATTEMPTS: "5"
+      METRICS_ADDR: ":9090"
     depends_on:
       postgres:
         condition: service_healthy
@@ -295,7 +297,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
-    stop_grace_period: 15s
+    stop_grace_period: 30s
     logging: *prod-logging
     networks: [backend]
 
@@ -364,7 +366,7 @@ services:
       auth-migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -393,6 +395,135 @@ services:
       start_period: 30s
     logging: *prod-logging
     networks: [edge, backend]
+
+  # WS5 internal observability stack. All services run on the internal backend
+  # network, are digest pinned, unpublished, and rotate logs via x-prod-logging.
+  # Only alertmanager and blackbox-exporter also join the dedicated non-internal
+  # egress bridge: alertmanager needs outbound SMTP and blackbox-exporter needs
+  # a host-gateway route for the public TLS probe. No other service joins egress.
+  # Prometheus and Alertmanager use ephemeral container storage (no new named
+  # volume, no change to WS2 backup scope); textfile metrics are a read-only host
+  # bind mount written by the WS5 backup hook/wrapper. See OBSERVABILITY.md.
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:?set PROMETHEUS_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/prometheus/render-template.sh"]
+    command:
+      - /etc/prometheus/prometheus.yml
+      - /tmp/prometheus.yml
+      - __AGENT_GO_INTERNAL_TOKEN__
+      - AGENT_GO_INTERNAL_TOKEN
+      - __AGENT_RUNTIME_SERVICE_TOKEN__
+      - AGENT_RUNTIME_SERVICE_TOKEN
+      - --
+      - /bin/prometheus
+      - --config.file=/tmp/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.listen-address=:9090
+    environment:
+      AGENT_GO_INTERNAL_TOKEN: ${AGENT_GO_INTERNAL_TOKEN:?set AGENT_GO_INTERNAL_TOKEN}
+      AGENT_RUNTIME_SERVICE_TOKEN: ${AGENT_RUNTIME_SERVICE_TOKEN:?set AGENT_RUNTIME_SERVICE_TOKEN}
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/render-template.sh:/etc/prometheus/render-template.sh:ro
+    expose:
+      - "9090"
+    logging: *prod-logging
+    networks: [backend]
+
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:?set ALERTMANAGER_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/alertmanager/render-template.sh"]
+    command:
+      - /etc/alertmanager/alertmanager.yml.tmpl
+      - /tmp/alertmanager.yml
+      - __ALERT_ONCALL_NAME__
+      - ALERT_ONCALL_NAME
+      - __ALERT_SMTP_HOST__
+      - ALERT_SMTP_HOST
+      - __ALERT_SMTP_PORT__
+      - ALERT_SMTP_PORT
+      - __ALERT_SMTP_FROM__
+      - ALERT_SMTP_FROM
+      - __ALERT_SMTP_TO__
+      - ALERT_SMTP_TO
+      - __ALERT_SMTP_USERNAME__
+      - ALERT_SMTP_USERNAME
+      - __ALERT_SMTP_PASSWORD__
+      - ALERT_SMTP_PASSWORD
+      - __ALERT_SMTP_REQUIRE_TLS__
+      - ALERT_SMTP_REQUIRE_TLS
+      - "--"
+      - /bin/alertmanager
+      - --config.file=/tmp/alertmanager.yml
+      - --storage.path=/alertmanager
+    environment:
+      ALERT_ONCALL_NAME: ${ALERT_ONCALL_NAME:?set ALERT_ONCALL_NAME}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:?set ALERT_SMTP_HOST}
+      ALERT_SMTP_PORT: ${ALERT_SMTP_PORT:?set ALERT_SMTP_PORT}
+      ALERT_SMTP_FROM: ${ALERT_SMTP_FROM:?set ALERT_SMTP_FROM}
+      ALERT_SMTP_TO: ${ALERT_SMTP_TO:?set ALERT_SMTP_TO}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:?set ALERT_SMTP_USERNAME}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:?set ALERT_SMTP_PASSWORD}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:?set ALERT_SMTP_REQUIRE_TLS}
+    volumes:
+      - ./observability/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./observability/render-template.sh:/etc/alertmanager/render-template.sh:ro
+    expose:
+      - "9093"
+    logging: *prod-logging
+    networks: [backend, egress]
+
+  node-exporter:
+    image: ${NODE_EXPORTER_IMAGE:?set NODE_EXPORTER_IMAGE}
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/host/textfile
+      - --web.listen-address=:9100
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro,rslave
+      - ./observability/textfile:/host/textfile:ro
+    expose:
+      - "9100"
+    logging: *prod-logging
+    networks: [backend]
+
+  blackbox-exporter:
+    image: ${BLACKBOX_EXPORTER_IMAGE:?set BLACKBOX_EXPORTER_IMAGE}
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/blackbox-exporter/render-template.sh"]
+    command:
+      - /etc/blackbox-exporter/blackbox.yml.tmpl
+      - /tmp/blackbox.yml
+      - __PRODUCTION_HOSTNAME__
+      - PRODUCTION_HOSTNAME
+      - "--"
+      - /bin/blackbox_exporter
+      - --config.file=/tmp/blackbox.yml
+      - --web.listen-address=:9115
+    environment:
+      PRODUCTION_HOSTNAME: ${PRODUCTION_HOSTNAME:?set PRODUCTION_HOSTNAME}
+    # backend serves internal readiness/API/web/ADK probes; egress provides the
+    # reachable host-gateway route to the host-published proxy:443 TLS endpoint.
+    # Do not attach the public edge network or publish a monitor port.
+    extra_hosts:
+      - "proxy:host-gateway"
+    volumes:
+      - ./observability/blackbox.yml.tmpl:/etc/blackbox-exporter/blackbox.yml.tmpl:ro
+      - ./observability/render-template.sh:/etc/blackbox-exporter/render-template.sh:ro
+    expose:
+      - "9115"
+    logging: *prod-logging
+    networks: [backend, egress]
 
   # One-shot production bootstrap; opt in explicitly with --profile bootstrap.
   # Supply one-time AUTH_BOOTSTRAP_* values in the root-only production env
@@ -469,3 +600,6 @@ networks:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-backend"
     driver: bridge
     internal: true
+  egress:
+    name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-egress"
+    driver: bridge

@@ -512,9 +512,18 @@ jq -e '
   .volumes.knowledgedata.name == "alulum-local-core-knowledgedata" and
   (.volumes | length == 4) and
   ((.volumes | has("wahasessiondata")) | not) and
-  ((.services | has("waha-real")) | not)
+  ((.services | has("waha-real")) | not) and
+  ((.services.web.healthcheck.test | tostring) | contains("/api/health/live")) and
+  (((.services.web.healthcheck.test | tostring) | contains("/api/health/ready")) | not) and
+  ((.services.api.depends_on | has("redis")) | not) and
+  (.services.api.stop_grace_period == "20s") and
+  ((.services.api.healthcheck.test | tostring) | contains("/health/ready")) and
+  (.services.api.environment.REDIS_URL != "") and
+  (.services.redis.healthcheck != null) and
+  ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
+  (((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/live")) | not)
 ' < <("${COMPOSE[@]}" config --format json) >/dev/null \
-  || fail "compose project, network, or volume names are not explicit or default config contains real-WAHA resources"
+  || fail "compose project, network, volume names, API Redis/grace, ADK readiness, or web liveness healthcheck drifted"
 jq -e --arg backend "$KNOWLEDGE_ROOT" '
   . as $root |
   (.services["knowledge-worker"] != null) and
@@ -525,15 +534,16 @@ jq -e --arg backend "$KNOWLEDGE_ROOT" '
   ((.services["knowledge-worker"].depends_on | has("redis")) | not) and
   ((.services["knowledge-worker"].environment | has("REDIS_URL")) | not) and
   (((.services["knowledge-worker"].ports // []) | length) == 0) and
-  (.services["knowledge-worker"].stop_grace_period == "15s") and
-  (.services["knowledge-worker"].healthcheck != null) and
+  (.services["knowledge-worker"].stop_grace_period == "60s" or .services["knowledge-worker"].stop_grace_period == "1m0s") and
+  (.services["knowledge-worker"].healthcheck.test == ["CMD", "/app/knowledge-worker", "healthcheck"]) and
+  (.services["knowledge-worker"].healthcheck.timeout == "10s") and
   ((.services.api.volumes // []) | any(.source == "knowledgedata" and .target == $backend)) and
   ((.services["knowledge-worker"].volumes // []) | any(.source == "knowledgedata" and .target == $backend)) and
   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_OWNER != "") and
-  (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_BATCH != "") and
+  (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_BATCH == "5") and
   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_INTERVAL != "") and
   (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_LEASE != "") and
-  (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT != "") and
+  (.services["knowledge-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "10s") and
   (["KNOWLEDGE_STORAGE_DRIVER", "KNOWLEDGE_STORAGE_LOCAL_ROOT",
     "KNOWLEDGE_MAX_FILE_BYTES", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES",
     "KNOWLEDGE_MAX_EXTRACTION_BYTES", "KNOWLEDGE_MAX_EXTRACTION_RUNES",
@@ -560,7 +570,7 @@ jq -e '
   ((.services["knowledge-embedding-worker"].environment | has("REDIS_URL")) | not) and
   ((.services["knowledge-embedding-worker"].volumes // []) | length == 0) and
   ((.services["knowledge-embedding-worker"].ports // []) | length == 0) and
-  (.services["knowledge-embedding-worker"].stop_grace_period == "15s") and
+  (.services["knowledge-embedding-worker"].stop_grace_period == "170s" or .services["knowledge-embedding-worker"].stop_grace_period == "2m50s") and
   (.services["knowledge-embedding-worker"].healthcheck.test == ["CMD", "/app/knowledge-embedding-worker", "healthcheck"]) and
   (.services["knowledge-embedding-worker"].healthcheck.timeout == "10s") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
@@ -614,7 +624,7 @@ jq -e '
   ((.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET")) | not) and
   ((.services["whatsapp-worker"].environment | has("WAHA_CONTROL_TOKEN")) | not) and
   (((.services["whatsapp-worker"].ports // []) | length) == 0) and
-  (.services["whatsapp-worker"].stop_grace_period == "15s") and
+  (.services["whatsapp-worker"].stop_grace_period == "30s") and
   (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
   (.services.api.environment.WAHA_WEBHOOK_SECRET != "") and
   (.services.api.environment.WAHA_SESSION == "default") and
@@ -636,7 +646,7 @@ jq -e '
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_INTERVAL == "2s") and
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_LEASE == "30s") and
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_RETRY_INTERVAL == "5s") and
-  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "10s") and
+  (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_SHUTDOWN_TIMEOUT == "25s") and
   (.services["whatsapp-worker"].environment.WHATSAPP_WORKER_MAX_ATTEMPTS == "5") and
   (.services["whatsapp-worker"].environment.WAHA_HTTP_TIMEOUT == "10s") and
   ((.services.web.environment | with_entries(select(.key | startswith("WAHA_"))) | length) == 0) and
@@ -809,13 +819,21 @@ wait_http http://127.0.0.1:18080/health/ready "API /health/ready"
 "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready | jq -e '.status == "ready"' >/dev/null \
   || fail "ADK /health/ready via the Compose network failed"
 pass "ADK liveness/readiness reachable from Go over the Compose network"
+wait_http http://127.0.0.1:13000/api/health/live "web /api/health/live"
+curl -fsS http://127.0.0.1:13000/api/health/live | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/live body drifted"
+wait_http http://127.0.0.1:13000/api/health/ready "web /api/health/ready"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted"
+pass "web liveness and readiness endpoints pass"
 if [ -n "$EVIDENCE_DIR" ]; then
   {
     printf 'api_live: '; curl -fsS http://127.0.0.1:18080/health/live || echo unavailable
     printf 'api_ready: '; curl -fsS http://127.0.0.1:18080/health/ready || echo unavailable
     printf 'adk_live: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/live || echo unavailable
     printf 'adk_ready: '; "${COMPOSE[@]}" exec -T api wget -qO- http://agent-runtime:8081/health/ready || echo unavailable
-    printf 'web: '; curl -fsS http://127.0.0.1:13000/api/health || echo unavailable
+    printf 'web_live: '; curl -fsS http://127.0.0.1:13000/api/health/live || echo unavailable
+    printf 'web_ready: '; curl -fsS http://127.0.0.1:13000/api/health/ready || echo unavailable
   } > "$EVIDENCE_DIR/health.txt"
 fi
 
@@ -880,7 +898,9 @@ pass "create/read conversation round-trip works through the web BFF"
 
 "${COMPOSE[@]}" restart api agent-runtime web >/dev/null
 wait_http http://127.0.0.1:18080/health/ready "API readiness after restart"
-wait_http http://127.0.0.1:13000/api/health "web health after restart"
+wait_http http://127.0.0.1:13000/api/health/ready "web readiness after restart"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted after restart"
 curl -fsS -b "$COOKIE" "http://localhost:13000/api/v1/conversations/$CONVERSATION_ID" \
   | jq -e --arg id "$CONVERSATION_ID" '.data.id == $id' >/dev/null \
   || fail "conversation marker did not survive restart"
@@ -889,7 +909,9 @@ pass "marker survives docker compose restart"
 "${COMPOSE[@]}" stop >/dev/null
 "${COMPOSE[@]}" start >/dev/null
 wait_http http://127.0.0.1:18080/health/ready "API readiness after stop/start"
-wait_http http://127.0.0.1:13000/api/health "web health after stop/start"
+wait_http http://127.0.0.1:13000/api/health/ready "web readiness after stop/start"
+curl -fsS http://127.0.0.1:13000/api/health/ready | jq -e '. == {"status":"ok"}' >/dev/null \
+  || fail "web /api/health/ready body drifted after stop/start"
 curl -fsS -b "$COOKIE" "http://localhost:13000/api/v1/conversations/$CONVERSATION_ID" \
   | jq -e --arg id "$CONVERSATION_ID" '.data.id == $id' >/dev/null \
   || fail "conversation marker did not survive stop/start"

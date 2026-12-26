@@ -29,6 +29,9 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   workflow; builds/pushes immutable app images, records exact candidate SHA and
   digests, and invokes host deploy/rollback only after the `production`
   environment gate.
+- `RELEASE-ACCEPTANCE.md` — WS7 owner-facing Gate 6 release acceptance, bounded
+  live-smoke control sheet, rollback policy reference, and written waiver
+  register template (status NOT APPROVED).
 - `BACKUP-RESTORE.md` — WS2 encrypted backup/restore, retention, restore drill,
   Redis policy, R2-vs-filesystem decision, and owner-input runbook (Gate 6
   remains closed).
@@ -44,11 +47,15 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   PostgreSQL, Redis, API, agent-runtime, WAHA, workers, and one-shot jobs
   publish **no host ports**. Caddy terminates HTTPS and automatically redirects
   HTTP to HTTPS; certificates live in the `caddy-data` volume, not in git.
-- **Networks:** `edge` is the bridge network used by Caddy and by services that
-  need public egress (web, agent-runtime, WAHA). `backend` is an internal
-  bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
-  migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
-  WAHA. No service on `backend` publishes a port.
+ - **Networks:** `edge` is the bridge network used by Caddy and by services that
+   need public egress (web, agent-runtime, WAHA). `backend` is an internal
+   bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
+   migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
+   WAHA. `egress` is a dedicated non-internal bridge attached only to
+   `alertmanager` (outbound email SMTP) and `blackbox-exporter` (host-gateway
+   path for the public TLS probe); it does not carry PostgreSQL, Redis, API,
+   ADK, WAHA, Prometheus, or node-exporter. All observability services still
+   publish no host ports, and no service on `backend` publishes a port.
 - **Trusted proxies and ingress identity:** Caddy trusts only the
   owner-supplied `CADDY_TRUSTED_PROXIES` (`trusted_proxies static`), deletes
   browser-supplied `X-Alulum-Ingress-Secret` / `X-Alulum-Client-IP`, then
@@ -84,7 +91,7 @@ in GitHub repository/environment configuration:
 | Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE`, `WAHA_IMAGE`, `WAHA_ENGINE` | Owner-pinned immutable digests and WAHA engine matching the chosen image; never use mutable tags in production. |
 | Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
 | Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); HTTPS email webhook and approved sender identity; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
-| Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components. |
+| Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Owner-supplied WAHA API key/session and independent webhook HMAC secret; QR pairing is a separate owner-approved live step. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
@@ -126,9 +133,11 @@ in GitHub repository/environment configuration:
    live data or blindly restore over a dirty database.
 7. **Auth/worker/observability prerequisites:** D4 worker/readiness contracts
    (including agent-runtime contract packaging and Redis readiness decision),
-   D5 alert/monitoring channel and named owner, and WS6 dead-letter recovery
-   procedure must be ready; live WAHA/provider/email smoke remains unverified
-   until separately approved (D7/D10).
+   D5 alert/monitoring channel and named owner, and the WS6 dead-letter
+   recovery procedure/operator CLI (`/app/dead-letter`, alerts and runbook)
+   must be ready; WS6 tooling is reviewable code on branch only (Gate 6 closed,
+   no deployment); live WAHA/provider/email smoke remains unverified until
+   separately approved (D7/D10).
 8. **GitHub protection:** owner creates the GitHub Environment `production`
    with required reviewers (and deployment branch restriction to `master`),
    sets repository variables/secrets above, and confirms branch protection.
@@ -282,8 +291,11 @@ exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
 - WS2/WS3: verified backup/restore drill (`BACKUP-RESTORE.md`) and migration 16
   maintenance/rehearsal policy (`MIGRATION-000016-REHEARSAL.md`) must exist
   before first deploy.
-- WS5/WS6: monitoring/alert channel + owner, dead-letter requeue/recovery
-  tooling and alerts.
+- WS5/WS6: monitoring/alert channel + owner; observability stack, WS6
+  dead-letter `/app/dead-letter` operator CLI, dead-letter alerts and triage
+  runbook are in the repo as reviewable code only (Gate 6 closed, not
+  deployed). Owner approval is still required for SMTP activation, the
+  synthetic test alert, and any production dead-letter action.
 - WS7: bounded live WAHA/LLM/email/admin smoke approvals and evidence.
 - **Gate 6 owner approval** and any owner waivers remain closed until signed in
   the Gate 6 record; this directory must not be applied from a code merge alone.

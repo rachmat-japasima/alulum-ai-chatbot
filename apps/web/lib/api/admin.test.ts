@@ -78,11 +78,39 @@ test("monitoring parser accepts healthy and partial snapshots and keeps embeddin
   const healthy = parseMonitoringSnapshotBody(fixture("monitoring-snapshot.json"));
   assert.equal(healthy.status, "ok");
   assert.equal(healthy.components.embedding.mode, "fts_only");
+  assert.equal(healthy.components.queues.inbound.counts.dead_lettered, 0);
+  assert.equal(healthy.components.queues.inbound.oldest_dead_letter_age_seconds, null);
+  assert.equal(healthy.components.queues.outbox.counts.dead_lettered, 0);
+  assert.equal(healthy.components.queues.outbox.oldest_dead_letter_age_seconds, null);
   const partial = parseMonitoringSnapshotBody(fixture("monitoring-partial.json"));
   assert.equal(partial.status, "partial");
   assert.equal(partial.components.redis.status, "unavailable");
   assert.equal(partial.components.queues.inbound.error_code, "QUEUE_AGGREGATE_FAILED");
+  assert.equal(partial.components.queues.inbound.counts.dead_lettered, 0);
+  assert.equal(partial.components.queues.inbound.oldest_dead_letter_age_seconds, null);
+  assert.equal(partial.components.queues.outbox.counts.dead_lettered, 0);
+  assert.equal(partial.components.queues.outbox.oldest_dead_letter_age_seconds, null);
   assert.equal(partial.components.provider.error_code, "PROVIDER_STATUS_UNAVAILABLE");
+});
+
+test("monitoring parser rejects missing or malformed dead-letter fields", () => {
+  const missingCount = fixture("monitoring-snapshot.json") as {
+    data: { components: { queues: { inbound: { counts: Record<string, unknown> } } } };
+  };
+  delete missingCount.data.components.queues.inbound.counts.dead_lettered;
+  assert.throws(() => parseMonitoringSnapshotBody(missingCount));
+
+  const missingAge = fixture("monitoring-snapshot.json") as {
+    data: { components: { queues: { outbox: Record<string, unknown> } } };
+  };
+  delete missingAge.data.components.queues.outbox.oldest_dead_letter_age_seconds;
+  assert.throws(() => parseMonitoringSnapshotBody(missingAge));
+
+  const malformedAge = fixture("monitoring-partial.json") as {
+    data: { components: { queues: { inbound: Record<string, unknown> } } };
+  };
+  malformedAge.data.components.queues.inbound.oldest_dead_letter_age_seconds = "bad";
+  assert.throws(() => parseMonitoringSnapshotBody(malformedAge));
 });
 
 test("owner conversation parser retains additive handling fields", () => {

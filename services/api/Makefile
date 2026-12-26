@@ -17,7 +17,7 @@ test-integration:
 check: fmt vet test
 
 build:
-	go build ./cmd/api ./cmd/migrate
+	go build ./cmd/api ./cmd/migrate ./cmd/dead-letter
 
 migrate-up:
 	go run ./cmd/migrate -direction up

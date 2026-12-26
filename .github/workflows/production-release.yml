@@ -203,11 +203,16 @@ jobs:
           ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" <<'REMOTE'
           set -euo pipefail
           deploy_dir="$1"
-          install -d -m 700 "$deploy_dir" "$deploy_dir/releases" "$deploy_dir/scripts/deploy"
+          install -d -m 700 "$deploy_dir" "$deploy_dir/releases" "$deploy_dir/scripts/deploy" \
+            "$deploy_dir/observability" "$deploy_dir/observability/textfile" \
+            "$deploy_dir/scripts/observability"
+          chmod 755 "$deploy_dir/observability/textfile"
           REMOTE
 
           scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
           scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
+          scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
+          scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
 
           : > "$RECORD_FILE"
           chmod 600 "$RECORD_FILE"

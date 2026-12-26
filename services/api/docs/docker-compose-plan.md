@@ -18,7 +18,7 @@ Persist PostgreSQL data in a named volume. Do not publish port 5432. Backups mus
 
 ## Redis
 
-Persist only transient cache, locks, and future queue state. Do not treat Redis as conversation or execution truth. The current API ping-checks Redis for readiness but does not implement Asynq or queue processing in this phase.
+Persist only transient cache, locks, and future queue state. Do not treat Redis as conversation or execution truth. The API does not ping Redis at startup and `/health/ready` covers PostgreSQL plus the exact migration schema only; a Redis outage is reported through the monitoring snapshot as degraded and must not fail auth-first readiness. The API does not implement Asynq or queue processing in this phase.
 
 ## Health and startup order
 

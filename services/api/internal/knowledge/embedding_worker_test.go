@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/embedding"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/observability"
 )
 
 type fakeEmbeddingQueue struct {
@@ -409,9 +410,11 @@ func TestEmbeddingWorkerDisabledDoesNotClaimOrCallProvider(t *testing.T) {
 		providerCalls++
 		return [][]float32{workerTestVector(0)}, nil
 	}}
+	metrics := observability.NewWorkerMetrics()
+	tracker := metrics.Tracker("knowledge-embedding-worker", true)
 	worker, err := NewEmbeddingWorker(queue, embedding.NewFakeProviders(map[string]embedding.Embedder{profile.ID: embedder}), EmbeddingWorkerOptions{
 		Owner: "embedding-worker-disabled", Batch: 4, Lease: time.Minute,
-		Interval: time.Millisecond, ShutdownTimeout: time.Second, Enabled: false,
+		Interval: time.Millisecond, ShutdownTimeout: time.Second, Enabled: false, Metrics: tracker,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -430,6 +433,17 @@ func TestEmbeddingWorkerDisabledDoesNotClaimOrCallProvider(t *testing.T) {
 	if len(queue.prepareInputs) != 0 || len(queue.completeInputs) != 0 || len(queue.failInputs) != 0 || len(queue.releaseInputs) != 0 {
 		t.Fatalf("disabled worker touched leases: prepare=%d complete=%d fail=%d release=%d",
 			len(queue.prepareInputs), len(queue.completeInputs), len(queue.failInputs), len(queue.releaseInputs))
+	}
+	state := tracker.State()
+	if state.Enabled || state.Cycles != 0 || state.Errors != 0 || !state.LastSuccess.IsZero() {
+		t.Fatalf("disabled worker metrics state = %+v", state)
+	}
+	var out bytes.Buffer
+	if err := observability.WriteExposition(&out, metrics.Samples()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `alulum_worker_enabled{worker="knowledge-embedding-worker"} 0`) {
+		t.Fatalf("disabled embedding worker not reported disabled:\n%s", out.String())
 	}
 }
 
