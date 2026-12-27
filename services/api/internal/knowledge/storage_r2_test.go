@@ -342,6 +342,22 @@ func TestR2ObjectStoreErrorMappingRedactionAndCancellation(t *testing.T) {
 	assertErrorCode(t, store.Check(blockedCtx), CodeStorageUnavailable)
 }
 
+func TestR2ObjectStoreNoSuchBucketIsUnavailable(t *testing.T) {
+	client := newFakeR2Client()
+	store := newR2ObjectStore(client, "bucket", "", DefaultMaxFileBytes)
+	client.statObjectErr = minio.ErrorResponse{Code: minio.NoSuchBucket, StatusCode: http.StatusNotFound}
+	ctx := context.Background()
+	key := validStorageKey("txt")
+	_, err := store.Stat(ctx, key)
+	assertErrorCode(t, err, CodeStorageUnavailable)
+	_, _, err = store.Open(ctx, key)
+	assertErrorCode(t, err, CodeStorageUnavailable)
+	assertErrorCode(t, store.Delete(ctx, key), CodeStorageUnavailable)
+	assertErrorCode(t, mapR2ReadError(minio.ErrorResponse{Code: minio.NoSuchBucket, StatusCode: http.StatusNotFound}, true), CodeStorageUnavailable)
+	assertErrorCode(t, mapR2ReadError(minio.ErrorResponse{Code: "NoSuchObject", StatusCode: http.StatusNotFound}, true), CodeSourceObjectNotFound)
+	assertErrorCode(t, mapR2ReadError(minio.ErrorResponse{StatusCode: http.StatusNotFound}, true), CodeSourceObjectNotFound)
+}
+
 func TestR2ObjectStoreReadOnlyHealthcheck(t *testing.T) {
 	client := newFakeR2Client()
 	store := newR2ObjectStore(client, "bucket", "", DefaultMaxFileBytes)

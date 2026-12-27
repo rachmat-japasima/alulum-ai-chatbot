@@ -377,9 +377,14 @@ func mapR2ReadError(err error, missingOK bool) error {
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		return newKnowledgeError(CodeStorageIntegrityError, "The source object is incomplete.", err)
 	}
-	if response, ok := r2ErrorResponse(err); ok {
-		if missingOK && (response.StatusCode == http.StatusNotFound || response.Code == minio.NoSuchKey || response.Code == "NoSuchObject") {
+	if response, ok := r2ErrorResponse(err); ok && missingOK {
+		switch response.Code {
+		case minio.NoSuchKey, "NoSuchObject":
 			return newKnowledgeError(CodeSourceObjectNotFound, "The source file is missing.", err)
+		case "":
+			if response.StatusCode == http.StatusNotFound {
+				return newKnowledgeError(CodeSourceObjectNotFound, "The source file is missing.", err)
+			}
 		}
 	}
 	return storageUnavailable(err)
