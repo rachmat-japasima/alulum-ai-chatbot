@@ -117,6 +117,18 @@ docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > 
 docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
   --env-file "$ENV_FILE" config --format json > "$RENDERED_ALL"
 
+# Reject a textfile bind target nested under the read-only /host root bind:
+# Docker cannot create/activate a nested mount under a read-only host root and
+# node-exporter fails container init with EROFS.
+if jq -e '
+  any(.services[]? | (.volumes // [])[] | select(type == "object");
+    ((.target // "") | sub("/+$"; "")) as $target |
+    (($target == "/host/textfile") or
+      (($target | startswith("/host/")) and ($target | endswith("/textfile")))))
+' "$RENDERED" >/dev/null; then
+  fail "textfile bind target must not be nested under the read-only /host mount"
+fi
+
 jq -e '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
@@ -220,10 +232,10 @@ jq -e '
   (all(.services.alertmanager.volumes[]; .read_only == true)) and
   (all(.services["blackbox-exporter"].volumes[]; .read_only == true)) and
   (.services["node-exporter"].pid == "host") and
-  ((.services["node-exporter"].command | join(" ")) | contains("--collector.textfile.directory=/host/textfile")) and
-  (.services["node-exporter"].volumes | map(.target) | sort) == ["/host","/host/proc","/host/sys","/host/textfile"] and
+  ((.services["node-exporter"].command | join(" ")) | contains("--collector.textfile.directory=/textfile")) and
+  (.services["node-exporter"].volumes | map(.target) | sort) == ["/host","/host/proc","/host/sys","/textfile"] and
   (all(.services["node-exporter"].volumes[]; .read_only == true)) and
-  (any(.services["node-exporter"].volumes[]; .target == "/host/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
+  (any(.services["node-exporter"].volumes[]; .target == "/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
   (.services.alertmanager.environment.ALERT_ONCALL_NAME == "owner-oncall-dummy") and
   (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.dummy.invalid") and
   (.services.alertmanager.environment.ALERT_SMTP_PORT == "587") and
