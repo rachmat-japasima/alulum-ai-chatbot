@@ -62,7 +62,7 @@ class Config:
         def text(name: str, default: str = "") -> str:
             return (source.get(name) or default).strip()
 
-        def number(name: str, default: float, cast) -> float | int:
+        def number(name: str, default: float, cast, *, allow_zero: bool = False) -> float | int:
             raw = text(name)
             if not raw:
                 return default
@@ -71,7 +71,7 @@ class Config:
             except ValueError:
                 invalid.append(f"invalid:{name}")
                 return default
-            if value <= 0:
+            if value < 0 or (value == 0 and not allow_zero):
                 invalid.append(f"invalid:{name}")
                 return default
             return value
@@ -127,7 +127,7 @@ class Config:
             llm_model=text("AGENT_LLM_MODEL", "deepseek/deepseek-chat"),
             llm_api_base=llm_api_base,
             llm_timeout_seconds=number("AGENT_LLM_TIMEOUT_SECONDS", 30.0, float),
-            llm_max_retries=number("AGENT_LLM_MAX_RETRIES", 2, int),
+            llm_max_retries=number("AGENT_LLM_MAX_RETRIES", 2, int, allow_zero=True),
             llm_streaming=flag("AGENT_LLM_STREAMING", True),
             run_timeout_seconds=number("AGENT_RUN_TIMEOUT_SECONDS", 300.0, float),
             tool_timeout_seconds=number("AGENT_TOOL_TIMEOUT_SECONDS", 10.0, float),
