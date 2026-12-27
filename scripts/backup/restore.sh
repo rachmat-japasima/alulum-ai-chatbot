@@ -13,6 +13,7 @@ OPERATION="restore"
 CURRENT_STEP="startup"
 RUN_ID=""
 BACKUP_DIR=""
+FROM_R2_RUN_ID=""
 TARGET_COMPOSE_FILE=""
 TARGET_ENV_FILE=""
 TARGET_BASE_ENV=""
@@ -33,6 +34,7 @@ trap on_exit EXIT
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --backup-dir) BACKUP_DIR="${2:-}"; shift 2 ;;
+    --from-r2) FROM_R2_RUN_ID="${2:-}"; shift 2 ;;
     --compose-file) TARGET_COMPOSE_FILE="${2:-}"; shift 2 ;;
     --env-file) TARGET_ENV_FILE="${2:-}"; shift 2 ;;
     --base-env-file) TARGET_BASE_ENV="${2:-}"; shift 2 ;;
@@ -45,12 +47,27 @@ done
 [[ -n "$CONFIG_PATH" ]] || fail "BACKUP_CONFIG or --config is required"
 load_backup_config "$CONFIG_PATH"
 validate_common_config
+if [ -n "$BACKUP_DIR" ] && [ -n "$FROM_R2_RUN_ID" ]; then
+  fail "use exactly one of --backup-dir or --from-r2"
+fi
+if [ -n "$FROM_R2_RUN_ID" ]; then
+  [[ "$FROM_R2_RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || fail "backup run id is invalid"
+  CURRENT_STEP="backup_fetch"
+  FETCH_DIR="$(mktemp -d)"
+  chmod 700 "$FETCH_DIR"
+  TEMP_DIRS+=("$FETCH_DIR")
+  r2_fetch_run "$FROM_R2_RUN_ID" "$FETCH_DIR" || fail "R2 backup download failed"
+  BACKUP_DIR="$FETCH_DIR"
+fi
 [[ -n "$BACKUP_DIR" && "$BACKUP_DIR" == /* && "$BACKUP_DIR" != "/" && -d "$BACKUP_DIR" ]] \
-  || fail "backup directory is missing or not an absolute non-root path"
+  || fail "backup directory or --from-r2 is required"
 [[ -n "$TARGET_COMPOSE_FILE" ]] || fail "target compose file is required"
 [[ -n "$TARGET_ENV_FILE" || -n "$TARGET_BASE_ENV" ]] \
   || fail "target env file or base env + release manifest is required"
 RUN_ID="$(basename "$BACKUP_DIR")"
+if [ -n "$FROM_R2_RUN_ID" ]; then
+  RUN_ID="$FROM_R2_RUN_ID"
+fi
 
 CURRENT_STEP="backup_manifest"
 [[ -f "$BACKUP_DIR/manifest.json.enc" && -f "$BACKUP_DIR/manifest.json.enc.sha256" ]] \
@@ -60,9 +77,15 @@ CURRENT_STEP="backup_manifest"
 MANIFEST_JSON="$(decrypt_stream "$BACKUP_DIR/manifest.json.enc")" || fail "backup manifest decryption failed"
 jq -e '.format == 1 and .run_id != "" and .source_project != "" and .postgres != null and .volumes != null and .artifacts != null' \
   >/dev/null <<<"$MANIFEST_JSON" || fail "backup manifest schema is invalid"
-RUN_ID="$(jq -r '.run_id' <<<"$MANIFEST_JSON")"
-[ "$(jq -r '.run_id' <<<"$MANIFEST_JSON")" = "$(basename "$BACKUP_DIR")" ] \
-  || fail "backup directory name does not match manifest run_id"
+MANIFEST_RUN_ID="$(jq -r '.run_id' <<<"$MANIFEST_JSON")"
+[ "$MANIFEST_RUN_ID" = "$RUN_ID" ] \
+  || fail "backup run id does not match manifest run_id"
+if [ -n "$FROM_R2_RUN_ID" ]; then
+  [ "$MANIFEST_RUN_ID" = "$FROM_R2_RUN_ID" ] || fail "downloaded run does not match requested run id"
+else
+  [ "$MANIFEST_RUN_ID" = "$(basename "$BACKUP_DIR")" ] \
+    || fail "backup directory name does not match manifest run_id"
+fi
 
 CURRENT_STEP="backup_artifacts"
 ARTIFACTS_TSV="$(jq -r '.artifacts[] | [.file, .sha256, (.size | tostring)] | @tsv' <<<"$MANIFEST_JSON")" \
@@ -85,6 +108,11 @@ jq -e '.services.postgres != null' >/dev/null <<<"$RENDERED_JSON" \
 SOURCE_PROJECT="$(jq -r '.source_project' <<<"$MANIFEST_JSON")"
 [ "$PROJECT" != "$SOURCE_PROJECT" ] \
   || fail "refusing in-place restore: target project must differ from source project $SOURCE_PROJECT"
+SOURCE_DRIVER="$(jq -r '.knowledge_storage.driver // .r2_decision.knowledge_storage_driver // "fs"' <<<"$MANIFEST_JSON")"
+TARGET_DRIVER="$(jq -r '.services.api.environment.KNOWLEDGE_STORAGE_DRIVER // "fs"' <<<"$RENDERED_JSON")"
+case "$SOURCE_DRIVER" in fs|r2) ;; *) fail "backup manifest knowledge storage driver is invalid" ;; esac
+[ "$SOURCE_DRIVER" = "$TARGET_DRIVER" ] \
+  || fail "restore target knowledge storage driver does not match backup manifest"
 [[ "${CONFIRM_RESTORE_CLEAN_TARGET:-}" == "1" ]] \
   || fail "refusing restore: set CONFIRM_RESTORE_CLEAN_TARGET=1 only for a fresh clean target"
 
@@ -173,4 +201,5 @@ done <<<"$VOLUME_KEYS_TSV"
 echo "restore_verified=1"
 echo "restore_target_project=$PROJECT"
 echo "restore_backup_run_id=$RUN_ID"
+echo "restore_knowledge_storage_driver=$SOURCE_DRIVER"
 echo "restore_redis_policy=recreate-empty-non-authoritative"

@@ -11,7 +11,13 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
 
 - `docker-compose.yml` — production services, private networks, volumes,
   healthchecks, no build contexts, digest-pinned image variables, and opt-in
-  `bootstrap`/`recovery` profiles.
+  `bootstrap`/`recovery` profiles. Filesystem knowledge (`fs`) is the default
+  shape when only this file is used.
+- `docker-compose.r2.yml` — Compose overlay applied automatically when
+  `KNOWLEDGE_STORAGE_DRIVER=r2`. It resets `api`/`knowledge-worker` volumes so
+  the rendered config has no `knowledgedata` top-level volume or local
+  `/var/lib/alulum/knowledge` mount; `docker-compose.yml` plus this overlay is
+  the owner-selected R2 production profile.
 - `Caddyfile` — HTTPS reverse proxy with automatic ACME TLS, HSTS and security
   headers, explicit trusted proxies, ingress header overwrite, and public
   `/internal/*` denial.
@@ -32,11 +38,13 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
 - `RELEASE-ACCEPTANCE.md` — WS7 owner-facing Gate 6 release acceptance, bounded
   live-smoke control sheet, rollback policy reference, and written waiver
   register template (status NOT APPROVED).
-- `BACKUP-RESTORE.md` — WS2 encrypted backup/restore, retention, restore drill,
-  Redis policy, R2-vs-filesystem decision, and owner-input runbook (Gate 6
+- `BACKUP-RESTORE.md` — encrypted backup/restore, separate private R2 backup
+  bucket/prefix, 30-day R2 retention, bounded local staging, checksum
+  verification, restore drill, Redis policy, and owner-input runbook (Gate 6
   remains closed).
-- `backup.env.example` — placeholder-only backup key/offsite/retention/failure
-  hook configuration contract.
+- `backup.env.example` — placeholder-only backup staging, separate R2 backup
+  bucket/prefix/credentials, encryption key, retention, and failure-hook
+  configuration contract (legacy local-archive/rsync keys are rejected).
 - `MIGRATION-000016-REHEARSAL.md` — WS3 controlled maintenance window,
   000016 rehearsal/rollback policy, guarded dirty-state repair, and owner-input
   runbook (Gate 6 remains closed).
@@ -94,6 +102,8 @@ in GitHub repository/environment configuration:
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Owner-supplied WAHA API key/session and independent webhook HMAC secret; QR pairing is a separate owner-approved live step. |
+| Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile: private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, bucket-scoped credentials **without delete** (runtime object store is read/write; explicit admin cleanup is separate). Only `api` and `knowledge-worker` receive these keys; no other service gets R2 config. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
+| Backup R2 | `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, `BACKUP_R2_PREFIX`, `BACKUP_R2_REGION`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` (root-only backup env, never in production `.env`) | Separate private backup bucket/prefix, distinct from the knowledge bucket. Backup credentials are scoped to that bucket/prefix with List/Read/Write/Delete (needed for retention) and have no access to the knowledge bucket. 30-day retention lives in R2; no durable local archive is kept on the VPS. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
 | Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST`, `PRODUCTION_IMAGE_PREFIX`; secrets `PRODUCTION_REGISTRY_USERNAME`, `PRODUCTION_REGISTRY_PASSWORD` | Owner provides registry host, image repository prefix, and push credentials; the workflow derives immutable app image digests and records them. |
 | SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. |
@@ -119,13 +129,25 @@ in GitHub repository/environment configuration:
    `PRODUCTION_ENV_FILE` (root-owned `0600`, outside repository), populates
    placeholders, verifies no secret is in git/CI/artifacts, and ensures
    independent values for Better Auth/ingress/service/email/WAHA secrets.
-5. **Backup/restore:** WS2 backup job, encrypted off-VPS target, retention,
-   and a tested restore drill must be available before first production data
-   is relied upon. See `BACKUP-RESTORE.md` and `scripts/backup/` for the
-   scripts, Redis/R2 policy, owner inputs, and disposable drill. `pgdata`,
-   `knowledgedata`, `agentdata`, and `wahasessiondata` are the persistent
-   state; `caddy_data`/`caddy_config` hold TLS material and must be protected
-   by host access controls/backups per owner policy.
+5. **Backup/restore:** backup job using a separate private R2 backup
+   bucket/prefix, root-only encryption key, bounded local staging, 30-day R2
+   retention, and a tested drill must be available before first production
+   data is relied upon. See `BACKUP-RESTORE.md` and `scripts/backup/` for the
+   scripts, Redis policy, R2 immutable-key/checksum/no-versioning contract,
+   owner inputs, and local fake-R2 drill. `pgdata`, `agentdata`, and
+   `wahasessiondata` are always backed up; `knowledgedata` is included only in
+   `fs` mode and absent in `r2` mode.
+
+   **R2 free-tier envelope (owner constraint):** 10 GB-month total storage
+   across buckets, 1M Class A operations/month, 10M Class B operations/month,
+   free egress. Keep the private knowledge bucket and backup bucket separate;
+   backup objects use immutable unique run-id keys because R2 has no object
+   versioning, and remote ciphertext checksums are verified before success.
+   Do not retain a 30-day local archive on the VPS: the host root disk is
+   20 GB (~10.2 GiB free after cleanup), so local backup staging is bounded by
+   `BACKUP_STAGING_MAX_BYTES` (default 2 GiB) and removed after each verified
+   run or failure. `caddy_data`/`caddy_config` hold TLS material and remain
+   protected by host access controls/backups per owner policy.
 6. **Migration policy:** WS3 controlled maintenance window, pre-migration
    verified backup, migration 16 rehearsal/rollback policy, and dirty-state
    repair procedure must be approved; see `MIGRATION-000016-REHEARSAL.md` and
@@ -152,23 +174,33 @@ Run from the repository/worktree root:
 bash scripts/deploy/validate-production.sh
 ```
 
-This creates temporary dummy env values (mode `600`, deleted on exit), runs
-`docker compose -f deployments/production/docker-compose.yml --env-file ... config --quiet`
-and JSON shape checks, verifies every rendered image is an immutable
-`@sha256:<64 hex>` reference, rejects build contexts and test/harness services
-or environment keys, checks only `proxy` publishes `80/443`, checks the
-bootstrap/recovery opt-in profiles, and validates `Caddyfile` with Caddy's
-`validate` adaptor using `--network none`. It does not contact any production
-endpoint and prints no rendered secrets. The Caddy validator image defaults to
-`caddy:2-alpine` and can be overridden with `CADDY_VALIDATOR_IMAGE` in CI.
+ This creates temporary dummy env values (mode `600`, deleted on exit), validates
+ the `fs` default shape (including `knowledgedata`) and the selected `r2` shape
+ (`docker-compose.yml -f deployments/production/docker-compose.r2.yml`), verifies
+ every rendered image is an immutable `@sha256:<64 hex>` reference, rejects
+ build contexts and test/harness services or environment keys, checks only
+ `proxy` publishes `80/443`, checks the bootstrap/recovery opt-in profiles,
+ ensures `KNOWLEDGE_R2_*` values reach only `api` and `knowledge-worker`, and
+ asserts `knowledgedata` is absent in `r2` config. Negative knowledge R2 config
+ cases (missing fields, invalid driver, non-loopback HTTP, path endpoint,
+ traversal prefix, placeholders) must fail without printing endpoint/bucket/key/
+ secret values. It also validates `backup.env.example` and validates
+ `Caddyfile` with Caddy's `validate` adaptor using `--network none`. It does not
+ contact any production endpoint and prints no rendered secrets. The Caddy
+ validator image defaults to `caddy:2-alpine` and can be overridden with
+ `CADDY_VALIDATOR_IMAGE` in CI.
 
 Manual read-only preflight on the target (after owner activation approval
 only; never print env values):
 
 ```bash
-docker compose -f /owner/path/docker-compose.yml \
+ docker compose -f /owner/path/docker-compose.yml \
+  -f /owner/path/docker-compose.r2.yml \
   --env-file /owner/path/releases/current.env config --quiet
 ```
+
+Use the `.r2.yml` overlay when `KNOWLEDGE_STORAGE_DRIVER=r2`; the deploy script
+selects it automatically from the merged release env.
 
 For an owner-supplied base file plus a release manifest, the deploy script
 validates and uses a private temporary merged env and deletes it on exit.

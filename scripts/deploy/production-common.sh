@@ -59,6 +59,102 @@ validate_alert_token() {
   fi
 }
 
+validate_r2_endpoint() {
+  local name="$1" value="$2" allow_loopback_http="${3:-0}"
+  [[ -n "$value" && "$value" != __OWNER_* ]] \
+    || fail "$name must be configured (placeholder/empty values are refused)"
+  [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
+  local scheme host port rest
+  case "$value" in
+    https://*) scheme=https; rest="${value#https://}" ;;
+    http://*) scheme=http; rest="${value#http://}" ;;
+    *) fail "$name must be an absolute URL without path, query, or fragment" ;;
+  esac
+  [[ "$rest" == */ ]] && rest="${rest%/}"
+  [[ "$rest" != */* && "$rest" != *\?* && "$rest" != *\#* && "$rest" != *@* ]] \
+    || fail "$name must be an absolute URL without path, query, or fragment"
+  if [[ "$rest" == *:* ]]; then
+    host="${rest%:*}"
+    port="${rest##*:}"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
+      || fail "$name port is invalid"
+  else
+    host="$rest"
+  fi
+  [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$host" != *..* ]] \
+    || fail "$name host is invalid"
+  if [ "$scheme" = "http" ]; then
+    [ "$allow_loopback_http" = "1" ] || fail "$name must use https"
+    [[ "$host" == "localhost" || "$host" =~ ^127\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+      || fail "$name must use https unless the host is loopback for a local test"
+  fi
+}
+
+validate_r2_bucket() {
+  local name="$1" value="$2"
+  [[ -n "$value" && "$value" != __OWNER_* ]] \
+    || fail "$name must be configured (placeholder/empty values are refused)"
+  [[ "$value" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ && "$value" != *..* ]] \
+    || fail "$name must be a valid S3 bucket name"
+}
+
+validate_r2_prefix() {
+  local name="$1" value="$2" allow_empty="${3:-0}"
+  if [ -z "$value" ]; then
+    [ "$allow_empty" = "1" ] || fail "$name must be configured (placeholder/empty values are refused)"
+    return 0
+  fi
+  [[ "$value" != __OWNER_* ]] || fail "$name must be configured (placeholder values are refused)"
+  [ "${#value}" -le 512 ] || fail "$name is too long"
+  [[ "$value" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] \
+    || fail "$name must be relative path segments without traversal"
+  local segment
+  local IFS='/'
+  for segment in $value; do
+    [ "$segment" != "." ] && [ "$segment" != ".." ] \
+      || fail "$name must be relative path segments without traversal"
+  done
+}
+
+validate_r2_region() {
+  local name="$1" value="$2"
+  [[ -n "$value" && "$value" != __OWNER_* && "$value" =~ ^[A-Za-z0-9-]{1,64}$ ]] \
+    || fail "$name must be a valid region name"
+}
+
+validate_r2_credential() {
+  local name="$1" value="$2"
+  [[ -n "$value" && "$value" != __OWNER_* ]] \
+    || fail "$name must be configured (placeholder/empty values are refused)"
+  [[ "$value" != *$'\r'* && "$value" != *$'\n'* ]] \
+    || fail "$name must be single-line"
+}
+
+validate_knowledge_storage_env() {
+  local file="$1"
+  local allow_loopback_http="${2:-0}"
+  local driver endpoint bucket prefix region access secret
+  driver="$(env_value "$file" KNOWLEDGE_STORAGE_DRIVER)"
+  [ -n "$driver" ] || driver="fs"
+  case "$driver" in
+    fs) return 0 ;;
+    r2) ;;
+    *) fail "KNOWLEDGE_STORAGE_DRIVER must be fs or r2" ;;
+  esac
+  endpoint="$(env_value "$file" KNOWLEDGE_R2_ENDPOINT)"
+  bucket="$(env_value "$file" KNOWLEDGE_R2_BUCKET)"
+  prefix="$(env_value "$file" KNOWLEDGE_R2_PREFIX)"
+  region="$(env_value "$file" KNOWLEDGE_R2_REGION)"
+  access="$(env_value "$file" KNOWLEDGE_R2_ACCESS_KEY_ID)"
+  secret="$(env_value "$file" KNOWLEDGE_R2_SECRET_ACCESS_KEY)"
+  validate_r2_endpoint KNOWLEDGE_R2_ENDPOINT "$endpoint" "$allow_loopback_http"
+  validate_r2_bucket KNOWLEDGE_R2_BUCKET "$bucket"
+  validate_r2_prefix KNOWLEDGE_R2_PREFIX "$prefix" 0
+  validate_r2_region KNOWLEDGE_R2_REGION "$region"
+  validate_r2_credential KNOWLEDGE_R2_ACCESS_KEY_ID "$access"
+  validate_r2_credential KNOWLEDGE_R2_SECRET_ACCESS_KEY "$secret"
+}
+
 validate_alert_contract() {
   local file="$1" oncall host port from to username password require_tls
   oncall="$(env_value "$file" ALERT_ONCALL_NAME)"
@@ -98,6 +194,7 @@ validate_base_env() {
     validate_digest_ref "$key" "$value"
   done
   validate_alert_contract "$file"
+  validate_knowledge_storage_env "$file"
 }
 
 render_merged_env() {
@@ -110,9 +207,17 @@ render_merged_env() {
 compose_in_dir() {
   local deploy_dir="$1" env_file="$2"
   shift 2
+  local compose_args=(-f docker-compose.yml)
+  local driver
+  driver="$(env_value "$env_file" KNOWLEDGE_STORAGE_DRIVER)"
+  if [ "${driver:-fs}" = "r2" ]; then
+    [[ -f "$deploy_dir/docker-compose.r2.yml" ]] \
+      || fail "R2 compose overlay is missing from deploy directory"
+    compose_args+=(-f docker-compose.r2.yml)
+  fi
   (
     cd "$deploy_dir"
-    docker compose -f docker-compose.yml --env-file "$env_file" "$@"
+    docker compose "${compose_args[@]}" --env-file "$env_file" "$@"
   )
 }
 
@@ -120,6 +225,7 @@ apply_release() {
   local deploy_dir="$1" base_env="$2" manifest="$3" merged="$4"
   validate_release_manifest "$manifest"
   render_merged_env "$base_env" "$manifest" "$merged"
+  validate_knowledge_storage_env "$merged"
   compose_in_dir "$deploy_dir" "$merged" config --quiet >/dev/null
   compose_in_dir "$deploy_dir" "$merged" pull >/dev/null
   compose_in_dir "$deploy_dir" "$merged" up -d --wait --wait-timeout 600
@@ -131,6 +237,7 @@ prepare_deploy_paths() {
   [[ "$deploy_dir" == /* ]] || fail "PRODUCTION_DEPLOY_DIR must be an absolute path"
   [[ -d "$deploy_dir" ]] || fail "production deploy directory does not exist"
   [[ -f "$deploy_dir/docker-compose.yml" ]] || fail "production compose file is missing from deploy directory"
+  [[ -f "$deploy_dir/docker-compose.r2.yml" ]] || fail "production R2 compose overlay is missing from deploy directory"
   [[ -f "$deploy_dir/Caddyfile" ]] || fail "production Caddyfile is missing from deploy directory"
   for rel in \
     observability/prometheus.yml \

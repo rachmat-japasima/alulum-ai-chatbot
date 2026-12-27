@@ -33,7 +33,7 @@ Batas intake v1 (nilai default kontrak dan `GET /api/v1/knowledge/intake-policy`
 
 ## 3. Storage dan antrean
 
-Driver storage v1 hanya adapter filesystem lokal (`KNOWLEDGE_STORAGE_DRIVER=fs`, root default `/var/lib/alulum/knowledge`). R2 tetap adapter masa depan di balik interface yang sama dan tidak diklaim berjalan di v1. API dan `services/api/cmd/knowledge-worker` berbagi named volume yang dapat ditulis UID/GID `65532:65532`.
+Profil produksi yang dipilih (owner event `e5856`) adalah `KNOWLEDGE_STORAGE_DRIVER=r2` dengan bucket/prefix knowledge Cloudflare R2 privat dan kredensial runtime tanpa izin delete; hanya `api` dan `knowledge-worker` yang menerima konfigurasi `KNOWLEDGE_R2_*`. Compose overlay `docker-compose.r2.yml` menghapus volume/mount `knowledgedata` lokal. Adapter filesystem (`KNOWLEDGE_STORAGE_DRIVER=fs`, root default `/var/lib/alulum/knowledge`, named volume yang dapat ditulis UID/GID `65532:65532`) tetap menjadi fallback dan diarsipkan backup; Gate 6 serta smoke R2 live tetap menunggu persetujuan owner. Backup memakai bucket/prefix R2 privat terpisah dengan retensi 30 hari di R2, verifikasi checksum remote, dan tanpa arsip lokal 30 hari di VPS.
 
 PostgreSQL adalah antrean ingestion (`knowledge_ingestion_jobs`); Redis tidak diperlukan untuk ingestion. Worker mengklaim pekerjaan dengan `FOR UPDATE SKIP LOCKED`, lease, `fencing_generation`, dan batas tiga percobaan. Metadata filename, MIME, ukuran, unit, dan identitas versi dimiliki PostgreSQL; metadata storage tidak otoritatif. Objek sumber disimpan dengan key yang berasal dari UUID dokumen/versi, bukan nama berkas pengguna.
 

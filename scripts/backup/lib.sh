@@ -8,6 +8,7 @@ source "$SCRIPT_DIR/../deploy/production-common.sh"
 
 TEMP_DIRS=()
 STAGING_DIR=""
+RUN_DIR=""
 LOCK_FD_OPEN=0
 
 cleanup_temp_dirs() {
@@ -19,10 +20,14 @@ cleanup_temp_dirs() {
 }
 
 cleanup_staging_dir() {
-  if [ -n "${STAGING_DIR:-}" ] && [ -d "$STAGING_DIR" ]; then
-    rm -rf -- "$STAGING_DIR"
-  fi
+  local d
+  for d in "${STAGING_DIR:-}" "${RUN_DIR:-}"; do
+    if [ -n "$d" ] && [ -d "$d" ]; then
+      rm -rf -- "$d"
+    fi
+  done
   STAGING_DIR=""
+  RUN_DIR=""
 }
 
 load_backup_config() {
@@ -37,8 +42,10 @@ load_backup_config() {
     key="${line%%=*}"
     value="${line#*=}"
     case "$key" in
-      BACKUP_LOCAL_DIR|BACKUP_ENCRYPTION_KEY_FILE|BACKUP_OFFSITE_TARGET|\
-      BACKUP_OFFSITE_RSH|BACKUP_RETENTION_DAYS|BACKUP_FAILURE_HOOK|\
+      BACKUP_STAGING_DIR|BACKUP_STAGING_MAX_BYTES|BACKUP_ENCRYPTION_KEY_FILE|\
+      BACKUP_R2_ENDPOINT|BACKUP_R2_BUCKET|BACKUP_R2_PREFIX|BACKUP_R2_REGION|\
+      BACKUP_R2_ACCESS_KEY_ID|BACKUP_R2_SECRET_ACCESS_KEY|\
+      BACKUP_RETENTION_DAYS|BACKUP_FAILURE_HOOK|\
       BACKUP_COMPOSE_FILE|BACKUP_ENV_FILE|BACKUP_BASE_ENV_FILE|\
       BACKUP_RELEASE_MANIFEST|BACKUP_TOOL_IMAGE|BACKUP_DRILL_MODE)
         ;;
@@ -48,19 +55,35 @@ load_backup_config() {
   done < "$config"
 }
 
+validate_backup_r2_config() {
+  local allow_loopback="0"
+  [ "${BACKUP_DRILL_MODE:-0}" = "1" ] && allow_loopback="1"
+  BACKUP_R2_REGION="${BACKUP_R2_REGION:-}"
+  validate_r2_endpoint BACKUP_R2_ENDPOINT "${BACKUP_R2_ENDPOINT:-}" "$allow_loopback"
+  validate_r2_bucket BACKUP_R2_BUCKET "${BACKUP_R2_BUCKET:-}"
+  validate_r2_prefix BACKUP_R2_PREFIX "${BACKUP_R2_PREFIX:-}" 0
+  validate_r2_region BACKUP_R2_REGION "$BACKUP_R2_REGION"
+  validate_r2_credential BACKUP_R2_ACCESS_KEY_ID "${BACKUP_R2_ACCESS_KEY_ID:-}"
+  validate_r2_credential BACKUP_R2_SECRET_ACCESS_KEY "${BACKUP_R2_SECRET_ACCESS_KEY:-}"
+}
+
 validate_common_config() {
   require_cmd docker
   require_cmd jq
   require_cmd openssl
-  require_cmd rsync
+  require_cmd python3
   require_cmd sha256sum
   require_cmd flock
   require_cmd stat
   require_cmd date
   require_cmd find
   require_cmd tar
-  [[ -n "${BACKUP_LOCAL_DIR:-}" && "$BACKUP_LOCAL_DIR" == /* && "$BACKUP_LOCAL_DIR" != "/" ]] \
-    || fail "BACKUP_LOCAL_DIR must be an absolute non-root path"
+  require_cmd du
+  [[ -n "${BACKUP_STAGING_DIR:-}" && "$BACKUP_STAGING_DIR" == /* && "$BACKUP_STAGING_DIR" != "/" ]] \
+    || fail "BACKUP_STAGING_DIR must be an absolute non-root path"
+  BACKUP_STAGING_MAX_BYTES="${BACKUP_STAGING_MAX_BYTES:-2147483648}"
+  [[ "$BACKUP_STAGING_MAX_BYTES" =~ ^[0-9]+$ ]] && [ "$BACKUP_STAGING_MAX_BYTES" -ge 1048576 ] \
+    || fail "BACKUP_STAGING_MAX_BYTES must be an integer of at least 1 MiB"
   [[ -n "${BACKUP_ENCRYPTION_KEY_FILE:-}" && "$BACKUP_ENCRYPTION_KEY_FILE" == /* ]] \
     || fail "BACKUP_ENCRYPTION_KEY_FILE must be an absolute path"
   [[ -f "$BACKUP_ENCRYPTION_KEY_FILE" && -r "$BACKUP_ENCRYPTION_KEY_FILE" && -s "$BACKUP_ENCRYPTION_KEY_FILE" ]] \
@@ -74,19 +97,12 @@ validate_common_config() {
   (( BACKUP_RETENTION_DAYS >= 30 )) || fail "BACKUP_RETENTION_DAYS must be at least 30"
   [[ -n "${BACKUP_FAILURE_HOOK:-}" && "$BACKUP_FAILURE_HOOK" == /* && -x "$BACKUP_FAILURE_HOOK" ]] \
     || fail "BACKUP_FAILURE_HOOK must be an absolute executable path"
+  validate_backup_r2_config
 }
 
 validate_backup_config() {
   validate_common_config
-  install -d -m 700 "$BACKUP_LOCAL_DIR"
-  [[ -n "${BACKUP_OFFSITE_TARGET:-}" ]] || fail "BACKUP_OFFSITE_TARGET is required"
-  [[ "$BACKUP_OFFSITE_TARGET" != *[[:space:]]* ]] || fail "BACKUP_OFFSITE_TARGET must not contain whitespace"
-  if [ "${BACKUP_DRILL_MODE:-0}" != "1" ]; then
-    [[ "$BACKUP_OFFSITE_TARGET" == *:* || "$BACKUP_OFFSITE_TARGET" == rsync://* ]] \
-      || fail "production BACKUP_OFFSITE_TARGET must be a remote rsync/SSH target (host:path)"
-    [[ -z "${BACKUP_OFFSITE_RSH:-}" || "$BACKUP_OFFSITE_RSH" != *$'\n'* ]] \
-      || fail "BACKUP_OFFSITE_RSH must be a single-line command"
-  fi
+  install -d -m 700 "$BACKUP_STAGING_DIR"
   [[ -n "${BACKUP_COMPOSE_FILE:-}" ]] || fail "BACKUP_COMPOSE_FILE is required"
 }
 
@@ -129,9 +145,18 @@ init_compose_context() {
   else
     fail "compose env file or base env + release manifest is required"
   fi
+  validate_knowledge_storage_env "$env_file" "${BACKUP_DRILL_MODE:-0}"
+  local storage_driver
+  storage_driver="$(env_value "$env_file" KNOWLEDGE_STORAGE_DRIVER)"
+  local compose_args=(-f "$compose_file")
+  if [ "${storage_driver:-fs}" = "r2" ]; then
+    local overlay="${compose_file%.yml}.r2.yml"
+    [[ -f "$overlay" ]] || fail "R2 compose overlay is missing next to the compose file"
+    compose_args+=(-f "$overlay")
+  fi
   COMPOSE_FILE="$compose_file"
   COMPOSE_ENV_FILE="$env_file"
-  COMPOSE=(docker compose -f "$compose_file" --env-file "$env_file")
+  COMPOSE=(docker compose "${compose_args[@]}" --env-file "$env_file")
   RENDERED_JSON="$("${COMPOSE[@]}" config --format json)" || fail "compose config validation failed"
   [[ -n "$RENDERED_JSON" ]] || fail "compose config produced no JSON"
   PROJECT="$(jq -r '.name // empty' <<<"$RENDERED_JSON")"
@@ -246,63 +271,114 @@ volume_assert_owner_all() {
     ' sh "$expected" >/dev/null 2>&1
 }
 
-rsync_offsite() {
-  local target="$BACKUP_OFFSITE_TARGET"
-  [[ "$target" == */ ]] || target="${target}/"
-  local args=(-a --checksum --delete --exclude=.lock --exclude='.*.partial')
-  if [ -n "${BACKUP_OFFSITE_RSH:-}" ]; then
-    args+=(-e "$BACKUP_OFFSITE_RSH")
+check_staging_bound() {
+  local dir="$1" used
+  [ -d "$dir" ] || fail "local staging directory is missing"
+  used="$(du -sb "$dir" | awk '{print $1}')"
+  [[ "$used" =~ ^[0-9]+$ ]] || fail "cannot determine local staging size"
+  if (( used > BACKUP_STAGING_MAX_BYTES )); then
+    fail "local backup staging exceeds BACKUP_STAGING_MAX_BYTES"
   fi
-  rsync "${args[@]}" "${BACKUP_LOCAL_DIR}/" "$target"
 }
 
-verify_offsite_run() {
+r2_s3() {
+  local command="$1"
+  shift
+  R2_ENDPOINT="$BACKUP_R2_ENDPOINT" \
+  R2_BUCKET="$BACKUP_R2_BUCKET" \
+  R2_REGION="${BACKUP_R2_REGION:-auto}" \
+  R2_ACCESS_KEY_ID="$BACKUP_R2_ACCESS_KEY_ID" \
+  R2_SECRET_ACCESS_KEY="$BACKUP_R2_SECRET_ACCESS_KEY" \
+    python3 "$SCRIPT_DIR/r2-s3.py" "$command" "$@"
+}
+
+r2_run_key() {
+  local run_id="$1" file="$2"
+  printf '%s/%s/%s\n' "${BACKUP_R2_PREFIX%/}" "$run_id" "$file"
+}
+
+r2_upload_file() {
+  local run_id="$1" file="$2"
+  local key
+  key="$(r2_run_key "$run_id" "$(basename "$file")")"
+  r2_s3 put "$key" "$file" >/dev/null || fail "R2 backup upload failed"
+}
+
+r2_verify_run() {
   local run_id="$1"
-  local target="$BACKUP_OFFSITE_TARGET"
-  [[ "$target" == */ ]] || target="${target}/"
-  local local_run="$BACKUP_LOCAL_DIR/$run_id"
-  [ -d "$local_run" ] || fail "local backup run is missing: $run_id"
-  local verify_dir
-  verify_dir="$(mktemp -d)"
-  chmod 700 "$verify_dir"
-  TEMP_DIRS+=("$verify_dir")
-  local args=(-a)
-  if [ -n "${BACKUP_OFFSITE_RSH:-}" ]; then
-    args+=(-e "$BACKUP_OFFSITE_RSH")
-  fi
-  rsync "${args[@]}" "${target}${run_id}/" "${verify_dir}/" \
-    || fail "offsite verification fetch failed for run $run_id"
-  local local_list offsite_list file expected actual
-  local_list="$(find "$local_run" -maxdepth 1 -type f -printf '%f\n' | sort)"
-  offsite_list="$(find "$verify_dir" -maxdepth 1 -type f -printf '%f\n' | sort)"
-  [ "$local_list" = "$offsite_list" ] || fail "offsite run file list differs from local run"
-  [ -n "$local_list" ] || fail "backup run contains no files"
+  [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ] || fail "local backup run is missing during R2 verification"
+  local prefix="${BACKUP_R2_PREFIX%/}/$run_id/"
+  local listing remote_rows remote_names local_names file expected actual local_size remote_size
+  listing="$(r2_s3 list "$prefix")" || fail "R2 backup verification listing failed"
+  remote_rows="$(printf '%s\n' "${listing:-}" | awk -F '\t' -v p="$prefix" 'NF >= 2 { if (index($1, p) != 1) exit 2; print substr($1, length(p) + 1) "\t" $2 }')" \
+    || fail "R2 backup verification returned an unexpected key"
+  remote_names="$(printf '%s\n' "$remote_rows" | sed '/^$/d' | cut -f1 | sort)"
+  local_names="$(find "$RUN_DIR" -maxdepth 1 -type f -printf '%f\n' | sort)"
+  [ -n "$local_names" ] || fail "backup run contains no files"
+  [ "$local_names" = "$remote_names" ] || fail "R2 backup run file list differs from local staging"
   while IFS= read -r file; do
     [ -n "$file" ] || continue
     case "$file" in
       *.enc|manifest.json.enc.sha256) ;;
       *) fail "unexpected non-encrypted file in backup run: $file" ;;
     esac
-    expected="$(sha256_file "$local_run/$file")"
-    actual="$(sha256_file "$verify_dir/$file")"
-    [ "$expected" = "$actual" ] || fail "offsite verification checksum mismatch for $file"
-  done <<< "$local_list"
-  rm -rf -- "$verify_dir"
+    local_size="$(stat -c '%s' "$RUN_DIR/$file")"
+    remote_size="$(printf '%s\n' "$remote_rows" | awk -F '\t' -v f="$file" '$1 == f { print $2 }')"
+    [ "$local_size" = "$remote_size" ] || fail "R2 backup verification size mismatch for $file"
+    expected="$(sha256_file "$RUN_DIR/$file")"
+    if ! actual="$(r2_s3 get "$(r2_run_key "$run_id" "$file")" | sha256sum | awk '{print $1}')"; then
+      fail "R2 backup verification download failed for $file"
+    fi
+    [ "$expected" = "$actual" ] || fail "R2 backup verification checksum mismatch for $file"
+  done <<< "$local_names"
 }
 
-prune_local_runs() {
+r2_prune_runs() {
   local current_run_id="$1"
-  local now cutoff dir name
+  local prefix="${BACKUP_R2_PREFIX%/}"
+  local listing cutoff now run_id key size rel
+  listing="$(r2_s3 list "$prefix/")" || fail "R2 backup retention listing failed"
   now="$(date -u +%s)"
   cutoff="$(date -u -d "@$((now - BACKUP_RETENTION_DAYS * 86400))" +%Y%m%dT%H%M%SZ)"
-  for dir in "$BACKUP_LOCAL_DIR"/[0-9]*T[0-9]*Z; do
-    [ -d "$dir" ] || continue
-    name="$(basename "$dir")"
-    [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
-    [ "$name" = "$current_run_id" ] && continue
-    if [[ "$name" < "$cutoff" ]]; then
-      rm -rf -- "$dir"
-      echo "pruned_local_run=$name"
+  local -A old_runs=()
+  while IFS=$'\t' read -r key size; do
+    [ -n "$key" ] || continue
+    rel="${key#"$prefix"/}"
+    [ "$rel" != "$key" ] || continue
+    run_id="${rel%%/*}"
+    [[ "$run_id" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+    [ "$run_id" = "$current_run_id" ] && continue
+    if [[ "$run_id" < "$cutoff" ]]; then
+      old_runs["$run_id"]=1
     fi
+  done <<< "$listing"
+  for run_id in "${!old_runs[@]}"; do
+    local run_listing
+    run_listing="$(r2_s3 list "$prefix/$run_id/")" || fail "R2 backup retention run listing failed"
+    while IFS=$'\t' read -r key size; do
+      [ -n "$key" ] || continue
+      [[ "$key" == "$prefix/$run_id/"* ]] || fail "refusing to prune key outside retention prefix"
+      r2_s3 delete "$key" >/dev/null || fail "R2 backup retention delete failed"
+    done <<< "$run_listing"
+    echo "pruned_r2_run=$run_id"
   done
+}
+
+r2_fetch_run() {
+  local run_id="$1" dest="$2"
+  [[ "$run_id" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || fail "backup run id is invalid"
+  local prefix="${BACKUP_R2_PREFIX%/}/$run_id/"
+  local listing key size name downloaded=0
+  listing="$(r2_s3 list "$prefix")" || fail "R2 backup download listing failed"
+  [ -n "$listing" ] || fail "R2 backup run has no objects"
+  while IFS=$'\t' read -r key size; do
+    [ -n "$key" ] || continue
+    [[ "$key" == "$prefix"* ]] || fail "R2 backup download key is outside run prefix"
+    name="${key#"$prefix"}"
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "R2 backup download object name is invalid"
+    r2_s3 get "$key" > "$dest/$name" || fail "R2 backup download failed"
+    chmod 600 "$dest/$name"
+    downloaded=$((downloaded + 1))
+  done <<< "$listing"
+  [ "$downloaded" -gt 0 ] || fail "R2 backup run contains no objects"
 }

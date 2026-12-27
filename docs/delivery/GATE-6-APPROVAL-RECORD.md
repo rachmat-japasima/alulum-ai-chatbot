@@ -103,7 +103,7 @@ Catatan update owner 2026-12-26: `e5508` (item #360) memarkir Gate 3A hybrid/eva
 
 ## 9. Prasyarat operasional terkonfirmasi
 
-- `[produksi Compose/manifest, reverse proxy/TLS/DNS/firewall, secret injection, registry/digest pin, deploy/rollback workflow, backup job/offsite encryption/retention, alert channel + on-call, maintenance window, stop conditions]`
+- `[produksi Compose/manifest, reverse proxy/TLS/DNS/firewall, secret injection, registry/digest pin, deploy/rollback workflow, separate private R2 backup bucket/prefix encryption/remote checksum verification/30-day retention, alert channel + on-call, maintenance window, stop conditions]`
 
 ## 10. Rencana rollback
 

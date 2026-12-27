@@ -339,13 +339,17 @@ synthetic values: `bash scripts/observability/selftest.sh`.
 
 ## Backup failure instrumentation and restore
 
-WS2 `scripts/backup/backup.sh` and its encrypted offsite/retention logic are
-owned on the WS2/WS3 branch; this WS5 branch adds only the metric wrapper/hook,
-without changing backup/restore behavior:
+WS2 `scripts/backup/backup.sh` and its encrypted R2 backup/retention logic are
+in `scripts/backup/` (R2-2 branch contract); this WS5 layer adds only the
+metric wrapper/hook without changing backup/restore behavior:
 
 - Set `BACKUP_FAILURE_HOOK=/owner/production/dir/scripts/observability/backup-failure-hook.sh`
-  in the root-only backup env. Its contract matches WS2:
-  `backup-failure-hook.sh <operation> <run_id> <step> <exit_code>`.
+  in the root-only backup env (alongside the separate private R2 backup
+  bucket/prefix config and bounded `BACKUP_STAGING_DIR`). Its contract matches
+  WS2: `backup-failure-hook.sh <operation> <run_id> <step> <exit_code>`. A
+  successful backup writes `backup_verified=1 offsite_verified=1 r2_verified=1`
+  and cleans local staging; metrics must not include R2 endpoint/bucket/key
+  values.
 - Schedule `scripts/observability/backup-with-metrics.sh` instead of calling
   `backup.sh` directly (it defaults `BACKUP_SCRIPT` to the repository's
   `scripts/backup/backup.sh` after WS2 merge; set `BACKUP_SCRIPT` explicitly if
@@ -393,8 +397,10 @@ without changing backup/restore behavior:
    `whatsapp-worker-inbound`, `whatsapp-worker-outbox`, or embedding when
    explicitly enabled). Check `/internal/metrics` via Prometheus target status
    and container state/logs (redacted).
-2. Verify PostgreSQL and `METRICS_ADDR`; for knowledge storage check writable
-   UID/GID `65532` volume access. Do not enable Gate 3A embedding/hybrid while
+2. Verify PostgreSQL and `METRICS_ADDR`; for knowledge storage check the
+   configured storage profile (`r2`: private bucket/prefix readiness via
+   read-only HEAD and no local `knowledgedata` mount; `fs`: writable local root
+   with UID/GID `65532` volume access). Do not enable Gate 3A embedding/hybrid while
    parked; embedding metrics are dark and `alulum_embedding_enabled` reports
    the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (production keeps
    `false`/`0` with empty provider keys so parked retrieval is FTS-only). An
@@ -566,14 +572,16 @@ redacted fields; `--limit` is 1-200 (default 50).
 ### Backup failure and restore
 
 1. Inspect safe `alulum_backup_last_failure_info` labels, encrypted backup run
-   logs/markers (never print key material or backup contents), and whether the
-   failure was local dump/archive, encryption, offsite transfer, or verification.
-   The WS2 contract fails closed: an unverified local file is not offsite success.
+   logs/markers (never print key material, R2 endpoint/bucket/credential values,
+   or backup contents), and whether the failure was local dump/archive,
+   encryption, R2 upload, or remote verification. The WS2 contract fails closed:
+   an unverified local file is not R2 success.
 2. Fix the cause (storage/key/SSH/DNS) under owner approval, rerun the scheduled
    wrapper, and confirm `alulum_backup_failed=0`, a fresh success timestamp, and
-   an offsite checksum-verified run.
-3. If restoration is needed, follow [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md) on the WS2 branch:
-   select a checksum-verified run, fetch from offsite into root-only staging,
+   a remote R2 checksum-verified run with local staging cleaned.
+3. If restoration is needed, follow [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md):
+   select a checksum-verified run, use `restore.sh --from-r2 <RUN_ID>` to
+   download into a private temporary directory and verify checksums,
    restore into a clean target with ownership preserved, verify schema/counts,
    and only then perform an owner-approved cutover. Never restore over a live or
    dirty database.

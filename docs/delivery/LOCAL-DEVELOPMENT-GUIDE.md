@@ -18,10 +18,12 @@ real-WAHA override is manual only (owner-supplied credentials/QR pairing) and is
 never started by default, `make local-test`, `make local-waha-test`, or CI; the
 Gate 3A embedding acceptance hook is parked and must not be run while parked.
 Out of scope while Gate 3A is parked (and without a separate owner-approved
-evaluation check): live embedding provider calls, Cloudflare R2/object storage
-(v1 knowledge storage uses the local filesystem named volume included in
-encrypted backups; R2 remains a future option with no active application
-adapter), OCR, notifications, Kubernetes, and production infrastructure.
+evaluation check): live embedding provider calls, live Cloudflare R2/object
+storage checks (production selected R2 knowledge storage with the
+`docker-compose.r2.yml` overlay and a separate private R2 backup bucket/prefix;
+this local-development workflow keeps the filesystem named volume and does not
+need R2 credentials), OCR, notifications, Kubernetes, and production
+infrastructure.
 
 ## Prerequisites
 

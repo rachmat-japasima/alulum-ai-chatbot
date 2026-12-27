@@ -84,10 +84,13 @@ anchor for the knowledge environment, so storage and limits cannot drift:
 `KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL=130s`. Compose supplies
 `${VAR:-contract-default}` defaults so an older `.env.local` still renders.
 `scripts/local/generate-env.sh` adds the same non-secret K9 block to fresh or
-existing `.env.local` without replacing existing values or secrets. v1
-knowledge storage is the filesystem-backed named volume
-`alulum-local-core-knowledgedata`, included in encrypted backups; Cloudflare R2
-remains a future option with no active R2 application adapter.
+existing `.env.local` without replacing existing values or secrets. This
+local-development Compose remains filesystem-backed using named volume
+`alulum-local-core-knowledgedata` (`KNOWLEDGE_STORAGE_DRIVER=fs`) and does not
+require R2 credentials. Production's selected profile is Cloudflare R2
+knowledge storage with the `docker-compose.r2.yml` overlay and a separate
+private R2 backup bucket/prefix; see `deployments/production/README.md` and
+`deployments/production/BACKUP-RESTORE.md`. Gate 6/live R2 remains owner-gated.
 
 Worker-owned defaults: `KNOWLEDGE_WORKER_OWNER=local-core-knowledge-worker`,
 `KNOWLEDGE_WORKER_BATCH=5`, `KNOWLEDGE_WORKER_INTERVAL=2s`,

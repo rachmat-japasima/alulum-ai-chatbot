@@ -237,13 +237,14 @@ log scan, and owner-approved synthetic alert testing.
 
 ## 7. Backup and recovery
 
-WS2 encrypted backup/restore/drill and retention policy are referenced from
-`deployments/production/BACKUP-RESTORE.md` on the WS2/WS3 workstream. Backup
+Encrypted R2 backup/restore/drill and 30-day R2 retention policy are referenced
+from `deployments/production/BACKUP-RESTORE.md` (separate private R2 backup
+bucket/prefix, bounded local staging, no 30-day local archive). Backup
 wrapper/hook integration records Prometheus textfile metrics and fails closed on
-encryption/offsite verification failure; RPO target is `<=24h` (RPO `0` with
+encryption/R2 remote verification failure; RPO target is `<=24h` (RPO `0` with
 writers stopped for pre-migration backup), RTO design target `<=60 minutes` on
 a prepared host. Redis remains non-authoritative/recreate-empty as documented in
-WS2; do not treat an unverified local backup as offsite success.
+WS2; do not treat an unverified local backup as R2 success.
 
 ## 8. Operational runbooks
 
