@@ -160,6 +160,32 @@ def check_r2_path_put(mod) -> None:
     )
 
 
+def check_loopback_http_validation(r2_s3) -> None:
+    base = {
+        "R2_BUCKET": "alulum-backup-drill",
+        "R2_REGION": "auto",
+        "R2_ACCESS_KEY_ID": "R2TESTACCESSKEYEXAMPLE",
+        "R2_SECRET_ACCESS_KEY": "R2TEST/secret+not-real=value",
+    }
+    for endpoint in ("http://127.0.0.1:9000", "http://localhost:9000"):
+        with temp_env({"R2_ENDPOINT": endpoint, **base}):
+            cfg = r2_s3.load_config()
+            if cfg["scheme"] != "http":
+                raise AssertionError(f"loopback endpoint not accepted: {endpoint}")
+    with temp_env({"R2_ENDPOINT": "http://127.evil.example:9000", **base}):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                r2_s3.load_config()
+            except SystemExit as exc:
+                if exc.code == 0:
+                    raise AssertionError("r2-s3.py accepted non-loopback 127.* host") from exc
+            else:
+                raise AssertionError("r2-s3.py accepted non-loopback 127.* host")
+        if "127.evil.example" in err.getvalue():
+            raise AssertionError("r2-s3.py error leaked endpoint host")
+
+
 def check_ipv4_bucket_rejection(r2_s3, fake_r2) -> None:
     with temp_env({
         "R2_ENDPOINT": "https://r2.example.invalid",
@@ -190,8 +216,9 @@ def main() -> None:
     fake_r2 = load_module("fake_r2", HERE / "fake-r2-server.py")
     check_aws_published_get(r2_s3)
     check_r2_path_put(r2_s3)
+    check_loopback_http_validation(r2_s3)
     check_ipv4_bucket_rejection(r2_s3, fake_r2)
-    print("PASS: R2 SigV4 known-answer vectors (AWS published GET + R2 path-style PUT) and IPv4 bucket rejection")
+    print("PASS: R2 SigV4 known-answer vectors (AWS published GET + R2 path-style PUT), IPv4 bucket rejection, and strict loopback HTTP validation")
 
 
 if __name__ == "__main__":

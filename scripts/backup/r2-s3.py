@@ -33,6 +33,13 @@ def fail(message: str) -> None:
 def env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
+def is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 def load_config():
     endpoint = env("R2_ENDPOINT")
@@ -63,7 +70,7 @@ def load_config():
         fail("invalid endpoint")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username or parsed.password:
         fail("invalid endpoint")
-    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1") and not parsed.hostname.startswith("127."):
+    if parsed.scheme == "http" and not is_loopback_host(parsed.hostname):
         fail("endpoint must use https unless loopback")
     return {
         "endpoint": endpoint,
