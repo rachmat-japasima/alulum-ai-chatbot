@@ -17,6 +17,7 @@ import datetime as _dt
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import os
 import re
 import sys
@@ -46,6 +47,12 @@ def load_config():
     if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", region):
         fail("invalid region")
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or ".." in bucket:
+        fail("invalid bucket")
+    try:
+        ipaddress.ip_address(bucket)
+    except ValueError:
+        pass
+    else:
         fail("invalid bucket")
     try:
         parsed = urllib.parse.urlsplit(endpoint)
@@ -109,20 +116,23 @@ def signing_key(secret: str, date_stamp: str, region: str) -> bytes:
     return hmac.new(k_service, b"aws4_request", hashlib.sha256).digest()
 
 
-def request(
+def build_signed_request(
     cfg,
     method: str,
     path: str,
     query: dict[str, str] | None = None,
     extra_headers: dict[str, str] | None = None,
     payload_hash: str | None = None,
-    body_file=None,
     body_size: int | None = None,
-    operation: str = "request",
+    timestamp: _dt.datetime | None = None,
 ):
     query = query or {}
     payload_hash = payload_hash or hashlib.sha256(b"").hexdigest()
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = timestamp if timestamp is not None else _dt.datetime.now(_dt.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_dt.timezone.utc)
+    else:
+        now = now.astimezone(_dt.timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
 
@@ -147,24 +157,62 @@ def request(
     canonical_request = "\n".join(
         [method, path, encoded_query, canonical_headers, signed_headers, payload_hash]
     )
+    canonical_hash = hashlib.sha256(canonical_request.encode()).hexdigest()
     scope = f"{date_stamp}/{cfg['region']}/s3/aws4_request"
     string_to_sign = "\n".join(
-        ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical_request.encode()).hexdigest()]
+        ["AWS4-HMAC-SHA256", amz_date, scope, canonical_hash]
     )
     signature = hmac.new(
         signing_key(cfg["secret"], date_stamp, cfg["region"]),
         string_to_sign.encode(),
         hashlib.sha256,
     ).hexdigest()
-    headers["authorization"] = (
-        f"AWS4-HMAC-SHA256 Credential={cfg['access']}/{scope}, "
-        f"SignedHeaders={signed_headers}, Signature={signature}"
+    authorization = (
+        f"AWS4-HMAC-SHA256 Credential={cfg['access']}/{scope},"
+        f"SignedHeaders={signed_headers},Signature={signature}"
     )
+    headers["authorization"] = authorization
+    return {
+        "target": target,
+        "headers": headers,
+        "canonical_request": canonical_request,
+        "canonical_hash": canonical_hash,
+        "string_to_sign": string_to_sign,
+        "signature": signature,
+        "authorization": authorization,
+    }
 
+def object_path(cfg, key: str) -> str:
+    validate_key(key)
+    return f"/{cfg['bucket']}/{urllib.parse.quote(key, safe='/-_.~')}"
+
+def request(
+    cfg,
+    method: str,
+    path: str,
+    query: dict[str, str] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    payload_hash: str | None = None,
+    body_file=None,
+    body_size: int | None = None,
+    operation: str = "request",
+    timestamp: _dt.datetime | None = None,
+):
+    signed = build_signed_request(
+        cfg,
+        method,
+        path,
+        query=query,
+        extra_headers=extra_headers,
+        payload_hash=payload_hash,
+        body_size=body_size,
+        timestamp=timestamp,
+    )
+    headers = signed["headers"]
     conn_cls = http.client.HTTPSConnection if cfg["scheme"] == "https" else http.client.HTTPConnection
     conn = conn_cls(cfg["hostname"], cfg["port"], timeout=120)
     try:
-        conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
+        conn.putrequest(method, signed["target"], skip_host=True, skip_accept_encoding=True)
         for key in sorted(headers):
             conn.putheader(key, headers[key])
         conn.endheaders()
@@ -201,7 +249,7 @@ def cmd_put(cfg, argv):
                 break
             digest.update(chunk)
             size += len(chunk)
-    path = f"/{cfg['bucket']}/{urllib.parse.quote(key, safe='/-_.~')}"
+    path = object_path(cfg, key)
     with open(file_path, "rb") as body:
         conn, resp = request(
             cfg,
@@ -225,7 +273,7 @@ def cmd_get(cfg, argv):
         fail("usage: get <key>")
     key = argv[0]
     validate_key(key)
-    path = f"/{cfg['bucket']}/{urllib.parse.quote(key, safe='/-_.~')}"
+    path = object_path(cfg, key)
     conn, resp = request(cfg, "GET", path, operation="get")
     if resp.status != 200:
         body = resp.read(4096)
@@ -297,7 +345,7 @@ def cmd_delete(cfg, argv):
         fail("usage: delete <key>")
     key = argv[0]
     validate_key(key)
-    path = f"/{cfg['bucket']}/{urllib.parse.quote(key, safe='/-_.~')}"
+    path = object_path(cfg, key)
     conn, resp = request(cfg, "DELETE", path, operation="delete")
     status = resp.status
     body = resp.read(4096) if status >= 300 else b""

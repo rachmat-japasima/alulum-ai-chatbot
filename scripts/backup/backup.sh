@@ -42,6 +42,8 @@ load_backup_config "$CONFIG_PATH"
 validate_backup_config
 CURRENT_STEP="compose_config"
 init_compose_context "$BACKUP_COMPOSE_FILE" "${BACKUP_ENV_FILE:-}" "${BACKUP_BASE_ENV_FILE:-}" "${BACKUP_RELEASE_MANIFEST:-}"
+CURRENT_STEP="bucket_separation"
+validate_rendered_bucket_separation
 resolve_archive_tool_image
 jq -e '.services.postgres != null' >/dev/null <<<"$RENDERED_JSON" \
   || fail "compose file must define the postgres service"

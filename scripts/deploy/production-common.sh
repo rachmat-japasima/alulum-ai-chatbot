@@ -90,12 +90,41 @@ validate_r2_endpoint() {
   fi
 }
 
+is_ipv4_literal() {
+  local value="$1" octet
+  [[ "$value" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  local -a octets=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}")
+  for octet in "${octets[@]}"; do
+    case "$octet" in
+      0|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+      *) return 1 ;;
+    esac
+    (( 10#$octet <= 255 )) || return 1
+  done
+  return 0
+}
+
 validate_r2_bucket() {
   local name="$1" value="$2"
   [[ -n "$value" && "$value" != __OWNER_* ]] \
     || fail "$name must be configured (placeholder/empty values are refused)"
   [[ "$value" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ && "$value" != *..* ]] \
     || fail "$name must be a valid S3 bucket name"
+  if is_ipv4_literal "$value"; then
+    fail "$name must be a valid S3 bucket name (IPv4 literals are refused)"
+  fi
+  return 0
+}
+
+validate_r2_bucket_separation() {
+  local knowledge_bucket="$1" backup_bucket="$2"
+  [[ -n "$knowledge_bucket" ]] \
+    || fail "KNOWLEDGE_R2_BUCKET must be configured when KNOWLEDGE_STORAGE_DRIVER=r2"
+  [[ -n "$backup_bucket" ]] || fail "BACKUP_R2_BUCKET must be configured"
+  if [ "$backup_bucket" = "$knowledge_bucket" ]; then
+    fail "BACKUP_R2_BUCKET must be separate from KNOWLEDGE_R2_BUCKET when KNOWLEDGE_STORAGE_DRIVER=r2"
+  fi
+  return 0
 }
 
 validate_r2_prefix() {

@@ -31,6 +31,7 @@ FAIL_TMP="$DRILL_ROOT/tmp-fail"
 RESTORE_TMP="$DRILL_ROOT/tmp-restore"
 FAKE_R2_ROOT="$DRILL_ROOT/fake-r2"
 FAKE_R2_PORT_FILE="$DRILL_ROOT/fake-r2.port"
+FAKE_R2_REQUEST_LOG="$DRILL_ROOT/fake-r2.requests.log"
 KNOWLEDGE_R2_BUCKET="drill-knowledge"
 BACKUP_R2_BUCKET="drill-backup"
 BACKUP_R2_PREFIX="drill/backups"
@@ -136,6 +137,7 @@ services:
     entrypoint: ["sleep", "infinity"]
     environment:
       KNOWLEDGE_STORAGE_DRIVER: ${KNOWLEDGE_STORAGE_DRIVER}
+      KNOWLEDGE_R2_BUCKET: ${KNOWLEDGE_R2_BUCKET:-}
 YAML
     if [ "$mode" = "fs" ]; then
       cat <<'YAML'
@@ -149,6 +151,7 @@ YAML
     entrypoint: ["sleep", "infinity"]
     environment:
       KNOWLEDGE_STORAGE_DRIVER: ${KNOWLEDGE_STORAGE_DRIVER}
+      KNOWLEDGE_R2_BUCKET: ${KNOWLEDGE_R2_BUCKET:-}
 YAML
     if [ "$mode" = "fs" ]; then
       cat <<'YAML'
@@ -281,6 +284,7 @@ install -d -m 700 "$FAKE_R2_ROOT" "$BACKUP_STAGING" "$RESTORE_TMP" "$FAIL_TMP"
 python3 "$FAKE_R2_SERVER" \
   --root "$FAKE_R2_ROOT" \
   --port-file "$FAKE_R2_PORT_FILE" \
+  --request-log "$FAKE_R2_REQUEST_LOG" \
   --bucket "$KNOWLEDGE_R2_BUCKET" \
   --bucket "$BACKUP_R2_BUCKET" >/dev/null 2>&1 &
 FAKE_R2_PID=$!
@@ -514,6 +518,58 @@ if find "$FAIL_ARCHIVE_DIR" -mindepth 1 -maxdepth 1 -type d | grep -q .; then
   fail "failed backup left a local staging run directory behind"
 fi
 
+# R2 knowledge/backup bucket separation is enforced after rendered config and
+# before any R2 request or mutation, with the WS5 hook for backup failures.
+if [ "$DRILL_STORAGE_MODE" = "r2" ]; then
+  : > "$FAKE_R2_REQUEST_LOG"
+  sed "s|^BACKUP_STAGING_DIR=.*|BACKUP_STAGING_DIR=$DRILL_ROOT/backup-staging-same|; s|^BACKUP_R2_BUCKET=.*|BACKUP_R2_BUCKET=$KNOWLEDGE_R2_BUCKET|" \
+    "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/same-bucket.env"
+  chmod 600 "$DRILL_ROOT/same-bucket.env"
+  if BACKUP_CONFIG="$DRILL_ROOT/same-bucket.env" bash "$BACKUP_SH" \
+    > "$DRILL_ROOT/same-bucket.out" 2>&1; then
+    fail "backup succeeded with the same knowledge and backup bucket"
+  fi
+  grep -Fq 'BACKUP_R2_BUCKET must be separate' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup refusal message missing"
+  if grep -Eq 'drill-knowledge|drill-backup' "$DRILL_ROOT/same-bucket.out"; then
+    fail "same-bucket backup failure leaked a bucket name"
+  fi
+  grep -Fq 'BACKUP_FAILED operation=backup' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup failure did not emit BACKUP_FAILED"
+  grep -Fq 'backup_failure_hook=delivered' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup failure did not invoke failure hook"
+  grep -Eq '^backup\|[^|]+\|bucket_separation\|[1-9][0-9]*$' "$FAILURE_LOG" \
+    || fail "same-bucket backup failure hook contract was not invoked"
+  if grep -Fq 'backup_verified=1' "$DRILL_ROOT/same-bucket.out"; then
+    fail "same-bucket backup failure emitted a success marker"
+  fi
+  [ ! -s "$FAKE_R2_REQUEST_LOG" ] \
+    || fail "same-bucket backup contacted R2 before failing"
+  if find "$DRILL_ROOT/backup-staging-same" -mindepth 1 -maxdepth 1 -type d | grep -q .; then
+    fail "same-bucket backup left a local staging run directory behind"
+  fi
+
+  : > "$FAKE_R2_REQUEST_LOG"
+  if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/same-bucket.env" \
+    TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
+      --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+      > "$DRILL_ROOT/same-bucket-restore.out" 2>&1; then
+    fail "restore succeeded with the same knowledge and backup bucket"
+  fi
+  grep -Fq 'BACKUP_R2_BUCKET must be separate' "$DRILL_ROOT/same-bucket-restore.out" \
+    || fail "same-bucket restore refusal message missing"
+  if grep -Eq 'drill-knowledge|drill-backup' "$DRILL_ROOT/same-bucket-restore.out"; then
+    fail "same-bucket restore failure leaked a bucket name"
+  fi
+  if grep -Fq 'restore_verified=1' "$DRILL_ROOT/same-bucket-restore.out"; then
+    fail "same-bucket restore failure emitted a success marker"
+  fi
+  [ ! -s "$FAKE_R2_REQUEST_LOG" ] \
+    || fail "same-bucket restore contacted R2 before failing"
+  [ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+    || fail "same-bucket restore left temporary files behind"
+fi
+
 # In-place restore must be refused before touching the source/same project.
 if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
   TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
@@ -619,6 +675,9 @@ trap - EXIT
 echo "PASS: backup.sh encrypted artifacts uploaded to separate fake R2 backup bucket and verified"
 echo "PASS: R2 retention pruned expired run; local backup staging cleaned (no local archive)"
 echo "PASS: missing R2 backup bucket failed closed and invoked WS5 failure hook"
+if [ "$DRILL_STORAGE_MODE" = "r2" ]; then
+  echo "PASS: same knowledge/backup bucket failed closed before any R2 request (backup hook delivered; restore also refused)"
+fi
 echo "PASS: restore.sh downloaded from R2, refused in-place restore, and restored a clean target"
 echo "PASS: PostgreSQL migration/version/row counts and auth schema kept"
 if [ "$DRILL_STORAGE_MODE" = "fs" ]; then

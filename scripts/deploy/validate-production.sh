@@ -29,6 +29,7 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/backup/lib.sh" "$ROOT/scripts/backup/backup.sh" \
   "$ROOT/scripts/backup/restore.sh" "$ROOT/scripts/backup/drill.sh" \
   "$ROOT/scripts/backup/r2-s3.py" "$ROOT/scripts/backup/fake-r2-server.py" \
+  "$ROOT/scripts/backup/test-r2-s3-signature.py" \
   "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_DIR/blackbox.yml.tmpl" \
   "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_DIR/render-template.sh" \
   "$ROOT/scripts/observability/backup-failure-hook.sh" \
@@ -154,10 +155,35 @@ for required in \
 done
 for required in \
   'Separate private backup bucket/prefix' 'no R2 object versioning' '30-day' \
-  'without delete' 'List/Read/Write/Delete' '--from-r2' 'BACKUP_STAGING_MAX_BYTES' \
+  'Object Read & Write' 'includes Read/Write/List/DeleteObject' \
+  'runtime code does not call Delete' 'Temporary action-scoped credentials' \
+  'List/Read/Write/Delete' '--from-r2' 'BACKUP_STAGING_MAX_BYTES' \
   '30-day local archive'; do
   grep -Fq -- "$required" "$ROOT/deployments/production/BACKUP-RESTORE.md" \
     || fail "backup/restore runbook is missing R2 contract phrase: $required"
+done
+for required in \
+  'Object Read & Write' 'includes Read/Write/List/DeleteObject' \
+  'runtime code does not call Delete' 'Temporary action-scoped credentials'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/README.md" \
+    || fail "production README is missing R2 token contract phrase: $required"
+done
+for doc in \
+  "$ROOT/deployments/production/.env.example" \
+  "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  "$ROOT/deployments/production/README.md" \
+  "$ROOT/deployments/production/backup.env.example" \
+  "$ROOT/docs/06-knowledge-rag.md"; do
+  if grep -Eiq 'without delete|omit delete|tanpa izin delete' "$doc"; then
+    fail "obsolete delete-permission claim remains in $doc"
+  fi
+done
+for doc in \
+  "$ROOT/deployments/production/.env.example" \
+  "$ROOT/deployments/production/backup.env.example" \
+  "$ROOT/docs/06-knowledge-rag.md"; do
+  grep -Fq 'Object Read & Write' "$doc" \
+    || fail "static Object Read & Write token contract missing from $doc"
 done
 
 # Knowledge R2 env contract: fs default passes; complete r2 passes; missing or
@@ -183,12 +209,13 @@ check_bad_knowledge_env() {
   if [ "$bad_status" -eq 0 ]; then
     fail "invalid/partial R2 configuration accepted: $name"
   fi
-  if grep -Eq 'dummy-r2|r2\.dummy\.invalid|dummy-knowledge-bucket|production/knowledge' "$bad_out"; then
+  if grep -Eq 'dummy-r2|r2\.dummy\.invalid|dummy-knowledge-bucket|production/knowledge|192\.168\.0\.1' "$bad_out"; then
     fail "R2 validation output leaked endpoint/bucket/key/secret values: $name"
   fi
 }
 check_bad_knowledge_env missing_endpoint KNOWLEDGE_R2_ENDPOINT ""
 check_bad_knowledge_env missing_bucket KNOWLEDGE_R2_BUCKET ""
+check_bad_knowledge_env ipv4_bucket KNOWLEDGE_R2_BUCKET 192.168.0.1
 check_bad_knowledge_env missing_prefix KNOWLEDGE_R2_PREFIX ""
 check_bad_knowledge_env missing_region KNOWLEDGE_R2_REGION ""
 check_bad_knowledge_env missing_access KNOWLEDGE_R2_ACCESS_KEY_ID ""
@@ -201,6 +228,24 @@ check_bad_knowledge_env loopback_http_endpoint KNOWLEDGE_R2_ENDPOINT http://127.
 check_bad_knowledge_env path_endpoint KNOWLEDGE_R2_ENDPOINT https://r2.dummy.invalid/path
 check_bad_knowledge_env traversal_prefix KNOWLEDGE_R2_PREFIX ../knowledge
 check_bad_knowledge_env placeholder_bucket KNOWLEDGE_R2_BUCKET __OWNER_KNOWLEDGE_R2_BUCKET__
+
+if ! ( validate_r2_bucket_separation dummy-knowledge-bucket dummy-backup-bucket ) >/dev/null 2>&1; then
+  fail "valid distinct R2 buckets were rejected"
+fi
+SAME_BUCKET_OUT="$TMP/same-bucket.out"
+set +e
+( validate_r2_bucket_separation dummy-knowledge-bucket dummy-knowledge-bucket ) >"$SAME_BUCKET_OUT" 2>&1
+SAME_BUCKET_STATUS=$?
+set -e
+[ "$SAME_BUCKET_STATUS" -ne 0 ] || fail "same R2 knowledge/backup bucket was accepted"
+grep -Fq 'must be separate' "$SAME_BUCKET_OUT" \
+  || fail "same-bucket validation failure did not explain separation"
+if grep -Fq 'dummy-knowledge-bucket' "$SAME_BUCKET_OUT"; then
+  fail "same-bucket validation output leaked bucket name"
+fi
+
+SIGV4_OUT="$(python3 "$ROOT/scripts/backup/test-r2-s3-signature.py" 2>&1)" \
+  || { printf '%s\n' "$SIGV4_OUT" >&2; fail "R2 SigV4 known-answer test failed"; }
 
 # Compose syntax and rendered shape. Never print the rendered environment.
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
@@ -660,5 +705,7 @@ done
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
  echo "PASS: Prometheus API/ADK scrapes use bearer auth from rendered secrets; worker scrapes stay unauthenticated"
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
- echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
+ echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
+ echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
+ echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"

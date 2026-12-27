@@ -106,6 +106,14 @@ validate_backup_config() {
   [[ -n "${BACKUP_COMPOSE_FILE:-}" ]] || fail "BACKUP_COMPOSE_FILE is required"
 }
 
+validate_rendered_bucket_separation() {
+  local driver knowledge_bucket
+  driver="$(jq -r '.services.api.environment.KNOWLEDGE_STORAGE_DRIVER // "fs"' <<<"$RENDERED_JSON")"
+  [ "$driver" = "r2" ] || return 0
+  knowledge_bucket="$(jq -r '.services.api.environment.KNOWLEDGE_R2_BUCKET // empty' <<<"$RENDERED_JSON")"
+  validate_r2_bucket_separation "$knowledge_bucket" "${BACKUP_R2_BUCKET:-}"
+}
+
 notify_failure() {
   local operation="$1" run_id="$2" step="$3" status="$4"
   echo "BACKUP_FAILED operation=${operation} run_id=${run_id:-unknown} step=${step} exit_code=${status}" >&2

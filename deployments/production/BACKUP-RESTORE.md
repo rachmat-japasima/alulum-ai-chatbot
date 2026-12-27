@@ -20,19 +20,33 @@ provider, WAHA, email, DNS, or production changes.
   backup manifest.
 - **Separate private backup bucket/prefix (no R2 object versioning):** backups
   are encrypted and uploaded to a **separate private R2 backup bucket/prefix**,
-  never the knowledge bucket. Because R2 has no object versioning, each run
+  never the knowledge bucket. Backup/restore preflight enforces that
+  `BACKUP_R2_BUCKET` differs from `KNOWLEDGE_R2_BUCKET` whenever
+  `KNOWLEDGE_STORAGE_DRIVER=r2`, before any R2 request or mutation. Bucket
+  names must not be IPv4 literals (aligned with the API adapter validator).
+  Because R2 has no object versioning, each run
   uses immutable unique `<prefix>/<RUN_ID>/...` keys with conditional
   `If-None-Match: *` PUTs and a separate encrypted manifest plus
   `manifest.json.enc.sha256`; objects are never overwritten. The manifest
   records the knowledge driver and whether `knowledgedata` was included.
-- **Credentials are least-privilege and separate:** runtime knowledge R2
-  credentials are bucket/prefix-scoped read/write **without delete** and are
-  injected only into `api` and `knowledge-worker`; explicit admin cleanup is a
-  separate owner action. Backup R2 credentials are scoped only to the backup
-  bucket/prefix with List/Read/Write/Delete (needed for retention and
-  verification) and have no access to the knowledge bucket. Use distinct R2
-  tokens for the two buckets. Endpoints must be `https://` with no path, query,
-  or fragment; loopback `http://` is accepted only for local drill/test mode.
+- **Credentials are static, bucket-scoped, and separate (owner e5889):** the
+  runtime knowledge token is a static R2 API token with permission
+  `Object Read & Write` scoped only to the private knowledge bucket. This
+  permission includes Read/Write/List/DeleteObject; it has no account-wide
+  access and no access to the backup bucket. The root-only credential is
+  injected only into `api` and `knowledge-worker`; runtime code does not call Delete,
+  and explicit admin/cleanup tooling is separate. Compensating
+  controls: dedicated private bucket with no public access, immutable keys with
+  conditional PUT, a separate private backup bucket and bucket-scoped token,
+  usage/errors/quota monitoring, and token rotation. The backup token is also a
+  static `Object Read & Write` token scoped only to the backup bucket/prefix
+  (includes List/Read/Write/Delete needed for retention and verification) and
+  has no access to the knowledge bucket. No R2 object versioning is needed.
+  Temporary action-scoped credentials with narrower permissions are not
+  implemented and remain a future option only. Endpoints must be `https://`
+  with no path, query, or fragment; loopback `http://` is accepted only for
+  local drill/test mode. Static tokens are bucket-scoped in R2; backup/restore
+  scripts additionally restrict operations to the configured backup prefix.
 - **R2 owner budget constraint:** 10 GB-month total storage across buckets, 1M
   Class A operations/month, 10M Class B operations/month, and free egress. Keep
   the private knowledge and backup buckets separate, monitor usage, and do not
@@ -116,9 +130,11 @@ production values:
 
 1. **Backup R2 destination/credentials:** separate private bucket/prefix,
    `https://` endpoint without path/query/fragment, region `auto`, and a
-   bucket/prefix-scoped R2 token with List/Read/Write/Delete for the backup
-   bucket only (no access to the knowledge bucket). Do not use the runtime
-   knowledge credentials for backups.
+   static R2 API token with permission `Object Read & Write` scoped only to the
+   backup bucket (includes List/Read/Write/Delete needed for retention and
+   verification; no access to the knowledge bucket, no account-wide access).
+   Scripts restrict operations to the configured backup prefix. Do not use the
+   runtime knowledge credentials for backups.
 2. **Encryption key custody:** root-only `BACKUP_ENCRYPTION_KEY_FILE`
    (0600/0400), generated on the host, plus an offline escrow copy and
    rotation/retrieval procedure owned by the owner. Without the key, backup

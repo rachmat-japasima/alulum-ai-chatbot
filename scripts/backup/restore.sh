@@ -52,21 +52,31 @@ if [ -n "$BACKUP_DIR" ] && [ -n "$FROM_R2_RUN_ID" ]; then
 fi
 if [ -n "$FROM_R2_RUN_ID" ]; then
   [[ "$FROM_R2_RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || fail "backup run id is invalid"
+  RUN_ID="$FROM_R2_RUN_ID"
+else
+  [[ -n "$BACKUP_DIR" && "$BACKUP_DIR" == /* && "$BACKUP_DIR" != "/" && -d "$BACKUP_DIR" ]] \
+    || fail "backup directory or --from-r2 is required"
+  RUN_ID="$(basename "$BACKUP_DIR")"
+fi
+[[ -n "$TARGET_COMPOSE_FILE" ]] || fail "target compose file is required"
+[[ -n "$TARGET_ENV_FILE" || -n "$TARGET_BASE_ENV" ]] \
+  || fail "target env file or base env + release manifest is required"
+
+CURRENT_STEP="target_config"
+init_compose_context "$TARGET_COMPOSE_FILE" "$TARGET_ENV_FILE" "$TARGET_BASE_ENV" "$TARGET_RELEASE"
+CURRENT_STEP="bucket_separation"
+validate_rendered_bucket_separation
+resolve_archive_tool_image
+jq -e '.services.postgres != null' >/dev/null <<<"$RENDERED_JSON" \
+  || fail "target compose file must define the postgres service"
+
+if [ -n "$FROM_R2_RUN_ID" ]; then
   CURRENT_STEP="backup_fetch"
   FETCH_DIR="$(mktemp -d)"
   chmod 700 "$FETCH_DIR"
   TEMP_DIRS+=("$FETCH_DIR")
   r2_fetch_run "$FROM_R2_RUN_ID" "$FETCH_DIR" || fail "R2 backup download failed"
   BACKUP_DIR="$FETCH_DIR"
-fi
-[[ -n "$BACKUP_DIR" && "$BACKUP_DIR" == /* && "$BACKUP_DIR" != "/" && -d "$BACKUP_DIR" ]] \
-  || fail "backup directory or --from-r2 is required"
-[[ -n "$TARGET_COMPOSE_FILE" ]] || fail "target compose file is required"
-[[ -n "$TARGET_ENV_FILE" || -n "$TARGET_BASE_ENV" ]] \
-  || fail "target env file or base env + release manifest is required"
-RUN_ID="$(basename "$BACKUP_DIR")"
-if [ -n "$FROM_R2_RUN_ID" ]; then
-  RUN_ID="$FROM_R2_RUN_ID"
 fi
 
 CURRENT_STEP="backup_manifest"
@@ -100,11 +110,6 @@ while IFS=$'\t' read -r file expected_sha expected_size; do
   [ "$(stat -c '%s' "$BACKUP_DIR/$file")" = "$expected_size" ] || fail "backup artifact size mismatch: $file"
 done <<<"$ARTIFACTS_TSV"
 
-CURRENT_STEP="target_config"
-init_compose_context "$TARGET_COMPOSE_FILE" "$TARGET_ENV_FILE" "$TARGET_BASE_ENV" "$TARGET_RELEASE"
-resolve_archive_tool_image
-jq -e '.services.postgres != null' >/dev/null <<<"$RENDERED_JSON" \
-  || fail "target compose file must define the postgres service"
 SOURCE_PROJECT="$(jq -r '.source_project' <<<"$MANIFEST_JSON")"
 [ "$PROJECT" != "$SOURCE_PROJECT" ] \
   || fail "refusing in-place restore: target project must differ from source project $SOURCE_PROJECT"

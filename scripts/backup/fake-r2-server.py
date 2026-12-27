@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import os
 import re
 import signal
@@ -21,7 +22,21 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT: Path
+REQUEST_LOG: Path | None = None
 
+def valid_bucket_name(bucket: str) -> bool:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or ".." in bucket:
+        return False
+    try:
+        ipaddress.ip_address(bucket)
+    except ValueError:
+        return True
+    return False
+
+def record_request(method: str) -> None:
+    if REQUEST_LOG is not None:
+        with open(REQUEST_LOG, "a", encoding="utf-8") as log:
+            log.write(method + "\n")
 
 def xml_error(code: str, message: str = "") -> bytes:
     return f'<?xml version="1.0" encoding="UTF-8"?><Error><Code>{escape(code)}</Code><Message>{escape(message)}</Message></Error>'.encode()
@@ -35,7 +50,7 @@ def safe_object_path(path: str) -> tuple[str, str] | None:
     if not parts or not parts[0]:
         return None
     bucket = parts[0]
-    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or ".." in bucket:
+    if not valid_bucket_name(bucket):
         return None
     if len(parts) == 1:
         return bucket, ""
@@ -96,6 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         return parsed, obj
 
     def do_PUT(self):
+        record_request(self.command)
         if not self._authorized():
             self._error(403, "AccessDenied")
             return
@@ -127,6 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "InvalidRequest")
 
     def do_HEAD(self):
+        record_request(self.command)
         if not self._authorized():
             self._error(403, "AccessDenied")
             return
@@ -156,6 +173,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        record_request(self.command)
         if not self._authorized():
             self._error(403, "AccessDenied")
             return
@@ -200,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, content_type="application/octet-stream", extra={"ETag": f'"{hashlib.md5(data).hexdigest()}"'})
 
     def do_DELETE(self):
+        record_request(self.command)
         if not self._authorized():
             self._error(403, "AccessDenied")
             return
@@ -234,16 +253,24 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     global ROOT
     parser = argparse.ArgumentParser()
+    global REQUEST_LOG
     parser.add_argument("--root", required=True)
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--port-file", required=True)
+    parser.add_argument("--request-log", default="")
     parser.add_argument("--bucket", action="append", default=[])
     args = parser.parse_args()
     ROOT = Path(args.root).resolve()
     ROOT.mkdir(parents=True, exist_ok=True)
     for bucket in args.bucket:
         if bucket:
+            if not valid_bucket_name(bucket):
+                parser.error("invalid --bucket name")
             (ROOT / bucket).mkdir(parents=True, exist_ok=True)
+    if args.request_log:
+        REQUEST_LOG = Path(args.request_log)
+        REQUEST_LOG.parent.mkdir(parents=True, exist_ok=True)
+        REQUEST_LOG.write_text("", encoding="utf-8")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     actual_port = server.server_address[1]
     port_path = Path(args.port_file)
