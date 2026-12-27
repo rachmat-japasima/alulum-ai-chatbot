@@ -122,8 +122,9 @@ docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
 # node-exporter fails container init with EROFS.
 if jq -e '
   any(.services[]? | (.volumes // [])[] | select(type == "object");
-    ((.target == "/host") or (.target | startswith("/host/"))) and
-    ((.source // "") | test("(^|/)observability/textfile$")))
+    ((.target // "") | sub("/+$"; "")) as $target |
+    (($target == "/host/textfile") or
+      (($target | startswith("/host/")) and ($target | endswith("/textfile")))))
 ' "$RENDERED" >/dev/null; then
   fail "textfile bind target must not be nested under the read-only /host mount"
 fi
