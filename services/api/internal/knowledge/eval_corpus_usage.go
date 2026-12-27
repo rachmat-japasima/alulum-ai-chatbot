@@ -128,6 +128,99 @@ func (r *EvalProviderUsageRecorder) snapshot(profiles []embedding.Profile, froze
 	return result
 }
 
+type EvalVerifierUsage struct {
+	Mode           string           `json:"mode"`
+	ProfileID      string           `json:"profile_id"`
+	Provider       string           `json:"provider"`
+	Model          string           `json:"model"`
+	PromptVersion  string           `json:"prompt_version"`
+	Source         string           `json:"source"`
+	Calls          int              `json:"calls"`
+	Sufficient     int              `json:"sufficient"`
+	Insufficient   int              `json:"insufficient"`
+	Errors         int              `json:"errors"`
+	Fallbacks      int              `json:"fallbacks"`
+	InputTokens    int64            `json:"observed_input_tokens"`
+	OutputTokens   int64            `json:"observed_output_tokens"`
+	TotalTokens    int64            `json:"observed_total_tokens"`
+	LatencyMS      float64          `json:"verifier_latency_ms"`
+	ResponseModels []string         `json:"response_models"`
+	Cost           EvalProviderCost `json:"cost"`
+}
+
+// EvalVerifierUsageRecorder implements VerifierObserver and stores only
+// metadata. It never keeps queries, candidate text, prompts, or responses.
+type EvalVerifierUsageRecorder struct {
+	mu             sync.Mutex
+	calls          int
+	sufficient     int
+	insufficient   int
+	errors         int
+	fallbacks      int
+	inputTokens    int64
+	outputTokens   int64
+	totalTokens    int64
+	latencyMS      float64
+	responseModels map[string]bool
+}
+
+func NewEvalVerifierUsageRecorder() *EvalVerifierUsageRecorder {
+	return &EvalVerifierUsageRecorder{responseModels: map[string]bool{}}
+}
+
+func (r *EvalVerifierUsageRecorder) ObserveVerifierResponse(metadata VerifierMetadata) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls++
+	switch VerifierOutcome(metadata.Outcome) {
+	case VerifierOutcomeSufficient:
+		r.sufficient++
+	case VerifierOutcomeInsufficient:
+		r.insufficient++
+	default:
+		r.errors++
+	}
+	if metadata.Fallback {
+		r.fallbacks++
+	}
+	r.inputTokens += int64(metadata.InputTokens)
+	r.outputTokens += int64(metadata.OutputTokens)
+	r.totalTokens += int64(metadata.TotalTokens)
+	r.latencyMS += metadata.LatencyMS
+	if metadata.ResponseModel != "" {
+		r.responseModels[metadata.ResponseModel] = true
+	}
+}
+
+func (r *EvalVerifierUsageRecorder) snapshot(mode, profileID string, identity VerifierIdentity, source string) EvalVerifierUsage {
+	usage := EvalVerifierUsage{
+		Mode: mode, ProfileID: profileID,
+		Provider: identity.Provider, Model: identity.Model,
+		PromptVersion: identity.PromptVersion, Source: source,
+		ResponseModels: []string{},
+		Cost:           EvalProviderCost{Currency: "USD", Amount: nil, Basis: evalProviderCostBasis},
+	}
+	if r == nil {
+		return usage
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	usage.Calls = r.calls
+	usage.Sufficient = r.sufficient
+	usage.Insufficient = r.insufficient
+	usage.Errors = r.errors
+	usage.Fallbacks = r.fallbacks
+	usage.InputTokens = r.inputTokens
+	usage.OutputTokens = r.outputTokens
+	usage.TotalTokens = r.totalTokens
+	usage.LatencyMS = r.latencyMS
+	usage.ResponseModels = sortedStringSet(r.responseModels)
+	return usage
+}
+
 func sortedStringSet(values map[string]bool) []string {
 	result := make([]string, 0, len(values))
 	for value := range values {

@@ -23,6 +23,8 @@ const (
 	evalNeuralTestKey = "neural-eval-test-secret"
 )
 
+type knowledgeVerifier = EvidenceVerifier
+
 type evalCapturedProviderRequest struct {
 	Provider        string
 	Model           string
@@ -171,11 +173,23 @@ func TestEvalCorpusScratchPostgresFakeProvidersCacheAndDrift(t *testing.T) {
 	fake := newEvalFakeProviders(t)
 	cachePath := filepath.Join(t.TempDir(), "frozen-vectors.json")
 
+	verifier := func() knowledgeVerifier {
+		return NewFakeVerifier(func(context.Context, VerifierInput) (VerifierResult, error) {
+			return VerifierResult{
+				Verdict: VerdictSufficient, ResponseModel: "fake-verifier-model",
+				InputTokens: 10, OutputTokens: 2, TotalTokens: 12, StatusCode: 200, Attempts: 1,
+			}, nil
+		})
+	}
+	weights := RRFWeights{FTS: 0.75, Vector: 1.5}
+	verifierIdentity := VerifierIdentity{Provider: "deepseek", Model: "deepseek-chat", PromptVersion: VerifierPromptVersion}
 	firstUsage := NewEvalProviderUsageRecorder()
 	first, err := RunEvalCorpus(context.Background(), EvalCorpusRunOptions{
 		Live: true, ManifestPath: manifestPath, AsOf: manifest.AsOf,
 		FrozenVectorsPath: cachePath, AdminDatabaseURL: databaseURL,
 		Providers: fake.factory(firstUsage), Usage: firstUsage, Batch: 2, VectorBudget: time.Second,
+		WeightedHybrid: true, RRFWeights: &weights,
+		Verifier: verifier(), VerifierIdentity: verifierIdentity, VerifierSource: EvalVerifierSourceInjected,
 	})
 	if err != nil {
 		t.Fatalf("live evaluation failed: %v", err)
@@ -183,8 +197,24 @@ func TestEvalCorpusScratchPostgresFakeProvidersCacheAndDrift(t *testing.T) {
 	if first.Report.ExecutionMode != EvalCorpusExecutionLive || first.Report.FixtureOnly || first.Report.PgvectorVersion == "" {
 		t.Fatalf("live report = %+v", first.Report)
 	}
-	if len(first.Report.Modes) != 10 || len(first.Report.ProviderUsage) != 3 {
-		t.Fatalf("modes=%d usage=%d", len(first.Report.Modes), len(first.Report.ProviderUsage))
+	if len(first.Report.Modes) != 16 || len(first.Report.ProviderUsage) != 3 || len(first.Report.VerifierUsage) != 3 {
+		t.Fatalf("modes=%d usage=%d verifier_usage=%d", len(first.Report.Modes), len(first.Report.ProviderUsage), len(first.Report.VerifierUsage))
+	}
+	if first.Report.Constants.RRFFTSWeight != 0.75 || first.Report.Constants.RRFVectorWeight != 1.5 {
+		t.Fatalf("report RRF weights = %+v", first.Report.Constants)
+	}
+	for _, usage := range first.Report.VerifierUsage {
+		if usage.Source != EvalVerifierSourceInjected || usage.Provider != verifierIdentity.Provider || usage.Model != verifierIdentity.Model || usage.PromptVersion != VerifierPromptVersion || usage.Calls == 0 || usage.Sufficient != usage.Calls {
+			t.Fatalf("verifier usage = %+v", usage)
+		}
+	}
+	verifierExact := findEvalQuestionReport(t, first.Report, EvalCorpusModeHybridVerifier, embedding.ProfileVoyageLiteID, "q-exact")
+	if verifierExact.RetrievalPath != "hybrid_with_verifier" || verifierExact.RetrievalOutcome != "verifier_results" || verifierExact.VerifierVerdict != "sufficient" || verifierExact.Empty {
+		t.Fatalf("verifier mode exact = %+v", verifierExact)
+	}
+	weightedExact := findEvalQuestionReport(t, first.Report, EvalCorpusModeHybridWeighted, embedding.ProfileVoyageLiteID, "q-exact")
+	if weightedExact.RetrievalPath != "hybrid" || len(weightedExact.Scores) == 0 {
+		t.Fatalf("weighted mode exact = %+v", weightedExact)
 	}
 	if first.FrozenVectors == nil || first.FrozenVectorsSHA256 == "" {
 		t.Fatal("live generation did not return a frozen vector cache")
@@ -269,7 +299,7 @@ func TestEvalCorpusScratchPostgresFakeProvidersCacheAndDrift(t *testing.T) {
 	}
 	reportRaw, _ := json.Marshal(first.Report)
 	markdown := RenderEvalCorpusMarkdown(first.Report)
-	for _, section := range []string{"## Aggregate results", "## Per-bucket and per-split results", "## Provider usage and cost", "## Provider drift", "## Per-query top-5 results"} {
+	for _, section := range []string{"## Aggregate results", "## Per-bucket and per-split results", "## Provider usage and cost", "## Verifier usage and cost", "## Provider drift", "## Per-query top-5 results"} {
 		if !strings.Contains(string(markdown), section) {
 			t.Fatalf("Markdown report is missing %q", section)
 		}
@@ -289,6 +319,8 @@ func TestEvalCorpusScratchPostgresFakeProvidersCacheAndDrift(t *testing.T) {
 		Live: true, ManifestPath: manifestPath, AsOf: manifest.AsOf,
 		FrozenVectorsPath: cachePath, AdminDatabaseURL: databaseURL,
 		Usage: secondUsage, Batch: 2, VectorBudget: time.Second,
+		WeightedHybrid: true, RRFWeights: &weights,
+		Verifier: verifier(), VerifierIdentity: verifierIdentity, VerifierSource: EvalVerifierSourceInjected,
 	})
 	if err != nil {
 		t.Fatalf("frozen replay failed: %v", err)
@@ -350,7 +382,7 @@ func assertEvalCorpusMetricsEqual(t *testing.T, left, right EvalCorpusReport) {
 			t.Fatalf("frozen metrics changed for %s/%s", mode.Mode, mode.ProfileID)
 		}
 		for index, question := range mode.Questions {
-			if index >= len(previous.Questions) || !reflect.DeepEqual(question.ReturnedChunkIDs, previous.Questions[index].ReturnedChunkIDs) || !reflect.DeepEqual(question.Scores, previous.Questions[index].Scores) || question.RetrievalPath != previous.Questions[index].RetrievalPath || question.RetrievalOutcome != previous.Questions[index].RetrievalOutcome {
+			if index >= len(previous.Questions) || !reflect.DeepEqual(question.ReturnedChunkIDs, previous.Questions[index].ReturnedChunkIDs) || !reflect.DeepEqual(question.Scores, previous.Questions[index].Scores) || question.RetrievalPath != previous.Questions[index].RetrievalPath || question.RetrievalOutcome != previous.Questions[index].RetrievalOutcome || question.VerifierVerdict != previous.Questions[index].VerifierVerdict || question.VerifierOutcome != previous.Questions[index].VerifierOutcome || question.VerifierErrorCode != previous.Questions[index].VerifierErrorCode {
 				t.Fatalf("frozen question result changed for %s/%s question %s", mode.Mode, mode.ProfileID, question.ID)
 			}
 		}

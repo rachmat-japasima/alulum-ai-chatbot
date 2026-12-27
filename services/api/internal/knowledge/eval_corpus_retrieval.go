@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,13 +18,58 @@ import (
 )
 
 type evalRetrieval struct {
-	ids     []uuid.UUID
-	scores  []float64
-	path    string
-	outcome string
+	ids          []uuid.UUID
+	scores       []float64
+	path         string
+	outcome      string
+	verifierMeta *VerifierMetadata
 }
 
-func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manifest EvalCorpusManifest, cache *EvalVectorCache, asOf time.Time, manifestSHA string, vectorBudget time.Duration) ([]EvalCorpusModeReport, error) {
+type evalHybridStore interface {
+	SearchPublishedChunksRanked(ctx context.Context, unitID *uuid.UUID, query string, limit int) ([]ftsCandidate, error)
+	SearchPublishedChunkVectors(ctx context.Context, unitID *uuid.UUID, profile embedding.Profile, queryVector []float32, limit int) ([]vectorCandidate, error)
+	FetchPublishedChunksByIDs(ctx context.Context, unitID *uuid.UUID, chunkIDs []uuid.UUID) ([]Result, error)
+}
+
+type evalCorpusModeOptions struct {
+	WeightedHybrid   bool
+	RRFWeights       RRFWeights
+	Verifier         EvidenceVerifier
+	VerifierIdentity VerifierIdentity
+	VerifierTopN     int
+	VerifierTimeout  time.Duration
+	VerifierSource   string
+}
+
+type evalVerifierCapture struct {
+	mu   sync.Mutex
+	last *VerifierMetadata
+}
+
+func (c *evalVerifierCapture) ObserveVerifierResponse(metadata VerifierMetadata) {
+	if c == nil {
+		return
+	}
+	copied := metadata
+	c.mu.Lock()
+	c.last = &copied
+	c.mu.Unlock()
+}
+
+func (c *evalVerifierCapture) lastMetadata() *VerifierMetadata {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == nil {
+		return nil
+	}
+	copied := *c.last
+	return &copied
+}
+
+func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manifest EvalCorpusManifest, cache *EvalVectorCache, asOf time.Time, manifestSHA string, vectorBudget time.Duration, options evalCorpusModeOptions) ([]EvalCorpusModeReport, []EvalVerifierUsage, error) {
 	store := NewPostgresStore(client.DB)
 	queryVectors := make(map[string]map[string][]float32, len(cache.Profiles))
 	for _, profile := range cache.Profiles {
@@ -44,12 +90,29 @@ func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manif
 		eligibleByQuestion[question.ID] = eligible
 	}
 
-	modes := make([]EvalCorpusModeReport, 0, 1+3*len(manifest.Profiles))
+	weights := normalizeRRFWeights(&options.RRFWeights)
+	verifierIdentity := options.VerifierIdentity
+	if verifierIdentity.PromptVersion == "" {
+		verifierIdentity.PromptVersion = VerifierPromptVersion
+	}
+	verifierSource := options.VerifierSource
+	if verifierSource == "" {
+		verifierSource = EvalVerifierSourceInjected
+	}
+	extraModes := 0
+	if options.WeightedHybrid {
+		extraModes++
+	}
+	if options.Verifier != nil {
+		extraModes++
+	}
+	modes := make([]EvalCorpusModeReport, 0, 1+(3+extraModes)*len(manifest.Profiles))
+	verifierUsage := make([]EvalVerifierUsage, 0, len(manifest.Profiles))
 	ftsReport, err := runEvalCorpusMode(ctx, manifest, manifestSHA, EvalCorpusModeFTSOnly, nil, eligibleByQuestion, func(question EvalCorpusQuestion) (evalRetrieval, float64, error) {
 		return retrieveEvalFTS(ctx, store, question)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	modes = append(modes, ftsReport)
 
@@ -57,7 +120,7 @@ func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manif
 		profile := profile
 		profileVectors := queryVectors[profile.ID]
 		if len(profileVectors) != len(manifest.Questions) {
-			return nil, fmt.Errorf("frozen query vectors are incomplete for profile %s", profile.ID)
+			return nil, nil, fmt.Errorf("frozen query vectors are incomplete for profile %s", profile.ID)
 		}
 		rawProfile := profile
 		rawProfile.MinCosineSimilarity = nil
@@ -65,7 +128,7 @@ func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manif
 			return retrieveEvalVector(ctx, store, question, rawProfile, profileVectors[question.ID], evalMaxRetrievalResults)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		modes = append(modes, rawReport)
 
@@ -73,19 +136,48 @@ func evaluateEvalCorpusModes(ctx context.Context, client *database.Client, manif
 			return retrieveEvalVector(ctx, store, question, profile, profileVectors[question.ID], evalMaxRetrievalResults)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		modes = append(modes, flooredReport)
 
 		hybridReport, err := runEvalCorpusMode(ctx, manifest, manifestSHA, EvalCorpusModeHybridWithFloor, &profile, eligibleByQuestion, func(question EvalCorpusQuestion) (evalRetrieval, float64, error) {
-			return retrieveEvalHybrid(ctx, store, question, profile, profileVectors[question.ID], vectorBudget)
+			return retrieveEvalHybrid(ctx, store, question, profile, profileVectors[question.ID], vectorBudget, DefaultRRFWeights(), nil, nil)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		modes = append(modes, hybridReport)
+
+		if options.WeightedHybrid {
+			weightedReport, err := runEvalCorpusMode(ctx, manifest, manifestSHA, EvalCorpusModeHybridWeighted, &profile, eligibleByQuestion, func(question EvalCorpusQuestion) (evalRetrieval, float64, error) {
+				return retrieveEvalHybrid(ctx, store, question, profile, profileVectors[question.ID], vectorBudget, weights, nil, nil)
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			modes = append(modes, weightedReport)
+		}
+
+		if options.Verifier != nil {
+			usageRecorder := NewEvalVerifierUsageRecorder()
+			baseRun := verifierRun{
+				Enabled: true, Verifier: options.Verifier, TopN: options.VerifierTopN,
+				Timeout: options.VerifierTimeout, Identity: verifierIdentity,
+			}
+			verifierReport, err := runEvalCorpusMode(ctx, manifest, manifestSHA, EvalCorpusModeHybridVerifier, &profile, eligibleByQuestion, func(question EvalCorpusQuestion) (evalRetrieval, float64, error) {
+				capture := &evalVerifierCapture{}
+				questionRun := baseRun
+				questionRun.Observer = VerifierObservers{usageRecorder, capture}
+				return retrieveEvalHybrid(ctx, store, question, profile, profileVectors[question.ID], vectorBudget, weights, &questionRun, capture)
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			modes = append(modes, verifierReport)
+			verifierUsage = append(verifierUsage, usageRecorder.snapshot(EvalCorpusModeHybridVerifier, profile.ID, verifierIdentity, verifierSource))
+		}
 	}
-	return modes, nil
+	return modes, verifierUsage, nil
 }
 
 func runEvalCorpusMode(ctx context.Context, manifest EvalCorpusManifest, manifestSHA, mode string, profile *embedding.Profile, eligibleByQuestion map[string]map[string]bool, retrieve func(EvalCorpusQuestion) (evalRetrieval, float64, error)) (EvalCorpusModeReport, error) {
@@ -170,7 +262,7 @@ func retrieveEvalVector(ctx context.Context, store *PostgresStore, question Eval
 	return evalRetrieval{ids: ids, scores: scores, path: "vector", outcome: evalRetrievalOutcome(ids, false)}, latency, nil
 }
 
-func retrieveEvalHybrid(ctx context.Context, store *PostgresStore, question EvalCorpusQuestion, profile embedding.Profile, queryVector []float32, vectorBudget time.Duration) (evalRetrieval, float64, error) {
+func retrieveEvalHybrid(ctx context.Context, store evalHybridStore, question EvalCorpusQuestion, profile embedding.Profile, queryVector []float32, vectorBudget time.Duration, weights RRFWeights, verify *verifierRun, capture *evalVerifierCapture) (evalRetrieval, float64, error) {
 	unitID := evalQuestionUnit(question)
 	started := time.Now()
 	fts, err := store.SearchPublishedChunksRanked(ctx, unitID, question.Question, EmbeddingCandidatePool)
@@ -186,7 +278,26 @@ func retrieveEvalHybrid(ctx context.Context, store *PostgresStore, question Eval
 		}
 		vectorCandidates = nil
 	}
-	results, usedHybrid := hybridResults(ctx, store, unitID, fts, vectorCandidates, evalMaxRetrievalResults)
+	baseLimit := evalMaxRetrievalResults
+	if verify != nil {
+		baseLimit = verify.candidateLimit(evalMaxRetrievalResults)
+	}
+	normalizedWeights := normalizeRRFWeights(&weights)
+	results, usedHybrid := hybridResultsWithWeights(ctx, store, unitID, fts, vectorCandidates, baseLimit, normalizedWeights)
+	path := "fts_fallback"
+	if usedHybrid {
+		path = "hybrid"
+	}
+	var verifierMeta *VerifierMetadata
+	if verify != nil {
+		results = verify.apply(ctx, question.Question, results, evalMaxRetrievalResults)
+		verifierMeta = capture.lastMetadata()
+		if usedHybrid {
+			path = "hybrid_with_verifier"
+		} else {
+			path = "fts_fallback_with_verifier"
+		}
+	}
 	latency := float64(time.Since(started).Microseconds()) / 1000
 	ids := make([]uuid.UUID, 0, len(results))
 	scores := make([]float64, 0, len(results))
@@ -194,11 +305,31 @@ func retrieveEvalHybrid(ctx context.Context, store *PostgresStore, question Eval
 		ids = append(ids, result.ChunkID)
 		scores = append(scores, result.Score)
 	}
-	path := "fts_fallback"
-	if usedHybrid {
-		path = "hybrid"
+	outcome := evalRetrievalOutcome(ids, !usedHybrid)
+	if verify != nil {
+		outcome = evalVerifierOutcome(len(results) > 0, verifierMeta)
 	}
-	return evalRetrieval{ids: ids, scores: scores, path: path, outcome: evalRetrievalOutcome(ids, !usedHybrid)}, latency, nil
+	return evalRetrieval{ids: ids, scores: scores, path: path, outcome: outcome, verifierMeta: verifierMeta}, latency, nil
+}
+
+func evalVerifierOutcome(hasResults bool, metadata *VerifierMetadata) string {
+	if metadata != nil {
+		switch VerifierOutcome(metadata.Outcome) {
+		case VerifierOutcomeInsufficient:
+			return "verifier_insufficient"
+		case VerifierOutcomeError:
+			return "verifier_error"
+		case VerifierOutcomeSufficient:
+			if hasResults {
+				return "verifier_results"
+			}
+			return "verifier_empty"
+		}
+	}
+	if hasResults {
+		return "verifier_results"
+	}
+	return "verifier_empty"
 }
 
 func evalQuestionUnit(question EvalCorpusQuestion) *uuid.UUID {
@@ -231,6 +362,11 @@ func scoreEvalCorpusQuestion(question EvalCorpusQuestion, mode string, retrieval
 		Ranks:            make([]int, 0, len(retrieval.ids)),
 		Scores:           make([]float64, 0, len(retrieval.scores)),
 		Empty:            len(retrieval.ids) == 0, LatencyMS: latencyMS,
+	}
+	if retrieval.verifierMeta != nil {
+		report.VerifierVerdict = retrieval.verifierMeta.Verdict
+		report.VerifierOutcome = retrieval.verifierMeta.Outcome
+		report.VerifierErrorCode = retrieval.verifierMeta.ErrorCode
 	}
 	for index, id := range retrieval.ids {
 		idString := id.String()

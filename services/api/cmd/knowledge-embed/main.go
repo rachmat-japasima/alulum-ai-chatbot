@@ -41,6 +41,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	markdown := flags.String("markdown", "", "real-corpus Markdown report output path")
 	frozenVectors := flags.String("frozen-vectors", "", "frozen vector cache path (read when present; written after live generation)")
 	refreshVectors := flags.Bool("refresh-vectors", false, "call live providers, compare drift against --frozen-vectors, and replace the cache")
+	weightedHybrid := flags.Bool("weighted-hybrid", false, "add hybrid_weighted evaluation mode using configured RRF weights")
+	rrfFTSWeight := flags.Float64("rrf-fts-weight", -1, "override KNOWLEDGE_RRF_FTS_WEIGHT for evaluation")
+	rrfVectorWeight := flags.Float64("rrf-vector-weight", -1, "override KNOWLEDGE_RRF_VECTOR_WEIGHT for evaluation")
+	verifierCache := flags.String("verifier-cache", "", "cached verifier verdicts JSON; adds hybrid_with_verifier mode without provider calls")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -78,6 +82,42 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if !evalCfg.Live {
 			return errors.New("real-corpus evaluation is disabled; set KNOWLEDGE_EMBEDDING_EVAL_LIVE=true explicitly")
 		}
+		weights := knowledge.RRFWeights{FTS: evalCfg.RRFFTSWeight, Vector: evalCfg.RRFVectorWeight}
+		if *rrfFTSWeight != -1 {
+			if *rrfFTSWeight < 0 {
+				return errors.New("--rrf-fts-weight must be finite and non-negative")
+			}
+			weights.FTS = *rrfFTSWeight
+		}
+		if *rrfVectorWeight != -1 {
+			if *rrfVectorWeight < 0 {
+				return errors.New("--rrf-vector-weight must be finite and non-negative")
+			}
+			weights.Vector = *rrfVectorWeight
+		}
+		if weights.Validate() != nil {
+			return errors.New("RRF weights must be finite and non-negative")
+		}
+		var verifier knowledge.EvidenceVerifier
+		verifierIdentity := knowledge.VerifierIdentity{}
+		verifierSource := ""
+		if strings.TrimSpace(*verifierCache) != "" {
+			rawVerifierCache, readErr := os.ReadFile(*verifierCache)
+			if readErr != nil {
+				return errors.New("read verifier cache")
+			}
+			cache, decodeErr := knowledge.DecodeEvalVerifierCache(rawVerifierCache)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			cached, cacheErr := knowledge.NewCachedVerifier(&cache)
+			if cacheErr != nil {
+				return cacheErr
+			}
+			verifier = cached
+			verifierIdentity = knowledge.VerifierIdentity{Provider: cache.Provider, Model: cache.Model, PromptVersion: cache.PromptVersion}
+			verifierSource = knowledge.EvalVerifierSourceCached
+		}
 		usage := knowledge.NewEvalProviderUsageRecorder()
 		providers := embedding.Providers{Config: embedding.ProviderConfig{
 			VoyageAPIKey: evalCfg.VoyageAPIKey, VoyageBaseURL: evalCfg.VoyageAPIBaseURL,
@@ -92,6 +132,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			FrozenVectorsPath: *frozenVectors, RefreshVectors: *refreshVectors,
 			AdminDatabaseURL: evalCfg.AdminDatabaseURL, Providers: providers, Usage: usage,
 			Batch: evalCfg.ProviderBatch, VectorBudget: evalCfg.VectorBudget,
+			WeightedHybrid: *weightedHybrid, RRFWeights: &weights,
+			Verifier: verifier, VerifierIdentity: verifierIdentity, VerifierSource: verifierSource,
 		})
 		if err != nil {
 			return err

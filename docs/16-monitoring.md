@@ -301,3 +301,13 @@ and do not send prompts/message content to an external cost service. Mark any
 cost estimate as an estimate and record its pricing configuration. Provider
 calls and cost dashboards remain owner-controlled; Gate 3A embedding provider
 calls are parked under e5508.
+
+Gate 3A iteration 3 (owner `e5879`) adds a dark/default-off verification-mode
+observability surface: metadata-only counters/logs for provider, model, prompt
+version, token usage, latency, status/error code, verdict/abstain/fallback
+counts. Never log or store query text, chunks, prompts, provider responses,
+endpoints, or secrets; eval verifier cache artifacts store only request hashes
+and verdicts. No live verifier provider calls are authorized until exact
+provider/model pricing, data terms, timeout, cost cap, and expected volume are
+confirmed by the owner; production activation remains a separate gate and
+Gate 6 remains closed.
