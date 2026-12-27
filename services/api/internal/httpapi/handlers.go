@@ -36,6 +36,8 @@ type handlers struct {
 	staffAdmin        *staffadmin.Service
 	adminUsers        *adminusers.Service
 	monitoring        *monitoring.Service
+	verifierMetrics   *knowledge.VerifierMetricsRecorder
+	verifierEnabled   bool
 	whatsappIngestor  whatsapp.Ingestor
 	wahaWebhookSecret string
 	wahaSession       string

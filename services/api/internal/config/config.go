@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -76,6 +77,19 @@ type Config struct {
 	VoyageAPIBaseURL                   string
 	NeuralWattAPIKey                   string
 	NeuralWattAPIBaseURL               string
+	KnowledgeRRFFTSWeight              float64
+	KnowledgeRRFVectorWeight           float64
+	KnowledgeVerifierEnabled           bool
+	KnowledgeVerifierProvider          string
+	KnowledgeVerifierModel             string
+	KnowledgeVerifierAPIBase           string
+	KnowledgeVerifierAPIKey            string
+	KnowledgeVerifierTimeout           time.Duration
+	KnowledgeVerifierMaxAttempts       int
+	KnowledgeVerifierMaxCandidates     int
+	KnowledgeVerifierPromptVersion     string
+	KnowledgeVerifierMaxOutputTokens   int
+	KnowledgeVerifierRetryBase         time.Duration
 	WAHAWebhookSecret                  string
 	WAHASession                        string
 	MonitoringQueueAgeWarnSeconds      time.Duration
@@ -106,6 +120,10 @@ func Load() (Config, error) {
 		VoyageAPIBaseURL:          strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
 		NeuralWattAPIKey:          strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
 		NeuralWattAPIBaseURL:      strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
+		KnowledgeVerifierProvider: env("KNOWLEDGE_VERIFIER_PROVIDER", "deepseek"),
+		KnowledgeVerifierModel:    strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_MODEL")),
+		KnowledgeVerifierAPIBase:  strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_BASE")),
+		KnowledgeVerifierAPIKey:   strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_KEY")),
 		WAHAWebhookSecret:         strings.TrimSpace(os.Getenv("WAHA_WEBHOOK_SECRET")),
 		WAHASession:               strings.TrimSpace(env("WAHA_SESSION", "default")),
 	}
@@ -228,6 +246,31 @@ func Load() (Config, error) {
 	if cfg.KnowledgeEmbeddingShutdownTimeout, err = durationEnv("KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT", 10*time.Second); err != nil {
 		return Config{}, err
 	}
+	if cfg.KnowledgeRRFFTSWeight, err = weightEnv("KNOWLEDGE_RRF_FTS_WEIGHT", 1.0); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeRRFVectorWeight, err = weightEnv("KNOWLEDGE_RRF_VECTOR_WEIGHT", 1.0); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierEnabled, err = boolEnv("KNOWLEDGE_VERIFIER_ENABLED", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierTimeout, err = durationEnv("KNOWLEDGE_VERIFIER_TIMEOUT", 3*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierMaxAttempts, err = intEnv("KNOWLEDGE_VERIFIER_MAX_ATTEMPTS", 1); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierMaxCandidates, err = intEnv("KNOWLEDGE_VERIFIER_MAX_CANDIDATES", 5); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierMaxOutputTokens, err = intEnv("KNOWLEDGE_VERIFIER_MAX_OUTPUT_TOKENS", 64); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeVerifierRetryBase, err = durationEnv("KNOWLEDGE_VERIFIER_RETRY_BASE", 200*time.Millisecond); err != nil {
+		return Config{}, err
+	}
+	cfg.KnowledgeVerifierPromptVersion = env("KNOWLEDGE_VERIFIER_PROMPT_VERSION", "knowledge-verifier-v1")
 	cfg.RecoveryBatchSize = 20
 	if raw := strings.TrimSpace(os.Getenv("RECOVERY_BATCH_SIZE")); raw != "" {
 		parsed, parseErr := strconv.Atoi(raw)
@@ -360,6 +403,47 @@ func Load() (Config, error) {
 	if err := validateOptionalHTTPURL("NEURALWATT_API_BASE_URL", cfg.NeuralWattAPIBaseURL); err != nil {
 		return Config{}, err
 	}
+	if math.IsNaN(cfg.KnowledgeRRFFTSWeight) || math.IsInf(cfg.KnowledgeRRFFTSWeight, 0) || cfg.KnowledgeRRFFTSWeight < 0 ||
+		math.IsNaN(cfg.KnowledgeRRFVectorWeight) || math.IsInf(cfg.KnowledgeRRFVectorWeight, 0) || cfg.KnowledgeRRFVectorWeight < 0 {
+		return Config{}, errors.New("KNOWLEDGE_RRF_FTS_WEIGHT and KNOWLEDGE_RRF_VECTOR_WEIGHT must be finite and non-negative")
+	}
+	if cfg.KnowledgeVerifierPromptVersion != "knowledge-verifier-v1" {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_PROMPT_VERSION must be knowledge-verifier-v1")
+	}
+	if cfg.KnowledgeVerifierTimeout <= 0 || cfg.KnowledgeVerifierTimeout > 10*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_TIMEOUT must be positive and not exceed 10s")
+	}
+	if cfg.KnowledgeVerifierMaxAttempts < 1 || cfg.KnowledgeVerifierMaxAttempts > 3 {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_MAX_ATTEMPTS must be between 1 and 3")
+	}
+	if cfg.KnowledgeVerifierMaxCandidates < 5 || cfg.KnowledgeVerifierMaxCandidates > 8 {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_MAX_CANDIDATES must be between 5 and 8")
+	}
+	if cfg.KnowledgeVerifierMaxOutputTokens < 16 || cfg.KnowledgeVerifierMaxOutputTokens > 256 {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_MAX_OUTPUT_TOKENS must be between 16 and 256")
+	}
+	if cfg.KnowledgeVerifierRetryBase <= 0 || cfg.KnowledgeVerifierRetryBase > 2*time.Second {
+		return Config{}, errors.New("KNOWLEDGE_VERIFIER_RETRY_BASE must be positive and not exceed 2s")
+	}
+	if cfg.KnowledgeVerifierEnabled {
+		if cfg.Environment == "production" {
+			return Config{}, errors.New("KNOWLEDGE_VERIFIER_ENABLED is not approved for production")
+		}
+		if strings.TrimSpace(cfg.KnowledgeVerifierModel) == "" {
+			return Config{}, errors.New("KNOWLEDGE_VERIFIER_MODEL is required when KNOWLEDGE_VERIFIER_ENABLED=true")
+		}
+		if err := validateOptionalHTTPURL("KNOWLEDGE_VERIFIER_API_BASE", cfg.KnowledgeVerifierAPIBase); err != nil {
+			return Config{}, err
+		}
+		if cfg.KnowledgeVerifierAPIBase == "" {
+			return Config{}, errors.New("KNOWLEDGE_VERIFIER_API_BASE is required when KNOWLEDGE_VERIFIER_ENABLED=true")
+		}
+		if cfg.KnowledgeVerifierAPIKey == "" {
+			return Config{}, errors.New("KNOWLEDGE_VERIFIER_API_KEY is required when KNOWLEDGE_VERIFIER_ENABLED=true")
+		}
+	} else if err := validateOptionalHTTPURL("KNOWLEDGE_VERIFIER_API_BASE", cfg.KnowledgeVerifierAPIBase); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -382,6 +466,18 @@ func boolEnv(key string, fallback bool) (bool, error) {
 	parsed, err := strconv.ParseBool(raw)
 	if err != nil {
 		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return parsed, nil
+}
+
+func weightEnv(key string, fallback float64) (float64, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 {
+		return 0, fmt.Errorf("%s must be a finite non-negative number", key)
 	}
 	return parsed, nil
 }

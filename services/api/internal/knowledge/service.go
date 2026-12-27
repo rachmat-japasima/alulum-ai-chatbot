@@ -26,7 +26,20 @@ func NewServiceWithOptions(store Store, accessService PrincipalLoader, options S
 	if options.VectorBudget <= 0 {
 		options.VectorBudget = DefaultVectorBudget
 	}
+	weights := normalizeRRFWeights(options.RRFWeights)
+	options.RRFWeights = &weights
 	return &Service{store: store, access: accessService, options: options}
+}
+
+func (s *Service) verifierRun() verifierRun {
+	return verifierRun{
+		Enabled:  s.options.VerifierEnabled,
+		Verifier: s.options.Verifier,
+		TopN:     s.options.VerifierTopN,
+		Timeout:  s.options.VerifierTimeout,
+		Identity: s.options.VerifierIdentity,
+		Observer: s.options.VerifierObserver,
+	}
 }
 
 func (s *Service) Search(ctx context.Context, request SearchRequest) (SearchResponse, error) {
@@ -138,18 +151,28 @@ func truncateRunes(value string, limit int) string {
 }
 
 func (s *Service) searchScoped(ctx context.Context, scope uuid.UUID, query string, limit int) ([]Result, error) {
+	run := s.verifierRun()
+	fetchLimit := run.candidateLimit(limit)
+	var results []Result
+	var err error
 	if !s.options.EmbeddingEnabled {
-		return s.searchFTS(ctx, scope, query, limit)
+		results, err = s.searchFTS(ctx, scope, query, fetchLimit)
+	} else if hybridStore, ok := s.store.(HybridStore); !ok {
+		results, err = s.searchFTS(ctx, scope, query, fetchLimit)
+	} else {
+		var unitID *uuid.UUID
+		if scope != uuid.Nil {
+			unitID = &scope
+		}
+		results, err = s.searchHybrid(ctx, hybridStore, scope, unitID, query, fetchLimit)
 	}
-	hybridStore, ok := s.store.(HybridStore)
-	if !ok {
-		return s.searchFTS(ctx, scope, query, limit)
+	if err != nil {
+		return nil, err
 	}
-	var unitID *uuid.UUID
-	if scope != uuid.Nil {
-		unitID = &scope
-	}
-	return s.searchHybrid(ctx, hybridStore, scope, unitID, query, limit)
+	// When the semantic verifier is enabled every retrieval path passes
+	// through it before final truncation; failures are fail-closed empty and
+	// never fall back to unfiltered FTS or hybrid candidates.
+	return run.apply(ctx, query, results, limit), nil
 }
 
 func (s *Service) searchFTS(ctx context.Context, scope uuid.UUID, query string, limit int) ([]Result, error) {
@@ -176,7 +199,7 @@ func (s *Service) searchHybrid(ctx context.Context, store HybridStore, scope uui
 	if fts.err != nil {
 		return nil, fts.err
 	}
-	results, _ := hybridResults(ctx, store, unitID, fts.candidates, vectorCandidates, limit)
+	results, _ := hybridResultsWithWeights(ctx, store, unitID, fts.candidates, vectorCandidates, limit, normalizeRRFWeights(s.options.RRFWeights))
 	return results, nil
 }
 

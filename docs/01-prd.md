@@ -175,7 +175,7 @@ Role adalah kumpulan permission. Scope menentukan unit/data yang dapat diakses. 
 - Daftar final education units, departments, kategori knowledge, dan kontak fallback.
 - Detail jumlah admin dan matriks permission.
 - Auth/session: Better Auth R1 diterima owner event `e5463` (ADR-008); detail deployment produksi mengikuti ADR dan runbook.
-- Embedding provider: profil gelap Gate 3A (1024 dimensi: Voyage primary, NeuralWatt fallback) sudah merged dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`/FTS-only; aktivasi produksi/cutover owner checkpoint terpisah (ADR-009).
+- Embedding provider: profil gelap Gate 3A (1024 dimensi: Voyage primary, NeuralWatt fallback) sudah merged dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`/FTS-only; owner `e5879` menyetujui implementasi gelap default-off verifier evidence-sufficiency dan bobot RRF tanpa panggilan live/final locked test; aktivasi produksi/cutover owner checkpoint terpisah dan Gate 6 tetap closed (ADR-009).
 - Pilihan library parsing PDF/DOCX/XLSX dan OCR fallback.
 - Retensi pesan, file, dan audit log.
 - Target kapasitas concurrent conversations dan ukuran VPS.
