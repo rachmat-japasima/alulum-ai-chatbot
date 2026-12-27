@@ -12,7 +12,7 @@
 | Database | PostgreSQL | Application data |
 | Vector search | pgvector | Semantic retrieval |
 | Cache/queue | Redis | Cache, lock, job queue |
-| Object storage | v1: local filesystem named volume (approved); Cloudflare R2 future candidate (not implemented) | Dokumen dan media; v1 disimpan di filesystem lokal yang dicakup backup terenkripsi WS2 |
+| Object storage | Default: local filesystem named volume; optional private Cloudflare R2 via S3-compatible MinIO Go client (`KNOWLEDGE_STORAGE_DRIVER=r2`, ADR-010) | Dokumen sumber knowledge; `fs` default dicakup backup terenkripsi WS2, R2 dibatasi bucket private, prefix, key immutable, conditional write tanpa overwrite; PostgreSQL/Redis/WAHA/ADK tetap lokal |
 | WhatsApp | WAHA | Channel adapter tahap awal |
 | Reverse proxy | Caddy atau Nginx | TLS dan routing |
 | Deployment | Docker Compose | Container orchestration satu VPS |

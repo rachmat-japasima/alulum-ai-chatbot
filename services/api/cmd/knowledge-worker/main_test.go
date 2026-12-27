@@ -16,7 +16,14 @@ func setKnowledgeHealthcheckEnv(t *testing.T, databaseURL, storageRoot string) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("KNOWLEDGE_STORAGE_DRIVER", "fs")
 	t.Setenv("KNOWLEDGE_STORAGE_LOCAL_ROOT", storageRoot)
+	t.Setenv("KNOWLEDGE_R2_ENDPOINT", "")
+	t.Setenv("KNOWLEDGE_R2_BUCKET", "")
+	t.Setenv("KNOWLEDGE_R2_PREFIX", "")
+	t.Setenv("KNOWLEDGE_R2_REGION", "")
+	t.Setenv("KNOWLEDGE_R2_ACCESS_KEY_ID", "")
+	t.Setenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY", "")
 	t.Setenv("KNOWLEDGE_WORKER_OWNER", "")
 }
 
@@ -55,6 +62,32 @@ func TestHealthcheckSafeFailures(t *testing.T) {
 			t.Fatalf("expected safe database failure, got %v", err)
 		}
 	})
+}
+
+func TestHealthcheckR2UnavailableIsSafe(t *testing.T) {
+	// Point at a closed loopback port so the check fails without network access.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable")
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("KNOWLEDGE_STORAGE_DRIVER", "r2")
+	t.Setenv("KNOWLEDGE_R2_ENDPOINT", "http://"+addr)
+	t.Setenv("KNOWLEDGE_R2_BUCKET", "alulum-knowledge")
+	t.Setenv("KNOWLEDGE_R2_PREFIX", "prod/knowledge")
+	t.Setenv("KNOWLEDGE_R2_REGION", "auto")
+	t.Setenv("KNOWLEDGE_R2_ACCESS_KEY_ID", "access-key-id")
+	t.Setenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY", "secret-access-value")
+	t.Setenv("KNOWLEDGE_WORKER_OWNER", "")
+	err = healthcheck()
+	if err == nil || err.Error() != "storage_unavailable" {
+		t.Fatalf("expected safe storage failure, got %v", err)
+	}
 }
 
 func TestHealthcheckDatabaseSelectOne(t *testing.T) {

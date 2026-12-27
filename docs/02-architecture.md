@@ -39,7 +39,7 @@ Go adalah pemilik business data dan business rules.
 ### Infrastructure
 - PostgreSQL + pgvector: source of truth aplikasi dan vector retrieval.
 - Redis: queue, cache, lock, temporary state.
-- Cloudflare R2: future object-storage option (not implemented; no application R2 adapter). Approved v1 knowledge storage is the local filesystem named volume covered by encrypted WS2 backups.
+- Cloudflare R2: private S3-compatible object storage option for knowledge source objects behind the Go `ObjectStore` contract (ADR-010). Default remains the local filesystem named volume covered by encrypted WS2 backups; production selects `KNOWLEDGE_STORAGE_DRIVER=r2` only for API and knowledge-worker. PostgreSQL, Redis, WAHA, and ADK stay local/unchanged.
 - WAHA: WhatsApp channel tahap awal.
 - Reverse proxy: HTTPS dan routing.
 
@@ -67,7 +67,7 @@ Reverse Proxy (80/443)
                             |
                      WhatsApp network
 
-Cloudflare R2 (future option; no application adapter implemented in v1) and model APIs are external services.
+Cloudflare R2 (private optional knowledge object storage; ADR-010) and model APIs are external services.
 ```
 
 ADK runtime sebaiknya tidak diekspos langsung ke internet. Hanya Go API yang dapat mengakses endpoint internal ADK.
@@ -119,7 +119,7 @@ ADK runtime sebaiknya tidak diekspos langsung ke internet. Hanya Go API yang dap
 | Message delivery | Go/PostgreSQL |
 | Knowledge lifecycle | Go/PostgreSQL |
 | Agent run/session | ADK runtime, dengan metadata referensi di Go |
-| Long-term approved knowledge | PostgreSQL + local filesystem named volume (v1); Cloudflare R2 is a future option (no application adapter implemented) |
+| Long-term approved knowledge | PostgreSQL metadata/queue + source objects in local filesystem named volume (default `fs`) or private Cloudflare R2 (`r2`, ADR-010) behind the Go `ObjectStore` contract |
 | Queue/locks/cache | Redis |
 
 ADK session ID harus dikaitkan dengan `conversation_id` aplikasi. Session ADK tidak menggantikan tabel messages.

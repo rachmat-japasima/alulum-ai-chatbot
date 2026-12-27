@@ -58,7 +58,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		_ = db.Close()
 		return nil, err
 	}
-	objectStore, err := knowledge.NewFSObjectStore(cfg.KnowledgeStorageLocalRoot)
+	objectStore, err := newObjectStore(cfg)
 	if err != nil {
 		_ = redisClient.Close()
 		_ = db.Close()
@@ -178,6 +178,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		config: cfg, logger: logger, database: db, redis: redisClient, agentClient: agentClient,
 		conversations: conversationService, recovery: recoveryWorker, draining: draining, handler: router,
 	}, nil
+}
+
+func newObjectStore(cfg config.Config) (knowledge.ObjectStore, error) {
+	if cfg.KnowledgeStorageDriver == "r2" {
+		return knowledge.NewR2ObjectStore(knowledge.R2StoreConfig{
+			Endpoint: cfg.KnowledgeR2Endpoint, Bucket: cfg.KnowledgeR2Bucket, Prefix: cfg.KnowledgeR2Prefix,
+			Region: cfg.KnowledgeR2Region, AccessKeyID: cfg.KnowledgeR2AccessKeyID, SecretAccessKey: cfg.KnowledgeR2SecretAccessKey,
+			MaxPutBytes: cfg.KnowledgeMaxFileBytes,
+		})
+	}
+	return knowledge.NewFSObjectStore(cfg.KnowledgeStorageLocalRoot)
 }
 
 func (a *App) Handler() http.Handler {

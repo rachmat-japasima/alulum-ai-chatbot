@@ -40,8 +40,16 @@ func healthcheck() error {
 	if err != nil {
 		return fmt.Errorf("configuration")
 	}
-	if _, err := knowledge.NewFSObjectStore(cfg.StorageLocalRoot); err != nil {
+	store, err := newObjectStore(cfg)
+	if err != nil {
 		return fmt.Errorf("storage_unavailable")
+	}
+	if checker, ok := store.(knowledge.ObjectStoreHealthChecker); ok {
+		checkCtx, checkCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer checkCancel()
+		if checker.Check(checkCtx) != nil {
+			return fmt.Errorf("storage_unavailable")
+		}
 	}
 	openCtx, openCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	client, err := database.Open(openCtx, cfg.DatabaseURL)
@@ -85,7 +93,7 @@ func run() error {
 	}
 	defer func() { _ = client.Close() }()
 
-	store, err := knowledge.NewFSObjectStore(cfg.StorageLocalRoot)
+	store, err := newObjectStore(cfg)
 	if err != nil {
 		logger.Error("knowledge_storage_open_failed", "error", err)
 		return fmt.Errorf("knowledge_storage_open_failed")
@@ -103,6 +111,17 @@ func run() error {
 		return fmt.Errorf("knowledge_worker_stopped_with_error")
 	}
 	return nil
+}
+
+func newObjectStore(cfg config.KnowledgeWorkerConfig) (knowledge.ObjectStore, error) {
+	if cfg.StorageDriver == "r2" {
+		return knowledge.NewR2ObjectStore(knowledge.R2StoreConfig{
+			Endpoint: cfg.R2Endpoint, Bucket: cfg.R2Bucket, Prefix: cfg.R2Prefix,
+			Region: cfg.R2Region, AccessKeyID: cfg.R2AccessKeyID, SecretAccessKey: cfg.R2SecretAccessKey,
+			MaxPutBytes: cfg.MaxFileBytes,
+		})
+	}
+	return knowledge.NewFSObjectStore(cfg.StorageLocalRoot)
 }
 
 func workerOptions(cfg config.KnowledgeWorkerConfig) knowledge.WorkerOptions {

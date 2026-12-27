@@ -103,6 +103,11 @@ type DeletableObjectStore interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// ObjectStoreHealthChecker is a read-only readiness probe for storage.
+type ObjectStoreHealthChecker interface {
+	Check(ctx context.Context) error
+}
+
 // IntakePolicy contains the exact v1 limits shared by validation and later
 // configuration and HTTP layers.
 type IntakePolicy struct {

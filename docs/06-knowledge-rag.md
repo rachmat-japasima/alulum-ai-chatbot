@@ -33,7 +33,7 @@ Batas intake v1 (nilai default kontrak dan `GET /api/v1/knowledge/intake-policy`
 
 ## 3. Storage dan antrean
 
-Driver storage v1 hanya adapter filesystem lokal (`KNOWLEDGE_STORAGE_DRIVER=fs`, root default `/var/lib/alulum/knowledge`). R2 tetap adapter masa depan di balik interface yang sama dan tidak diklaim berjalan di v1. API dan `services/api/cmd/knowledge-worker` berbagi named volume yang dapat ditulis UID/GID `65532:65532`.
+Driver storage memakai kontrak `ObjectStore` yang sama: default dan tetap lokal adalah filesystem (`KNOWLEDGE_STORAGE_DRIVER=fs`, root default `/var/lib/alulum/knowledge`) dengan named volume yang dapat ditulis UID/GID `65532:65532`; opsi produksi privat adalah Cloudflare R2 (`KNOWLEDGE_STORAGE_DRIVER=r2`, ADR-010) dengan kredensial server-only hanya untuk API dan `services/api/cmd/knowledge-worker`, bucket tanpa akses publik, prefix relatif, dan key UUID immutable di bawah prefix. R2 tidak memakai versioning bucket karena key immutable; write memakai satu conditional `PUT` (`If-None-Match: *`) hingga 25 MB sehingga tidak pernah overwrite, dan kredensial runtime disarankan tanpa izin delete (`Delete` hanya untuk tooling admin/cleanup eksplisit). Read-only healthcheck bucket terhubung ke readiness API dan healthcheck worker; gagal berarti fail closed. PostgreSQL/Redis/WAHA/ADK tetap lokal, bukan bagian R2.
 
 PostgreSQL adalah antrean ingestion (`knowledge_ingestion_jobs`); Redis tidak diperlukan untuk ingestion. Worker mengklaim pekerjaan dengan `FOR UPDATE SKIP LOCKED`, lease, `fencing_generation`, dan batas tiga percobaan. Metadata filename, MIME, ukuran, unit, dan identitas versi dimiliki PostgreSQL; metadata storage tidak otoritatif. Objek sumber disimpan dengan key yang berasal dari UUID dokumen/versi, bukan nama berkas pengguna.
 
@@ -76,7 +76,7 @@ Aturan:
 ## 5. Ingestion pipeline
 
 1. Admin mengunggah TXT/MD/CSV/DOCX lewat `POST /api/v1/knowledge/documents` atau versi baru lewat `POST /api/v1/knowledge/documents/{id}/versions` dengan `Idempotency-Key` dan `Knowledge-Upload-Attempt`.
-2. Go memvalidasi multipart secara streaming, tipe/MIME kanonik, encoding, dan batas ukuran, lalu menulis objek ke storage lokal dan meng-commit dokumen, versi, job, serta snapshot respons idempotensi secara atomik.
+2. Go memvalidasi multipart secara streaming, tipe/MIME kanonik, encoding, dan batas ukuran, lalu menulis objek ke storage terkonfigurasi (`fs` lokal default atau R2 privat) dan meng-commit dokumen, versi, job, serta snapshot respons idempotensi secara atomik.
 3. Worker PostgreSQL mengambil job `extract`, mengekstrak teks:
    - TXT/MD dinormalisasi menjadi teks UTF-8;
    - CSV diparse per record menjadi baris tab-separated;

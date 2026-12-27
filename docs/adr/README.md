@@ -13,6 +13,7 @@ ADRs mencatat keputusan arsitektur yang berdampak lintas modul.
 | [ADR-007](ADR-007-whatsapp-adapter.md) | WhatsApp adapter: WAHA first | Accepted for MVP |
 | [ADR-008](ADR-008-authentication-strategy.md) | Authentication strategy | Accepted (R1, 2026-12-26) |
 | [ADR-009](ADR-009-llm-and-embedding-providers.md) | LLM dan embedding provider | Partially open — Gate 3A parked (owner `e5508`); FTS-only active |
+| [ADR-010](ADR-010-r2-object-storage.md) | Cloudflare R2 object storage | Accepted (owner `e5856`, 2026-12-27) |
 
 Status:
 - Proposed: sedang ditinjau.

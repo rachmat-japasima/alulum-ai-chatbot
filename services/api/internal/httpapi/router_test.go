@@ -13,6 +13,7 @@ import (
 
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/auth"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 )
 
 type pingCheckerFunc func(context.Context) error
@@ -146,6 +147,45 @@ func TestReadinessReportsDrainingBeforeProcessStop(t *testing.T) {
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
 	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"draining"`) {
 		t.Fatalf("unexpected draining readiness response: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+type readyObjectStore struct {
+	checkErr *error
+}
+
+func (s readyObjectStore) Put(context.Context, string, io.Reader, int64, string) error { return nil }
+
+func (s readyObjectStore) Open(context.Context, string) (io.ReadCloser, int64, error) {
+	return io.NopCloser(strings.NewReader("")), 0, nil
+}
+
+func (s readyObjectStore) Stat(context.Context, string) (knowledge.ObjectStat, error) {
+	return knowledge.ObjectStat{}, nil
+}
+
+func (s readyObjectStore) Check(context.Context) error { return *s.checkErr }
+
+func TestReadinessChecksObjectStorage(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	checkErr := errors.New("storage unavailable")
+	router := NewRouter(Dependencies{
+		Logger:      logger,
+		Environment: "test",
+		Database:    pingCheckerFunc(func(context.Context) error { return nil }),
+		Schema:      schemaCheckerFunc(func(context.Context) error { return nil }),
+		ObjectStore: readyObjectStore{checkErr: &checkErr},
+	})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"not_ready"`) {
+		t.Fatalf("unexpected storage-failure readiness response: %d %s", recorder.Code, recorder.Body.String())
+	}
+	checkErr = nil
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("ready status = %d", recorder.Code)
 	}
 }
 
