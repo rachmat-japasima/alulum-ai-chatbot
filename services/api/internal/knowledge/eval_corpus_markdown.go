@@ -105,11 +105,15 @@ func RenderEvalCorpusMarkdown(report EvalCorpusReport) []byte {
 			if usage.Cost.Amount != nil {
 				cost = fmt.Sprintf("%s %.6f", usage.Cost.Currency, *usage.Cost.Amount)
 			}
+			responseModels := make([]string, len(usage.ResponseModels))
+			for index, model := range usage.ResponseModels {
+				responseModels[index] = sanitizeVerifierResponseModel(model)
+			}
 			fmt.Fprintf(&out, "| `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %d | %d | %d | %d | %d | %d / %d / %d | %.3f | `%s` | %s |\n",
 				usage.Mode, usage.ProfileID, usage.Provider, usage.Model, usage.PromptVersion, usage.Source,
 				usage.Calls, usage.Sufficient, usage.Insufficient, usage.Errors, usage.Fallbacks,
 				usage.InputTokens, usage.OutputTokens, usage.TotalTokens, usage.LatencyMS,
-				strings.Join(usage.ResponseModels, ", "), cost)
+				strings.Join(responseModels, ", "), cost)
 		}
 		if report.VerifierUsage[0].Cost.Basis != "" {
 			fmt.Fprintf(&out, "\nVerifier cost basis: %s.\n", report.VerifierUsage[0].Cost.Basis)

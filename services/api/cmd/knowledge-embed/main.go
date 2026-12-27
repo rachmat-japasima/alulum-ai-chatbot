@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -42,8 +43,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	frozenVectors := flags.String("frozen-vectors", "", "frozen vector cache path (read when present; written after live generation)")
 	refreshVectors := flags.Bool("refresh-vectors", false, "call live providers, compare drift against --frozen-vectors, and replace the cache")
 	weightedHybrid := flags.Bool("weighted-hybrid", false, "add hybrid_weighted evaluation mode using configured RRF weights")
-	rrfFTSWeight := flags.Float64("rrf-fts-weight", -1, "override KNOWLEDGE_RRF_FTS_WEIGHT for evaluation")
-	rrfVectorWeight := flags.Float64("rrf-vector-weight", -1, "override KNOWLEDGE_RRF_VECTOR_WEIGHT for evaluation")
+	rrfFTSWeight := flags.Float64("rrf-fts-weight", 0, "override KNOWLEDGE_RRF_FTS_WEIGHT for evaluation")
+	rrfVectorWeight := flags.Float64("rrf-vector-weight", 0, "override KNOWLEDGE_RRF_VECTOR_WEIGHT for evaluation")
 	verifierCache := flags.String("verifier-cache", "", "cached verifier verdicts JSON; adds hybrid_with_verifier mode without provider calls")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -51,6 +52,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
+	explicitFlags := map[string]bool{}
+	flags.Visit(func(flag *flag.Flag) { explicitFlags[flag.Name] = true })
 
 	if command == "evaluate" {
 		// Fixture evaluation is offline and must not require database or
@@ -83,14 +86,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("real-corpus evaluation is disabled; set KNOWLEDGE_EMBEDDING_EVAL_LIVE=true explicitly")
 		}
 		weights := knowledge.RRFWeights{FTS: evalCfg.RRFFTSWeight, Vector: evalCfg.RRFVectorWeight}
-		if *rrfFTSWeight != -1 {
-			if *rrfFTSWeight < 0 {
+		if explicitFlags["rrf-fts-weight"] {
+			if !validRRFWeightFlag(*rrfFTSWeight) {
 				return errors.New("--rrf-fts-weight must be finite and non-negative")
 			}
 			weights.FTS = *rrfFTSWeight
 		}
-		if *rrfVectorWeight != -1 {
-			if *rrfVectorWeight < 0 {
+		if explicitFlags["rrf-vector-weight"] {
+			if !validRRFWeightFlag(*rrfVectorWeight) {
 				return errors.New("--rrf-vector-weight must be finite and non-negative")
 			}
 			weights.Vector = *rrfVectorWeight
@@ -223,6 +226,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
+}
+
+func validRRFWeightFlag(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
 }
 
 func requiredProfile(raw string) (uuid.UUID, error) {

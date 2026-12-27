@@ -190,8 +190,8 @@ func (r *EvalVerifierUsageRecorder) ObserveVerifierResponse(metadata VerifierMet
 	r.outputTokens += int64(metadata.OutputTokens)
 	r.totalTokens += int64(metadata.TotalTokens)
 	r.latencyMS += metadata.LatencyMS
-	if metadata.ResponseModel != "" {
-		r.responseModels[metadata.ResponseModel] = true
+	if model := sanitizeVerifierResponseModel(metadata.ResponseModel); model != "" {
+		r.responseModels[model] = true
 	}
 }
 

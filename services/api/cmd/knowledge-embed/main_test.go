@@ -162,8 +162,12 @@ func TestEvaluateCorpusRejectsInvalidRRFAndVerifierCacheBeforeDatabaseUse(t *tes
 		t.Fatal(err)
 	}
 	cases := [][]string{
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "-1"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "-1"},
 		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "-0.5"},
 		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "-0.1"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "NaN"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "+Inf"},
 		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--verifier-cache", badCache},
 		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--verifier-cache", filepath.Join(dir, "missing.json")},
 	}

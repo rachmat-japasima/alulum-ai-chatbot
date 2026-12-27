@@ -82,7 +82,7 @@ func (o *VerifierLogObserver) ObserveVerifierResponse(metadata VerifierMetadata)
 	o.logger.Info("knowledge_verifier",
 		"provider", metadata.Provider,
 		"requested_model", metadata.RequestedModel,
-		"response_model", metadata.ResponseModel,
+		"response_model", sanitizeVerifierResponseModel(metadata.ResponseModel),
 		"prompt_version", metadata.PromptVersion,
 		"verdict", metadata.Verdict,
 		"outcome", metadata.Outcome,

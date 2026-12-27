@@ -19,7 +19,23 @@ func (h handlers) metrics(c *gin.Context) {
 			samples = observability.MonitoringSamples(snapshot, true, embeddingConfigured)
 		}
 	}
+	samples = append(samples, h.verifierSamples()...)
 	c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	c.Status(http.StatusOK)
 	_ = observability.WriteExposition(c.Writer, samples)
+}
+
+func (h handlers) verifierSamples() []observability.Sample {
+	counts := observability.VerifierCounts{}
+	if h.verifierMetrics != nil {
+		snapshot := h.verifierMetrics.Snapshot()
+		counts = observability.VerifierCounts{
+			Calls: snapshot.Calls, Sufficient: snapshot.Sufficient,
+			Insufficient: snapshot.Insufficient, Errors: snapshot.Errors,
+			Fallbacks: snapshot.Fallbacks, InputTokens: snapshot.InputTokens,
+			OutputTokens: snapshot.OutputTokens, TotalTokens: snapshot.TotalTokens,
+			LatencyMS: snapshot.LatencyMS,
+		}
+	}
+	return observability.VerifierSamples(counts, h.verifierEnabled)
 }

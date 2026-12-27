@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/monitoring"
 )
 
@@ -78,13 +79,23 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 				"alulum_knowledge_attention_count 0",
 				"alulum_knowledge_oldest_attention_age_seconds 0",
 				"alulum_embedding_enabled " + testCase.wantEmbedding,
+				"alulum_knowledge_verifier_enabled 0",
+				"alulum_knowledge_verifier_calls 0",
+				`alulum_knowledge_verifier_verdicts{verdict="sufficient"} 0`,
+				`alulum_knowledge_verifier_verdicts{verdict="insufficient"} 0`,
+				"alulum_knowledge_verifier_failures 0",
+				"alulum_knowledge_verifier_fallbacks 0",
+				"alulum_knowledge_verifier_input_tokens 0",
+				"alulum_knowledge_verifier_output_tokens 0",
+				"alulum_knowledge_verifier_total_tokens 0",
+				"alulum_knowledge_verifier_latency_ms 0",
 			} {
 				if !strings.Contains(body, line+"\n") {
 					t.Fatalf("missing %q in exposition:\n%s", line, body)
 				}
 			}
-			if strings.Count(body, "\n") != 37 {
-				t.Fatalf("expected 37 series, got %d:\n%s", strings.Count(body, "\n"), body)
+			if strings.Count(body, "\n") != 47 {
+				t.Fatalf("expected 47 series, got %d:\n%s", strings.Count(body, "\n"), body)
 			}
 			for _, forbidden := range []string{"request_id", "password", "secret", "error", "AUTH_", `"error"`} {
 				if strings.Contains(body, forbidden) {
@@ -144,5 +155,56 @@ func TestMetricsEndpointRejectsWrongMethodWithEnvelope(t *testing.T) {
 	}
 	if body := recorder.Body.String(); !strings.Contains(body, `"code":"METHOD_NOT_ALLOWED"`) || !strings.Contains(body, `"request_id"`) {
 		t.Fatalf("unexpected error envelope: %s", body)
+	}
+}
+
+func TestMetricsEndpointExposesVerifierRecorderSnapshotMetadataOnly(t *testing.T) {
+	recorder := knowledge.NewVerifierMetricsRecorder()
+	recorder.ObserveVerifierResponse(knowledge.VerifierMetadata{
+		Provider: "deepseek", RequestedModel: "secret-model", PromptVersion: knowledge.VerifierPromptVersion,
+		Outcome: string(knowledge.VerifierOutcomeSufficient), Verdict: string(knowledge.VerdictSufficient),
+		InputTokens: 10, OutputTokens: 3, TotalTokens: 13, LatencyMS: 1.5,
+	})
+	recorder.ObserveVerifierResponse(knowledge.VerifierMetadata{
+		Provider: "deepseek", RequestedModel: "secret-model", PromptVersion: knowledge.VerifierPromptVersion,
+		Outcome: string(knowledge.VerifierOutcomeInsufficient), Verdict: string(knowledge.VerdictInsufficient),
+		InputTokens: 12, OutputTokens: 4, TotalTokens: 16,
+	})
+	recorder.ObserveVerifierResponse(knowledge.VerifierMetadata{
+		Provider: "deepseek", RequestedModel: "secret-model", PromptVersion: knowledge.VerifierPromptVersion,
+		Outcome: string(knowledge.VerifierOutcomeError), ErrorCode: knowledge.CodeVerifierTimeout, Fallback: true,
+	})
+	router := NewRouter(Dependencies{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Environment: "test",
+		KnowledgeServiceToken: "service-secret", VerifierMetrics: recorder, VerifierEnabled: true,
+	})
+	recorderHTTP := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/internal/metrics", nil)
+	request.Header.Set("Authorization", "Bearer service-secret")
+	router.ServeHTTP(recorderHTTP, request)
+	if recorderHTTP.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", recorderHTTP.Code, recorderHTTP.Body.String())
+	}
+	body := recorderHTTP.Body.String()
+	for _, line := range []string{
+		"alulum_knowledge_verifier_enabled 1",
+		"alulum_knowledge_verifier_calls 3",
+		`alulum_knowledge_verifier_verdicts{verdict="sufficient"} 1`,
+		`alulum_knowledge_verifier_verdicts{verdict="insufficient"} 1`,
+		"alulum_knowledge_verifier_failures 1",
+		"alulum_knowledge_verifier_fallbacks 1",
+		"alulum_knowledge_verifier_input_tokens 22",
+		"alulum_knowledge_verifier_output_tokens 7",
+		"alulum_knowledge_verifier_total_tokens 29",
+		"alulum_knowledge_verifier_latency_ms 1.5",
+	} {
+		if !strings.Contains(body, line+"\n") {
+			t.Fatalf("missing %q in exposition:\n%s", line, body)
+		}
+	}
+	for _, forbidden := range []string{"secret-model", "query", "candidate", "VERIFIER_TIMEOUT", "deepseek"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("exposition leaked %q:\n%s", forbidden, body)
+		}
 	}
 }

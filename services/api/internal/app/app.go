@@ -137,6 +137,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		MaxAttempts:    cfg.KnowledgeEmbeddingProviderAttempts,
 		RetryBaseDelay: cfg.KnowledgeEmbeddingRetryBaseDelay,
 	}}
+	verifierMetrics := knowledge.NewVerifierMetricsRecorder()
 	knowledgeServiceOptions := knowledge.ServiceOptions{
 		EmbeddingEnabled: cfg.KnowledgeEmbeddingEnabled,
 		VectorBudget:     cfg.KnowledgeEmbeddingVectorBudget,
@@ -150,7 +151,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			PromptVersion: cfg.KnowledgeVerifierPromptVersion,
 		},
 		VerifierObserver: knowledge.VerifierObservers{
-			knowledge.NewVerifierMetricsRecorder(), knowledge.NewVerifierLogObserver(logger),
+			verifierMetrics, knowledge.NewVerifierLogObserver(logger),
 		},
 	}
 	if cfg.KnowledgeVerifierEnabled {
@@ -181,6 +182,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Audit:            auditService,
 		StaffAdmin:       staffadmin.NewService(db.DB, auditService),
 		AdminUsers:       adminusers.NewService(db.DB, auditService),
+		VerifierMetrics:  verifierMetrics,
+		VerifierEnabled:  cfg.KnowledgeVerifierEnabled,
 		Monitoring: monitoring.NewService(db.DB, redisClient, monitoring.Config{
 			QueueAgeWarnSeconds: cfg.MonitoringQueueAgeWarnSeconds,
 			WAHAStaleSeconds:    cfg.MonitoringWahaStaleSeconds,
