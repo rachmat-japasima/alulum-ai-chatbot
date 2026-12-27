@@ -22,7 +22,7 @@ WAHA, Prometheus, and node-exporter are not on `egress`:
 |---|---|---|---|---|
 | `prometheus` | `PROMETHEUS_IMAGE` | `backend` | `prometheus:9090` | ephemeral container filesystem; retention `15d` while running |
 | `alertmanager` | `ALERTMANAGER_IMAGE` | `backend`, `egress` | `alertmanager:9093` | ephemeral container filesystem (in-memory/container state) |
-| `node-exporter` | `NODE_EXPORTER_IMAGE` | `backend` | `node-exporter:9100` | read-only host bind mounts `/proc`, `/sys`, `/`, and `./observability/textfile` |
+| `node-exporter` | `NODE_EXPORTER_IMAGE` | `backend` | `node-exporter:9100` | read-only host bind mounts `/proc`, `/sys`, `/`, and `./observability/textfile` (mounted at `/textfile`, outside the read-only `/host` root mount) |
 | `blackbox-exporter` | `BLACKBOX_EXPORTER_IMAGE` | `backend`, `egress` | `blackbox-exporter:9115` | ephemeral container filesystem |
 
 Prometheus and Alertmanager do not add named volumes, so they are **not** part
@@ -34,7 +34,7 @@ node-exporter. WS5 backup metrics are written atomically there by the root
 backup wrapper/hook with final file mode `0644` (root-owned, not writable by
 node-exporter; only safe aggregate labels/timestamps, no secrets or backup
 data). node-exporter exposes them through
-`--collector.textfile.directory=/host/textfile`.
+`--collector.textfile.directory=/textfile`. The textfile bind target is `/textfile`, a sibling of `/host` rather than a nested mount under the read-only `/host` root bind, so node-exporter can initialize without EROFS.
 
 `node-exporter` runs with `pid: host` and read-only root/proc/sys mounts for
 host CPU, memory, filesystem, and container metrics. It has no host port.
