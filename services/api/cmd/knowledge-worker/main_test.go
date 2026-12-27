@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	_ "github.com/lib/pq"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/knowledge"
+	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/platform/database"
 )
 
 func setKnowledgeHealthcheckEnv(t *testing.T, databaseURL, storageRoot string) {
@@ -145,5 +150,57 @@ func TestHealthcheckNeverStartsMetricsServer(t *testing.T) {
 	t.Setenv("METRICS_ADDR", listener.Addr().String())
 	if err := healthcheck(); err == nil || err.Error() != "database_unavailable" {
 		t.Fatalf("healthcheck used METRICS_ADDR or failed unsafely: %v", err)
+	}
+}
+
+func closedWorkerTestAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+	return addr
+}
+
+func TestRunFailsClosedWhenR2UnavailableAndCleansUp(t *testing.T) {
+	sqlDB, err := sql.Open("postgres", "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalOpenDatabase := openWorkerDatabase
+	t.Cleanup(func() { openWorkerDatabase = originalOpenDatabase })
+	openWorkerDatabase = func(context.Context, string) (*database.Client, error) {
+		return &database.Client{SQL: sqlDB}, nil
+	}
+
+	setKnowledgeHealthcheckEnv(t, "postgres://user:pass@127.0.0.1:1/alulum?sslmode=disable", t.TempDir())
+	t.Setenv("KNOWLEDGE_STORAGE_DRIVER", "r2")
+	t.Setenv("KNOWLEDGE_R2_ENDPOINT", "http://"+closedWorkerTestAddr(t))
+	t.Setenv("KNOWLEDGE_R2_BUCKET", "alulum-knowledge")
+	t.Setenv("KNOWLEDGE_R2_PREFIX", "prod/knowledge")
+	t.Setenv("KNOWLEDGE_R2_REGION", "auto")
+	t.Setenv("KNOWLEDGE_R2_ACCESS_KEY_ID", "access-key-id")
+	t.Setenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY", "secret-access-value")
+	metricsAddr := closedWorkerTestAddr(t)
+	t.Setenv("METRICS_ADDR", metricsAddr)
+
+	err = run()
+	if err == nil || err.Error() != "knowledge_storage_open_failed" {
+		t.Fatalf("expected fail-closed worker startup, got %v", err)
+	}
+	for _, secret := range []string{"alulum-knowledge", "access-key-id", "secret-access-value", "prod/knowledge"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("worker startup error leaked %q: %v", secret, err)
+		}
+	}
+	if pingErr := sqlDB.Ping(); pingErr == nil || !strings.Contains(pingErr.Error(), "closed") {
+		t.Fatalf("worker database client was not closed: %v", pingErr)
+	}
+	conn, dialErr := net.DialTimeout("tcp", metricsAddr, 100*time.Millisecond)
+	if dialErr == nil {
+		_ = conn.Close()
+		t.Fatal("worker metrics listener stayed open after failed startup")
 	}
 }

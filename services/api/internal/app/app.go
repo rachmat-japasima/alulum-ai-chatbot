@@ -44,21 +44,26 @@ type App struct {
 	handler       http.Handler
 }
 
+var (
+	openAppDatabase = database.Open
+	openAppRedis    = redisplatform.Open
+)
+
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
 	expectedMigration, err := migrations.LatestVersion()
 	if err != nil {
 		return nil, fmt.Errorf("resolve required database migration: %w", err)
 	}
-	db, err := database.Open(ctx, cfg.DatabaseURL)
+	db, err := openAppDatabase(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
-	redisClient, err := redisplatform.Open(ctx, cfg.RedisURL)
+	redisClient, err := openAppRedis(ctx, cfg.RedisURL)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	objectStore, err := newObjectStore(cfg)
+	objectStore, err := prepareObjectStore(ctx, cfg)
 	if err != nil {
 		_ = redisClient.Close()
 		_ = db.Close()
@@ -178,6 +183,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		config: cfg, logger: logger, database: db, redis: redisClient, agentClient: agentClient,
 		conversations: conversationService, recovery: recoveryWorker, draining: draining, handler: router,
 	}, nil
+}
+
+func prepareObjectStore(ctx context.Context, cfg config.Config) (knowledge.ObjectStore, error) {
+	store, err := newObjectStore(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.KnowledgeStorageDriver == "r2" {
+		if err := knowledge.CheckObjectStoreStartup(ctx, store, knowledge.DefaultObjectStoreCheckTimeout); err != nil {
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 func newObjectStore(cfg config.Config) (knowledge.ObjectStore, error) {

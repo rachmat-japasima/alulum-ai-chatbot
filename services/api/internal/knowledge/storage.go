@@ -108,6 +108,34 @@ type ObjectStoreHealthChecker interface {
 	Check(ctx context.Context) error
 }
 
+// DefaultObjectStoreCheckTimeout bounds read-only storage health checks.
+const DefaultObjectStoreCheckTimeout = 3 * time.Second
+
+// CheckObjectStoreStartup runs a bounded read-only storage probe and fails
+// closed when the store cannot prove availability. Raw causes stay wrapped
+// behind the stable storage error vocabulary.
+func CheckObjectStoreStartup(ctx context.Context, store ObjectStore, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return storageUnavailable(err)
+	}
+	checker, ok := store.(ObjectStoreHealthChecker)
+	if !ok {
+		return storageUnavailable(errors.New("object store health check is unavailable"))
+	}
+	if timeout <= 0 {
+		timeout = DefaultObjectStoreCheckTimeout
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := checker.Check(checkCtx); err != nil {
+		if _, ok := ErrorCodeOf(err); ok {
+			return err
+		}
+		return storageUnavailable(err)
+	}
+	return nil
+}
+
 // IntakePolicy contains the exact v1 limits shared by validation and later
 // configuration and HTTP layers.
 type IntakePolicy struct {
