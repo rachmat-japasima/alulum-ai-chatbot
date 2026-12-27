@@ -231,8 +231,9 @@ func (s *R2ObjectStore) Stat(ctx context.Context, key string) (ObjectStat, error
 	return ObjectStat{Key: key, Size: info.Size, ModifiedTime: info.LastModified, Mode: fs.FileMode(0o640)}, nil
 }
 
-// Delete is for explicit authorized cleanup only. Production API/worker
-// credentials should omit R2 delete permission; an authorized refusal maps to
+// Delete is for explicit authorized cleanup only. Runtime API/worker use the
+// owner-accepted bucket-scoped static R2 Object Read & Write token (includes
+// DeleteObject); runtime code does not call Delete, and a denial maps to
 // STORAGE_UNAVAILABLE.
 func (s *R2ObjectStore) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
