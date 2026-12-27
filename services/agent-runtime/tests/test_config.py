@@ -57,7 +57,7 @@ def test_invalid_numbers_and_flags_keep_defaults_and_block_readiness():
         {
             **REQUIRED,
             "AGENT_RUN_TIMEOUT_SECONDS": "not-a-number",
-            "AGENT_LLM_MAX_RETRIES": "0",
+            "AGENT_LLM_MAX_RETRIES": "-1",
             "AGENT_LLM_STREAMING": "sometimes",
         }
     )
@@ -69,6 +69,41 @@ def test_invalid_numbers_and_flags_keep_defaults_and_block_readiness():
         "invalid:AGENT_RUN_TIMEOUT_SECONDS",
         "invalid:AGENT_LLM_MAX_RETRIES",
         "invalid:AGENT_LLM_STREAMING",
+    }
+    assert config.ready is False
+
+
+def test_zero_llm_max_retries_is_accepted_from_env():
+    config = Config.from_env({**REQUIRED, "AGENT_LLM_MAX_RETRIES": "0"})
+
+    assert config.llm_max_retries == 0
+    assert "invalid:AGENT_LLM_MAX_RETRIES" not in config.problems()
+    assert config.ready is True
+
+
+def test_negative_and_malformed_llm_max_retries_are_rejected():
+    for value in ("-1", "not-a-number"):
+        config = Config.from_env({**REQUIRED, "AGENT_LLM_MAX_RETRIES": value})
+
+        assert config.llm_max_retries == 2
+        assert "invalid:AGENT_LLM_MAX_RETRIES" in config.problems()
+        assert config.ready is False
+
+
+def test_zero_remains_invalid_for_other_numeric_settings():
+    config = Config.from_env(
+        {
+            **REQUIRED,
+            "AGENT_LLM_TIMEOUT_SECONDS": "0",
+            "AGENT_MAX_MESSAGE_CHARS": "0",
+        }
+    )
+
+    assert config.llm_timeout_seconds == 30.0
+    assert config.max_message_chars == 20000
+    assert set(config.problems()) == {
+        "invalid:AGENT_LLM_TIMEOUT_SECONDS",
+        "invalid:AGENT_MAX_MESSAGE_CHARS",
     }
     assert config.ready is False
 
