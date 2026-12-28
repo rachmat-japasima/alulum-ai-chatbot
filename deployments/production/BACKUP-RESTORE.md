@@ -85,8 +85,9 @@ provider, WAHA, email, DNS, or production changes.
 The legacy host WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is
 outside the production Compose project and is not part of this backup/restore
 scope. The ingress cutover only adds a non-persistent edge-network attachment
-(`--alias legacy-waha`) so the Compose Caddy proxy can reach it, and removes
-that attachment when a failed cutover restores host nginx; it never changes
+(`--alias legacy-waha --ip 172.30.0.10`) so the Compose Caddy proxy can reach
+it, and removes that attachment only when a failed cutover restores host nginx
+and this deploy created the attachment; it never changes
 the legacy container's env, volumes, or session. Backup and restore never touch
 the legacy container, its network attachment, or host nginx.
 
@@ -315,8 +316,9 @@ Post-restore verification:
 - **Ingress cutover rollback (WS1):** `scripts/deploy/rollback-production.sh`
   restores `releases/previous.env` through the same two-phase cutover and
   legacy WAHA preflight; over an already-cut-over Caddy ingress it keeps the
-  existing `legacy-waha` edge attachment and leaves host nginx untouched, and
-  a failed cutover restores host nginx and detaches any alias it attached. It
+  existing `legacy-waha` edge attachment (at `172.30.0.10`) and leaves host
+  nginx untouched, and a failed cutover restores host nginx and detaches only
+  an attachment this deploy created. It
   never removes volumes, never touches the legacy host WAHA container's env,
   volumes, or session, and never changes production data automatically.
 - **No partial restore:** manifest/artifact checksum mismatch, wrong run id,

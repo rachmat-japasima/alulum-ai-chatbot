@@ -796,11 +796,24 @@ done
    'legacy_waha_preflight' \
    'legacy_waha_detach' \
    'LEGACY_WAHA_ALIAS="legacy-waha"' \
-   'docker network connect --alias "$LEGACY_WAHA_ALIAS"' \
+   'LEGACY_WAHA_EDGE_IP="172.30.0.10"' \
+   'LEGACY_WAHA_EDGE_SUBNET="172.30.0.0/24"' \
+   'LEGACY_WAHA_EDGE_GATEWAY="172.30.0.1"' \
+   'legacy_waha_valid_edge_address' \
+   'docker network connect --alias "$LEGACY_WAHA_ALIAS" --ip "$LEGACY_WAHA_EDGE_IP"' \
    'docker network disconnect'; do
    grep -Fq -- "$required" "$ROOT/scripts/deploy/production-common.sh" \
      || fail "production-common.sh is missing host ingress cutover helper: $required"
  done
+ legacy_waha_valid_edge_address "$LEGACY_WAHA_EDGE_IP" \
+   || fail "legacy WAHA edge address is not a valid unreserved edge address: $LEGACY_WAHA_EDGE_IP"
+ for bad_legacy_ip in 172.30.0.0 172.30.0.1 172.30.0.2 172.30.0.3 172.30.0.4 \
+   172.30.0.5 172.30.0.6 172.30.0.255 172.30.1.10 172.31.0.10; do
+   if legacy_waha_valid_edge_address "$bad_legacy_ip"; then
+     fail "legacy WAHA edge address validator accepted reserved/invalid address: $bad_legacy_ip"
+   fi
+ done
+ echo "PASS: legacy WAHA explicit edge address validated (172.30.0.10 outside gateway/.2-.6, within 172.30.0.0/24)"
  for script in deploy-production.sh rollback-production.sh; do
    grep -Fq 'ingress_cutover_restore' "$ROOT/scripts/deploy/$script" \
      || fail "$script is missing the ingress cutover EXIT trap restore"
@@ -996,5 +1009,5 @@ done
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
  echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
- echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 13 fake-docker/trap/rollback/no-nginx/detach-failure cases)"
+ echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 23 fake-docker/trap/rollback/no-nginx/detach-failure/reserved-IP cases)"
  echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"

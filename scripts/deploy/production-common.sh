@@ -365,10 +365,13 @@ host_ports_summary() {
 # the deploy attaches that container non-persistently to the Compose edge
 # network under the unique alias `legacy-waha` and verifies DNS + /ping + the
 # upstream's own auth enforcement from the edge network path Caddy uses before
-# host nginx is stopped. The attach is idempotent and is disconnected when a
-# failed cutover restores host nginx. `waha` itself is never used as an upstream
-# alias because the production Compose `waha` service already owns that name on
-# the edge network (only whatsapp-worker resolves it, from backend).
+# host nginx is stopped. The attachment uses an explicit static edge address
+# outside the Compose service pins (.2-.6), so Docker cannot hand the legacy
+# container a dynamic address that collides with proxy's required .2. The attach
+# is idempotent and is disconnected only when a failed cutover restores host
+# nginx and this deploy created the attachment. `waha` itself is never used as
+# an upstream alias because the production Compose `waha` service already owns
+# that name on the edge network (only whatsapp-worker resolves it, from backend).
 
 LEGACY_WAHA_ALIAS="legacy-waha"
 LEGACY_WAHA_HTTP_PORT="3000"
@@ -376,6 +379,41 @@ LEGACY_WAHA_ATTACHED=0
 LEGACY_WAHA_CUTOVER_ACTIVE=0
 LEGACY_WAHA_CONTAINER_NAME=""
 LEGACY_WAHA_EDGE_NETWORK=""
+# Fixed production edge contract (mirrored by validate-production.sh). The
+# legacy WAHA address must stay outside the network/gateway/broadcast addresses
+# and the Compose static pins (.2-.6).
+LEGACY_WAHA_EDGE_SUBNET="172.30.0.0/24"
+LEGACY_WAHA_EDGE_GATEWAY="172.30.0.1"
+LEGACY_WAHA_EDGE_IP="172.30.0.10"
+LEGACY_WAHA_EDGE_RESERVED_IPS="172.30.0.1 172.30.0.2 172.30.0.3 172.30.0.4 172.30.0.5 172.30.0.6"
+
+legacy_waha_ipv4_to_int() {
+  local ip="$1" a b c d
+  [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  a="${BASH_REMATCH[1]}"
+  b="${BASH_REMATCH[2]}"
+  c="${BASH_REMATCH[3]}"
+  d="${BASH_REMATCH[4]}"
+  (( 10#$a <= 255 && 10#$b <= 255 && 10#$c <= 255 && 10#$d <= 255 )) || return 1
+  printf '%d\n' "$(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))"
+}
+
+# True only for a usable host address inside the fixed edge /24 that is not a
+# reserved Compose/gateway address.
+legacy_waha_valid_edge_address() {
+  local ip="$1" base prefix net ipnum reserved
+  [[ "$LEGACY_WAHA_EDGE_SUBNET" =~ ^([0-9.]+)/([0-9]+)$ ]] || return 1
+  base="${BASH_REMATCH[1]}"
+  prefix="${BASH_REMATCH[2]}"
+  [ "$prefix" = "24" ] || return 1
+  net="$(legacy_waha_ipv4_to_int "$base")" || return 1
+  ipnum="$(legacy_waha_ipv4_to_int "$ip")" || return 1
+  (( ipnum >= net + 1 && ipnum <= net + 254 )) || return 1
+  for reserved in $LEGACY_WAHA_EDGE_RESERVED_IPS; do
+    [ "$ip" != "$reserved" ] || return 1
+  done
+  return 0
+}
 
 # Node probe run inside the running edge-network `web` container through
 # `docker compose exec`. It checks that the unique alias resolves only to the
@@ -434,6 +472,7 @@ legacy_waha_detach() {
 legacy_waha_preflight() {
   local deploy_dir="$1" env_file="$2"
   local project container network info status health label_project binding attached_ip alias_present
+  local network_info net_subnet net_gateway container_id conflicting_occupant
   LEGACY_WAHA_ATTACHED=0
   project="$(env_value "$env_file" PRODUCTION_PROJECT)"
   container="$(env_value "$env_file" LEGACY_WAHA_CONTAINER)"
@@ -448,6 +487,7 @@ legacy_waha_preflight() {
 
   info="$(docker inspect "$container" 2>/dev/null)" \
     || { echo "legacy_waha_preflight=container_missing" >&2; return 1; }
+  container_id="$(jq -r '.[0].Id // ""' <<<"$info" 2>/dev/null || true)"
   status="$(jq -r '.[0].State.Status // ""' <<<"$info" 2>/dev/null || true)"
   [ "$status" = "running" ] \
     || { echo "legacy_waha_preflight=container_not_running" >&2; return 1; }
@@ -467,19 +507,50 @@ legacy_waha_preflight() {
     echo "legacy_waha_preflight=unexpected_loopback_binding" >&2
     return 1
   fi
-  if ! docker network inspect "$network" --format '{{.Name}}' >/dev/null 2>&1; then
-    echo "legacy_waha_preflight=edge_network_missing" >&2
+  network_info="$(docker network inspect "$network" 2>/dev/null)" \
+    || { echo "legacy_waha_preflight=edge_network_missing" >&2; return 1; }
+  net_subnet="$(jq -r '.[0].IPAM.Config[0].Subnet // ""' <<<"$network_info" 2>/dev/null || true)"
+  net_gateway="$(jq -r '.[0].IPAM.Config[0].Gateway // ""' <<<"$network_info" 2>/dev/null || true)"
+  # Docker omits IPAM.Config[].Gateway for the default first-host gateway when
+  # the network is created from a subnet-only Compose definition (production).
+  # An explicitly configured different gateway is always reported and rejected.
+  if [ "$net_subnet" != "$LEGACY_WAHA_EDGE_SUBNET" ] \
+    || { [ -n "$net_gateway" ] && [ "$net_gateway" != "$LEGACY_WAHA_EDGE_GATEWAY" ]; }; then
+    echo "legacy_waha_preflight=edge_network_unexpected" >&2
+    return 1
+  fi
+  if ! legacy_waha_valid_edge_address "$LEGACY_WAHA_EDGE_IP"; then
+    echo "legacy_waha_preflight=legacy_edge_address_invalid" >&2
+    return 1
+  fi
+  # Any other endpoint holding the chosen legacy address (or unreadable
+  # network inspect output) fails closed before the attach is attempted.
+  conflicting_occupant="$(jq -r --arg ip "$LEGACY_WAHA_EDGE_IP" --arg cid "$container_id" '
+    [ (.[0].Containers // {}) | to_entries[]
+      | select((((.value.IPv4Address // "") | sub("/.*$"; "")) == $ip) and (.key != $cid))
+    ] | length > 0
+  ' <<<"$network_info" 2>/dev/null || true)"
+  if [ "$conflicting_occupant" != "false" ]; then
+    echo "legacy_waha_preflight=edge_address_conflict" >&2
     return 1
   fi
   attached_ip="$(jq -r --arg net "$network" '.[0].NetworkSettings.Networks[$net].IPAddress // ""' <<<"$info" 2>/dev/null || true)"
   if [ -n "$attached_ip" ]; then
+    # A pre-existing attachment that is not on the deterministic legacy address
+    # (for example a reserved/dynamic .2 allocation) is never detached by this
+    # deploy: fail closed and let the operator clean it up explicitly.
+    if [ "$attached_ip" != "$LEGACY_WAHA_EDGE_IP" ]; then
+      echo "legacy_waha_preflight=edge_attachment_conflict" >&2
+      return 1
+    fi
     alias_present="$(jq -r --arg net "$network" --arg alias "$LEGACY_WAHA_ALIAS" \
       '((.[0].NetworkSettings.Networks[$net].Aliases // []) | index($alias)) != null' <<<"$info" 2>/dev/null || true)"
     [ "$alias_present" = "true" ] \
       || { echo "legacy_waha_preflight=edge_alias_missing" >&2; return 1; }
     echo "legacy_waha_attach=already_attached"
   else
-    if ! docker network connect --alias "$LEGACY_WAHA_ALIAS" "$network" "$container" >/dev/null 2>&1; then
+    if ! docker network connect --alias "$LEGACY_WAHA_ALIAS" --ip "$LEGACY_WAHA_EDGE_IP" \
+        "$network" "$container" >/dev/null 2>&1; then
       echo "legacy_waha_preflight=edge_attach_failed" >&2
       return 1
     fi
@@ -488,13 +559,13 @@ legacy_waha_preflight() {
     info="$(docker inspect "$container" 2>/dev/null)" \
       || { echo "legacy_waha_preflight=container_inspect_failed" >&2; legacy_waha_detach || true; return 1; }
     attached_ip="$(jq -r --arg net "$network" '.[0].NetworkSettings.Networks[$net].IPAddress // ""' <<<"$info" 2>/dev/null || true)"
-  fi
-  # Dynamic edge address only (172.30.0.7-254); never a Compose static address
-  # (proxy .2, email-relay .3, agent-runtime .4, waha .5, web .6).
-  if ! [[ "$attached_ip" =~ ^172\.30\.0\.(7|[89]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$ ]]; then
-    echo "legacy_waha_preflight=unexpected_edge_address" >&2
-    legacy_waha_detach || true
-    return 1
+    alias_present="$(jq -r --arg net "$network" --arg alias "$LEGACY_WAHA_ALIAS" \
+      '((.[0].NetworkSettings.Networks[$net].Aliases // []) | index($alias)) != null' <<<"$info" 2>/dev/null || true)"
+    if [ "$attached_ip" != "$LEGACY_WAHA_EDGE_IP" ] || [ "$alias_present" != "true" ]; then
+      echo "legacy_waha_preflight=edge_attach_verification_failed" >&2
+      legacy_waha_detach || true
+      return 1
+    fi
   fi
   if ! compose_in_dir "$deploy_dir" "$env_file" exec -T web node -e "$LEGACY_WAHA_PROBE_JS" \
       "$attached_ip" "$LEGACY_WAHA_ALIAS" "$LEGACY_WAHA_HTTP_PORT" >/dev/null 2>&1; then

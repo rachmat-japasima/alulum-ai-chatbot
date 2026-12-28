@@ -73,7 +73,9 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    allocate a dynamic address collision. Caddy remains pinned at
    `172.30.0.2/32` so Next.js trusts only the Caddy container; validation
    fails closed on dynamic, duplicate, out-of-subnet, or wrong-subnet edge
-   addresses. `backend` is
+   addresses. When attached during cutover, the legacy host WAHA container is
+   pinned to `172.30.0.10` (`LEGACY_WAHA_EDGE_IP`, outside the Compose pins)
+   rather than a dynamic address, so it can never occupy `.2`. `backend` is
    an internal bridge network (`internal: true`) carrying PostgreSQL, Redis,
    API, workers, migrations, bootstrap, recovery, and the backend side of
    web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached
@@ -135,7 +137,7 @@ in GitHub repository/environment configuration:
 | Area | Required input names | Notes |
 |---|---|---|
 | Project/origin | `PRODUCTION_PROJECT`, `PRODUCTION_HOSTNAME`, `BETTER_AUTH_URL`, `ACME_EMAIL` | Use a unique project name (never `alulum-local-core`); `BETTER_AUTH_URL` must be the exact `https://<PRODUCTION_HOSTNAME>` origin with no path. |
-| Legacy WAHA preservation | `WAHA_LEGACY_HOSTNAME`, `LEGACY_WAHA_CONTAINER` | `WAHA_LEGACY_HOSTNAME` is the existing legacy host WAHA public hostname (non-secret; required, no default, lowercase DNS name distinct from `PRODUCTION_HOSTNAME`; placeholder/empty/malformed/duplicate values fail closed). `LEGACY_WAHA_CONTAINER` is the non-secret legacy host container name (exact value `waha`; default `waha`). Deploy preflight fails closed unless that container is running/healthy, is not in the production Compose project, publishes only `127.0.0.1:3000`, and answers `/ping` 200 with unauthenticated `/` and `/dashboard` still 401/403/404 from the edge-network path; it is attached non-persistently with `docker network connect --alias legacy-waha` and disconnected when a failed cutover restores host nginx. Its env, volumes, session, and container configuration are never modified. |
+| Legacy WAHA preservation | `WAHA_LEGACY_HOSTNAME`, `LEGACY_WAHA_CONTAINER` | `WAHA_LEGACY_HOSTNAME` is the existing legacy host WAHA public hostname (non-secret; required, no default, lowercase DNS name distinct from `PRODUCTION_HOSTNAME`; placeholder/empty/malformed/duplicate values fail closed). `LEGACY_WAHA_CONTAINER` is the non-secret legacy host container name (exact value `waha`; default `waha`). Deploy preflight fails closed unless that container is running/healthy, is not in the production Compose project, publishes only `127.0.0.1:3000`, and answers `/ping` 200 with unauthenticated `/` and `/dashboard` still 401/403/404 from the edge-network path. Preflight requires the edge network to be `172.30.0.0/24` and rejects an explicit gateway other than `172.30.0.1` (Docker default when omitted), verifies the fixed legacy address `172.30.0.10` is unused by any other endpoint and distinct from `.2-.6`, attaches non-persistently with `docker network connect --alias legacy-waha --ip 172.30.0.10`, and re-verifies the address and alias before probing; an existing legacy attachment on a conflicting address or without the alias fails closed without being detached. This deploy detaches only the attachment it created when a failed cutover restores host nginx. Its env, volumes, session, and container configuration are never modified. |
 | TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Cloudflare published CIDR list (space-separated) for `trusted_proxies static` when the hostname is Cloudflare-proxied; Next.js trusted proxy list `172.30.0.2/32` identifying only the pinned Caddy container. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
 | Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE`, `WAHA_IMAGE`, `WAHA_ENGINE` | Owner-pinned immutable digests and WAHA engine matching the chosen image; never use mutable tags in production. |
 | Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
@@ -301,11 +303,16 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
    phase 1, the deploy validates `WAHA_LEGACY_HOSTNAME`, checks the legacy host
    WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is running/healthy,
    is not in the production Compose project, and publishes only
-   `127.0.0.1:3000`. It then attaches that container non-persistently to the
-   edge network with `docker network connect --alias legacy-waha` and probes
+   `127.0.0.1:3000`. It also validates the edge network subnet/gateway and
+   that the fixed legacy address `172.30.0.10` is unused by other endpoints
+   and outside the `.2-.6` Compose pins; then attaches that container
+   non-persistently to the edge network with
+   `docker network connect --alias legacy-waha --ip 172.30.0.10` and probes
    the exact route Caddy will use from the edge-network `web` container (alias
    resolves only to the legacy edge address, `/ping` returns 200, and
-   unauthenticated `/` and `/dashboard` are 401/403/404). A legacy WAHA
+   unauthenticated `/` and `/dashboard` are 401/403/404). A pre-existing
+   legacy attachment on a different edge address or without the alias fails
+   closed and is never detached by this deploy. A legacy WAHA
    container cannot be reached over host.docker.internal because the host
    listener is loopback-only; the alias attachment leaves its env, volumes,
    session, and configuration untouched. Any preflight failure aborts before
@@ -340,9 +347,10 @@ Host ingress ownership notes:
   `reverse_proxy legacy-waha:3000`. WAHA keeps its own API-key/dashboard
   Basic-auth protection; Caddy does not add a dashboard bypass, new public
   dashboard, or new published port. The deploy attaches the running legacy
-  container to the edge network non-persistently (alias `legacy-waha`, never
-  the ambiguous `waha` name owned by the production Compose `waha` service)
-  and removes that attachment only when a failed cutover restores host nginx.
+  container to the edge network non-persistently (explicit address
+  `172.30.0.10`, alias `legacy-waha`, never the ambiguous `waha` name owned by
+  the production Compose `waha` service) and removes that attachment only when
+  a failed cutover restores host nginx and this deploy created it.
   The legacy container is never stopped, removed, recreated, or reconfigured;
   its network attachment is idempotent and reversible. Caddy obtains a new
   certificate for `WAHA_LEGACY_HOSTNAME` through ACME once it owns `80/443`;
