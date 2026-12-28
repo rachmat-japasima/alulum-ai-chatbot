@@ -33,7 +33,17 @@ TARGET_SHA="$(env_value "$RELEASE_FILE" RELEASE_CANDIDATE_SHA)"
 CURRENT="$DEPLOY_DIR/releases/current.env"
 PREVIOUS="$DEPLOY_DIR/releases/previous.env"
 WORK="$(mktemp -d "$DEPLOY_DIR/releases/.deploy.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+# Safety net: if the script exits while host nginx is stopped for the ingress
+# cutover (SIGINT, unexpected error), restore nginx unless the Compose proxy
+# already owns 80/443.
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  ingress_cutover_restore >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap cleanup EXIT
 chmod 700 "$WORK"
 MERGED="$WORK/new.env"
 PRIOR_MERGED="$WORK/prior.env"

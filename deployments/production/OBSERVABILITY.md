@@ -13,10 +13,13 @@ The production Compose addendum (`deployments/production/docker-compose.yml`)
 runs four additional internal-only, digest-pinned services. All four are on the
 internal `backend` network, publish no host ports, use the shared
 `x-prod-logging` json-file rotation (`max-size: 10m`, `max-file: 5`), and have
-no `build:` context. A dedicated non-internal `egress` bridge is attached only
-to `alertmanager` (outbound SMTP) and `blackbox-exporter` (host-gateway TLS
-probe path); `backend` stays `internal: true`, and Postgres, Redis, API, ADK,
-WAHA, Prometheus, and node-exporter are not on `egress`:
+no `build:` context. A dedicated non-internal `egress` bridge is attached to
+`alertmanager` (outbound SMTP) and `blackbox-exporter` (host-gateway TLS probe
+path); `api` and `knowledge-worker` also join `egress` for R2 knowledge
+object storage (see `README.md`), and `backend` stays `internal: true`.
+Postgres, Redis, `migrate`, `auth-migrate`, `knowledge-embedding-worker`,
+`whatsapp-worker`, ADK/agent-runtime, WAHA, Prometheus, and node-exporter are
+not on `egress`:
 
 | Service | Image variable | Networks | Internal endpoint | Storage |
 |---|---|---|---|---|

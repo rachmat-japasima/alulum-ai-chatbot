@@ -79,7 +79,8 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/observability/backup-metrics-lib.sh" \
   "$ROOT/scripts/observability/alert-test-lib.sh" \
   "$ROOT/scripts/observability/scan-logs.sh" \
-  "$ROOT/scripts/observability/test-alert.sh"; do
+  "$ROOT/scripts/observability/test-alert.sh" \
+  "$ROOT/scripts/deploy/test-ingress-cutover.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"
 done
 
@@ -314,6 +315,16 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/deployments/production/email-relay
   fail "email relay unit tests failed"
 fi
 
+# Host ingress cutover contract: fake-docker/fake-systemd regression tests for
+# the nginx <-> Compose proxy cutover (phase-1 failure leaves nginx serving,
+# proxy failure restores nginx, success leaves Caddy owning 80/443, nginx is
+# never started while Caddy owns the ports). No host or Docker access needed.
+CUTOVER_TEST_OUT="$TMP/ingress-cutover-test.out"
+if ! bash "$ROOT/scripts/deploy/test-ingress-cutover.sh" >"$CUTOVER_TEST_OUT" 2>&1; then
+  printf '%s\n' "$CUTOVER_TEST_OUT" >&2
+  fail "ingress cutover tests failed"
+fi
+
 # Compose syntax and rendered shape. Never print the rendered environment.
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > "$RENDERED"
@@ -359,8 +370,11 @@ if jq -e '
   fail "textfile bind target must not be nested under the read-only /host mount"
 fi
 
-assert_compose_shape() {
-  local rendered="$1" driver="$2" expected_volumes="$3" label="$4"
+# Renders the production Compose shape contract. Exits non-zero when the
+# rendered config violates any invariant; negative-case tests call this
+# directly so a rejected mutation is proven without aborting the validator.
+compose_shape_jq() {
+  local rendered="$1" driver="$2" expected_volumes="$3"
   jq -e --arg driver "$driver" --argjson expected_volumes "$expected_volumes" '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
@@ -398,7 +412,16 @@ assert_compose_shape() {
   (.services["email-relay"].environment.EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS == "10") and
   ((.services["email-relay"].healthcheck.test | tostring) | contains("/healthz")) and
   (.services.postgres.networks | keys) == ["backend"] and
-  (.services.api.networks | keys) == ["backend"] and
+  (.services.api.networks | keys | sort) == ["backend","egress"] and
+  (.services["knowledge-worker"].networks | keys | sort) == ["backend","egress"] and
+  (.services.api.networks.egress == null) and
+  (.services["knowledge-worker"].networks.egress == null) and
+  ([.services | to_entries[] | select(((.value.networks // {}) | has("egress"))) | .key] | sort) ==
+    ["alertmanager","api","blackbox-exporter","knowledge-worker"] and
+  ([.services | to_entries[] |
+    select(((.value.networks // {}) | has("egress")) | not) |
+    select(((.value.networks // {}) | has("edge")) | not) | .key] | sort) ==
+    ["auth-migrate","knowledge-embedding-worker","migrate","node-exporter","postgres","prometheus","redis","whatsapp-worker"] and
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
   (all(.services[]; (has("build") | not))) and
   ([.services | keys[]] | map(select(test("seed|harness"))) | length) == 0 and
@@ -463,8 +486,6 @@ assert_compose_shape() {
   (.services.alertmanager.networks | keys | sort) == ["backend","egress"] and
   (.services["node-exporter"].networks | keys) == ["backend"] and
   (.services["blackbox-exporter"].networks | keys | sort) == ["backend","egress"] and
-  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
-    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
   (.services.prometheus.ports == null) and
   (.services.alertmanager.ports == null) and
   (.services["node-exporter"].ports == null) and
@@ -547,14 +568,42 @@ assert_compose_shape() {
   ([.services[] | (.environment // {}) | keys[]] |
     map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
     length) == 0
-' "$rendered" >/dev/null || fail "$label"
+' "$rendered" >/dev/null
 }
-assert_compose_shape "$RENDERED" fs \
-  '["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"]' \
+
+assert_compose_shape() {
+  local rendered="$1" driver="$2" expected_volumes="$3" label="$4"
+  compose_shape_jq "$rendered" "$driver" "$expected_volumes" || fail "$label"
+}
+
+FS_VOLUMES='["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"]'
+R2_VOLUMES='["agentdata","caddy_config","caddy_data","pgdata","redisdata","wahasessiondata"]'
+assert_compose_shape "$RENDERED" fs "$FS_VOLUMES" \
   "rendered production Compose shape assertions failed"
-assert_compose_shape "$RENDERED_R2" r2 \
-  '["agentdata","caddy_config","caddy_data","pgdata","redisdata","wahasessiondata"]' \
+assert_compose_shape "$RENDERED_R2" r2 "$R2_VOLUMES" \
   "rendered R2 production Compose shape assertions failed"
+
+# Network shape negative cases: api and knowledge-worker must keep backend for
+# internal dependencies and join the non-internal egress bridge for R2; no
+# other service may silently gain egress or edge membership.
+NET_NEG="$TMP/network-negative.json"
+check_bad_network_case() {
+  local name="$1" filter="$2"
+  jq "$filter" "$RENDERED_R2" > "$NET_NEG"
+  if compose_shape_jq "$NET_NEG" r2 "$R2_VOLUMES"; then
+    fail "network shape contract accepted negative case: $name"
+  fi
+  echo "PASS: network shape contract rejected negative case: $name"
+}
+check_bad_network_case "api missing egress network" 'del(.services.api.networks.egress)'
+check_bad_network_case "knowledge-worker missing egress network" 'del(.services["knowledge-worker"].networks.egress)'
+check_bad_network_case "api missing backend network" 'del(.services.api.networks.backend)'
+check_bad_network_case "knowledge-worker missing backend network" 'del(.services["knowledge-worker"].networks.backend)'
+check_bad_network_case "api switched to edge" '.services.api.networks = {"backend": null, "edge": {"ipv4_address": "172.30.0.9"}}'
+check_bad_network_case "unexpected postgres egress membership" '.services.postgres.networks = {"backend": null, "egress": null}'
+check_bad_network_case "unexpected embedding-worker egress membership" '.services["knowledge-embedding-worker"].networks = {"backend": null, "egress": null}'
+check_bad_network_case "unexpected web egress membership" '.services.web.networks = {"edge": {"ipv4_address": "172.30.0.6"}, "backend": null, "egress": null}'
+check_bad_network_case "egress network made internal" '.networks.egress.internal = true'
 
 jq -e '
   (.services | keys | sort) == [
@@ -574,8 +623,10 @@ jq -e '
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
   (.networks.egress != null) and
   ((.networks.egress.internal // false) == false) and
-  ([.services | to_entries[] | select(.key != "alertmanager" and .key != "blackbox-exporter") |
-    select(((.value.networks // {}) | has("egress")))] | length) == 0 and
+  ([.services | to_entries[] | select(((.value.networks // {}) | has("egress"))) | .key] | sort) ==
+    ["alertmanager","api","blackbox-exporter","knowledge-worker"] and
+  (.services.api.networks | keys | sort) == ["backend","egress"] and
+  (.services["knowledge-worker"].networks | keys | sort) == ["backend","egress"] and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.networks // {}) | has("edge")))] | any) and
   ([.services | to_entries[] | select(.key != "proxy") |
@@ -635,6 +686,20 @@ done
  grep -Fq 'chmod 755 "$deploy_dir/observability/textfile"' \
    "$ROOT/scripts/deploy/production-common.sh" \
    || fail "production-common.sh does not set textfile directory mode 0755"
+ for required in \
+   'ingress_cutover_prepare' \
+   'ingress_cutover_commit' \
+   'ingress_cutover_restore' \
+   'release_non_proxy_services' \
+   'host_nginx_unit_present' \
+   'host_ports_in_use'; do
+   grep -Fq -- "$required" "$ROOT/scripts/deploy/production-common.sh" \
+     || fail "production-common.sh is missing host ingress cutover helper: $required"
+ done
+ for script in deploy-production.sh rollback-production.sh; do
+   grep -Fq 'ingress_cutover_restore' "$ROOT/scripts/deploy/$script" \
+     || fail "$script is missing the ingress cutover EXIT trap restore"
+ done
  grep -Fq 'chmod 644 "$tmp"' \
    "$ROOT/scripts/observability/backup-metrics-lib.sh" \
    || fail "backup metrics library does not make final metrics readable (0644)"
@@ -823,3 +888,5 @@ done
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
+ echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
+ echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 7 fake-docker/trap cases)"

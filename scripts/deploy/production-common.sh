@@ -272,6 +272,161 @@ compose_in_dir() {
   )
 }
 
+# ---------------------------------------------------------------------------
+# Host ingress cutover (host nginx <-> Compose Caddy proxy).
+#
+# The production Compose `proxy` publishes host 80/443, so host nginx must
+# release those ports before Caddy can bind them. Only the host nginx service
+# is managed here: its prior active/enabled state is recorded, it is stopped
+# and disabled immediately before the proxy starts, and restored if the deploy
+# fails before Caddy owns 80/443. Host nginx is never started when 80/443 are
+# already bound by something else (the Compose proxy). Other host services
+# (for example a legacy WAHA container on 127.0.0.1:3000) are never touched.
+
+INGRESS_CUTOVER_ARMED=0
+INGRESS_NGINX_WAS_ACTIVE=""
+INGRESS_NGINX_WAS_ENABLED=""
+
+host_privileged() {
+  if [ "$(id -u)" = "0" ]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
+host_nginx_unit_present() {
+  command -v systemctl >/dev/null 2>&1 || return 1
+  host_privileged systemctl cat nginx.service >/dev/null 2>&1
+}
+
+host_nginx_state() {
+  local active enabled
+  active="$(host_privileged systemctl is-active nginx 2>/dev/null || true)"
+  enabled="$(host_privileged systemctl is-enabled nginx 2>/dev/null || true)"
+  printf '%s %s\n' "${active:-unknown}" "${enabled:-unknown}"
+}
+
+# Prints the host ports among 80/443 that have a TCP listener, space separated.
+# Prints "unknown" when socket inspection is unavailable (fail closed).
+host_ports_in_use() {
+  local port
+  command -v ss >/dev/null 2>&1 || { printf 'unknown '; return 0; }
+  for port in 80 443; do
+    if ss -ltn 2>/dev/null | awk -v suffix=":${port}" '
+      NR > 1 { for (i = 1; i <= NF; i++) if ($i ~ (suffix "$")) found = 1 }
+      END { exit(found ? 0 : 1) }
+    '; then
+      printf '%s ' "$port"
+    fi
+  done
+}
+
+host_ports_summary() {
+  host_ports_in_use | xargs 2>/dev/null || true
+}
+
+# Stop and disable host nginx so the Compose proxy can bind 80/443. No-op when
+# no host nginx unit exists or when nginx is not active (an active Compose
+# proxy already owns the ports). Sets INGRESS_CUTOVER_ARMED when nginx was
+# changed, so ingress_cutover_restore (or ingress_cutover_commit) finishes it.
+ingress_cutover_prepare() {
+  INGRESS_CUTOVER_ARMED=0
+  INGRESS_NGINX_WAS_ACTIVE=""
+  INGRESS_NGINX_WAS_ENABLED=""
+  if ! host_nginx_unit_present; then
+    echo "ingress_cutover=no_host_nginx"
+    return 0
+  fi
+  local active enabled
+  read -r active enabled <<<"$(host_nginx_state)"
+  INGRESS_NGINX_WAS_ACTIVE="$active"
+  INGRESS_NGINX_WAS_ENABLED="$enabled"
+  echo "ingress_host_nginx_before=${active}/${enabled}"
+  if [ "$active" != "active" ]; then
+    echo "ingress_cutover=host_nginx_not_active"
+    return 0
+  fi
+  if ! command -v ss >/dev/null 2>&1; then
+    echo "ingress_cutover=ss_unavailable" >&2
+    return 1
+  fi
+  if ! host_privileged systemctl stop nginx >/dev/null 2>&1; then
+    echo "ingress_cutover=host_nginx_stop_failed" >&2
+    return 1
+  fi
+  INGRESS_CUTOVER_ARMED=1
+  if [ "$enabled" = "enabled" ]; then
+    if ! host_privileged systemctl disable nginx >/dev/null 2>&1; then
+      echo "ingress_cutover=host_nginx_disable_failed" >&2
+      ingress_cutover_restore || true
+      return 1
+    fi
+  fi
+  if [ -n "$(host_ports_in_use)" ]; then
+    echo "ingress_cutover=ports_still_bound_after_nginx_stop ports=$(host_ports_summary)" >&2
+    ingress_cutover_restore || true
+    return 1
+  fi
+  echo "ingress_cutover=host_nginx_stopped_disabled"
+  return 0
+}
+
+# Confirm the Compose proxy really bound 80/443 before leaving host nginx
+# stopped/disabled. Otherwise restore host nginx so ingress is not left down.
+ingress_cutover_commit() {
+  if [ "$INGRESS_CUTOVER_ARMED" != "1" ]; then
+    echo "ingress_after=unchanged"
+    return 0
+  fi
+  local ports
+  ports="$(host_ports_summary)"
+  if [ "$ports" != "80 443" ]; then
+    echo "ingress_commit_failed=ports_not_bound ports=${ports:-none}" >&2
+    ingress_cutover_restore || true
+    return 1
+  fi
+  INGRESS_CUTOVER_ARMED=0
+  echo "ingress_after=compose_proxy"
+  return 0
+}
+
+# Restore the recorded host nginx active/enabled state after a failed deploy.
+# Never starts nginx while any of 80/443 is already bound (Compose proxy).
+ingress_cutover_restore() {
+  if [ "$INGRESS_CUTOVER_ARMED" != "1" ]; then
+    return 0
+  fi
+  INGRESS_CUTOVER_ARMED=0
+  local busy failed=0
+  busy="$(host_ports_summary)"
+  if [ -n "$busy" ]; then
+    echo "ingress_restore=skipped reason=ports_still_bound ports=$busy"
+    return 0
+  fi
+  if [ "$INGRESS_NGINX_WAS_ENABLED" = "enabled" ]; then
+    host_privileged systemctl enable nginx >/dev/null 2>&1 || failed=1
+  fi
+  if [ "$INGRESS_NGINX_WAS_ACTIVE" = "active" ]; then
+    host_privileged systemctl start nginx >/dev/null 2>&1 || failed=1
+  fi
+  if [ "$failed" = "0" ]; then
+    echo "ingress_restore=host_nginx_restored"
+  else
+    echo "ingress_restore=host_nginx_restore_failed" >&2
+    return 1
+  fi
+}
+
+# Services started before the public proxy cutover: every non-profile service
+# except `proxy`. The rendered service set is pinned by validate-production.sh.
+release_non_proxy_services() {
+  local deploy_dir="$1" env_file="$2" services
+  services="$(compose_in_dir "$deploy_dir" "$env_file" config --services | grep -vx 'proxy' | sort)" || return 1
+  [ -n "$services" ] || return 1
+  printf '%s\n' "$services"
+}
+
 apply_release() {
   local deploy_dir="$1" base_env="$2" manifest="$3" merged="$4"
   validate_release_manifest "$manifest"
@@ -279,7 +434,34 @@ apply_release() {
   validate_knowledge_storage_env "$merged"
   compose_in_dir "$deploy_dir" "$merged" config --quiet >/dev/null
   compose_in_dir "$deploy_dir" "$merged" pull >/dev/null
-  compose_in_dir "$deploy_dir" "$merged" up -d --wait --wait-timeout 600
+
+  # Phase 1: start every service except the public proxy while current ingress
+  # keeps serving. Failure here (migrations, unhealthy API/workers) leaves host
+  # ingress untouched because nginx/proxy was never stopped.
+  local services
+  services="$(release_non_proxy_services "$deploy_dir" "$merged")" || {
+    echo "compose_up=service_list_failed" >&2
+    return 1
+  }
+  if ! compose_in_dir "$deploy_dir" "$merged" up -d --wait --wait-timeout 600 $services; then
+    echo "compose_up=non_proxy_services_failed" >&2
+    return 1
+  fi
+
+  # Phase 2: cut host ingress over, then start only the proxy. Host nginx is
+  # stopped/disabled immediately before the proxy can bind 80/443. Any failure
+  # before Caddy owns both ports restores host nginx (also via the caller EXIT
+  # trap) so public ingress is never left down.
+  if ! ingress_cutover_prepare; then
+    return 1
+  fi
+  if ! compose_in_dir "$deploy_dir" "$merged" up -d --wait --wait-timeout 600 proxy; then
+    echo "compose_up=proxy_failed" >&2
+    ingress_cutover_restore || true
+    return 1
+  fi
+  ingress_cutover_commit || return 1
+  return 0
 }
 
 prepare_deploy_paths() {

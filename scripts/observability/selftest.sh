@@ -210,8 +210,9 @@ for setting in ALERT_TEST_WAIT_SECONDS ALERT_TEST_SETTLE_SECONDS; do
 done
 echo "PASS: invalid alert test timings fail before submission without docker side effects"
 
-# Egress exposure check: backend stays internal; only alertmanager and
-# blackbox-exporter join the non-internal egress bridge.
+# Egress exposure check: backend stays internal; only alertmanager,
+# blackbox-exporter, api, and knowledge-worker join the non-internal egress
+# bridge (alertmanager SMTP, blackbox TLS probe, api/knowledge-worker R2).
 COMPOSE="$ROOT/deployments/production/docker-compose.yml"
 NET_MEMBERSHIP="$(awk '
   /^  [A-Za-z0-9_-]+:$/ { svc=$1; sub(/:$/, "", svc); next }
@@ -223,11 +224,11 @@ NET_MEMBERSHIP="$(awk '
     for (i=1; i<=n; i++) print svc " " nets[i]
   }
 ' "$COMPOSE" | sort -u)"
-if ! grep -qx 'alertmanager egress' <<<"$NET_MEMBERSHIP" \
-  || ! grep -qx 'blackbox-exporter egress' <<<"$NET_MEMBERSHIP"; then
-  fail "egress network is missing alertmanager or blackbox-exporter"
-fi
-if [ "$(grep ' egress$' <<<"$NET_MEMBERSHIP" | awk '{print $1}' | sort | tr '\n' ' ')" != "alertmanager blackbox-exporter " ]; then
+for required_egress in alertmanager api blackbox-exporter knowledge-worker; do
+  grep -qx "$required_egress egress" <<<"$NET_MEMBERSHIP" \
+    || fail "egress network is missing $required_egress"
+done
+if [ "$(grep ' egress$' <<<"$NET_MEMBERSHIP" | awk '{print $1}' | sort | tr '\n' ' ')" != "alertmanager api blackbox-exporter knowledge-worker " ]; then
   fail "egress network has unexpected service membership"
 fi
 if ! awk '/^  backend:$/{in_backend=1; next} in_backend && /^  [a-z]/ {exit} in_backend && /internal: true/ {found=1} END {exit !found}' "$COMPOSE"; then
