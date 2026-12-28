@@ -5,7 +5,7 @@ D3 and D9 context are accepted at `e5439`/`e5510`; this document does not author
 
 ## Policy summary
 
-- **Controlled maintenance window (D3):** stop writers/proxy → take and verify a WS2 encrypted off-VPS backup → run migration `000016` with the repository `migrate` binary/one-shot using the new release image → verify version `16` dirty `false` → start only the new release stack → run health/auth checks. Do not assume N/N-1 rolling compatibility at schema 15/16.
+- **Controlled maintenance window (D3):** stop writers/proxy → take and verify a WS2 encrypted backup uploaded to the separate private R2 backup bucket/prefix (remote checksum verified; local staging cleaned) → run migration `000016` with the repository `migrate` binary/one-shot using the new release image → verify version `16` dirty `false` → start only the new release stack → run health/auth checks. Do not assume N/N-1 rolling compatibility at schema 15/16.
 - **Pre-migration RPO:** `0` for committed application data when writers are stopped before the verified backup; scheduled WS2 backups have the documented `<= 24h` RPO.
 - **Downtime/RTO target:** aim for `<= 15 minutes` after the verified backup for migration and new-stack startup; full clean-target restore RTO is the WS2 design target `<= 60 minutes` on a prepared host. These are design targets, not production guarantees; validate timing on an approved production-like restored copy before activation.
 - **Post-takeover rollback (D3):** once human-takeover data exists (`conversations.handling_mode = 'human'` or `assigned_user_id` populated), rollback is **forward-fix or restore of the verified pre-migration backup into a clean target**. Never run blind `migrate -direction down` or drop columns on live data.
@@ -23,7 +23,7 @@ D3 and D9 context are accepted at `e5439`/`e5510`; this document does not author
 
 The rehearsal proves:
 
-1. **WS2 backup/restore:** encrypted backup of the v15 source → verified local-simulated offsite copy → clean-target restore → target still version `15`, dirty `false`, with matching row counts and preserved-column checksums. It also includes synthetic named-volume archives.
+1. **WS2 backup/restore:** encrypted backup of the v15 source → upload and checksum verification against the disposable loopback fake R2 backup endpoint (separate backup bucket/prefix) → clean-target restore via `restore.sh --from-r2` → target still version `15`, dirty `false`, with matching row counts and preserved-column checksums. It also includes synthetic named-volume archives; local backup staging is cleaned and no 30-day local archive remains.
 2. **Lock/timeout probe:** with a disposable conflicting `AccessShareLock` on `conversations`, `SET LOCAL lock_timeout='500ms'` makes the first `ALTER TABLE conversations` fail with `canceling statement due to lock timeout`; the transaction rolls back and leaves schema version 15/dirty false with no probe column.
 3. **Actual migration using repository binary:** built from `services/api/cmd/migrate` in this worktree; runs `-direction up` on the restored target with only `postgres` running; verifies `16|f` and `-direction verify` output `version=16 dirty=false`.
 4. **Timing and locks:** wall duration plus PostgreSQL statement durations for every DDL/index/constraint/permission step (measured by replaying the exact repository migration up file through `psql` in a rolled-back transaction on a disposable v15 clone, because the migrate binary sends migration SQL as one query); records `lock_timeout` setting and zero observed lock waits with writers stopped.
@@ -32,7 +32,7 @@ The rehearsal proves:
 7. **Dirty-state repair:** guarded SQL accepts pre-DDL dirty (`version=16, dirty=true`, zero 000016 markers → reset to `15, dirty=false`, then rerun up), accepts complete-schema dirty (all 000016 markers/grants present → clear dirty at 16), accepts the failed-down-guard state (`version=15, dirty=true`, all 000016 markers/grants present → restore `16|f`), and refuses partial schema without changing `schema_migrations`.
 8. **Cleanup:** removes all disposable containers/networks/volumes and the temporary root; reports zero leaks.
 
-Run the disposable rehearsal (requires Docker, Go, `jq`, `openssl`, `rsync`, `tar`, `sha256sum`, `diff`, `flock`, and a local `pgvector/pgvector:pg16`; override `REHEARSAL_POSTGRES_IMAGE` if needed):
+Run the disposable rehearsal (requires Docker, Go, `jq`, `openssl`, `python3`, `tar`, `sha256sum`, `diff`, `flock`, and a local `pgvector/pgvector:pg16`; override `REHEARSAL_POSTGRES_IMAGE` if needed). It starts a loopback fake R2 server; no live R2 endpoint or credentials are used:
 
 ```bash
 REHEARSAL_REPORT=/var/tmp/ws3-migration-16-rehearsal.json \
@@ -50,7 +50,7 @@ Do not run these commands without the separate Gate 6/owner maintenance approval
 
 - Owner-approved maintenance window and alert channel; on-call identified; no concurrent deploy/rollback.
 - New release manifest (`releases/<candidate-sha>.env`) has been reviewed and its `API_IMAGE` digest includes this repository's migration binary and migration `000016`.
-- WS2 backup config (`/etc/alulum-backup/backup.env`), encryption key, offsite credentials, verified offsite target, failure hook, and recent restore drill are available; see `deployments/production/BACKUP-RESTORE.md`.
+- WS2 backup config (`/etc/alulum-backup/backup.env`), encryption key, separate private R2 backup bucket/prefix credentials, bounded local staging, failure hook, and recent fake-R2/restore drill are available; live R2 smoke waits for owner credentials and Gate 6. See `deployments/production/BACKUP-RESTORE.md`.
 - No production snapshot/DB inspection is done by this runbook as a precondition; it operates only through the approved maintenance commands on the target host.
 
 ### 1. Render root-only merged envs and record current state
@@ -98,7 +98,7 @@ sudo BACKUP_CONFIG=/etc/alulum-backup/backup.env \
   bash /owner/production/dir/scripts/backup/backup.sh
 ```
 
-Require exit 0 and output containing `backup_verified=1 offsite_verified=1`; record `backup_run_id`. If backup or offsite verification fails, the failure hook fires; **stop the migration window**, do not run migration 000016, and either retry the backup after fixing the cause or restart the old stack from the unchanged schema after owner approval. A local file alone is not success.
+Require exit 0 and output containing `backup_verified=1 offsite_verified=1 r2_verified=1` and `local_staging_cleaned=1`; record `backup_run_id`. If backup or R2 verification fails, the failure hook fires; **stop the migration window**, do not run migration 000016, and either retry the backup after fixing the cause or restart the old stack from the unchanged schema after owner approval. A local file alone is not success.
 
 ### 4. Run migration 000016 with the new release image
 
@@ -154,7 +154,7 @@ For auth readiness, confirm the `auth-migrate` one-shot completed and the auth t
 ## Rollback and failure handling
 
 1. **Backup failure before migration:** do not migrate. Keep writers stopped, fix backup, and retake a verified backup; or with owner approval restart the old stack on unchanged schema 15. Never substitute a local unverified artifact.
-2. **Migration fails or verify/dirty state is bad:** do not start new API/web/workers. Capture `SELECT version, dirty FROM schema_migrations` and the migration output. Use the guarded dirty repair policy below on a clone/owner-approved target. If markers are partial or repair cannot prove one exact state, restore the verified pre-migration backup into a fresh clean target (WS2 `restore.sh`) and follow owner cutover/rollback; do not blindly `force` or drop columns on live data.
+2. **Migration fails or verify/dirty state is bad:** do not start new API/web/workers. Capture `SELECT version, dirty FROM schema_migrations` and the migration output. Use the guarded dirty repair policy below on a clone/owner-approved target. If markers are partial or repair cannot prove one exact state, restore the verified pre-migration backup into a fresh clean target (`restore.sh --from-r2 <RUN_ID>`) and follow owner cutover/rollback; do not blindly `force` or drop columns on live data.
 3. **Post-start failure with schema 16:** stop new writers/proxy; preserve logs/evidence. If human takeover data exists, rollback is **forward-fix or verified pre-migration backup restore** only. Do not run `000016` down after takeover data exists.
 4. **Before-takeover down path (owner approval and clean disposable/approved target only):** first verify all of:
    - `whatsapp_inbound_jobs` has zero rows with `status IN ('skipped','cancelled')`;
@@ -193,7 +193,7 @@ Use only `$NEW_ENV`/an owner-approved rendered env in place of `/root/only/rende
 ## Owner inputs still required for production activation
 
 - Explicit Gate 6/owner approval for the maintenance window and named on-call/approver; release candidate manifest/digest set containing migration 000016 and the new API/worker/web images.
-- WS2 offsite destination, encryption key custody/escrow, failure-hook route/WS5 alert channel, and recent verified restorable backup (pre-migration backup must be taken in the approved window).
+- WS2 separate private R2 backup bucket/prefix and credentials (distinct from the knowledge bucket), encryption key custody/escrow, failure-hook route/WS5 alert channel, bounded local staging, and recent verified restorable backup (pre-migration backup must be taken in the approved window). Live R2 smoke is not verified until owner credentials and Gate 6 approval.
 - Production-like timing/lock validation on an owner-approved restored production-scale backup before activation; the synthetic rehearsal is bounded and does not prove production timing or RTO.
 - Decision on any larger-data `lock_timeout`/online-rewrite need if the production-like run shows material blocking; no such defect was observed on this synthetic scale.
 - Owner approval and clean clone/restore target for any rollback or dirty repair; no blind down/force on live data.

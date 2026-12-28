@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# WS2 disposable local restore drill. Creates synthetic PostgreSQL/SQLite/file
-# volumes under unique local project names, runs backup.sh and restore.sh, and
-# verifies encryption, offsite checksums, retention pruning, failure hooking,
-# clean-target restore, row counts, file checksums, ownership, and SQLite
-# integrity. Never touches production or alulum-local-core.
+# Disposable local restore drill. Creates synthetic PostgreSQL/SQLite/file
+# volumes under unique local project names, runs backup.sh/restore.sh against a
+# loopback fake R2 endpoint, and verifies encryption, remote checksum
+# verification, R2 retention pruning, failure hooking, local staging cleanup,
+# clean-target restore from R2, row counts, file checksums, ownership, and
+# SQLite integrity. Never touches production, live R2, or alulum-local-core.
 set -euo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKUP_SH="$ROOT/scripts/backup/backup.sh"
 RESTORE_SH="$ROOT/scripts/backup/restore.sh"
+R2_HELPER="$ROOT/scripts/backup/r2-s3.py"
+FAKE_R2_SERVER="$ROOT/scripts/backup/fake-r2-server.py"
 DRILL_POSTGRES_IMAGE="${DRILL_POSTGRES_IMAGE:-postgres:16-alpine}"
 DRILL_TOOL_IMAGE="${DRILL_TOOL_IMAGE:-$DRILL_POSTGRES_IMAGE}"
+DRILL_STORAGE_MODE="${DRILL_STORAGE_MODE:-r2}"
+case "$DRILL_STORAGE_MODE" in r2|fs) ;; *) echo "DRILL FAIL: DRILL_STORAGE_MODE must be r2 or fs" >&2; exit 1 ;; esac
 DRILL_SUFFIX="$$-$(date -u +%Y%m%d%H%M%S)"
 SOURCE_PROJECT="alulum-backup-drill-src-$DRILL_SUFFIX"
 TARGET_PROJECT="alulum-backup-drill-dst-$DRILL_SUFFIX"
@@ -20,13 +25,22 @@ chmod 700 "$DRILL_ROOT"
 SRC_DIR="$DRILL_ROOT/source"
 TGT_DIR="$DRILL_ROOT/target"
 PAYLOAD="$DRILL_ROOT/payload"
-BACKUP_LOCAL="$DRILL_ROOT/local-backups"
-OFFSITE_ROOT="$DRILL_ROOT/offsite"
+BACKUP_STAGING="$DRILL_ROOT/backup-staging"
+FAIL_ARCHIVE_DIR="$DRILL_ROOT/backup-staging-fail"
+FAIL_TMP="$DRILL_ROOT/tmp-fail"
+RESTORE_TMP="$DRILL_ROOT/tmp-restore"
+FAKE_R2_ROOT="$DRILL_ROOT/fake-r2"
+FAKE_R2_PORT_FILE="$DRILL_ROOT/fake-r2.port"
+FAKE_R2_REQUEST_LOG="$DRILL_ROOT/fake-r2.requests.log"
+KNOWLEDGE_R2_BUCKET="drill-knowledge"
+BACKUP_R2_BUCKET="drill-backup"
+BACKUP_R2_PREFIX="drill/backups"
 FAILURE_HOOK="$DRILL_ROOT/failure-hook.sh"
 FAILURE_LOG="$DRILL_ROOT/failure-hook.log"
 BACKUP_OUT="$DRILL_ROOT/backup.out"
 RESTORE_OUT="$DRILL_ROOT/restore.out"
 DRILL_CLEANED=0
+FAKE_R2_PID=""
 
 fail() {
   echo "DRILL FAIL: $*" >&2
@@ -37,7 +51,7 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-for cmd in docker jq openssl sqlite3 sha256sum tar stat diff; do
+for cmd in docker jq openssl python3 sqlite3 sha256sum tar stat diff; do
   require_cmd "$cmd"
 done
 docker image inspect "$DRILL_POSTGRES_IMAGE" >/dev/null 2>&1 \
@@ -48,7 +62,11 @@ docker image inspect "$DRILL_TOOL_IMAGE" >/dev/null 2>&1 \
 compose_for() {
   local dir="$1"
   shift
-  docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" --env-file "$dir/.env" "$@"
+  local args=(-f "$dir/docker-compose.yml")
+  if [ -f "$dir/docker-compose.r2.yml" ]; then
+    args+=(-f "$dir/docker-compose.r2.yml")
+  fi
+  docker compose --project-directory "$dir" "${args[@]}" --env-file "$dir/.env" "$@"
 }
 
 remove_manual_volumes() {
@@ -81,6 +99,11 @@ cleanup_resources() {
   if [ "$DRILL_CLEANED" = "1" ]; then
     exit "$status"
   fi
+  if [ -n "${FAKE_R2_PID:-}" ]; then
+    kill "$FAKE_R2_PID" >/dev/null 2>&1 || true
+    wait "$FAKE_R2_PID" >/dev/null 2>&1 || true
+    FAKE_R2_PID=""
+  fi
   cleanup_drill_resources >/dev/null 2>&1
   rm -rf -- "$DRILL_ROOT"
   DRILL_CLEANED=1
@@ -89,9 +112,10 @@ cleanup_resources() {
 trap cleanup_resources EXIT
 
 write_drill_compose() {
-  local dir="$1" project="$2"
+  local dir="$1" project="$2" mode="$3"
   install -d -m 700 "$dir"
-  cat > "$dir/docker-compose.yml" <<'YAML'
+  {
+    cat <<'YAML'
 name: ${DRILL_PROJECT}
 services:
   postgres:
@@ -108,13 +132,45 @@ services:
       timeout: 3s
       retries: 30
       start_period: 3s
+  api:
+    image: ${DRILL_POSTGRES_IMAGE}
+    entrypoint: ["sleep", "infinity"]
+    environment:
+      KNOWLEDGE_STORAGE_DRIVER: ${KNOWLEDGE_STORAGE_DRIVER}
+      KNOWLEDGE_R2_BUCKET: ${KNOWLEDGE_R2_BUCKET:-}
+YAML
+    if [ "$mode" = "fs" ]; then
+      cat <<'YAML'
+    volumes:
+      - knowledgedata:/knowledge
+YAML
+    fi
+    cat <<'YAML'
+  knowledge-worker:
+    image: ${DRILL_POSTGRES_IMAGE}
+    entrypoint: ["sleep", "infinity"]
+    environment:
+      KNOWLEDGE_STORAGE_DRIVER: ${KNOWLEDGE_STORAGE_DRIVER}
+      KNOWLEDGE_R2_BUCKET: ${KNOWLEDGE_R2_BUCKET:-}
+YAML
+    if [ "$mode" = "fs" ]; then
+      cat <<'YAML'
+    volumes:
+      - knowledgedata:/knowledge
+YAML
+    fi
+    cat <<'YAML'
   volume-holder:
     image: ${DRILL_POSTGRES_IMAGE}
     entrypoint: ["sleep", "infinity"]
     volumes:
       - redisdata:/redisdata
       - agentdata:/agentdata
-      - knowledgedata:/knowledge
+YAML
+    if [ "$mode" = "fs" ]; then
+      printf '      - knowledgedata:/knowledge\n'
+    fi
+    cat <<'YAML'
       - wahasessiondata:/waha
       - caddy_data:/caddy-data
       - caddy_config:/caddy-config
@@ -125,8 +181,14 @@ volumes:
     name: ${DRILL_PROJECT}-redisdata
   agentdata:
     name: ${DRILL_PROJECT}-agentdata
+YAML
+    if [ "$mode" = "fs" ]; then
+      cat <<'YAML'
   knowledgedata:
     name: ${DRILL_PROJECT}-knowledgedata
+YAML
+    fi
+    cat <<'YAML'
   wahasessiondata:
     name: ${DRILL_PROJECT}-wahasessiondata
   caddy_data:
@@ -134,13 +196,34 @@ volumes:
   caddy_config:
     name: ${DRILL_PROJECT}-caddy-config
 YAML
-  cat > "$dir/.env" <<EOF
+  } > "$dir/docker-compose.yml"
+  if [ "$mode" = "r2" ]; then
+    cat > "$dir/docker-compose.r2.yml" <<'YAML'
+# Disposable R2-mode test overlay; the base test compose already omits the
+# knowledgedata volume/mounts to match production R2 behavior.
+services: {}
+YAML
+  fi
+  {
+    cat <<EOF
 DRILL_PROJECT=$project
 DRILL_POSTGRES_IMAGE=$DRILL_POSTGRES_IMAGE
 POSTGRES_USER=drill
 POSTGRES_PASSWORD=drill-only-not-production
 POSTGRES_DB=drill
+KNOWLEDGE_STORAGE_DRIVER=$mode
 EOF
+    if [ "$mode" = "r2" ]; then
+      cat <<EOF
+KNOWLEDGE_R2_ENDPOINT=$R2_ENDPOINT
+KNOWLEDGE_R2_BUCKET=$KNOWLEDGE_R2_BUCKET
+KNOWLEDGE_R2_PREFIX=drill/knowledge
+KNOWLEDGE_R2_REGION=auto
+KNOWLEDGE_R2_ACCESS_KEY_ID=drill-knowledge-access
+KNOWLEDGE_R2_SECRET_ACCESS_KEY=drill-knowledge-secret
+EOF
+    fi
+  } > "$dir/.env"
   chmod 600 "$dir/.env"
 }
 
@@ -197,8 +280,25 @@ extract_volume_to_dir() {
     | tar -xzf - --no-same-owner -C "$dest"
 }
 
-write_drill_compose "$SRC_DIR" "$SOURCE_PROJECT"
-write_drill_compose "$TGT_DIR" "$TARGET_PROJECT"
+install -d -m 700 "$FAKE_R2_ROOT" "$BACKUP_STAGING" "$RESTORE_TMP" "$FAIL_TMP"
+python3 "$FAKE_R2_SERVER" \
+  --root "$FAKE_R2_ROOT" \
+  --port-file "$FAKE_R2_PORT_FILE" \
+  --request-log "$FAKE_R2_REQUEST_LOG" \
+  --bucket "$KNOWLEDGE_R2_BUCKET" \
+  --bucket "$BACKUP_R2_BUCKET" >/dev/null 2>&1 &
+FAKE_R2_PID=$!
+for _ in $(seq 1 100); do
+  [ -s "$FAKE_R2_PORT_FILE" ] && break
+  sleep 0.1
+done
+[ -s "$FAKE_R2_PORT_FILE" ] || fail "loopback fake R2 server did not start"
+R2_PORT="$(tr -d '\r\n ' < "$FAKE_R2_PORT_FILE")"
+[[ "$R2_PORT" =~ ^[0-9]+$ ]] || fail "loopback fake R2 server port invalid"
+R2_ENDPOINT="http://127.0.0.1:$R2_PORT"
+
+write_drill_compose "$SRC_DIR" "$SOURCE_PROJECT" "$DRILL_STORAGE_MODE"
+write_drill_compose "$TGT_DIR" "$TARGET_PROJECT" "$DRILL_STORAGE_MODE"
 if ! compose_for "$SRC_DIR" up -d --wait --wait-timeout 180 postgres >/dev/null 2>&1; then
   fail "failed to start disposable source postgres"
 fi
@@ -225,7 +325,13 @@ SOURCE_WAHA_VOLUME="$SOURCE_PROJECT-wahasessiondata"
 SOURCE_CADDY_DATA_VOLUME="$SOURCE_PROJECT-caddy-data"
 SOURCE_CADDY_CONFIG_VOLUME="$SOURCE_PROJECT-caddy-config"
 SOURCE_REDIS_VOLUME="$SOURCE_PROJECT-redisdata"
-copy_payload_to_volume "$PAYLOAD/knowledge" "$SOURCE_KNOWLEDGE_VOLUME"
+if [ "$DRILL_STORAGE_MODE" = "fs" ]; then
+  copy_payload_to_volume "$PAYLOAD/knowledge" "$SOURCE_KNOWLEDGE_VOLUME"
+else
+  if docker volume inspect "$SOURCE_KNOWLEDGE_VOLUME" >/dev/null 2>&1; then
+    fail "R2 drill source unexpectedly has a knowledgedata volume"
+  fi
+fi
 copy_payload_to_volume "$PAYLOAD/agentdata" "$SOURCE_AGENT_VOLUME"
 copy_payload_to_volume "$PAYLOAD/wahasessiondata" "$SOURCE_WAHA_VOLUME"
 copy_payload_to_volume "$PAYLOAD/caddy_data" "$SOURCE_CADDY_DATA_VOLUME"
@@ -278,16 +384,22 @@ chmod 700 "$FAILURE_HOOK"
 : > "$FAILURE_LOG"
 chmod 600 "$FAILURE_LOG"
 
-install -d -m 700 "$BACKUP_LOCAL" "$OFFSITE_ROOT" \
-  "$BACKUP_LOCAL/20200101T000000Z" "$OFFSITE_ROOT/20200101T000000Z"
-printf 'expired synthetic old run\n' > "$BACKUP_LOCAL/20200101T000000Z/old.enc"
-printf 'expired synthetic old run\n' > "$OFFSITE_ROOT/20200101T000000Z/old.enc"
+OLD_RUN_ID="20200101T000000Z"
+printf 'expired synthetic old run\n' > "$DRILL_ROOT/old.enc"
+R2_ENDPOINT="$R2_ENDPOINT" R2_BUCKET="$BACKUP_R2_BUCKET" R2_REGION=auto \
+  R2_ACCESS_KEY_ID=drill-backup-access R2_SECRET_ACCESS_KEY=drill-backup-secret \
+  python3 "$R2_HELPER" put "$BACKUP_R2_PREFIX/$OLD_RUN_ID/old.enc" "$DRILL_ROOT/old.enc"
 
 cat > "$DRILL_ROOT/backup.env" <<EOF
-BACKUP_LOCAL_DIR=$BACKUP_LOCAL
+BACKUP_STAGING_DIR=$BACKUP_STAGING
+BACKUP_STAGING_MAX_BYTES=67108864
 BACKUP_ENCRYPTION_KEY_FILE=$DRILL_ROOT/backup.key
-BACKUP_OFFSITE_TARGET=$OFFSITE_ROOT/
-BACKUP_OFFSITE_RSH=
+BACKUP_R2_ENDPOINT=$R2_ENDPOINT
+BACKUP_R2_BUCKET=$BACKUP_R2_BUCKET
+BACKUP_R2_PREFIX=$BACKUP_R2_PREFIX
+BACKUP_R2_REGION=auto
+BACKUP_R2_ACCESS_KEY_ID=drill-backup-access
+BACKUP_R2_SECRET_ACCESS_KEY=drill-backup-secret
 BACKUP_RETENTION_DAYS=30
 BACKUP_FAILURE_HOOK=$FAILURE_HOOK
 BACKUP_COMPOSE_FILE=$SRC_DIR/docker-compose.yml
@@ -301,85 +413,177 @@ if ! BACKUP_CONFIG="$DRILL_ROOT/backup.env" bash "$BACKUP_SH" > "$BACKUP_OUT" 2>
   cat "$BACKUP_OUT" >&2
   fail "backup.sh failed"
 fi
-grep -Fq 'backup_verified=1 offsite_verified=1' "$BACKUP_OUT" || fail "backup success marker missing"
+grep -Fq 'backup_verified=1 offsite_verified=1 r2_verified=1' "$BACKUP_OUT" \
+  || fail "backup success marker missing"
+grep -Fq 'local_staging_cleaned=1' "$BACKUP_OUT" \
+  || fail "backup local staging cleanup marker missing"
 [ ! -s "$FAILURE_LOG" ] || fail "failure hook invoked on successful backup"
 RUN_ID="$(sed -n 's/^backup_run_id=//p' "$BACKUP_OUT" | tail -n 1)"
 [[ "$RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || fail "backup run id missing"
-[ -d "$BACKUP_LOCAL/$RUN_ID" ] || fail "local backup run missing"
-[ -d "$OFFSITE_ROOT/$RUN_ID" ] || fail "offsite backup run missing"
-[ ! -e "$BACKUP_LOCAL/20200101T000000Z" ] || fail "expired local backup run was not pruned"
-[ ! -e "$OFFSITE_ROOT/20200101T000000Z" ] || fail "expired offsite backup run was not pruned"
-if grep -R -a -F 'DRILL_PLAINTEXT_SENTINEL' "$BACKUP_LOCAL" "$OFFSITE_ROOT" >/dev/null 2>&1; then
-  fail "plaintext sentinel found in encrypted backup artifacts"
+R2_RUN_DIR="$FAKE_R2_ROOT/$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$RUN_ID"
+[ -d "$R2_RUN_DIR" ] || fail "R2 backup run missing"
+[ ! -e "$BACKUP_STAGING/$RUN_ID" ] || fail "sealed local backup run was not deleted"
+[ ! -e "$BACKUP_STAGING/.${RUN_ID}.partial" ] || fail "partial local backup staging was not deleted"
+if find "$BACKUP_STAGING" -mindepth 1 -maxdepth 1 -type d | grep -q .; then
+  fail "local backup staging contains a leftover run directory"
 fi
-for dir in "$BACKUP_LOCAL/$RUN_ID" "$OFFSITE_ROOT/$RUN_ID"; do
-  [ -f "$dir/manifest.json.enc" ] || fail "manifest missing from $dir"
-  [ -f "$dir/manifest.json.enc.sha256" ] || fail "manifest checksum missing from $dir"
-  [ ! -e "$dir/redisdata.tar.gz.enc" ] || fail "Redis was archived despite recreate-empty policy"
-  while IFS= read -r f; do
-    case "$f" in
-      *.enc|manifest.json.enc.sha256) ;;
-      *) fail "unexpected non-encrypted file in backup run: $f" ;;
-    esac
-  done < <(find "$dir" -maxdepth 1 -type f -printf '%f\n')
-done
-( cd "$BACKUP_LOCAL/$RUN_ID" && sha256sum * | sort ) > "$DRILL_ROOT/local.sums"
-( cd "$OFFSITE_ROOT/$RUN_ID" && sha256sum * | sort ) > "$DRILL_ROOT/offsite.sums"
-diff -u "$DRILL_ROOT/local.sums" "$DRILL_ROOT/offsite.sums" >/dev/null \
-  || fail "offsite checksums differ from local encrypted artifacts"
+[ ! -e "$FAKE_R2_ROOT/$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$OLD_RUN_ID" ] \
+  || fail "expired R2 backup run was not pruned"
+if grep -R -a -F 'DRILL_PLAINTEXT_SENTINEL' "$FAKE_R2_ROOT/$BACKUP_R2_BUCKET" >/dev/null 2>&1; then
+  fail "plaintext sentinel found in encrypted R2 backup artifacts"
+fi
+[ -f "$R2_RUN_DIR/manifest.json.enc" ] || fail "manifest missing from R2 backup run"
+[ -f "$R2_RUN_DIR/manifest.json.enc.sha256" ] || fail "manifest checksum missing from R2 backup run"
+[ ! -e "$R2_RUN_DIR/redisdata.tar.gz.enc" ] || fail "Redis was archived despite recreate-empty policy"
+[ "$(awk '{print $1}' "$R2_RUN_DIR/manifest.json.enc.sha256")" = \
+  "$(sha256sum "$R2_RUN_DIR/manifest.json.enc" | awk '{print $1}')" ] \
+  || fail "R2 manifest checksum file does not match uploaded manifest"
+while IFS= read -r f; do
+  case "$f" in
+    *.enc|manifest.json.enc.sha256) ;;
+    *) fail "unexpected non-encrypted file in R2 backup run: $f" ;;
+  esac
+done < <(find "$R2_RUN_DIR" -maxdepth 1 -type f -printf '%f\n')
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$DRILL_ROOT/backup.key" \
-  -in "$BACKUP_LOCAL/$RUN_ID/manifest.json.enc" \
-  | jq -e '
-      .redis.included == false and
-      .redis.policy == "recreate-empty-non-authoritative" and
-      .r2_decision.knowledge_storage_driver == "fs" and
-      .r2_decision.r2_adapter == false and
-      (.volumes | has("redisdata") | not) and
-      (.volumes | has("knowledgedata")) and
-      (.volumes | has("agentdata")) and
-      (.volumes | has("wahasessiondata")) and
-      (.volumes | has("caddy_data")) and
-      (.volumes | has("caddy_config")) and
-      .postgres.migration_version == 16 and
-      .postgres.migration_dirty == false
-    ' >/dev/null || fail "manifest policy/volume metadata assertions failed"
+  -in "$R2_RUN_DIR/manifest.json.enc" > "$DRILL_ROOT/decrypted-manifest.json"
+jq -e --arg mode "$DRILL_STORAGE_MODE" '
+    .redis.included == false and
+    .redis.policy == "recreate-empty-non-authoritative" and
+    .knowledge_storage.driver == $mode and
+    .knowledge_storage.knowledgedata_included == ($mode == "fs") and
+    .r2_decision.accepted == "e5856" and
+    .r2_decision.knowledge_storage_driver == $mode and
+    .r2_decision.r2_adapter == true and
+    .r2_decision.backup_transport == "r2-separate-bucket" and
+    (.volumes | has("redisdata") | not) and
+    ((.volumes | has("knowledgedata")) == ($mode == "fs")) and
+    (.volumes | has("agentdata")) and
+    (.volumes | has("wahasessiondata")) and
+    (.volumes | has("caddy_data")) and
+    (.volumes | has("caddy_config")) and
+    .postgres.migration_version == 16 and
+    .postgres.migration_dirty == false
+  ' "$DRILL_ROOT/decrypted-manifest.json" >/dev/null \
+  || fail "manifest policy/volume metadata assertions failed"
+while IFS=$'\t' read -r file sha size; do
+  [ -n "$file" ] || continue
+  [ -f "$R2_RUN_DIR/$file" ] || fail "manifest artifact missing from R2: $file"
+  [ "$(stat -c '%s' "$R2_RUN_DIR/$file")" = "$size" ] \
+    || fail "R2 artifact size differs from manifest: $file"
+  [ "$(sha256sum "$R2_RUN_DIR/$file" | awk '{print $1}')" = "$sha" ] \
+    || fail "R2 artifact checksum differs from manifest: $file"
+done < <(jq -r '.artifacts[] | [.file, .sha256, .size] | @tsv' "$DRILL_ROOT/decrypted-manifest.json")
 
-# Fail-closed offsite test: unreachable offsite target must exit non-zero and
-# invoke the WS5 hook contract without printing a success marker.
-sed "s|^BACKUP_LOCAL_DIR=.*|BACKUP_LOCAL_DIR=$DRILL_ROOT/fail-local|; s|^BACKUP_OFFSITE_TARGET=.*|BACKUP_OFFSITE_TARGET=$DRILL_ROOT/missing-parent/offsite/|" \
+# Partial backup R2 configuration (missing secret) must fail preflight before
+# contacting the fake endpoint and invoke the WS5 failure hook.
+sed "s|^BACKUP_R2_SECRET_ACCESS_KEY=.*|BACKUP_R2_SECRET_ACCESS_KEY=|; s|^BACKUP_STAGING_DIR=.*|BACKUP_STAGING_DIR=$FAIL_ARCHIVE_DIR|" \
+  "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/partial.env"
+chmod 600 "$DRILL_ROOT/partial.env"
+if BACKUP_CONFIG="$DRILL_ROOT/partial.env" bash "$BACKUP_SH" > "$DRILL_ROOT/partial.out" 2>&1; then
+  fail "backup succeeded with missing BACKUP_R2_SECRET_ACCESS_KEY"
+fi
+grep -Fq 'BACKUP_R2_SECRET_ACCESS_KEY must be configured' "$DRILL_ROOT/partial.out" \
+  || fail "missing backup R2 credential did not fail preflight validation"
+if grep -Fq 'drill-backup-secret' "$DRILL_ROOT/partial.out"; then
+  fail "partial backup config error leaked a credential value"
+fi
+grep -Fq 'BACKUP_FAILED operation=backup' "$DRILL_ROOT/partial.out" \
+  || fail "partial backup config failure did not emit BACKUP_FAILED"
+grep -Fq 'backup_failure_hook=delivered' "$DRILL_ROOT/partial.out" \
+  || fail "partial backup config failure did not invoke failure hook"
+grep -Eq '^backup\|[^|]+\|startup\|[1-9][0-9]*$' "$FAILURE_LOG" \
+  || fail "partial backup failure hook contract was not invoked"
+if grep -Fq 'backup_verified=1' "$DRILL_ROOT/partial.out"; then
+  fail "partial backup config emitted a success marker"
+fi
+
+# Fail-closed R2 test: a missing backup bucket must exit non-zero, invoke the
+# WS5 hook contract, clean staging, and never print a success marker.
+sed "s|^BACKUP_STAGING_DIR=.*|BACKUP_STAGING_DIR=$FAIL_ARCHIVE_DIR|; s|^BACKUP_R2_BUCKET=.*|BACKUP_R2_BUCKET=drill-missing-bucket|" \
   "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/fail.env"
 chmod 600 "$DRILL_ROOT/fail.env"
 if BACKUP_CONFIG="$DRILL_ROOT/fail.env" bash "$BACKUP_SH" > "$DRILL_ROOT/fail.out" 2>&1; then
-  fail "backup succeeded with an unreachable offsite target"
+  fail "backup succeeded with a missing R2 backup bucket"
 fi
 grep -Fq 'BACKUP_FAILED operation=backup' "$DRILL_ROOT/fail.out" \
-  || fail "offsite failure did not emit BACKUP_FAILED"
+  || fail "R2 failure did not emit BACKUP_FAILED"
 grep -Fq 'backup_failure_hook=delivered' "$DRILL_ROOT/fail.out" \
-  || fail "offsite failure did not invoke failure hook"
-grep -Eq '^backup\|[^|]+\|offsite_sync\|[1-9][0-9]*$' "$FAILURE_LOG" \
+  || fail "R2 failure did not invoke failure hook"
+grep -Eq '^backup\|[^|]+\|r2_upload\|[1-9][0-9]*$' "$FAILURE_LOG" \
   || fail "failure hook contract was not invoked with operation/run/step/status"
 if grep -Fq 'backup_verified=1' "$DRILL_ROOT/fail.out"; then
-  fail "failed offsite backup emitted a success marker"
+  fail "failed R2 backup emitted a success marker"
+fi
+if find "$FAIL_ARCHIVE_DIR" -mindepth 1 -maxdepth 1 -type d | grep -q .; then
+  fail "failed backup left a local staging run directory behind"
 fi
 
-# Simulate downloading the verified run from offsite into a local restore dir.
-RESTORE_SRC_PARENT="$DRILL_ROOT/restore-source"
-install -d -m 700 "$RESTORE_SRC_PARENT"
-cp -a "$OFFSITE_ROOT/$RUN_ID" "$RESTORE_SRC_PARENT/$RUN_ID"
-chmod -R go-rwx "$RESTORE_SRC_PARENT/$RUN_ID"
+# R2 knowledge/backup bucket separation is enforced after rendered config and
+# before any R2 request or mutation, with the WS5 hook for backup failures.
+if [ "$DRILL_STORAGE_MODE" = "r2" ]; then
+  : > "$FAKE_R2_REQUEST_LOG"
+  sed "s|^BACKUP_STAGING_DIR=.*|BACKUP_STAGING_DIR=$DRILL_ROOT/backup-staging-same|; s|^BACKUP_R2_BUCKET=.*|BACKUP_R2_BUCKET=$KNOWLEDGE_R2_BUCKET|" \
+    "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/same-bucket.env"
+  chmod 600 "$DRILL_ROOT/same-bucket.env"
+  if BACKUP_CONFIG="$DRILL_ROOT/same-bucket.env" bash "$BACKUP_SH" \
+    > "$DRILL_ROOT/same-bucket.out" 2>&1; then
+    fail "backup succeeded with the same knowledge and backup bucket"
+  fi
+  grep -Fq 'BACKUP_R2_BUCKET must be separate' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup refusal message missing"
+  if grep -Eq 'drill-knowledge|drill-backup' "$DRILL_ROOT/same-bucket.out"; then
+    fail "same-bucket backup failure leaked a bucket name"
+  fi
+  grep -Fq 'BACKUP_FAILED operation=backup' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup failure did not emit BACKUP_FAILED"
+  grep -Fq 'backup_failure_hook=delivered' "$DRILL_ROOT/same-bucket.out" \
+    || fail "same-bucket backup failure did not invoke failure hook"
+  grep -Eq '^backup\|[^|]+\|bucket_separation\|[1-9][0-9]*$' "$FAILURE_LOG" \
+    || fail "same-bucket backup failure hook contract was not invoked"
+  if grep -Fq 'backup_verified=1' "$DRILL_ROOT/same-bucket.out"; then
+    fail "same-bucket backup failure emitted a success marker"
+  fi
+  [ ! -s "$FAKE_R2_REQUEST_LOG" ] \
+    || fail "same-bucket backup contacted R2 before failing"
+  if find "$DRILL_ROOT/backup-staging-same" -mindepth 1 -maxdepth 1 -type d | grep -q .; then
+    fail "same-bucket backup left a local staging run directory behind"
+  fi
+
+  : > "$FAKE_R2_REQUEST_LOG"
+  if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/same-bucket.env" \
+    TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
+      --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+      > "$DRILL_ROOT/same-bucket-restore.out" 2>&1; then
+    fail "restore succeeded with the same knowledge and backup bucket"
+  fi
+  grep -Fq 'BACKUP_R2_BUCKET must be separate' "$DRILL_ROOT/same-bucket-restore.out" \
+    || fail "same-bucket restore refusal message missing"
+  if grep -Eq 'drill-knowledge|drill-backup' "$DRILL_ROOT/same-bucket-restore.out"; then
+    fail "same-bucket restore failure leaked a bucket name"
+  fi
+  if grep -Fq 'restore_verified=1' "$DRILL_ROOT/same-bucket-restore.out"; then
+    fail "same-bucket restore failure emitted a success marker"
+  fi
+  [ ! -s "$FAKE_R2_REQUEST_LOG" ] \
+    || fail "same-bucket restore contacted R2 before failing"
+  [ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+    || fail "same-bucket restore left temporary files behind"
+fi
 
 # In-place restore must be refused before touching the source/same project.
 if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
-  bash "$RESTORE_SH" --backup-dir "$RESTORE_SRC_PARENT/$RUN_ID" \
+  TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
     --compose-file "$SRC_DIR/docker-compose.yml" --env-file "$SRC_DIR/.env" \
     > "$DRILL_ROOT/in-place-refusal.out" 2>&1; then
   fail "restore allowed the source project as target"
 fi
 grep -Fq 'refusing in-place restore' "$DRILL_ROOT/in-place-refusal.out" \
   || fail "in-place restore refusal message missing"
+[ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+  || fail "refused R2 restore left downloaded temporary files behind"
 
 if ! CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
-  bash "$RESTORE_SH" --backup-dir "$RESTORE_SRC_PARENT/$RUN_ID" \
+  TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
     --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
     > "$RESTORE_OUT" 2>&1; then
   cat "$RESTORE_OUT" >&2
@@ -388,6 +592,10 @@ fi
 grep -Fq 'restore_verified=1' "$RESTORE_OUT" || fail "restore success marker missing"
 grep -Fq "restore_target_project=$TARGET_PROJECT" "$RESTORE_OUT" \
   || fail "restore reported wrong target project"
+grep -Fq "restore_knowledge_storage_driver=$DRILL_STORAGE_MODE" "$RESTORE_OUT" \
+  || fail "restore reported wrong knowledge storage driver"
+[ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+  || fail "R2 restore left downloaded temporary files behind"
 TARGET_COUNTS="$(row_counts_for "$TGT_DIR")"
 [ "$TARGET_COUNTS" = "$SOURCE_COUNTS" ] || fail "restored row counts differ from source"
 jq -e '.["public.app_items"] == 3 and .["auth.user"] == 2 and .["auth.twoFactor"] == 1' \
@@ -401,12 +609,20 @@ jq -e '.["public.app_items"] == 3 and .["auth.user"] == 2 and .["auth.twoFactor"
 
 VERIFY_DIR="$DRILL_ROOT/restored-files"
 install -d -m 700 "$VERIFY_DIR"
-for pair in \
-  "knowledgedata:knowledge:$TARGET_PROJECT-knowledgedata" \
-  "agentdata:agentdata:$TARGET_PROJECT-agentdata" \
-  "wahasessiondata:wahasessiondata:$TARGET_PROJECT-wahasessiondata" \
-  "caddy_data:caddy_data:$TARGET_PROJECT-caddy-data" \
-  "caddy_config:caddy_config:$TARGET_PROJECT-caddy-config"; do
+RESTORE_PAIRS=(
+  "agentdata:agentdata:$TARGET_PROJECT-agentdata"
+  "wahasessiondata:wahasessiondata:$TARGET_PROJECT-wahasessiondata"
+  "caddy_data:caddy_data:$TARGET_PROJECT-caddy-data"
+  "caddy_config:caddy_config:$TARGET_PROJECT-caddy-config"
+)
+if [ "$DRILL_STORAGE_MODE" = "fs" ]; then
+  RESTORE_PAIRS=("knowledgedata:knowledge:$TARGET_PROJECT-knowledgedata" "${RESTORE_PAIRS[@]}")
+else
+  if docker volume inspect "$TARGET_PROJECT-knowledgedata" >/dev/null 2>&1; then
+    fail "R2 restore target unexpectedly has a knowledgedata volume"
+  fi
+fi
+for pair in "${RESTORE_PAIRS[@]}"; do
   key="${pair%%:*}"
   rest="${pair#*:}"
   payload_name="${rest%%:*}"
@@ -432,7 +648,16 @@ sqlite_bin="$(command -v sqlite3)"
 [ "$("$sqlite_bin" "$DRILL_ROOT/sqlite-check/adk_sessions.db" "SELECT value FROM sessions WHERE id='s1';")" = "session-one" ] \
   || fail "restored ADK SQLite session spot check failed"
 
-# Cleanup proof: remove disposable stacks and verify resources are gone.
+# Cleanup proof: stop fake R2, remove disposable stacks, verify no leaks.
+if [ -n "${FAKE_R2_PID:-}" ]; then
+  FAKE_PID="$FAKE_R2_PID"
+  kill "$FAKE_PID" >/dev/null 2>&1 || true
+  wait "$FAKE_PID" >/dev/null 2>&1 || true
+  FAKE_R2_PID=""
+  if kill -0 "$FAKE_PID" >/dev/null 2>&1; then
+    fail "loopback fake R2 server did not stop"
+  fi
+fi
 cleanup_drill_resources
 for project in "$SOURCE_PROJECT" "$TARGET_PROJECT"; do
   [ "$(docker ps -aq --filter "label=com.docker.compose.project=$project" | wc -l)" -eq 0 ] \
@@ -443,15 +668,23 @@ for project in "$SOURCE_PROJECT" "$TARGET_PROJECT"; do
     || fail "drill volume leaked for $project"
 done
 rm -rf -- "$DRILL_ROOT"
+[ ! -e "$DRILL_ROOT" ] || fail "drill root temp directory was not deleted"
 DRILL_CLEANED=1
 trap - EXIT
 
-echo "PASS: backup.sh encrypted artifacts and verified offsite copy"
-echo "PASS: retention pruned expired local and offsite runs"
-echo "PASS: unreachable offsite failed closed and invoked WS5 failure hook"
-echo "PASS: restore.sh refused in-place restore and restored a clean target"
+echo "PASS: backup.sh encrypted artifacts uploaded to separate fake R2 backup bucket and verified"
+echo "PASS: R2 retention pruned expired run; local backup staging cleaned (no local archive)"
+echo "PASS: missing R2 backup bucket failed closed and invoked WS5 failure hook"
+if [ "$DRILL_STORAGE_MODE" = "r2" ]; then
+  echo "PASS: same knowledge/backup bucket failed closed before any R2 request (backup hook delivered; restore also refused)"
+fi
+echo "PASS: restore.sh downloaded from R2, refused in-place restore, and restored a clean target"
 echo "PASS: PostgreSQL migration/version/row counts and auth schema kept"
-echo "PASS: knowledge, ADK SQLite/WAL/SHM, WAHA, Caddy files/ownership kept"
-echo "PASS: cleanup_proof containers=0 networks=0 volumes=0"
-echo "PASS: drill run_id=$RUN_ID; Redis excluded/recreate-empty; R2 adapter absent"
+if [ "$DRILL_STORAGE_MODE" = "fs" ]; then
+  echo "PASS: fs knowledge, ADK SQLite/WAL/SHM, WAHA, Caddy files/ownership kept"
+else
+  echo "PASS: r2 excluded knowledgedata volume; ADK SQLite/WAL/SHM, WAHA, Caddy files/ownership kept"
+fi
+echo "PASS: cleanup_proof containers=0 networks=0 volumes=0 files=0 fake_r2_stopped=1"
+echo "PASS: drill run_id=$RUN_ID; storage_mode=$DRILL_STORAGE_MODE; Redis excluded/recreate-empty"
 echo "DRILL_PASS"

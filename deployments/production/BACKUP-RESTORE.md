@@ -1,73 +1,206 @@
-# WS2 Backup, Restore, Retention, and R2-vs-Filesystem Policy
+# Production Backup, Restore, Retention, and R2 Policy
 
-**Status: local scripts/config/runbook and disposable drill only. Gate 6 remains CLOSED / NOT APPROVED.**
-Installing this runbook, scheduling backup, or using production data is a separate owner-approved activation step.
+**Status: NOT APPLIED. Gate 6 remains closed and NOT APPROVED.** Installing
+backup credentials, scheduling the job, running a live R2 smoke, or using
+production data is a separate owner-approved activation step. This runbook is
+reviewable code and an owner-input contract; it does not authorize live R2,
+provider, WAHA, email, DNS, or production changes.
 
-## Accepted decisions
+## Selected storage and backup decisions
 
-- **R2 vs filesystem (D2 accepted at `e5439`):** v1 knowledge storage remains filesystem-backed (`KNOWLEDGE_STORAGE_DRIVER=fs`, `/var/lib/alulum/knowledge`, mounted from `knowledgedata`); Gate 6 is FTS-only with **no R2 application adapter**. The recovery boundary is encrypted, off-VPS backup of the persistent state. Do not add an R2 adapter without a new owner decision.
-- **Redis policy (inspected current code):** Redis is **non-authoritative and excluded from backup**. The API opens Redis only to `Ping` it for readiness/monitoring (`services/api/internal/platform/redis/redis.go`, `internal/app/app.go`, `internal/httpapi/router.go`, `internal/monitoring/service.go`); PostgreSQL is the queue/execution/source of truth. Restore recreates an empty Redis volume and requires `redis-cli ping`/API `/health/ready` after startup. If a future change writes durable state to Redis, this policy must be revisited before activation.
-- **Postgres backup boundary:** `pgdata` is not archived as raw files. The backup takes a consistent logical `pg_dump --format=custom` of the application database, which includes the `auth` schema, `schema_migrations`, and Better Auth tables. Restore applies it to a clean target with `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction` and compares migration version, dirty state, row counts, auth tables, and the auth immutable-owner trigger against the encrypted manifest.
+- **Knowledge storage selected profile (owner event `e5856`, supersedes D2/no-R2
+  adapter wording):** `KNOWLEDGE_STORAGE_DRIVER=r2` is the selected production
+  profile. The private R2 knowledge bucket/prefix stores knowledge objects; the
+  `api` and `knowledge-worker` services are the only consumers of
+  `KNOWLEDGE_R2_*` configuration. `docker-compose.r2.yml` resets their volumes
+  and the rendered config must contain no `knowledgedata` local volume or
+  `/var/lib/alulum/knowledge` mount. `KNOWLEDGE_STORAGE_DRIVER=fs` remains the
+  base/fallback shape when the overlay is not selected and `knowledgedata` is
+  archived in backups; restore refuses a target whose driver differs from the
+  backup manifest.
+- **Separate private backup bucket/prefix (no R2 object versioning):** backups
+  are encrypted and uploaded to a **separate private R2 backup bucket/prefix**,
+  never the knowledge bucket. Backup/restore preflight enforces that
+  `BACKUP_R2_BUCKET` differs from `KNOWLEDGE_R2_BUCKET` whenever
+  `KNOWLEDGE_STORAGE_DRIVER=r2`, before any R2 request or mutation. Bucket
+  names must not be IPv4 literals (aligned with the API adapter validator).
+  Because R2 has no object versioning, each run
+  uses immutable unique `<prefix>/<RUN_ID>/...` keys with conditional
+  `If-None-Match: *` PUTs and a separate encrypted manifest plus
+  `manifest.json.enc.sha256`; objects are never overwritten. The manifest
+  records the knowledge driver and whether `knowledgedata` was included.
+- **Credentials are static, bucket-scoped, and separate (owner e5889):** the
+  runtime knowledge token is a static R2 API token with permission
+  `Object Read & Write` scoped only to the private knowledge bucket. This
+  permission includes Read/Write/List/DeleteObject; it has no account-wide
+  access and no access to the backup bucket. The root-only credential is
+  injected only into `api` and `knowledge-worker`; runtime code does not call Delete,
+  and explicit admin/cleanup tooling is separate. Compensating
+  controls: dedicated private bucket with no public access, immutable keys with
+  conditional PUT, a separate private backup bucket and bucket-scoped token,
+  usage/errors/quota monitoring, and token rotation. The backup token is also a
+  static `Object Read & Write` token scoped only to the backup bucket/prefix
+  (includes List/Read/Write/Delete needed for retention and verification) and
+  has no access to the knowledge bucket. No R2 object versioning is needed.
+  Temporary action-scoped credentials with narrower permissions are not
+  implemented and remain a future option only. Endpoints must be `https://`
+  with no path, query, or fragment; loopback `http://` is accepted only for
+  local drill/test mode. Static tokens are bucket-scoped in R2; backup/restore
+  scripts additionally restrict operations to the configured backup prefix.
+- **R2 owner budget constraint:** 10 GB-month total storage across buckets, 1M
+  Class A operations/month, 10M Class B operations/month, and free egress. Keep
+  the private knowledge and backup buckets separate, monitor usage, and do not
+  retain a 30-day local archive on the VPS (20 GB root, ~10.2 GiB free after
+  cleanup). Local backup staging is bounded by `BACKUP_STAGING_MAX_BYTES`
+  (default 2 GiB) and removed after each verified run or failure.
+- **Redis policy (inspected current code):** Redis is **non-authoritative and
+  excluded from backup**. The API opens Redis only to `Ping` it for
+  readiness/monitoring (`services/api/internal/platform/redis/redis.go`,
+  `internal/app/app.go`, `internal/httpapi/router.go`,
+  `internal/monitoring/service.go`); PostgreSQL is the queue/execution/source
+  of truth. Restore recreates an empty Redis volume and requires
+  `redis-cli ping`/API `/health/ready` after startup. If a future change writes
+  durable state to Redis, this policy must be revisited before activation.
+- **Postgres backup boundary:** `pgdata` is not archived as raw files. The
+  backup takes a consistent logical `pg_dump --format=custom` of the
+  application database, which includes the `auth` schema,
+  `schema_migrations`, and Better Auth tables. Restore applies it to a clean
+  target with
+  `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction`
+  and compares migration version, dirty state, row counts, auth tables, and
+  the auth immutable-owner trigger against the encrypted manifest.
 
-## State inventory
+## Backup boundary by state
 
 | State | Backup artifact | Restore behavior |
 |---|---|---|
-| PostgreSQL app DB + `auth` schema + migration metadata | `postgres.dump.enc` (consistent logical dump) | Clean target DB only; `pg_restore`; verify version/dirty/row counts/auth schema |
-| Knowledge files (`knowledgedata`) | `knowledgedata.tar.gz.enc` | Fresh volume; preserve ownership; require all files `65532:65532` |
-| ADK SQLite/WAL/SHM (`agentdata`) | `agentdata.tar.gz.enc` | Fresh volume; preserve original numeric ownership; includes `adk_sessions.db*`, `adk_runs.db*` |
-| WAHA sessions (`wahasessiondata`) | `wahasessiondata.tar.gz.enc` | Fresh volume; preserve original numeric ownership |
-| Caddy TLS state (`caddy_data`, `caddy_config`) | encrypted tar.gz archives when present | Fresh volumes; preserve original numeric ownership; TLS material stays encrypted |
-| Redis (`redisdata`) | **not archived** | Recreate empty; non-authoritative ping-only dependency |
-| `pgdata` raw volume | not archived | Restored through the logical DB dump above |
+| PostgreSQL (`pgdata`) | `postgres.dump.enc` (custom-format logical dump) | Fresh volume, `pg_restore --single-transaction`; verify migration version/dirty, row counts, auth tables/trigger |
+| Redis (`redisdata`) | None (excluded; recreate-empty) | Empty target volume; `redis-cli ping` and API `/health/ready` after startup |
+| Agent/ADK files (`agentdata`) | `agentdata.tar.gz.enc` | Fresh volume; preserve ownership; SQLite/WAL/SHM integrity check on a copy |
+| WAHA session (`wahasessiondata`) | `wahasessiondata.tar.gz.enc` | Fresh volume; preserve ownership; synthetic/session file verification |
+| Caddy TLS/config (`caddy_data`, `caddy_config`) | `caddy_data.tar.gz.enc`, `caddy_config.tar.gz.enc` | Fresh volumes; preserve ownership; restore only on a clean target |
+| Knowledge files (`knowledgedata`) | `knowledgedata.tar.gz.enc` only for `fs`; **excluded for `r2`** | `fs`: fresh volume, preserve ownership, require all files `65532:65532`. `r2`: target must also use `r2` and no `knowledgedata` volume is created; knowledge objects live in private R2 and are not part of the backup archive. |
+| Metadata | `manifest.json.enc` + `manifest.json.enc.sha256` | Encrypted manifest records postgres/volumes/artifacts driver/Redis policy; checksum verified before decrypt |
 
- Artifacts are encrypted at rest with `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt` using a root-only key file; no plaintext backup data is written into the run directory. File names contain only run timestamp/fixed artifact names. `manifest.json.enc` is encrypted and accompanied by `manifest.json.enc.sha256` (hash only). Offsite copy is verified by copying the run back from the remote target and comparing every ciphertext SHA-256 before reporting success; failures invoke the WS5 hook and exit non-zero. A local file alone is never reported as offsite success.
+## Encryption, upload, verification, and retention
 
-**SQLite consistency note:** `agentdata` is archived as a volume tar containing `adk_sessions.db`, `adk_runs.db`, and their `-wal`/`-shm` files together. For a strictly quiescent ADK snapshot (pre-migration/maintenance), stop `agent-runtime` and other writers while leaving PostgreSQL running, then run the backup; nightly live backups are crash-consistent w.r.t. SQLite WAL recovery. Restore does not silently repair a failed ADK check: run `PRAGMA integrity_check` on restored SQLite copies before owner-approved cutover.
+- **Local staging:** `backup.sh` writes only encrypted files and the checksum
+  file into `${BACKUP_STAGING_DIR}/.<RUN_ID>.partial`, enforcing the
+  `BACKUP_STAGING_MAX_BYTES` cap after each artifact. After sealing, the run is
+  uploaded and verified; the local run is deleted on success or failure. Never
+  leave a 30-day local archive on the VPS.
+- **Encryption:** Artifacts are encrypted with
+  `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt` using a root-only key
+  file; no plaintext backup data is written into staging or R2. If the key is
+  lost, backups are unrecoverable; keep an offline escrow copy and a rotation
+  plan owned by the owner.
+- **Transport:** `scripts/backup/r2-s3.py` is a stdlib-only SigV4 S3 client.
+  Credentials/endpoint/bucket come from the root-only backup env and are never
+  printed in errors. Uploads use conditional PUT (`If-None-Match: *`), so an
+  existing run key is rejected rather than overwritten.
+- **Remote verification:** After upload, the backup lists the exact run
+  prefix, compares filenames and sizes, and streams every remote object back to
+  compute SHA-256 against the sealed ciphertext before reporting
+  `backup_verified=1 offsite_verified=1 r2_verified=1`. A local file alone is
+  never reported as success. `manifest.json.enc.sha256` is also verified
+  against the uploaded manifest.
+- **Retention:** After the new run is uploaded and verified, backup lists the
+  backup prefix, validates run-id-shaped prefixes, and deletes objects for runs
+  older than `BACKUP_RETENTION_DAYS` (required >= 30) except the current run;
+  pruning refuses paths outside the configured prefix. Retention is in the
+  separate private R2 backup bucket only. Failed runs do not prune old runs.
+- **Failure behavior:** Any failure invokes the WS5 hook as
+  `<hook> <operation> <run_id> <step> <exit_code>` (no secrets/backup data),
+  exits non-zero, deletes local staging, and never prints a success marker.
+  Hook exit non-zero is reported while backup remains failed/non-zero.
 
-## Owner inputs still required
+**SQLite consistency note:** `agentdata` is archived as a volume tar containing
+`adk_sessions.db`, `adk_runs.db`, and their `-wal`/`-shm` files together. For a
+strictly quiescent ADK snapshot (pre-migration/maintenance), stop
+`agent-runtime` and other writers while leaving PostgreSQL running, then run
+the backup; nightly live backups are crash-consistent w.r.t. SQLite WAL
+recovery. Restore does not silently repair a failed ADK check: run
+`PRAGMA integrity_check` on restored SQLite copies before owner-approved
+cutover.
 
-These are intentionally placeholders in `backup.env.example`; do not invent production values:
+## Owner inputs (placeholders only; no values in git)
 
-1. **Offsite destination/credentials:** SSH user/host, dedicated absolute remote directory, root-only SSH key and pinned `known_hosts`; or an owner-approved offsite host/mount reachable by rsync/SSH. Ensure capacity for 30 days of encrypted runs and offsite retention.
-2. **Encryption key custody:** root-only `BACKUP_ENCRYPTION_KEY_FILE` (0600/0400), generated on the host, plus an offline escrow copy and rotation/retrieval procedure owned by the owner. Without the key, backup artifacts are unrecoverable.
-3. **Failure alert hook (WS5):** executable absolute `BACKUP_FAILURE_HOOK` path. Scripts call `<hook> <operation> <run_id> <step> <exit_code>` on any failure; no secrets/data are passed. WS5 owns routing to the actual owner alert channel and monitoring integration. A missing/non-executable hook fails preflight. Hook exit non-zero is reported but backup remains failed/non-zero.
-4. **Schedule and monitoring:** owner installs a root systemd timer (or approved scheduler) for the nightly backup and alerts on non-zero exit/failed hook. Example unit below; exact UTC time/retention notification is owner-selected.
-5. **Clean restore target:** a fresh restore project name (`PRODUCTION_PROJECT` must differ from source), root-only target env copy, and known-good release manifest path; owner approval for any production cutover.
-6. **Restore-drill cadence:** owner schedules periodic restore drills against disposable targets with synthetic or approved non-production data; never restore over the active production project.
+These are deliberately placeholders in `backup.env.example`; do not invent
+production values:
+
+1. **Backup R2 destination/credentials:** separate private bucket/prefix,
+   `https://` endpoint without path/query/fragment, region `auto`, and a
+   static R2 API token with permission `Object Read & Write` scoped only to the
+   backup bucket (includes List/Read/Write/Delete needed for retention and
+   verification; no access to the knowledge bucket, no account-wide access).
+   Scripts restrict operations to the configured backup prefix. Do not use the
+   runtime knowledge credentials for backups.
+2. **Encryption key custody:** root-only `BACKUP_ENCRYPTION_KEY_FILE`
+   (0600/0400), generated on the host, plus an offline escrow copy and
+   rotation/retrieval procedure owned by the owner. Without the key, backup
+   artifacts are unrecoverable.
+3. **Local staging root:** root-only `BACKUP_STAGING_DIR` (mode 700, outside
+   the repository) and `BACKUP_STAGING_MAX_BYTES` (default 2 GiB). It is
+   disposable and cleaned after every run.
+4. **Failure alert hook (WS5):** executable absolute `BACKUP_FAILURE_HOOK`
+   path. Scripts call `<hook> <operation> <run_id> <step> <exit_code>` on any
+   failure; no secrets/data are passed. WS5 owns routing to the actual owner
+   alert channel and monitoring integration. A missing/non-executable hook
+   fails preflight. Hook exit non-zero is reported but backup remains
+   failed/non-zero.
+5. **Production Compose input:** `BACKUP_COMPOSE_FILE`,
+   `BACKUP_BASE_ENV_FILE`, `BACKUP_RELEASE_MANIFEST` (or optional
+   `BACKUP_ENV_FILE` for direct tests), and optional immutable
+   `BACKUP_TOOL_IMAGE`. The production deploy directory must already contain
+   `docker-compose.yml`, `docker-compose.r2.yml`, `releases/current.env`, and
+   `scripts/deploy/production-common.sh` from the approved release/deploy
+   process. Legacy `BACKUP_LOCAL_DIR`, `BACKUP_OFFSITE_TARGET`, and
+   `BACKUP_OFFSITE_RSH` keys are rejected by config validation.
+6. **Schedule and monitoring:** owner installs a root systemd timer (or
+   approved scheduler) for the nightly backup and alerts on non-zero
+   exit/failed hook. Example unit below; exact UTC time is owner-selected. No
+   durable local archive is configured.
 
 ## Install backup files and config (owner approval only)
 
-Run from the repository/worktree root on the production host or operator workstation. Scripts use the existing `scripts/deploy/production-common.sh` helper and require `docker`, `jq`, `openssl`, `rsync`, `sha256sum`, `flock`, `tar`, `stat`, `date`, `find`.
+Run from the repository/worktree root on the production host or operator
+workstation. Scripts use the existing `scripts/deploy/production-common.sh`
+helper and require `docker`, `jq`, `openssl`, `python3`, `sha256sum`, `flock`,
+`tar`, `stat`, `date`, `find`, and `du` (no rsync/AWS CLI dependency).
 
 ```bash
-sudo install -d -m 700 /etc/alulum-backup /var/backups/alulum-production
+# Owner-approved install only; choose the actual production deploy dir.
+sudo install -d -m 700 /etc/alulum-backup /var/backups/alulum-backup-staging
 sudo install -d -m 700 /owner/production/dir/scripts/backup /owner/production/dir/scripts/deploy
-sudo install -m 700 scripts/backup/lib.sh scripts/backup/backup.sh scripts/backup/restore.sh scripts/backup/drill.sh \
+sudo install -m 700 \
+  scripts/backup/lib.sh scripts/backup/backup.sh scripts/backup/restore.sh \
+  scripts/backup/drill.sh scripts/backup/r2-s3.py scripts/backup/fake-r2-server.py \
   /owner/production/dir/scripts/backup/
 sudo install -m 600 deployments/production/backup.env.example /etc/alulum-backup/backup.env
 sudoedit /etc/alulum-backup/backup.env
 ```
 
-Replace every `__OWNER_*__` placeholder. The production deploy directory must already contain `docker-compose.yml`, `releases/current.env`, and `scripts/deploy/production-common.sh` from the approved release/deploy process. The current WS1 release workflow uploads `scripts/deploy`; copying `scripts/backup` above (or an approved follow-up workflow upload) is required before scheduled use.
+Replace every `__OWNER_*__` placeholder. The production deploy directory must
+already contain `docker-compose.yml`, `docker-compose.r2.yml`,
+`releases/current.env`, and `scripts/deploy/production-common.sh` from the
+approved release/deploy process. The WS1 release workflow uploads
+`docker-compose.r2.yml`; copying `scripts/backup` above (or an approved
+follow-up workflow upload) is required before scheduled use.
 
-Create the encryption key and hook without printing key material:
+Generate the encryption key (owner-approved; keep the offline escrow separately):
 
 ```bash
 sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/alulum-backup/encryption.key; chmod 600 /etc/alulum-backup/encryption.key'
 ```
 
-Create `/etc/alulum-backup/failure-hook` (mode 0700, root-owned) as a small wrapper to the WS5 notifier; the contract is:
+Create `/etc/alulum-backup/failure-hook` (mode 0700, root-owned) as a small
+wrapper to the WS5 notifier; the contract is:
 
-```sh
+```bash
 #!/usr/bin/env bash
 # Args: operation run_id step exit_code. No secrets/backup data are passed.
-set -euo pipefail
-# Replace with the WS5-owned notifier command; do not embed channel secrets here.
 exec /owner/path/to/ws5-notifier backup_failed "$@"
 ```
-
-Verify the hook with a disposable test run before relying on it. Do not use `bash -x` on scripts handling key/config paths in production logs; scripts never print secret values.
 
 ## Nightly backup
 
@@ -76,25 +209,27 @@ sudo BACKUP_CONFIG=/etc/alulum-backup/backup.env \
   bash /owner/production/dir/scripts/backup/backup.sh
 ```
 
-Success prints only safe metadata: `backup_run_id`, artifact/volume counts, migration version, `backup_verified=1 offsite_verified=1`. A non-zero exit means no verified offsite backup; the failure hook is invoked and the run is not reported as successful. Never treat a local `.enc` file as an offsite success.
+Success prints only safe metadata: `backup_run_id`, artifact/volume counts,
+migration version, `backup_verified=1 offsite_verified=1 r2_verified=1
+retention_days=30 local_staging_cleaned=1`. A non-zero exit means no verified
+R2 backup; the failure hook is invoked and the run is not reported as
+successful. Never treat a local `.enc` file as an R2 success, and never keep a
+30-day local archive on the VPS.
 
-Optional root systemd timer (owner selects time; example daily 02:30 UTC):
+Example timer (owner input; install only during approved activation):
 
 ```ini
 # /etc/systemd/system/alulum-backup.service
 [Unit]
 Description=Alulum production encrypted backup
-Wants=network-online.target
-After=network-online.target
+After=network-online.target docker.service
 
 [Service]
 Type=oneshot
 User=root
-Group=root
-UMask=0077
 Environment=BACKUP_CONFIG=/etc/alulum-backup/backup.env
-WorkingDirectory=/owner/production/dir
 ExecStart=/usr/bin/env bash /owner/production/dir/scripts/backup/backup.sh
+TimeoutStartSec=2h
 ```
 
 ```ini
@@ -105,8 +240,6 @@ Description=Daily Alulum production backup
 [Timer]
 OnCalendar=*-*-* 02:30:00 UTC
 Persistent=true
-RandomizedDelaySec=5m
-Unit=alulum-backup.service
 
 [Install]
 WantedBy=timers.target
@@ -118,102 +251,119 @@ sudo systemctl enable --now alulum-backup.timer
 sudo systemctl list-timers alulum-backup.timer
 ```
 
-Monitoring/WS5 should alert on failed service runs and failure-hook delivery failures. Do not point alerting at a new channel without owner input; the hook is the integration boundary.
+## Restore to a clean target
 
-## Clean-target restore runbook
+Restore never restores in place. Use `--from-r2 <RUN_ID>` to download the
+selected encrypted run from the separate backup R2 bucket into a root-only
+temporary directory, verify the manifest checksum and every artifact checksum,
+and clean the temporary directory on exit. `--backup-dir <dir>` remains
+available only for an operator-supplied encrypted run directory.
 
-**Never restore over the active source project or live production volumes.** `restore.sh` refuses the source project name, refuses `alulum-local-core`, requires `CONFIRM_RESTORE_CLEAN_TARGET=1`, and requires fresh/empty target `pgdata`, file volumes, and Redis volume.
-
-1. **Select a verified run and fetch it from offsite** into a root-only staging directory (example placeholders; extract the literal config values without shell-sourcing the config):
-
-```bash
-BACKUP_OFFSITE_TARGET="$(sudo sed -n 's/^BACKUP_OFFSITE_TARGET=//p' /etc/alulum-backup/backup.env | tail -n 1)"
-BACKUP_OFFSITE_RSH="$(sudo sed -n 's/^BACKUP_OFFSITE_RSH=//p' /etc/alulum-backup/backup.env | tail -n 1)"
-RUN_ID=<VERIFIED_RUN_ID>   # e.g. from rsync --list-only "$BACKUP_OFFSITE_TARGET"
-sudo install -d -m 700 /var/tmp/alulum-restore
-sudo install -d -m 700 "/var/tmp/alulum-restore/$RUN_ID"
-sudo rsync -a -e "$BACKUP_OFFSITE_RSH" \
-  "${BACKUP_OFFSITE_TARGET%/}/$RUN_ID/" "/var/tmp/alulum-restore/$RUN_ID/"
-( cd "/var/tmp/alulum-restore/$RUN_ID" && sudo sha256sum -c manifest.json.enc.sha256 )
-```
-
-2. **Prepare a fresh clean target project** without touching production. Copy the root-only base env and change only `PRODUCTION_PROJECT` to a new disposable/restore project name (for example `production-restore-<UTC-timestamp>`); keep the same secrets/images. The known-good release manifest supplies the immutable app image digests:
-
-```bash
-sudo install -d -m 700 /owner/restore
-sudo install -m 600 /owner/production/dir/production.env /owner/restore/target.env
-sudoedit /owner/restore/target.env   # set PRODUCTION_PROJECT=production-restore-<timestamp>
-```
-
-Ensure the archive tool image and target postgres image are available locally (use the approved registry login; never put credentials in git or command output):
-
-```bash
-API_IMAGE="$(sed -n 's/^API_IMAGE=//p' /owner/production/dir/releases/current.env | tail -n 1)"
-sudo docker pull "$API_IMAGE"
-```
-
-`restore.sh` starts only target `postgres`, restores the logical DB, extracts file volumes into fresh volumes, verifies migration/version/row counts/auth trigger/ownership, and leaves the target project for operator verification. It never starts the production proxy/ports in the restore target.
+1. **Select a verified run** within the R2 30-day retention window; list safe
+   run prefixes with `scripts/backup/r2-s3.py list <prefix>/` using the
+   root-only backup env, or read `backup_run_id` from safe backup output.
+2. **Prepare a fresh target** project/env. The target env's
+   `KNOWLEDGE_STORAGE_DRIVER` must match the manifest driver (`fs` or `r2`);
+   restore validates this and refuses mismatch. Never use the source project
+   name or existing production project.
+3. **Restore:**
 
 ```bash
 sudo CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG=/etc/alulum-backup/backup.env \
   bash /owner/production/dir/scripts/backup/restore.sh \
-  --backup-dir "/var/tmp/alulum-restore/$RUN_ID" \
+  --from-r2 <VERIFIED_RUN_ID> \
   --compose-file /owner/production/dir/docker-compose.yml \
-  --base-env-file /owner/restore/target.env \
-  --release-manifest /owner/production/dir/releases/current.env
+  --env-file /owner/production/dir/releases/current.env
 ```
 
-Required output: `restore_verified=1`, `restore_target_project=<fresh target>`, `restore_backup_run_id=<RUN_ID>`, `restore_redis_policy=recreate-empty-non-authoritative`.
+Restore config is read literally from `BACKUP_CONFIG`; do not shell-source it.
+Do not pass `--backup-dir` and `--from-r2` together. A target in `r2` mode
+uses the Compose overlay automatically and must not have a `knowledgedata`
+volume; a target in `fs` mode restores `knowledgedata` and requires all files
+owned `65532:65532`.
 
-3. **Independent spot checks before any owner-approved cutover:**
-   - Confirm target `schema_migrations` shows the manifest version with `dirty=false`, and manifest row counts match target (the script already does this).
-   - Confirm auth required tables (`account`, `jwks`, `session`, `twoFactor`, `user`, `verification`) and `auth_user_trusted_owner_immutable` trigger exist.
-   - Confirm `knowledgedata` restored files are `65532:65532`; all other restored volumes retain their recorded top-level ownership; inspect SQLite with `PRAGMA integrity_check` on a copy of `adk_sessions.db` and spot-check known session/run rows; confirm WAHA session files and Caddy TLS files exist.
-   - Confirm Redis is fresh/empty and will be recreated empty on startup; verify `redis-cli ping` and API `/health/ready` after owner-approved start.
-   - Do not copy the restored target volumes over live production without owner approval and a planned maintenance window; keep source and restore target separate until cutover/rollback plan is signed.
+Required output: `restore_verified=1`,
+`restore_target_project=<fresh target>`, `restore_backup_run_id=<RUN_ID>`,
+`restore_knowledge_storage_driver=<fs|r2>`,
+`restore_redis_policy=recreate-empty-non-authoritative`. The script refuses
+in-place restore, verifies the manifest run id and SHA-256 of every encrypted
+artifact, and cleans downloaded temporary files.
 
- 4. **Cleanup/failure handling:**
-    - If restore fails at any check, leave the target disposable project isolated; do not start app/proxy against it and do not touch source production. Inspect the safe failure line/hook invocation, discard the target project volumes, re-fetch a retained verified run, and retry.
-    - Disposable target cleanup (after recording evidence; replace `<fresh-target-project>`):
+Post-restore verification:
+
+- Confirm `schema_migrations` version/dirty state and row counts against the
+  encrypted manifest; inspect restored SQLite with `PRAGMA integrity_check`
+  on a copy of `adk_sessions.db`, check WAL/SHM files, and spot-check known
+  session/run rows.
+- For `fs`, confirm `knowledgedata` restored files are `65532:65532`; for
+  `r2`, confirm no `knowledgedata` volume exists and the target uses private R2
+  knowledge storage. In both modes confirm WAHA session files and Caddy TLS
+  files exist with their recorded ownership.
+- Recreate Redis empty; require `redis-cli ping` and API `/health/ready` after
+  startup. Never restore a Redis archive.
+
+## Failure, rollback, and retention behavior
+
+- **No partial restore:** manifest/artifact checksum mismatch, wrong run id,
+  missing `--from-r2` object, driver mismatch, or in-place restore aborts
+  before touching target state; the failure hook is invoked and temporary
+  files/staging are removed.
+- **Corrupt run:** choose another retained verified run; never bypass checksum
+  validation. If no retained run is healthy, stop and escalate to the owner.
+- **Scheduled backup RPO:** up to **24 hours** (nightly schedule; exact schedule
+  owner input). Each run takes a consistent PostgreSQL snapshot and archives
+  the non-R2 persistent volumes in the same run.
+- **Pre-migration/maintenance RPO:** **0 for stopped writers** when the stack's
+  writing services are stopped while keeping PostgreSQL running, then backup
+  is taken and verified before migration. `backup.sh` does not stop services;
+  the owner/on-call must stop writers for this stronger RPO and restart only
+  after backup success.
+- **Design RTO target:** **<= 60 minutes** on a prepared host with approved
+  images/credentials, network to R2, and backup/config staged; actual time
+  depends on backup size and R2 transfer speed. This is a design target, not a
+  production-measured guarantee until a production-like drill is approved.
+- **Retention:** encrypted backup run prefixes older than **30 days** are
+  pruned in the separate private R2 backup bucket only after a new run is
+  encrypted, uploaded, and verified; `BACKUP_RETENTION_DAYS` must be at least
+  30. Retention is not applied on failed runs. Local staging is always removed
+  and is not a 30-day archive.
+
+## Disposable local fake-R2 drill
+
+Run only on disposable local containers/volumes/directories; never against
+owner `alulum-local-core`, production, real R2 credentials, or real data.
+Requires Docker plus local `postgres:16-alpine`, `jq`, `python3`, `sqlite3`,
+`openssl`, `tar`, `sha256sum`, and `diff` (override image with
+`DRILL_POSTGRES_IMAGE` if needed). The drill starts a stdlib loopback fake R2
+server on `127.0.0.1` with temporary buckets and never contacts live R2.
 
 ```bash
-sudo docker ps -aq --filter 'label=com.docker.compose.project=<fresh-target-project>' | xargs -r sudo docker rm -f
-sudo docker volume rm <fresh-target-project>-pgdata <fresh-target-project>-knowledgedata \
-  <fresh-target-project>-agentdata <fresh-target-project>-wahasessiondata \
-  <fresh-target-project>-caddy-data <fresh-target-project>-caddy-config \
-  <fresh-target-project>-redisdata
-```
-    - `restore.sh` refuses non-empty target volumes, a reused source project name, a missing manifest checksum, or artifact checksum/size mismatches. It may leave a target `postgres` container running for inspection; remove only the disposable target project’s containers/volumes after recording the failed attempt.
-    - If the selected run is corrupt, choose another retained verified run within the 30-day window; never bypass checksum validation.
-    - After successful owner-approved cutover, retain the old source until the post-cutover verification window closes, and use a new clean target for any later restore drill.
-    - After verification, remove the staging copy from `/var/tmp/alulum-restore/$RUN_ID` according to owner data-handling policy; it remains encrypted at rest.
-
-## RPO / RTO targets and retention
-
-- **Scheduled backup RPO:** up to **24 hours** (nightly schedule; exact schedule owner input). Each run takes a consistent PostgreSQL snapshot and archives file volumes in the same run.
-- **Pre-migration/maintenance RPO:** **0 for stopped writers** when the stack's writing services are stopped while keeping PostgreSQL running, then backup is taken and verified before migration. `backup.sh` itself does not stop services; the owner/on-call must stop writers for this stronger RPO and restart only after backup success.
-- **Design RTO target:** **<= 60 minutes** on a prepared host with approved images/credentials, network to offsite storage, and backup/config staged; actual time depends on backup size and offsite transfer speed. This is a design target, not a production-measured guarantee until a production-like drill is approved.
-- **Retention:** encrypted backup run directories older than **30 days** are pruned locally and offsite only after a new run is encrypted, synced, and verified; `BACKUP_RETENTION_DAYS` is required to be at least 30. Retention is not applied on failed backup runs.
-
-## Disposable local restore drill
-
-Run only on disposable local containers/volumes/directories; never against owner `alulum-local-core`, production, or real data. Requires Docker plus local `postgres:16-alpine`, `jq`, `sqlite3`, `openssl`, `rsync`, `tar`, `sha256sum`, and `diff` (override image with `DRILL_POSTGRES_IMAGE` if needed).
-
-```bash
+# Selected R2 knowledge profile (primary):
 bash scripts/backup/drill.sh
+# fs fallback profile (functional check of knowledgedata inclusion):
+DRILL_STORAGE_MODE=fs bash scripts/backup/drill.sh
 ```
 
-The drill creates unique `alulum-backup-drill-src-*`/`-dst-*` projects, synthetic PostgreSQL app+auth state, knowledge files, ADK SQLite/WAL/SHM, WAHA session files, Caddy files, and a synthetic Redis marker. It exercises backup encryption, offsite-copy verification (local simulated offsite only in drill), 30-day retention pruning (including expired runs), fail-closed unreachable offsite + failure hook, in-place restore refusal, clean-target restore, row-count/migration/auth checks, file checksum and `65532:65532` ownership checks, SQLite integrity/session check, Redis recreate-empty check, and cleanup of all disposable containers/networks/volumes.
-
-For audit evidence, run and capture output outside the repo:
+The drill creates unique `alulum-backup-drill-src-*`/`-dst-*` projects,
+synthetic PostgreSQL app+auth state, ADK SQLite/WAL/SHM, WAHA session files,
+Caddy files, and a synthetic Redis marker (plus `knowledge` payload only in
+`fs`). It exercises conditional encrypted upload to the separate fake backup
+bucket, remote list/size/SHA-256 verification and manifest checksum, immutable
+key rejection, 30-day R2 retention pruning of an expired run prefix, bounded
+local staging cleanup (no local run directory), fail-closed missing-bucket
+failure + WS5 hook, restore via `--from-r2`, in-place refusal, clean-target
+restore, manifest driver/knowledge-volume policy, row-count/migration/auth
+checks, file checksum and `65532:65532` ownership checks, SQLite
+integrity/session check, Redis recreate-empty check, and cleanup proof of all
+disposable containers/networks/volumes/files plus fake server stop.
 
 ```bash
-bash scripts/backup/drill.sh 2>&1 | tee /var/tmp/ws2-restore-drill-evidence.txt
-sha256sum /var/tmp/ws2-restore-drill-evidence.txt
+bash scripts/backup/drill.sh 2>&1 | tee /var/tmp/r2-2-restore-drill-evidence.txt
 ```
 
-The drill prints `DRILL_PASS` only after cleanup proof reports zero leaked containers/networks/volumes. A successful drill proves script and ownership/checksum behavior on synthetic state; it does not approve production activation or validate owner credential/offsite availability.
-
-## Remaining Gate 6 dependencies
-
-This runbook/scripts do **not** close Gate 6. Before production data is relied upon, the owner must provide the inputs above, install/schedule the hook and timer, execute a production-like restore drill on an approved disposable target, and open the separate owner approval/activation record. WS3 migration maintenance, WS5 alerting/monitoring channel, WS1 deployment activation, and WS6 dead-letter recovery remain separate gates.
+The drill prints `DRILL_PASS` only after cleanup proof reports zero leaked
+containers/networks/volumes and fake server stopped. A successful drill proves
+script and ownership/checksum behavior on synthetic state; it does not approve
+production activation or validate owner R2 credentials/live bucket access.
+**Live R2 upload/read/restore smoke is NOT verified here; it waits for owner
+R2 credentials and Gate 6 approval.**

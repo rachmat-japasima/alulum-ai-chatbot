@@ -6,9 +6,13 @@ set -euo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=production-common.sh
+source "$ROOT/scripts/deploy/production-common.sh"
 COMPOSE_FILE="$ROOT/deployments/production/docker-compose.yml"
+R2_COMPOSE_FILE="$ROOT/deployments/production/docker-compose.r2.yml"
 CADDYFILE="$ROOT/deployments/production/Caddyfile"
 ENV_EXAMPLE="$ROOT/deployments/production/.env.example"
+BACKUP_ENV_EXAMPLE="$ROOT/deployments/production/backup.env.example"
 RELEASE_WORKFLOW="$ROOT/.github/workflows/production-release.yml"
 CADDY_VALIDATOR_IMAGE="${CADDY_VALIDATOR_IMAGE:-caddy:2-alpine}"
 OBS_DIR="$ROOT/deployments/production/observability"
@@ -21,7 +25,11 @@ fail() {
   exit 1
 }
 
-for f in "$COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
+for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP_ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
+  "$ROOT/scripts/backup/lib.sh" "$ROOT/scripts/backup/backup.sh" \
+  "$ROOT/scripts/backup/restore.sh" "$ROOT/scripts/backup/drill.sh" \
+  "$ROOT/scripts/backup/r2-s3.py" "$ROOT/scripts/backup/fake-r2-server.py" \
+  "$ROOT/scripts/backup/test-r2-s3-signature.py" \
   "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_DIR/blackbox.yml.tmpl" \
   "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_DIR/render-template.sh" \
   "$ROOT/scripts/observability/backup-failure-hook.sh" \
@@ -88,9 +96,23 @@ AGENT_LLM_MODEL=dummy-model
 WAHA_API_KEY=dummy
 WAHA_WEBHOOK_SECRET=dummy
 WAHA_SESSION=default
+KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
 chmod 600 "$ENV_FILE"
+
+R2_ENV_FILE="$TMP/dummy-r2.env"
+grep -Ev '^KNOWLEDGE_STORAGE_DRIVER=' "$ENV_FILE" > "$R2_ENV_FILE"
+cat >> "$R2_ENV_FILE" <<'EOF'
+KNOWLEDGE_STORAGE_DRIVER=r2
+KNOWLEDGE_R2_ENDPOINT=https://r2.dummy.invalid
+KNOWLEDGE_R2_BUCKET=dummy-knowledge-bucket
+KNOWLEDGE_R2_PREFIX=production/knowledge
+KNOWLEDGE_R2_REGION=auto
+KNOWLEDGE_R2_ACCESS_KEY_ID=dummy-r2-access-key
+KNOWLEDGE_R2_SECRET_ACCESS_KEY=dummy-r2-secret-key
+EOF
+chmod 600 "$R2_ENV_FILE"
 
 # Every required placeholder must remain documented in the example file.
 required_names=(
@@ -106,16 +128,135 @@ required_names=(
   AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM
   AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN
   AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET
+  KNOWLEDGE_STORAGE_DRIVER KNOWLEDGE_R2_ENDPOINT KNOWLEDGE_R2_BUCKET \
+  KNOWLEDGE_R2_PREFIX KNOWLEDGE_R2_REGION KNOWLEDGE_R2_ACCESS_KEY_ID \
+  KNOWLEDGE_R2_SECRET_ACCESS_KEY
 )
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
 done
+for name in \
+  BACKUP_STAGING_DIR BACKUP_STAGING_MAX_BYTES BACKUP_ENCRYPTION_KEY_FILE \
+  BACKUP_R2_ENDPOINT BACKUP_R2_BUCKET BACKUP_R2_PREFIX BACKUP_R2_REGION \
+  BACKUP_R2_ACCESS_KEY_ID BACKUP_R2_SECRET_ACCESS_KEY \
+  BACKUP_RETENTION_DAYS BACKUP_FAILURE_HOOK BACKUP_COMPOSE_FILE \
+  BACKUP_BASE_ENV_FILE BACKUP_RELEASE_MANIFEST; do
+  grep -Eq "^${name}=" "$BACKUP_ENV_EXAMPLE" || fail "backup.env.example is missing $name"
+done
+if grep -Eq '^(BACKUP_LOCAL_DIR|BACKUP_OFFSITE_TARGET|BACKUP_OFFSITE_RSH)=' "$BACKUP_ENV_EXAMPLE"; then
+  fail "backup.env.example still contains legacy local-archive/rsync keys"
+fi
+for required in \
+  'docker-compose.r2.yml' '10 GB-month total storage' '1M Class A operations/month' \
+  '10M Class B operations/month' 'free egress' 'no durable local archive' \
+  'BACKUP_STAGING_MAX_BYTES'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/README.md" \
+    || fail "production README is missing R2 backup contract phrase: $required"
+done
+for required in \
+  'Separate private backup bucket/prefix' 'no R2 object versioning' '30-day' \
+  'Object Read & Write' 'includes Read/Write/List/DeleteObject' \
+  'runtime code does not call Delete' 'Temporary action-scoped credentials' \
+  'List/Read/Write/Delete' '--from-r2' 'BACKUP_STAGING_MAX_BYTES' \
+  '30-day local archive'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+    || fail "backup/restore runbook is missing R2 contract phrase: $required"
+done
+for required in \
+  'Object Read & Write' 'includes Read/Write/List/DeleteObject' \
+  'runtime code does not call Delete' 'Temporary action-scoped credentials'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/README.md" \
+    || fail "production README is missing R2 token contract phrase: $required"
+done
+for doc in \
+  "$ROOT/deployments/production/.env.example" \
+  "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  "$ROOT/deployments/production/README.md" \
+  "$ROOT/deployments/production/backup.env.example" \
+  "$ROOT/docs/06-knowledge-rag.md"; do
+  if grep -Eiq 'without delete|omit delete|tanpa izin delete' "$doc"; then
+    fail "obsolete delete-permission claim remains in $doc"
+  fi
+done
+for doc in \
+  "$ROOT/deployments/production/.env.example" \
+  "$ROOT/deployments/production/backup.env.example" \
+  "$ROOT/docs/06-knowledge-rag.md"; do
+  grep -Fq 'Object Read & Write' "$doc" \
+    || fail "static Object Read & Write token contract missing from $doc"
+done
+
+# Knowledge R2 env contract: fs default passes; complete r2 passes; missing or
+# invalid r2 fields fail closed without printing endpoint/bucket/keys/secrets.
+if ! validate_knowledge_storage_env "$ENV_FILE" >/dev/null 2>&1; then
+  fail "fs knowledge storage env validation failed"
+fi
+if ! validate_knowledge_storage_env "$R2_ENV_FILE" >/dev/null 2>&1; then
+  fail "complete r2 knowledge storage env validation failed"
+fi
+check_bad_knowledge_env() {
+  local name="$1" key="$2" value="$3"
+  local bad_file="$TMP/bad-r2-${name}.env" bad_out="$TMP/bad-r2-${name}.out"
+  grep -Ev "^${key}=" "$R2_ENV_FILE" > "$bad_file"
+  if [ -n "$value" ]; then
+    printf '%s=%s\n' "$key" "$value" >> "$bad_file"
+  fi
+  chmod 600 "$bad_file"
+  set +e
+  ( validate_knowledge_storage_env "$bad_file" ) >"$bad_out" 2>&1
+  local bad_status=$?
+  set -e
+  if [ "$bad_status" -eq 0 ]; then
+    fail "invalid/partial R2 configuration accepted: $name"
+  fi
+  if grep -Eq 'dummy-r2|r2\.dummy\.invalid|dummy-knowledge-bucket|production/knowledge|192\.168\.0\.1' "$bad_out"; then
+    fail "R2 validation output leaked endpoint/bucket/key/secret values: $name"
+  fi
+}
+check_bad_knowledge_env missing_endpoint KNOWLEDGE_R2_ENDPOINT ""
+check_bad_knowledge_env missing_bucket KNOWLEDGE_R2_BUCKET ""
+check_bad_knowledge_env ipv4_bucket KNOWLEDGE_R2_BUCKET 192.168.0.1
+check_bad_knowledge_env missing_prefix KNOWLEDGE_R2_PREFIX ""
+check_bad_knowledge_env missing_region KNOWLEDGE_R2_REGION ""
+check_bad_knowledge_env missing_access KNOWLEDGE_R2_ACCESS_KEY_ID ""
+check_bad_knowledge_env missing_secret KNOWLEDGE_R2_SECRET_ACCESS_KEY ""
+check_bad_knowledge_env placeholder_access KNOWLEDGE_R2_ACCESS_KEY_ID __OWNER_KNOWLEDGE_R2_ACCESS_KEY_ID__
+check_bad_knowledge_env placeholder_secret KNOWLEDGE_R2_SECRET_ACCESS_KEY __OWNER_KNOWLEDGE_R2_SECRET_ACCESS_KEY__
+check_bad_knowledge_env invalid_driver KNOWLEDGE_STORAGE_DRIVER r2x
+check_bad_knowledge_env insecure_endpoint KNOWLEDGE_R2_ENDPOINT http://r2.dummy.invalid
+check_bad_knowledge_env loopback_http_endpoint KNOWLEDGE_R2_ENDPOINT http://127.0.0.1:9000
+check_bad_knowledge_env path_endpoint KNOWLEDGE_R2_ENDPOINT https://r2.dummy.invalid/path
+check_bad_knowledge_env traversal_prefix KNOWLEDGE_R2_PREFIX ../knowledge
+check_bad_knowledge_env placeholder_bucket KNOWLEDGE_R2_BUCKET __OWNER_KNOWLEDGE_R2_BUCKET__
+
+if ! ( validate_r2_bucket_separation dummy-knowledge-bucket dummy-backup-bucket ) >/dev/null 2>&1; then
+  fail "valid distinct R2 buckets were rejected"
+fi
+SAME_BUCKET_OUT="$TMP/same-bucket.out"
+set +e
+( validate_r2_bucket_separation dummy-knowledge-bucket dummy-knowledge-bucket ) >"$SAME_BUCKET_OUT" 2>&1
+SAME_BUCKET_STATUS=$?
+set -e
+[ "$SAME_BUCKET_STATUS" -ne 0 ] || fail "same R2 knowledge/backup bucket was accepted"
+grep -Fq 'must be separate' "$SAME_BUCKET_OUT" \
+  || fail "same-bucket validation failure did not explain separation"
+if grep -Fq 'dummy-knowledge-bucket' "$SAME_BUCKET_OUT"; then
+  fail "same-bucket validation output leaked bucket name"
+fi
+
+SIGV4_OUT="$(python3 "$ROOT/scripts/backup/test-r2-s3-signature.py" 2>&1)" \
+  || { printf '%s\n' "$SIGV4_OUT" >&2; fail "R2 SigV4 known-answer test failed"; }
 
 # Compose syntax and rendered shape. Never print the rendered environment.
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > "$RENDERED"
 docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
   --env-file "$ENV_FILE" config --format json > "$RENDERED_ALL"
+RENDERED_R2="$TMP/compose-r2.json"
+docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE" config --quiet >/dev/null
+docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE" config --format json > "$RENDERED_R2"
+docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --profile bootstrap --profile recovery \
+  --env-file "$R2_ENV_FILE" config --quiet >/dev/null
 
 # Reject a textfile bind target nested under the read-only /host root bind:
 # Docker cannot create/activate a nested mount under a read-only host root and
@@ -129,7 +270,9 @@ if jq -e '
   fail "textfile bind target must not be nested under the read-only /host mount"
 fi
 
-jq -e '
+assert_compose_shape() {
+  local rendered="$1" driver="$2" expected_volumes="$3" label="$4"
+  jq -e --arg driver "$driver" --argjson expected_volumes "$expected_volumes" '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
     "knowledge-embedding-worker","knowledge-worker","migrate","node-exporter",
@@ -265,7 +408,30 @@ jq -e '
   ((.services["blackbox-exporter"].command | join(" ")) | contains("PRODUCTION_HOSTNAME")) and
   (.services["blackbox-exporter"].environment.PRODUCTION_HOSTNAME == "app.dummy.invalid") and
   ((.services["blackbox-exporter"].extra_hosts | join(" ")) | contains("proxy:host-gateway")) and
-  (.volumes | keys | sort) == ["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"] and
+  (.volumes | keys | sort) == $expected_volumes and
+  (.services.api.environment.KNOWLEDGE_STORAGE_DRIVER == $driver) and
+  (.services["knowledge-worker"].environment.KNOWLEDGE_STORAGE_DRIVER == $driver) and
+  ([.services | to_entries[] | select(.key != "api" and .key != "knowledge-worker") |
+    (.value.environment // {}) | keys[] | select(test("^KNOWLEDGE_R2_|^KNOWLEDGE_STORAGE_DRIVER$"))] | length) == 0 and
+  (if $driver == "fs" then
+    ([.services.api.volumes[] | select(.target == "/var/lib/alulum/knowledge" and .source == "knowledgedata")] | length) == 1 and
+    ([.services["knowledge-worker"].volumes[] | select(.target == "/var/lib/alulum/knowledge" and .source == "knowledgedata")] | length) == 1
+   elif $driver == "r2" then
+    ([.services[] | (.volumes // [])[] |
+      select((.source // "") == "knowledgedata" or (.target // "") == "/var/lib/alulum/knowledge")] | length) == 0 and
+    (.services.api.environment.KNOWLEDGE_R2_ENDPOINT == "https://r2.dummy.invalid") and
+    (.services.api.environment.KNOWLEDGE_R2_BUCKET == "dummy-knowledge-bucket") and
+    (.services.api.environment.KNOWLEDGE_R2_PREFIX == "production/knowledge") and
+    (.services.api.environment.KNOWLEDGE_R2_REGION == "auto") and
+    (.services.api.environment.KNOWLEDGE_R2_ACCESS_KEY_ID == "dummy-r2-access-key") and
+    (.services.api.environment.KNOWLEDGE_R2_SECRET_ACCESS_KEY == "dummy-r2-secret-key") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_ENDPOINT == "https://r2.dummy.invalid") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_BUCKET == "dummy-knowledge-bucket") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_PREFIX == "production/knowledge") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_REGION == "auto") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_ACCESS_KEY_ID == "dummy-r2-access-key") and
+    (.services["knowledge-worker"].environment.KNOWLEDGE_R2_SECRET_ACCESS_KEY == "dummy-r2-secret-key")
+   else false end) and
   (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
    (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
    (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
@@ -274,7 +440,14 @@ jq -e '
   ([.services[] | (.environment // {}) | keys[]] |
     map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
     length) == 0
-' "$RENDERED" >/dev/null || fail "rendered production Compose shape assertions failed"
+' "$rendered" >/dev/null || fail "$label"
+}
+assert_compose_shape "$RENDERED" fs \
+  '["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"]' \
+  "rendered production Compose shape assertions failed"
+assert_compose_shape "$RENDERED_R2" r2 \
+  '["agentdata","caddy_config","caddy_data","pgdata","redisdata","wahasessiondata"]' \
+  "rendered R2 production Compose shape assertions failed"
 
 jq -e '
   (.services | keys | sort) == [
@@ -333,7 +506,8 @@ for required in \
   "if: github.ref == 'refs/heads/master'" \
   'RELEASE_CANDIDATE_SHA' \
   'validate_release_manifest' \
-  'buildx build --push'; do
+  'buildx build --push' \
+  'deployments/production/docker-compose.r2.yml'; do
   grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow is missing: $required"
 done
  if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
@@ -531,3 +705,7 @@ done
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
  echo "PASS: Prometheus API/ADK scrapes use bearer auth from rendered secrets; worker scrapes stay unauthenticated"
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
+ echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
+ echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
+ echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
+ echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"

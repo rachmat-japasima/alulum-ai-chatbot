@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # WS2 production backup: PostgreSQL app+auth logical dump, named file volumes,
-# encryption at rest, verified off-VPS copy, 30-day retention, failure hook.
+# encryption at rest, verified upload to a separate private R2 backup
+# bucket/prefix, 30-day R2 retention, bounded local staging cleanup, failure hook.
 # Never prints secrets or plaintext backup data.
 set -euo pipefail
 umask 077
@@ -41,25 +42,44 @@ load_backup_config "$CONFIG_PATH"
 validate_backup_config
 CURRENT_STEP="compose_config"
 init_compose_context "$BACKUP_COMPOSE_FILE" "${BACKUP_ENV_FILE:-}" "${BACKUP_BASE_ENV_FILE:-}" "${BACKUP_RELEASE_MANIFEST:-}"
+CURRENT_STEP="bucket_separation"
+validate_rendered_bucket_separation
 resolve_archive_tool_image
 jq -e '.services.postgres != null' >/dev/null <<<"$RENDERED_JSON" \
   || fail "compose file must define the postgres service"
 
 CURRENT_STEP="lock"
-install -d -m 700 "$BACKUP_LOCAL_DIR"
-exec 9>"$BACKUP_LOCAL_DIR/.lock"
+install -d -m 700 "$BACKUP_STAGING_DIR"
+exec 9>"$BACKUP_STAGING_DIR/.lock"
 flock -n 9 || fail "another backup process already holds the backup lock"
 LOCK_FD_OPEN=1
 
-RUN_DIR="$BACKUP_LOCAL_DIR/$RUN_ID"
+RUN_DIR="$BACKUP_STAGING_DIR/$RUN_ID"
 [ ! -e "$RUN_DIR" ] || fail "backup run directory already exists: $RUN_ID"
-STAGING_DIR="$BACKUP_LOCAL_DIR/.${RUN_ID}.partial"
+STAGING_DIR="$BACKUP_STAGING_DIR/.${RUN_ID}.partial"
 [ ! -e "$STAGING_DIR" ] || fail "stale partial backup staging directory exists"
 install -d -m 700 "$STAGING_DIR"
 
+KNOWLEDGE_DRIVER="$(jq -r '.services.api.environment.KNOWLEDGE_STORAGE_DRIVER // "fs"' <<<"$RENDERED_JSON")"
+case "$KNOWLEDGE_DRIVER" in
+  fs)
+    VOLUME_REQUIRED_KEYS=(knowledgedata agentdata wahasessiondata)
+    ;;
+  r2)
+    jq -e '
+      (.volumes.knowledgedata // null) == null and
+      ([.services[] | (.volumes // [])[] |
+        select((.source // "") == "knowledgedata" or (.target // "") == "/var/lib/alulum/knowledge")] | length) == 0
+    ' >/dev/null <<<"$RENDERED_JSON" \
+      || fail "R2 mode must not declare or mount the knowledgedata local volume"
+    VOLUME_REQUIRED_KEYS=(agentdata wahasessiondata)
+    ;;
+  *) fail "KNOWLEDGE_STORAGE_DRIVER must be fs or r2" ;;
+esac
+
 declare -A VOLUME_NAMES=()
 VOLUME_KEYS=()
-for key in knowledgedata agentdata wahasessiondata; do
+for key in "${VOLUME_REQUIRED_KEYS[@]}"; do
   VOLUME_NAMES["$key"]="$(compose_volume_name "$key")" || fail "required compose volume key is missing: $key"
   VOLUME_KEYS+=("$key")
 done
@@ -75,6 +95,7 @@ CURRENT_STEP="postgres_dump"
   'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' \
   | encrypt_stream "$STAGING_DIR/postgres.dump.enc"
 [ -s "$STAGING_DIR/postgres.dump.enc" ] || fail "PostgreSQL backup artifact is empty"
+check_staging_bound "$STAGING_DIR"
 
 CURRENT_STEP="postgres_dump_verify"
 # --list may stop after reading the TOC; drain stdin so OpenSSL never gets SIGPIPE
@@ -114,8 +135,9 @@ for key in "${VOLUME_KEYS[@]}"; do
     --entrypoint sh "$TOOL_IMAGE" -c 'exec tar -czf - -C /source .' \
     | encrypt_stream "$STAGING_DIR/$file"
   [ -s "$STAGING_DIR/$file" ] || fail "volume backup artifact is empty: $key"
+  check_staging_bound "$STAGING_DIR"
 
-  CURRENT_STEP="volume_verify_${key}"
+CURRENT_STEP="volume_verify_${key}"
   decrypt_stream "$STAGING_DIR/$file" | tar -tzf - >/dev/null \
     || fail "volume encrypted archive validation failed: $key"
   sha="$(sha256_file "$STAGING_DIR/$file")"
@@ -133,6 +155,7 @@ jq -n \
   --arg run_id "$RUN_ID" \
   --arg created_at "$CREATED_AT" \
   --arg source_project "$PROJECT" \
+  --arg knowledge_driver "$KNOWLEDGE_DRIVER" \
   --arg migration_version "$MIGRATION_VERSION" \
   --arg migration_dirty "$MIGRATION_DIRTY" \
   --argjson row_counts "$ROW_COUNTS_JSON" \
@@ -156,13 +179,21 @@ jq -n \
       policy: "recreate-empty-non-authoritative",
       basis: "API code only Pings Redis for readiness/monitoring; PostgreSQL is authoritative"
     },
+    knowledge_storage: {
+      driver: $knowledge_driver,
+      knowledgedata_included: ($knowledge_driver == "fs"),
+      r2_bucket_private: true,
+      r2_object_versioning_required: false
+    },
     r2_decision: {
-      accepted: "D2",
-      knowledge_storage_driver: "fs",
-      r2_adapter: false
+      accepted: "e5856",
+      knowledge_storage_driver: $knowledge_driver,
+      r2_adapter: true,
+      backup_transport: "r2-separate-bucket"
     }
   }' | encrypt_stream "$STAGING_DIR/manifest.json.enc"
 [ -s "$STAGING_DIR/manifest.json.enc" ] || fail "encrypted manifest is empty"
+check_staging_bound "$STAGING_DIR"
 
 CURRENT_STEP="manifest_verify"
 decrypt_stream "$STAGING_DIR/manifest.json.enc" \
@@ -173,6 +204,7 @@ decrypt_stream "$STAGING_DIR/manifest.json.enc" \
 MANIFEST_SHA="$(sha256_file "$STAGING_DIR/manifest.json.enc")"
 printf '%s  manifest.json.enc\n' "$MANIFEST_SHA" > "$STAGING_DIR/manifest.json.enc.sha256"
 chmod 600 "$STAGING_DIR"/*
+check_staging_bound "$STAGING_DIR"
 
 if find "$STAGING_DIR" -maxdepth 1 -type f ! -name '*.enc' ! -name 'manifest.json.enc.sha256' | grep -q .; then
   fail "staging directory contains an unexpected plaintext file"
@@ -182,25 +214,25 @@ CURRENT_STEP="seal_run"
 mv "$STAGING_DIR" "$RUN_DIR"
 STAGING_DIR=""
 
-CURRENT_STEP="offsite_sync"
-rsync_offsite || fail "offsite backup copy failed"
+CURRENT_STEP="r2_upload"
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
+  r2_upload_file "$RUN_ID" "$file" || fail "R2 backup upload failed"
+done < <(find "$RUN_DIR" -maxdepth 1 -type f -printf '%p\n' | sort)
 
-CURRENT_STEP="offsite_verify"
-verify_offsite_run "$RUN_ID" || fail "offsite backup verification failed"
+CURRENT_STEP="r2_verify"
+r2_verify_run "$RUN_ID" || fail "R2 backup verification failed"
 
-CURRENT_STEP="retention_prune"
-prune_local_runs "$RUN_ID"
+CURRENT_STEP="r2_retention"
+r2_prune_runs "$RUN_ID" || fail "R2 backup retention pruning failed"
 
-CURRENT_STEP="offsite_retention_sync"
-rsync_offsite || fail "offsite retention sync failed"
-
-CURRENT_STEP="offsite_verify_final"
-verify_offsite_run "$RUN_ID" || fail "final offsite backup verification failed"
-
+# No durable 30-day local archive: the verified local staging run is removed
+# immediately; 30-day retention lives in the separate private R2 backup bucket.
 artifact_count="$(jq 'length' <<<"$ARTIFACTS")"
 volume_count="$(jq 'length' <<<"$VOLUMES_META")"
+cleanup_staging_dir
 echo "backup_run_id=$RUN_ID"
 echo "backup_artifacts=$artifact_count"
 echo "backup_volumes=$volume_count"
 echo "backup_migration_version=$MIGRATION_VERSION"
-echo "backup_verified=1 offsite_verified=1 retention_days=$BACKUP_RETENTION_DAYS"
+echo "backup_verified=1 offsite_verified=1 r2_verified=1 retention_days=$BACKUP_RETENTION_DAYS local_staging_cleaned=1"

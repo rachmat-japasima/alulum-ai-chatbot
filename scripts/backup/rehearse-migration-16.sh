@@ -2,7 +2,7 @@
 # WS3 migration 000016 disposable rehearsal.
 #
 # Creates a synthetic PostgreSQL (pgvector) source at migration 15, runs the
-# WS2 encrypted backup + verified offsite restore into a clean target project,
+# WS2 encrypted backup + verified R2 upload/read/restore into a clean target project,
 # then applies repository migration 000016 with writers stopped and instruments
 # statement durations from PostgreSQL logs. It also exercises lock_timeout,
 # the 000016 down guards on disposable clones, guarded dirty-state repair, and
@@ -13,6 +13,8 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKUP_SH="$ROOT/scripts/backup/backup.sh"
 RESTORE_SH="$ROOT/scripts/backup/restore.sh"
+R2_HELPER="$ROOT/scripts/backup/r2-s3.py"
+FAKE_R2_SERVER="$ROOT/scripts/backup/fake-r2-server.py"
 SEED_SQL="$ROOT/scripts/backup/migration-16-rehearsal-seed.sql"
 REPAIR_SQL="$ROOT/scripts/backup/migration-16-dirty-repair.sql"
 REPORT_PATH="${REHEARSAL_REPORT:-}"
@@ -25,9 +27,13 @@ DRILL_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/alulum-ws3-rehearsal.XXXXXX")"
 chmod 700 "$DRILL_ROOT"
 SRC_DIR="$DRILL_ROOT/source"
 TGT_DIR="$DRILL_ROOT/target"
-BACKUP_LOCAL="$DRILL_ROOT/local-backups"
-OFFSITE_ROOT="$DRILL_ROOT/offsite"
+BACKUP_STAGING="$DRILL_ROOT/backup-staging"
+FAKE_R2_ROOT="$DRILL_ROOT/fake-r2"
+FAKE_R2_PORT_FILE="$DRILL_ROOT/fake-r2.port"
+BACKUP_R2_BUCKET="drill-backup"
+BACKUP_R2_PREFIX="drill/rehearsal"
 BACKUP_CONFIG="$DRILL_ROOT/backup.env"
+FAKE_R2_PID=""
 FAILURE_HOOK="$DRILL_ROOT/failure-hook.sh"
 FAILURE_LOG="$DRILL_ROOT/failure-hook.log"
 BACKUP_OUT="$DRILL_ROOT/backup.out"
@@ -52,7 +58,7 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-for cmd in docker jq go openssl sha256sum tar stat diff flock date sed awk grep find; do
+for cmd in docker jq go openssl python3 sha256sum tar stat diff flock date sed awk grep find; do
   require_cmd "$cmd"
 done
 docker image inspect "$PG_IMAGE" >/dev/null 2>&1 || fail "local image not found: $PG_IMAGE"
@@ -96,6 +102,11 @@ cleanup_resources() {
   set +e
   if [ "$CLEANED" = "1" ]; then
     exit "$status"
+  fi
+  if [ -n "${FAKE_R2_PID:-}" ]; then
+    kill "$FAKE_R2_PID" >/dev/null 2>&1 || true
+    wait "$FAKE_R2_PID" >/dev/null 2>&1 || true
+    FAKE_R2_PID=""
   fi
   cleanup_drill_resources >/dev/null 2>&1
   rm -rf -- "$DRILL_ROOT"
@@ -158,6 +169,7 @@ REHEARSAL_POSTGRES_IMAGE=$PG_IMAGE
 POSTGRES_USER=ws3
 POSTGRES_PASSWORD=$DB_PASSWORD
 POSTGRES_DB=ws3
+KNOWLEDGE_STORAGE_DRIVER=fs
 EOF
   chmod 600 "$dir/.env"
 }
@@ -324,7 +336,7 @@ jq -e '.["public.conversations"].row_count == 20000 and .["public.messages"].row
   >/dev/null <<< "$SOURCE_CHECKSUMS_JSON" \
   || fail "seeded row counts are not the expected bounded synthetic volume"
 
-# ---- WS2 encrypted backup -> simulated offsite verify -> clean restore target
+# ---- WS2 encrypted backup -> loopback fake R2 verify -> clean restore target
 CURRENT_STEP="backup_config"
 openssl rand -hex 32 > "$DRILL_ROOT/backup.key"
 chmod 600 "$DRILL_ROOT/backup.key"
@@ -336,12 +348,30 @@ EOF
 chmod 700 "$FAILURE_HOOK"
 : > "$FAILURE_LOG"
 chmod 600 "$FAILURE_LOG"
-install -d -m 700 "$BACKUP_LOCAL" "$OFFSITE_ROOT"
+install -d -m 700 "$BACKUP_STAGING" "$FAKE_R2_ROOT"
+python3 "$FAKE_R2_SERVER" \
+  --root "$FAKE_R2_ROOT" \
+  --port-file "$FAKE_R2_PORT_FILE" \
+  --bucket "$BACKUP_R2_BUCKET" >/dev/null 2>&1 &
+FAKE_R2_PID=$!
+for _ in $(seq 1 100); do
+  [ -s "$FAKE_R2_PORT_FILE" ] && break
+  sleep 0.1
+done
+[ -s "$FAKE_R2_PORT_FILE" ] || fail "loopback fake R2 server did not start"
+R2_PORT="$(tr -d '\r\n ' < "$FAKE_R2_PORT_FILE")"
+[[ "$R2_PORT" =~ ^[0-9]+$ ]] || fail "loopback fake R2 server port invalid"
+R2_ENDPOINT="http://127.0.0.1:$R2_PORT"
 cat > "$BACKUP_CONFIG" <<EOF
-BACKUP_LOCAL_DIR=$BACKUP_LOCAL
+BACKUP_STAGING_DIR=$BACKUP_STAGING
+BACKUP_STAGING_MAX_BYTES=67108864
 BACKUP_ENCRYPTION_KEY_FILE=$DRILL_ROOT/backup.key
-BACKUP_OFFSITE_TARGET=$OFFSITE_ROOT/
-BACKUP_OFFSITE_RSH=
+BACKUP_R2_ENDPOINT=$R2_ENDPOINT
+BACKUP_R2_BUCKET=$BACKUP_R2_BUCKET
+BACKUP_R2_PREFIX=$BACKUP_R2_PREFIX
+BACKUP_R2_REGION=auto
+BACKUP_R2_ACCESS_KEY_ID=drill-backup-access
+BACKUP_R2_SECRET_ACCESS_KEY=drill-backup-secret
 BACKUP_RETENTION_DAYS=30
 BACKUP_FAILURE_HOOK=$FAILURE_HOOK
 BACKUP_COMPOSE_FILE=$SRC_DIR/docker-compose.yml
@@ -356,24 +386,20 @@ if ! BACKUP_CONFIG="$BACKUP_CONFIG" bash "$BACKUP_SH" > "$BACKUP_OUT" 2>&1; then
   cat "$BACKUP_OUT" >&2
   fail "WS2 backup failed on disposable source"
 fi
-grep -Fq 'backup_verified=1 offsite_verified=1' "$BACKUP_OUT" \
+grep -Fq 'backup_verified=1 offsite_verified=1 r2_verified=1' "$BACKUP_OUT" \
   || fail "WS2 backup success marker missing"
 BACKUP_RUN_ID="$(sed -n 's/^backup_run_id=//p' "$BACKUP_OUT" | tail -n 1)"
 [[ "$BACKUP_RUN_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || fail "missing backup run id"
 BACKUP_ARTIFACTS="$(sed -n 's/^backup_artifacts=//p' "$BACKUP_OUT" | tail -n 1)"
-OFFSITE_RUN="$OFFSITE_ROOT/$BACKUP_RUN_ID"
-[ -d "$OFFSITE_RUN" ] || fail "simulated offsite run missing"
-[ -d "$BACKUP_LOCAL/$BACKUP_RUN_ID" ] || fail "local backup run missing"
-( cd "$BACKUP_LOCAL/$BACKUP_RUN_ID" && sha256sum * | sort ) > "$DRILL_ROOT/local-backup.sums"
-( cd "$OFFSITE_RUN" && sha256sum * | sort ) > "$DRILL_ROOT/offsite-backup.sums"
-diff -u "$DRILL_ROOT/local-backup.sums" "$DRILL_ROOT/offsite-backup.sums" >/dev/null \
-  || fail "simulated offsite backup checksums differ"
+OFFSITE_RUN="$FAKE_R2_ROOT/$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$BACKUP_RUN_ID"
+[ -d "$OFFSITE_RUN" ] || fail "fake R2 backup run missing"
+[ ! -e "$BACKUP_STAGING/$BACKUP_RUN_ID" ] || fail "local backup staging run was not cleaned"
 BACKUP_ARTIFACT_COUNT="$(find "$OFFSITE_RUN" -maxdepth 1 -type f | wc -l | tr -d ' ')"
 OFFSITE_MANIFEST_SHA="$(sha256_file "$OFFSITE_RUN/manifest.json.enc")"
 
 CURRENT_STEP="ws2_restore"
 if ! CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$BACKUP_CONFIG" bash "$RESTORE_SH" \
-  --backup-dir "$OFFSITE_RUN" \
+  --from-r2 "$BACKUP_RUN_ID" \
   --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
   > "$RESTORE_OUT" 2>&1; then
   cat "$RESTORE_OUT" >&2
@@ -660,6 +686,12 @@ REPAIR_PARTIAL_JSON="$(jq -n --arg input "$PARTIAL_DIRTY_STATE" --arg state "$PA
 
 # ---- Cleanup proof
 CURRENT_STEP="cleanup"
+if [ -n "${FAKE_R2_PID:-}" ]; then
+  FAKE_PID="$FAKE_R2_PID"
+  kill "$FAKE_PID" >/dev/null 2>&1 || true
+  wait "$FAKE_PID" >/dev/null 2>&1 || true
+  FAKE_R2_PID=""
+fi
 cleanup_drill_resources
 for project in "$SOURCE_PROJECT" "$TARGET_PROJECT"; do
   [ "$(docker ps -aq --filter "label=com.docker.compose.project=$project" | wc -l)" -eq 0 ] \
@@ -680,7 +712,7 @@ REPORT_JSON="$(jq -n \
   --arg backup_run_id "$BACKUP_RUN_ID" \
   --argjson backup_artifacts "$BACKUP_ARTIFACTS" \
   --argjson backup_artifact_count "$BACKUP_ARTIFACT_COUNT" \
-  --arg offsite_manifest_sha "$OFFSITE_MANIFEST_SHA" \
+  --arg r2_manifest_sha "$OFFSITE_MANIFEST_SHA" \
   --argjson seed_counts "$SOURCE_COUNTS_JSON" \
   --argjson source_checksums "$SOURCE_CHECKSUMS_JSON" \
   --argjson restored_checksums "$RESTORED_CHECKSUMS_JSON" \
@@ -722,9 +754,9 @@ REPORT_JSON="$(jq -n \
     backup_restore: {
       run_id: $backup_run_id,
       encrypted_manifest_artifact_count: $backup_artifacts,
-      total_offsite_run_files: $backup_artifact_count,
-      offsite_manifest_sha256: $offsite_manifest_sha,
-      offsite_verified: true,
+      total_r2_run_files: $backup_artifact_count,
+      r2_manifest_sha256: $r2_manifest_sha,
+      r2_verified: true,
       restored_project_distinct: true,
       restored_version: 15,
       restored_dirty: false,
@@ -789,7 +821,7 @@ if [ -n "$REPORT_PATH" ]; then
   chmod 600 "$REPORT_PATH"
 fi
 
-echo "PASS: WS2 encrypted backup + offsite verification + clean restore stayed at migration 15 dirty=false"
+echo "PASS: WS2 encrypted backup + fake R2 verification + clean restore stayed at migration 15 dirty=false"
 echo "PASS: migration 000016 completed at 16 dirty=false; preserved checksums/row counts matched"
 echo "PASS: per-statement + total timing recorded; lock_timeout probe failed closed without schema change"
 echo "PASS: down guards refused skipped/cancelled jobs and cancelled outbox; clean pre-takeover down passed"

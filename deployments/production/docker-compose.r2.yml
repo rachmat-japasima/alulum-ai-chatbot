@@ -1,0 +1,10 @@
+# R2 knowledge-storage overlay for production Compose.
+# Applied together with docker-compose.yml when KNOWLEDGE_STORAGE_DRIVER=r2.
+# Resets the API and knowledge-worker volume lists so the local knowledgedata
+# volume is neither mounted nor created/retained when R2 is primary. The
+# default fs mode uses docker-compose.yml alone and keeps knowledgedata.
+services:
+  api:
+    volumes: !reset []
+  knowledge-worker:
+    volumes: !reset []

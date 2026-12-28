@@ -336,7 +336,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#backup-failure-and-restore
         annotations:
           summary: No successful backup within 28h
-          description: "Last successful backup is older than 28h (RPO target is <=24h with a 4h alert margin). Verify the scheduler, offsite transfer, and backup failure hook."
+          description: "Last successful backup is older than 28h (RPO target is <=24h with a 4h alert margin). Verify the scheduler, R2 upload/remote verification, and backup failure hook."
 
       - alert: AlulumBackupSuccessMetricMissing
         expr: absent(alulum_backup_last_success_timestamp_seconds) == 1

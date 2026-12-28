@@ -2,8 +2,10 @@ name: Production release
 
 # Manual, protected, digest-pinned release workflow. Gate 6 remains closed:
 # owner activation must also configure the GitHub `production` environment with
-# required reviewers and master-only deployment branches, registry secrets, SSH
-# secrets, and repository variables named in deployments/production/README.md.
+# required reviewers and master-only deployment branches, SSH deploy secrets, and
+# repository variables named in deployments/production/README.md. GHCR push uses
+# the workflow's built-in GITHUB_TOKEN with packages: write; only SSH deploy
+# secrets remain stored as GitHub secrets.
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: production-release
@@ -90,17 +93,21 @@ jobs:
         shell: bash
         env:
           CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
-          REGISTRY_USERNAME: ${{ secrets.PRODUCTION_REGISTRY_USERNAME }}
-          REGISTRY_PASSWORD: ${{ secrets.PRODUCTION_REGISTRY_PASSWORD }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           : "${REGISTRY_HOST:?missing repository variable PRODUCTION_REGISTRY_HOST}"
           : "${IMAGE_PREFIX:?missing repository variable PRODUCTION_IMAGE_PREFIX}"
-          : "${REGISTRY_USERNAME:?missing secret PRODUCTION_REGISTRY_USERNAME}"
-          : "${REGISTRY_PASSWORD:?missing secret PRODUCTION_REGISTRY_PASSWORD}"
+          [[ "$REGISTRY_HOST" == "ghcr.io" ]] || {
+            echo "PRODUCTION_REGISTRY_HOST must be ghcr.io when using built-in GITHUB_TOKEN" >&2
+            exit 1
+          }
+          : "${GHCR_USERNAME:?missing GitHub actor for GHCR login}"
+          : "${GHCR_TOKEN:?missing built-in GITHUB_TOKEN for GHCR login}"
           [[ "${IMAGE_PREFIX}" != */ ]] || IMAGE_PREFIX="${IMAGE_PREFIX%/}"
 
-          echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY_HOST" --username "$REGISTRY_USERNAME" --password-stdin >/dev/null
+          echo "$GHCR_TOKEN" | docker login "$REGISTRY_HOST" --username "$GHCR_USERNAME" --password-stdin >/dev/null
 
           release_env="$RUNNER_TEMP/release.env"
           : > "$release_env"
@@ -209,7 +216,7 @@ jobs:
           chmod 755 "$deploy_dir/observability/textfile"
           REMOTE
 
-          scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
+          scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/docker-compose.r2.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
           scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
           scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
           scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
