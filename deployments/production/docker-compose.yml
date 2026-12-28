@@ -238,7 +238,9 @@ services:
       start_period: 15s
     stop_grace_period: 20s
     logging: *prod-logging
-    networks: [backend]
+    # backend serves postgres/redis/agent-runtime/web; egress provides the
+    # non-internal route R2 object storage needs for its startup/loop probe.
+    networks: [backend, egress]
 
   knowledge-worker:
     image: ${API_IMAGE:?set API_IMAGE}
@@ -270,7 +272,9 @@ services:
       start_period: 10s
     stop_grace_period: 60s
     logging: *prod-logging
-    networks: [backend]
+    # backend serves postgres/migrate; egress provides the non-internal route
+    # R2 object storage needs for the worker's mandatory probe.
+    networks: [backend, egress]
 
   knowledge-embedding-worker:
     image: ${API_IMAGE:?set API_IMAGE}
@@ -457,7 +461,9 @@ services:
   # network, are digest pinned, unpublished, and rotate logs via x-prod-logging.
   # Only alertmanager and blackbox-exporter also join the dedicated non-internal
   # egress bridge: alertmanager needs outbound SMTP and blackbox-exporter needs
-  # a host-gateway route for the public TLS probe. No other service joins egress.
+  # a host-gateway route for the public TLS probe. api and knowledge-worker also
+  # join egress for the mandatory R2 object-storage probe and API egress; no
+  # other service joins egress (see `networks:` at the bottom of this file).
   # Prometheus and Alertmanager use ephemeral container storage (no new named
   # volume, no change to WS2 backup scope); textfile metrics are a read-only host
   # bind mount written by the WS5 backup hook/wrapper. See OBSERVABILITY.md.
@@ -660,6 +666,10 @@ networks:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-backend"
     driver: bridge
     internal: true
+  # Non-internal bridge for services that need outbound internet: alertmanager
+  # (Gmail SMTP), blackbox-exporter (public TLS probe via host-gateway), and
+  # api + knowledge-worker (R2 knowledge object storage). Membership is pinned
+  # by validate-production.sh. Never add a published port to this network.
   egress:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-egress"
     driver: bridge

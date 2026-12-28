@@ -73,9 +73,11 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    an internal bridge network (`internal: true`) carrying PostgreSQL, Redis,
    API, workers, migrations, bootstrap, recovery, and the backend side of
    web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached
-   only to `alertmanager` (outbound email SMTP) and `blackbox-exporter`
-   (host-gateway path for the public TLS probe); it does not carry PostgreSQL,
-   Redis, API, ADK, WAHA, Prometheus, or node-exporter. All observability
+   to `alertmanager` (outbound email SMTP), `blackbox-exporter` (host-gateway
+   path for the public TLS probe), and `api` + `knowledge-worker` (R2
+   knowledge object-storage probe/egress); it does not carry PostgreSQL,
+   Redis, `migrate`, `auth-migrate`, `knowledge-embedding-worker`,
+   `whatsapp-worker`, WAHA, Prometheus, or node-exporter. All observability
    services still publish no host ports, and no service on `backend` publishes
    a port.
  - **Trusted proxies and ingress identity:** Caddy trusts only the
@@ -140,7 +142,7 @@ in GitHub repository/environment configuration:
 | Backup R2 | `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, `BACKUP_R2_PREFIX`, `BACKUP_R2_REGION`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` (root-only backup env, never in production `.env`) | Separate private backup bucket/prefix, distinct from the knowledge bucket, with a static `Object Read & Write` token scoped only to the backup bucket (includes List/Read/Write/Delete needed for retention and verification; no access to the knowledge bucket). Scripts restrict operations to the configured backup prefix. 30-day retention lives in R2; no durable local archive is kept on the VPS. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
 | Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST` (use `ghcr.io`), `PRODUCTION_IMAGE_PREFIX`; built-in `GITHUB_TOKEN` (`packages: write`); workflow-injected `API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`, `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE` | GHCR push uses the workflow-scoped ephemeral `GITHUB_TOKEN` as `github.actor`; no registry PAT secret is required. Only `PRODUCTION_SSH_PRIVATE_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` remain as GitHub deploy secrets. The workflow builds/pushes and records immutable digests for all five application/relay images. |
-| SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. |
+| SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. When a host `nginx.service` owns `80/443` (for example a legacy ingress), the deploy identity also needs non-interactive `sudo -n systemctl` access for `nginx` (`cat`, `is-active`, `is-enabled`, `stop`, `disable`, `enable`, `start`); `ss` must be installed so the cutover can verify port ownership. |
 | Bootstrap profile | `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`, `AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, optional `AUTH_BOOTSTRAP_NAME` | One-time production bootstrap only; set in root-only env for the approved run, then remove/rotate. No local seed is used. |
 | Recovery profile | `AUTH_RECOVERY_TOKEN_SUPPLIED`, `AUTH_RECOVERY_TOKEN_EXPECTED`, `AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA`, `AUTH_RECOVERY_EMAIL`, `AUTH_RECOVERY_OPERATION_ID`, optional `AUTH_RECOVERY_REASON` | Offline owner-approved break-glass MFA recovery only; persist/reuse the same operation UUID only for retry. Never expose this as a public endpoint. |
 
@@ -225,7 +227,12 @@ bash scripts/deploy/validate-production.sh
  `Caddyfile` with Caddy's `validate` adaptor using `--network none`. It does not
  contact any production endpoint and prints no rendered secrets. The Caddy
  validator image defaults to `caddy:2-alpine` and can be overridden with
- `CADDY_VALIDATOR_IMAGE` in CI.
+ `CADDY_VALIDATOR_IMAGE` in CI. Network membership is pinned with negative
+ cases (`api`/`knowledge-worker` must be `backend`+`egress`; no other service
+ may gain `egress`), and `scripts/deploy/test-ingress-cutover.sh` runs
+ fake-docker/fake-systemd cutover tests (phase-1 failure leaves nginx serving,
+ proxy failure restores nginx, success leaves Caddy owning `80/443`, nginx is
+ never started while `80/443` are bound).
 
 Manual read-only preflight on the target (after owner activation approval
 only; never print env values):
@@ -251,9 +258,9 @@ review. Use "Run workflow" with:
 - `operation=release`
 - `candidate_sha=<exact 40-hex master commit SHA>`
 
-It validates the manifest with dummy values, builds and pushes the four app
-images (`API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`,
-`AGENT_RUNTIME_IMAGE`) by exact candidate SHA, resolves their immutable
+ It validates the manifest with dummy values, builds and pushes the five app
+ images (`API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`,
+ `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE`) by exact candidate SHA, resolves their immutable
 `@sha256` digests into a release manifest artifact, and only after environment
 approval uploads the deployment files and manifest to `PRODUCTION_DEPLOY_DIR`
 and runs `deploy-production.sh` over SSH. The workflow summary/artifact records
@@ -270,17 +277,48 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
   /owner/production/dir/releases/<candidate-sha>.env
 ```
 
-The deploy script:
+ The deploy script:
 
 1. refuses without `CONFIRM_PRODUCTION_DEPLOY=1` and checks all image references
    are immutable digests;
 2. validates the composed config and pulls the exact digest images;
-3. runs `docker compose up -d --wait --wait-timeout 600` (which runs
-   `migrate` and `auth-migrate` one-shot dependencies before API/web);
-4. on success saves the release as `releases/current.env` and retains the
+3. **phase 1 (current ingress keeps serving):** runs
+   `docker compose up -d --wait --wait-timeout 600` for every non-profile
+   service except `proxy`, so `migrate` and `auth-migrate` one-shots and all
+   API/web/worker/observability healthchecks run while host nginx (or the
+   active release's Caddy proxy) still owns `80/443`. A failure here never
+   stops host ingress;
+4. **phase 2 (ingress cutover):** immediately before the proxy can bind
+   `80/443`, records host nginx `is-active`/`is-enabled`, stops and disables
+   only `nginx.service`, then runs `docker compose up -d --wait --wait-timeout 600 proxy`.
+   On success the proxy owns `80/443` and host nginx stays stopped and
+   disabled. If the proxy fails or does not end up bound to both `80` and `443`,
+   the recorded nginx state is restored (also by the script EXIT trap on abrupt
+   exit) so public ingress is not left down. Host nginx is never started while
+   any of `80/443` is already bound, and no other host service (for example a
+   legacy host WAHA container on `127.0.0.1:3000`) is touched;
+5. on success saves the release as `releases/current.env` and retains the
    prior `releases/previous.env`;
-5. on failure leaves `current.env` unchanged, attempts automatic rollback to
-   `releases/current.env` if it existed, and exits non-zero.
+6. on failure leaves `current.env` unchanged, attempts automatic rollback to
+   `releases/current.env` if it existed (the rollback applies the same two-phase
+   cutover and leaves the last active ingress path serving), and exits non-zero.
+
+Host ingress ownership notes:
+
+- The prior checklist wording "wait for Compose `proxy` to be healthy, then stop
+  host nginx" is impossible: the proxy publishes `80:80`/`443:443`, so it cannot
+  become healthy while host nginx holds those ports. The two-phase deploy above
+  is the supported order: non-proxy services healthy → stop+disable host nginx
+  → start proxy → proxy healthy owns `80/443`.
+- Host nginx may serve other vhosts (for example the legacy WAHA hostname).
+  Disabling host nginx on success stops those vhosts too: migrate them to the
+  Compose Caddy proxy or retire them under separate owner approval **before**
+  the cutover. The deploy never stops or removes a legacy WAHA container.
+- `api` and `knowledge-worker` join the non-internal `egress` network for R2
+  object storage (they stay on `backend` for internal dependencies);
+  `alertmanager` (SMTP) and `blackbox-exporter` (public TLS probe via
+  host-gateway) are the only other egress members. `validate-production.sh`
+  pins that membership.
 
 **First production bootstrap (no local seed):**
 

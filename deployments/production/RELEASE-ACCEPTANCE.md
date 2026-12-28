@@ -122,7 +122,7 @@ any Gate 6 action:
 - [ ] WS0–WS8 evidence at exact candidate linked in section 2.
 - [ ] WS2 verified backup available (encrypted, uploaded to separate private R2 backup bucket/prefix, remote checksum verified, bounded local staging cleaned, restore drill PASS; live R2 credentials/smoke owner-approved separately).
 - [ ] WS3 migration 000016 rehearsal PASS and maintenance window agreed.
-- [ ] DNS/TLS, firewall/SSH, runtime secrets, registry, and GitHub `production` environment prerequisites from [`README.md`](README.md) satisfied by owner.
+- [ ] DNS/TLS, firewall/SSH, runtime secrets, registry, and GitHub `production` environment prerequisites from [`README.md`](README.md) satisfied by owner, including deploy-identity `sudo -n systemctl` access for host nginx when a host `nginx.service` owns `80/443` and a decision on any other host-nginx vhosts (for example the legacy WAHA hostname) before host nginx is disabled.
 - [ ] WS5 alert channel and named owner ready; WS6 dead-letter procedure ready.
 - [ ] Live smoke approval or written waivers per area (section 3/7) recorded.
 - [ ] Rollback plan, rollback owner, and stop triggers recorded (section 3/5).
@@ -132,11 +132,12 @@ do not improvise untested commands):
 
 1. Confirm exact candidate SHA, owner Gate 6 record, and section 4 checklist.
 2. Confirm recent verified WS2 backup in the separate private R2 backup bucket/prefix and stop writers/proxy per WS3 maintenance window; verify backup `backup_run_id` and `r2_verified=1`.
-3. Apply the release via the protected `.github/workflows/production-release.yml` (`operation=release`, `candidate_sha=<SHA>`) or `scripts/deploy/deploy-production.sh` with the immutable release manifest; the compose dependencies run `migrate` (16) then `auth-migrate` one-shots before API/web.
-4. Bring up API, workers, ADK, web, and observability exactly as defined in [`docker-compose.yml`](docker-compose.yml) plus [`docker-compose.r2.yml`](docker-compose.r2.yml) when `KNOWLEDGE_STORAGE_DRIVER=r2` (deploy scripts select the overlay automatically); no build contexts, no test harness, no local seed, and no `knowledgedata` local volume in R2 mode.
-5. Post-deploy checks (sanitized evidence only): API `/health/live` and `/health/ready`, web `/api/health/live` and `/api/health/ready` (`/api/health` is a compatibility alias only), ADK `/health/live` and `/health/ready`; auth sign-in, TOTP MFA, admin read surfaces; monitoring targets and alert delivery; queue age and dead-letter state; secret/log scan per [`OBSERVABILITY.md`](OBSERVABILITY.md) and `scripts/observability/scan-logs.sh`.
-6. First production bootstrap/recovery only through `scripts/deploy/run-production-job.sh` with the owner-approved profile; no local seed or test capture.
-7. Only after the deploy is verified: run the bounded live smoke from section 3 if approved. Any failure stops smoke, triggers rollback per section 5, and Gate 6 remains closed.
+3. Apply the release via the protected `.github/workflows/production-release.yml` (`operation=release`, `candidate_sha=<SHA>`) or `scripts/deploy/deploy-production.sh` with the immutable release manifest; the deploy script starts every non-proxy service (including `migrate` (16) then `auth-migrate` one-shots) while the current ingress still serves.
+4. Bring up API, workers, ADK, web, and observability exactly as defined in [`docker-compose.yml`](docker-compose.yml) plus [`docker-compose.r2.yml`](docker-compose.r2.yml) when `KNOWLEDGE_STORAGE_DRIVER=r2` (deploy scripts select the overlay automatically); no build contexts, no test harness, no local seed, and no `knowledgedata` local volume in R2 mode. `api` and `knowledge-worker` stay on `backend` and join non-internal `egress` so the R2 object-storage probe can reach the internet.
+5. Ingress cutover (handled by the deploy script, not manually): only when every non-proxy service is healthy, host `nginx.service` is recorded, stopped, and disabled immediately before `proxy` is started so Compose Caddy can bind `80/443`. On success Caddy owns `80/443` and host nginx stays stopped/disabled. A failure before Caddy owns both ports restores the recorded nginx state (EXIT trap included) and does not start nginx while `80/443` are bound. Do not use the old order "wait for proxy healthy, then stop nginx" — the proxy cannot bind while nginx holds the ports.
+6. Post-deploy checks (sanitized evidence only): API `/health/live` and `/health/ready`, web `/api/health/live` and `/api/health/ready` (`/api/health` is a compatibility alias only), ADK `/health/live` and `/health/ready`; auth sign-in, TOTP MFA, admin read surfaces; monitoring targets and alert delivery; queue age and dead-letter state; secret/log scan per [`OBSERVABILITY.md`](OBSERVABILITY.md) and `scripts/observability/scan-logs.sh`.
+7. First production bootstrap/recovery only through `scripts/deploy/run-production-job.sh` with the owner-approved profile; no local seed or test capture.
+8. Only after the deploy is verified: run the bounded live smoke from section 3 if approved. Any failure stops smoke, triggers rollback per section 5, and Gate 6 remains closed.
 
 ## 5. Rollback and recovery references and policy
 

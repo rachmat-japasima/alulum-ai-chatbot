@@ -17,8 +17,9 @@ owner inputs, and activation procedure.
   using `request_id`/`trace_id` without exporting sensitive content.
 - Keep observability internal-only with no public monitor ports and keep
   non-authoritative dependencies (Redis) from blocking auth-first
-  startup/readiness. Only `alertmanager` and `blackbox-exporter` get an
-  explicit outbound `egress` network.
+  startup/readiness. `alertmanager` and `blackbox-exporter` get an explicit
+  outbound `egress` network, and `api`/`knowledge-worker` join `egress` for R2
+  knowledge object storage (see `deployments/production/README.md`).
 - Support recovery from container/VPS restart, backup failure, dirty migration,
   and prior-image rollback with owner approval.
 
@@ -53,9 +54,11 @@ owner inputs, and activation procedure.
   diagnostics publicly.
 - **Observability:** Prometheus, Alertmanager, node-exporter, and
   blackbox-exporter run on the internal `backend` network with no host ports;
-  `backend` stays `internal: true`. Only Alertmanager (outbound SMTP) and
-  blackbox-exporter (host-gateway TLS probe route) also join a dedicated
-  non-internal `egress` bridge; Postgres, Redis, API, ADK, WAHA, and
+  `backend` stays `internal: true`. Alertmanager (outbound SMTP) and
+  blackbox-exporter (host-gateway TLS probe route) join a dedicated
+  non-internal `egress` bridge, as do `api` and `knowledge-worker` for R2
+  knowledge object storage; Postgres, Redis, `migrate`, `auth-migrate`,
+  `knowledge-embedding-worker`, `whatsapp-worker`, ADK, WAHA, and
   node-exporter do not join `egress`, and blackbox does not join the public
   `edge` network. Caddy denies public `/internal` and `/internal/*`.
 

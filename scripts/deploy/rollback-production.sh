@@ -34,7 +34,17 @@ validate_release_manifest "$PREVIOUS"
 CURRENT_SHA="$(env_value "$CURRENT" RELEASE_CANDIDATE_SHA)"
 TARGET_SHA="$(env_value "$PREVIOUS" RELEASE_CANDIDATE_SHA)"
 WORK="$(mktemp -d "$DEPLOY_DIR/releases/.rollback.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+# Safety net: if the script exits while host nginx is stopped for the ingress
+# cutover (SIGINT, unexpected error), restore nginx unless the Compose proxy
+# already owns 80/443.
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  ingress_cutover_restore >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap cleanup EXIT
 chmod 700 "$WORK"
 MERGED="$WORK/previous.env"
 
