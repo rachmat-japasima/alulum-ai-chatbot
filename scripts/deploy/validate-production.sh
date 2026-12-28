@@ -514,7 +514,7 @@ assert_compose_shape() {
   ((.services["blackbox-exporter"].command | join(" ")) | contains("__PRODUCTION_HOSTNAME__")) and
   ((.services["blackbox-exporter"].command | join(" ")) | contains("PRODUCTION_HOSTNAME")) and
   (.services["blackbox-exporter"].environment.PRODUCTION_HOSTNAME == "app.dummy.invalid") and
-  ((.services["blackbox-exporter"].extra_hosts | join(" ")) | contains("proxy:host-gateway")) and
+  ((.services["blackbox-exporter"].extra_hosts | join(" ")) | test("proxy[:=]host-gateway")) and
   (.volumes | keys | sort) == $expected_volumes and
   (.services.api.environment.KNOWLEDGE_STORAGE_DRIVER == $driver) and
   (.services["knowledge-worker"].environment.KNOWLEDGE_STORAGE_DRIVER == $driver) and
