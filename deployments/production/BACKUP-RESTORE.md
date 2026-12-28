@@ -82,6 +82,14 @@ provider, WAHA, email, DNS, or production changes.
 | Knowledge files (`knowledgedata`) | `knowledgedata.tar.gz.enc` only for `fs`; **excluded for `r2`** | `fs`: fresh volume, preserve ownership, require all files `65532:65532`. `r2`: target must also use `r2` and no `knowledgedata` volume is created; knowledge objects live in private R2 and are not part of the backup archive. |
 | Metadata | `manifest.json.enc` + `manifest.json.enc.sha256` | Encrypted manifest records postgres/volumes/artifacts driver/Redis policy; checksum verified before decrypt |
 
+The legacy host WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is
+outside the production Compose project and is not part of this backup/restore
+scope. The ingress cutover only adds a non-persistent edge-network attachment
+(`--alias legacy-waha`) so the Compose Caddy proxy can reach it, and removes
+that attachment when a failed cutover restores host nginx; it never changes
+the legacy container's env, volumes, or session. Backup and restore never touch
+the legacy container, its network attachment, or host nginx.
+
 ## Encryption, upload, verification, and retention
 
 - **Local staging:** `backup.sh` writes only encrypted files and the checksum
@@ -304,6 +312,13 @@ Post-restore verification:
 
 ## Failure, rollback, and retention behavior
 
+- **Ingress cutover rollback (WS1):** `scripts/deploy/rollback-production.sh`
+  restores `releases/previous.env` through the same two-phase cutover and
+  legacy WAHA preflight; over an already-cut-over Caddy ingress it keeps the
+  existing `legacy-waha` edge attachment and leaves host nginx untouched, and
+  a failed cutover restores host nginx and detaches any alias it attached. It
+  never removes volumes, never touches the legacy host WAHA container's env,
+  volumes, or session, and never changes production data automatically.
 - **No partial restore:** manifest/artifact checksum mismatch, wrong run id,
   missing `--from-r2` object, driver mismatch, or in-place restore aborts
   before touching target state; the failure hook is invoked and temporary

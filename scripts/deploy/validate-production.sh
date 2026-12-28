@@ -95,6 +95,8 @@ DUMMY_DIGEST="$(printf 'a%.0s' {1..64})"
 cat > "$ENV_FILE" <<EOF
 PRODUCTION_PROJECT=dummy-production
 PRODUCTION_HOSTNAME=app.dummy.invalid
+WAHA_LEGACY_HOSTNAME=waha.dummy.invalid
+LEGACY_WAHA_CONTAINER=waha
 BETTER_AUTH_URL=https://app.dummy.invalid
 ACME_EMAIL=owner@dummy.invalid
 CADDY_TRUSTED_PROXIES=127.0.0.1/32
@@ -176,9 +178,46 @@ chmod 600 "$R2_ENV_FILE"
 validate_base_env "$ENV_FILE" >/dev/null
 validate_base_env "$R2_ENV_FILE" >/dev/null
 
+# Legacy WAHA preservation contract: required non-secret hostname distinct from
+# PRODUCTION_HOSTNAME, plus a non-secret container name with default `waha`.
+# Missing/placeholder/malformed/duplicate values fail closed.
+check_bad_legacy_waha_env() {
+  local name="$1" key="$2" value="$3"
+  local bad_file="$TMP/bad-legacy-${name}.env" bad_out="$TMP/bad-legacy-${name}.out"
+  grep -Ev "^${key}=" "$ENV_FILE" > "$bad_file"
+  if [ -n "$value" ]; then
+    printf '%s=%s\n' "$key" "$value" >> "$bad_file"
+  fi
+  chmod 600 "$bad_file"
+  set +e
+  ( validate_legacy_waha_env "$bad_file" ) >"$bad_out" 2>&1
+  local bad_status=$?
+  set -e
+  if [ "$bad_status" -eq 0 ]; then
+    fail "invalid legacy WAHA configuration accepted: $name"
+  fi
+}
+check_bad_legacy_waha_env missing_hostname WAHA_LEGACY_HOSTNAME ""
+check_bad_legacy_waha_env placeholder_hostname WAHA_LEGACY_HOSTNAME __OWNER_LEGACY_WAHA_HOSTNAME__
+check_bad_legacy_waha_env duplicate_hostname WAHA_LEGACY_HOSTNAME app.dummy.invalid
+check_bad_legacy_waha_env scheme_hostname WAHA_LEGACY_HOSTNAME https://waha.dummy.invalid
+check_bad_legacy_waha_env path_hostname WAHA_LEGACY_HOSTNAME waha.dummy.invalid/path
+check_bad_legacy_waha_env underscore_hostname WAHA_LEGACY_HOSTNAME waha_dummy.invalid
+check_bad_legacy_waha_env single_label_hostname WAHA_LEGACY_HOSTNAME waha
+check_bad_legacy_waha_env placeholder_container LEGACY_WAHA_CONTAINER __OWNER_LEGACY_WAHA_CONTAINER__
+check_bad_legacy_waha_env bad_container LEGACY_WAHA_CONTAINER 'bad container'
+# Default `waha` remains accepted when LEGACY_WAHA_CONTAINER is absent.
+DEFAULT_LEGACY_ENV="$TMP/default-legacy.env"
+grep -Ev '^LEGACY_WAHA_CONTAINER=' "$ENV_FILE" > "$DEFAULT_LEGACY_ENV"
+chmod 600 "$DEFAULT_LEGACY_ENV"
+( validate_legacy_waha_env "$DEFAULT_LEGACY_ENV" ) >/dev/null \
+  || fail "LEGACY_WAHA_CONTAINER default waha was rejected"
+rm -f "$DEFAULT_LEGACY_ENV"
+
 # Every required placeholder must remain documented in the example file.
 required_names=(
-  PRODUCTION_PROJECT PRODUCTION_HOSTNAME BETTER_AUTH_URL ACME_EMAIL
+  PRODUCTION_PROJECT PRODUCTION_HOSTNAME WAHA_LEGACY_HOSTNAME
+  LEGACY_WAHA_CONTAINER BETTER_AUTH_URL ACME_EMAIL
   CADDY_TRUSTED_PROXIES AUTH_TRUSTED_PROXIES
    CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
   PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE
@@ -197,6 +236,19 @@ required_names=(
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
 done
+for doc in "$ROOT/deployments/production/README.md" \
+  "$ROOT/deployments/production/RELEASE-ACCEPTANCE.md"; do
+  grep -Fq 'WAHA_LEGACY_HOSTNAME' "$doc" \
+    || fail "$doc is missing the legacy WAHA hostname contract"
+  grep -Fq 'legacy-waha' "$doc" \
+    || fail "$doc is missing the legacy-waha edge alias contract"
+  grep -Fq 'LEGACY_WAHA_CONTAINER' "$doc" \
+    || fail "$doc is missing the legacy WAHA container contract"
+done
+grep -Fq 'legacy-waha' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  || fail "BACKUP-RESTORE.md is missing the legacy WAHA cutover note"
+grep -Fq 'LEGACY_WAHA_CONTAINER' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  || fail "BACKUP-RESTORE.md is missing the legacy WAHA container note"
 for name in \
   BACKUP_STAGING_DIR BACKUP_STAGING_MAX_BYTES BACKUP_ENCRYPTION_KEY_FILE \
   BACKUP_R2_ENDPOINT BACKUP_R2_BUCKET BACKUP_R2_PREFIX BACKUP_R2_REGION \
@@ -327,6 +379,16 @@ fi
 
 # Compose syntax and rendered shape. Never print the rendered environment.
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
+# The Caddy legacy WAHA hostname is required with no default: rendering the
+# manifest without it must fail closed.
+MISSING_LEGACY_ENV="$TMP/missing-legacy-hostname.env"
+grep -Ev '^WAHA_LEGACY_HOSTNAME=' "$ENV_FILE" > "$MISSING_LEGACY_ENV"
+chmod 600 "$MISSING_LEGACY_ENV"
+if docker compose -f "$COMPOSE_FILE" --env-file "$MISSING_LEGACY_ENV" config --quiet >/dev/null 2>&1; then
+  fail "compose rendered without WAHA_LEGACY_HOSTNAME (must fail closed)"
+fi
+rm -f "$MISSING_LEGACY_ENV"
+echo "PASS: compose render fails closed when WAHA_LEGACY_HOSTNAME is missing"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > "$RENDERED"
 docker compose -f "$COMPOSE_FILE" --profile bootstrap --profile recovery \
   --env-file "$ENV_FILE" config --format json > "$RENDERED_ALL"
@@ -453,6 +515,11 @@ compose_shape_jq() {
   (.services.web.environment | has("AUTH_EMAIL_TEST_CAPTURE_PATH") | not) and
   (.services.proxy.environment.CADDY_TRUSTED_PROXIES != "") and
   (.services.proxy.environment.AUTH_INGRESS_SECRET != "") and
+  (.services.proxy.environment.WAHA_LEGACY_HOSTNAME == "waha.dummy.invalid") and
+  (.services.proxy.environment | has("LEGACY_WAHA_CONTAINER") | not) and
+  ([.services | to_entries[] | select(.key != "proxy") |
+    (.value.environment // {}) | keys[] |
+    select(test("^(WAHA_LEGACY_HOSTNAME|LEGACY_WAHA_CONTAINER)$"))] | length) == 0 and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
@@ -605,6 +672,21 @@ check_bad_network_case "unexpected embedding-worker egress membership" '.service
 check_bad_network_case "unexpected web egress membership" '.services.web.networks = {"edge": {"ipv4_address": "172.30.0.6"}, "backend": null, "egress": null}'
 check_bad_network_case "egress network made internal" '.networks.egress.internal = true'
 
+# Legacy WAHA preservation shape negative cases: the legacy hostname env is
+# proxy-only and must remain present in the rendered proxy environment.
+COMPOSE_NEG="$TMP/compose-negative.json"
+check_bad_compose_case() {
+  local name="$1" filter="$2"
+  jq "$filter" "$RENDERED" > "$COMPOSE_NEG"
+  if compose_shape_jq "$COMPOSE_NEG" fs "$FS_VOLUMES"; then
+    fail "compose shape contract accepted negative legacy WAHA case: $name"
+  fi
+  echo "PASS: compose shape contract rejected negative legacy WAHA case: $name"
+}
+check_bad_compose_case "proxy missing legacy WAHA hostname" 'del(.services.proxy.environment.WAHA_LEGACY_HOSTNAME)'
+check_bad_compose_case "legacy hostname leaked into web env" '.services.web.environment.WAHA_LEGACY_HOSTNAME = "waha.dummy.invalid"'
+check_bad_compose_case "legacy container name leaked into proxy env" '.services.proxy.environment.LEGACY_WAHA_CONTAINER = "waha"'
+
 jq -e '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
@@ -646,12 +728,30 @@ for required in \
   'handle /_email/send' \
   'uri strip_prefix /_email' \
   'reverse_proxy email-relay:8081' \
+  'reverse_proxy web:3000' \
   'header_up -X-Alulum-Ingress-Secret' \
   'header_up X-Alulum-Ingress-Secret {$AUTH_INGRESS_SECRET}' \
   'header_up -X-Alulum-Client-IP' \
-  'header_up X-Alulum-Client-IP {client_ip}'; do
+  'header_up X-Alulum-Client-IP {client_ip}' \
+  'https://{$WAHA_LEGACY_HOSTNAME}' \
+  'reverse_proxy legacy-waha:3000' \
+  'max_size 64MiB'; do
   grep -Fq -- "$required" "$CADDYFILE" || fail "Caddyfile is missing required directive: $required"
 done
+# The legacy WAHA upstream must use the unique edge alias (never the ambiguous
+# `waha` hostname owned by the production Compose waha service), and the legacy
+# site block must not receive the chat ingress secret or bypass WAHA auth.
+if grep -Eq 'reverse_proxy[[:space:]]+waha:' "$CADDYFILE"; then
+  fail "Caddyfile must reverse_proxy the unique legacy-waha alias, not waha"
+fi
+legacy_block="$(awk '/^https:\/\/\{\$WAHA_LEGACY_HOSTNAME\}/{inside=1; print; next} inside && /^}/{print; exit} inside{print}' "$CADDYFILE")"
+[ -n "$legacy_block" ] || fail "Caddyfile is missing the legacy WAHA site block"
+if grep -Fq 'AUTH_INGRESS_SECRET' <<<"$legacy_block"; then
+  fail "legacy WAHA Caddy block must not inject the chat ingress secret"
+fi
+if grep -Eq 'WAHA_DASHBOARD|respond[[:space:]]+/dashboard' <<<"$legacy_block"; then
+  fail "legacy WAHA Caddy block must not enable or special-case the WAHA dashboard"
+fi
 
 # Validate Caddy syntax with dummy values only (no network namespace needed).
 if ! caddy_output="$(docker run --rm --network none --env-file "$ENV_FILE" \
@@ -692,13 +792,20 @@ done
    'ingress_cutover_restore' \
    'release_non_proxy_services' \
    'host_nginx_unit_present' \
-   'host_ports_in_use'; do
+   'host_ports_in_use' \
+   'legacy_waha_preflight' \
+   'legacy_waha_detach' \
+   'LEGACY_WAHA_ALIAS="legacy-waha"' \
+   'docker network connect --alias "$LEGACY_WAHA_ALIAS"' \
+   'docker network disconnect'; do
    grep -Fq -- "$required" "$ROOT/scripts/deploy/production-common.sh" \
      || fail "production-common.sh is missing host ingress cutover helper: $required"
  done
  for script in deploy-production.sh rollback-production.sh; do
    grep -Fq 'ingress_cutover_restore' "$ROOT/scripts/deploy/$script" \
      || fail "$script is missing the ingress cutover EXIT trap restore"
+   grep -Fq 'legacy_waha_detach' "$ROOT/scripts/deploy/$script" \
+     || fail "$script is missing the legacy WAHA cleanup trap"
  done
  grep -Fq 'chmod 644 "$tmp"' \
    "$ROOT/scripts/observability/backup-metrics-lib.sh" \
@@ -889,4 +996,5 @@ done
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
  echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
- echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 7 fake-docker/trap cases)"
+ echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 13 fake-docker/trap/rollback/no-nginx/detach-failure cases)"
+ echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"

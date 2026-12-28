@@ -59,6 +59,11 @@ services:
     restart: unless-stopped
     environment:
       PRODUCTION_HOSTNAME: ${PRODUCTION_HOSTNAME:?set PRODUCTION_HOSTNAME}
+      # Legacy host WAHA hostname preserved by Caddy during the ingress
+      # cutover; required and validated (no default; never equals
+      # PRODUCTION_HOSTNAME). The legacy WAHA container is attached to the
+      # edge network at deploy time with the unique alias `legacy-waha`.
+      WAHA_LEGACY_HOSTNAME: ${WAHA_LEGACY_HOSTNAME:?set WAHA_LEGACY_HOSTNAME}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
       CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:?set CADDY_TRUSTED_PROXIES}
       AUTH_INGRESS_SECRET: ${AUTH_INGRESS_SECRET:?set AUTH_INGRESS_SECRET}
