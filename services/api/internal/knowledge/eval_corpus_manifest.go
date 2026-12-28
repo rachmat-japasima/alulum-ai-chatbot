@@ -115,13 +115,15 @@ type EvalVectorCacheQuery struct {
 }
 
 type EvalCorpusConstants struct {
-	RRFK                int   `json:"rrf_k"`
-	CandidatePool       int   `json:"candidate_pool"`
-	MaxResults          int   `json:"max_results"`
-	ExpectedDimensions  int   `json:"expected_dimensions"`
-	HNSWEFSearch        int   `json:"hnsw_ef_search"`
-	VectorBudgetMS      int64 `json:"vector_budget_ms"`
-	BootstrapIterations int   `json:"bootstrap_iterations"`
+	RRFK                int     `json:"rrf_k"`
+	RRFFTSWeight        float64 `json:"rrf_fts_weight"`
+	RRFVectorWeight     float64 `json:"rrf_vector_weight"`
+	CandidatePool       int     `json:"candidate_pool"`
+	MaxResults          int     `json:"max_results"`
+	ExpectedDimensions  int     `json:"expected_dimensions"`
+	HNSWEFSearch        int     `json:"hnsw_ef_search"`
+	VectorBudgetMS      int64   `json:"vector_budget_ms"`
+	BootstrapIterations int     `json:"bootstrap_iterations"`
 }
 
 type EvalCorpusConfidenceInterval struct {
@@ -154,22 +156,25 @@ type EvalCorpusLatency struct {
 }
 
 type EvalCorpusQuestionReport struct {
-	ID               string    `json:"id"`
-	Split            string    `json:"split"`
-	Bucket           string    `json:"bucket"`
-	ExpectedOutcome  string    `json:"expected_outcome"`
-	Mode             string    `json:"mode"`
-	RetrievalPath    string    `json:"retrieval_path"`
-	RetrievalOutcome string    `json:"retrieval_outcome"`
-	ReturnedChunkIDs []string  `json:"returned_chunk_ids"`
-	Ranks            []int     `json:"ranks"`
-	Scores           []float64 `json:"scores"`
-	Empty            bool      `json:"empty"`
-	RecallAt5        float64   `json:"recall_at_5"`
-	ReciprocalRank   float64   `json:"reciprocal_rank"`
-	NDCGAt5          float64   `json:"ndcg_at_5"`
-	LeakageViolation bool      `json:"leakage_violation"`
-	LatencyMS        float64   `json:"latency_ms"`
+	ID                string    `json:"id"`
+	Split             string    `json:"split"`
+	Bucket            string    `json:"bucket"`
+	ExpectedOutcome   string    `json:"expected_outcome"`
+	Mode              string    `json:"mode"`
+	RetrievalPath     string    `json:"retrieval_path"`
+	RetrievalOutcome  string    `json:"retrieval_outcome"`
+	ReturnedChunkIDs  []string  `json:"returned_chunk_ids"`
+	Ranks             []int     `json:"ranks"`
+	Scores            []float64 `json:"scores"`
+	Empty             bool      `json:"empty"`
+	RecallAt5         float64   `json:"recall_at_5"`
+	ReciprocalRank    float64   `json:"reciprocal_rank"`
+	NDCGAt5           float64   `json:"ndcg_at_5"`
+	LeakageViolation  bool      `json:"leakage_violation"`
+	VerifierVerdict   string    `json:"verifier_verdict,omitempty"`
+	VerifierOutcome   string    `json:"verifier_outcome,omitempty"`
+	VerifierErrorCode string    `json:"verifier_error_code,omitempty"`
+	LatencyMS         float64   `json:"latency_ms"`
 }
 
 type EvalCorpusModeReport struct {
@@ -251,6 +256,7 @@ type EvalCorpusReport struct {
 	Profiles            []EvalReportProfile    `json:"profiles"`
 	Modes               []EvalCorpusModeReport `json:"modes"`
 	ProviderUsage       []EvalProviderUsage    `json:"provider_usage"`
+	VerifierUsage       []EvalVerifierUsage    `json:"verifier_usage"`
 	ProviderDrift       EvalProviderDrift      `json:"provider_drift"`
 	Notes               []string               `json:"notes"`
 	ReportSHA256        string                 `json:"report_sha256"`

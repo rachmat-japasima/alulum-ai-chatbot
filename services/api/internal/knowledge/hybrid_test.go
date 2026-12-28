@@ -324,3 +324,102 @@ func TestHybridSearchFallbackTimeoutAndFloor(t *testing.T) {
 		t.Fatalf("invalid floor normalized to %v", *distance)
 	}
 }
+
+func TestFuseRRFWeightedOrderingAndValidation(t *testing.T) {
+	idA, idB := uuid.New(), uuid.New()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	fts := []ftsCandidate{{ChunkID: idA, PublishedAt: now, Sequence: 1}, {ChunkID: idB, PublishedAt: now, Sequence: 2}}
+	vec := []vectorCandidate{{ChunkID: idB, PublishedAt: now, Sequence: 2}, {ChunkID: idA, PublishedAt: now, Sequence: 1}}
+
+	equal := FuseRRFWithWeights(fts, vec, 10, DefaultRRFWeights())
+	if len(equal) != 2 || equal[0].ChunkID != idA || equal[1].ChunkID != idB {
+		t.Fatalf("equal-weighted order changed: %+v", equal)
+	}
+	legacy := FuseRRF(fts, vec, 10)
+	if len(legacy) != 2 || legacy[0].ChunkID != equal[0].ChunkID || legacy[0].Score != equal[0].Score {
+		t.Fatalf("default weights changed legacy RRF: legacy=%+v equal=%+v", legacy, equal)
+	}
+
+	vectorHeavy := FuseRRFWithWeights(fts, vec, 10, RRFWeights{FTS: 1, Vector: 3})
+	if len(vectorHeavy) != 2 || vectorHeavy[0].ChunkID != idB || vectorHeavy[1].ChunkID != idA {
+		t.Fatalf("vector-heavy order = %+v", vectorHeavy)
+	}
+	wantB := 1.0/62.0 + 3.0/61.0
+	if diff := vectorHeavy[0].Score - wantB; diff < -1e-12 || diff > 1e-12 {
+		t.Fatalf("vector-heavy score = %v want %v", vectorHeavy[0].Score, wantB)
+	}
+
+	ftsHeavy := FuseRRFWithWeights(fts, vec, 10, RRFWeights{FTS: 3, Vector: 1})
+	if len(ftsHeavy) != 2 || ftsHeavy[0].ChunkID != idA || ftsHeavy[1].ChunkID != idB {
+		t.Fatalf("fts-heavy order = %+v", ftsHeavy)
+	}
+	zero := FuseRRFWithWeights(fts, vec, 10, RRFWeights{FTS: 0, Vector: 0})
+	if len(zero) != 2 || zero[0].Score != 0 || zero[1].Score != 0 || zero[0].ChunkID != idA {
+		t.Fatalf("zero weights = %+v", zero)
+	}
+	for _, invalid := range []RRFWeights{
+		{FTS: -1, Vector: 1}, {FTS: 1, Vector: -0.1},
+	} {
+		if invalid.Validate() == nil {
+			t.Fatalf("negative weights accepted: %+v", invalid)
+		}
+	}
+	invalidFallback := FuseRRFWithWeights(fts, vec, 10, RRFWeights{FTS: -1, Vector: 1})
+	if invalidFallback[0].ChunkID != idA || invalidFallback[1].ChunkID != idB {
+		t.Fatalf("invalid weights did not fall back to defaults: %+v", invalidFallback)
+	}
+}
+
+func TestRuntimeRRFWeightsAlterHybridRankingPredictably(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	idA, idB := uuid.New(), uuid.New()
+	profile := testHybridProfile(embPrimaryID, "voyage", embedding.VoyageLiteModel, embedding.RolePrimary)
+	newStore := func() *fakeHybridStore {
+		return &fakeHybridStore{
+			profiles: []embedding.Profile{profile},
+			fts: []ftsCandidate{
+				{ChunkID: idA, DocumentID: uuid.New(), Title: "A", Content: "a", Score: 0.9, PublishedAt: now, Sequence: 1},
+				{ChunkID: idB, DocumentID: uuid.New(), Title: "B", Content: "b", Score: 0.5, PublishedAt: now, Sequence: 2},
+			},
+			vectors: []vectorCandidate{
+				{ChunkID: idB, Distance: 0.1, PublishedAt: now, Sequence: 2},
+				{ChunkID: idA, Distance: 0.2, PublishedAt: now, Sequence: 1},
+			},
+			rows: []Result{
+				{ChunkID: idA, DocumentID: uuid.New(), Title: "A", Content: "a"},
+				{ChunkID: idB, DocumentID: uuid.New(), Title: "B", Content: "b"},
+			},
+		}
+	}
+	providers := embedding.NewFakeProviders(map[string]embedding.Embedder{
+		embPrimaryID: &embedding.FakeEmbedder{ProfileValue: profile, Query: func(context.Context, string) ([]float32, error) {
+			return constantVector(), nil
+		}},
+	})
+	search := func(weights *RRFWeights) []Result {
+		service := NewServiceWithOptions(newStore(), nil, ServiceOptions{
+			EmbeddingEnabled: true, VectorBudget: time.Second, Providers: providers, RRFWeights: weights,
+		})
+		results, err := service.searchScoped(context.Background(), uuid.New(), "query", 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return results
+	}
+
+	defaultResults := search(nil)
+	if len(defaultResults) != 2 || defaultResults[0].ChunkID != idA || defaultResults[1].ChunkID != idB {
+		t.Fatalf("default RRF ranking changed: %+v", defaultResults)
+	}
+	equalResults := search(&RRFWeights{FTS: 1, Vector: 1})
+	if len(equalResults) != 2 || equalResults[0].ChunkID != defaultResults[0].ChunkID || equalResults[0].Score != defaultResults[0].Score {
+		t.Fatalf("explicit 1/1 weights changed default: %+v vs %+v", equalResults, defaultResults)
+	}
+	vectorHeavy := search(&RRFWeights{FTS: 1, Vector: 3})
+	if len(vectorHeavy) != 2 || vectorHeavy[0].ChunkID != idB || vectorHeavy[1].ChunkID != idA {
+		t.Fatalf("runtime vector-heavy ranking = %+v", vectorHeavy)
+	}
+	if vectorHeavy[0].Score <= defaultResults[0].Score {
+		t.Fatalf("vector-heavy score did not reflect weight: default=%v weighted=%v", defaultResults[0].Score, vectorHeavy[0].Score)
+	}
+}

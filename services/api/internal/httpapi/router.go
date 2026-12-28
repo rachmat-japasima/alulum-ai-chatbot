@@ -51,6 +51,8 @@ type Dependencies struct {
 	StaffAdmin            *staffadmin.Service
 	AdminUsers            *adminusers.Service
 	Monitoring            *monitoring.Service
+	VerifierMetrics       *knowledge.VerifierMetricsRecorder
+	VerifierEnabled       bool
 	KnowledgeIntake       knowledgeIntake
 	ObjectStore           knowledge.ObjectStore
 	KnowledgeServiceToken string
@@ -79,7 +81,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.GET("/health/live", liveHandler)
 	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema))
 
-	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
+	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, verifierMetrics: deps.VerifierMetrics, verifierEnabled: deps.VerifierEnabled, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
 	router.GET("/internal/metrics", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.metrics)
 	intakeHandlers := newKnowledgeHandlers(deps.KnowledgeIntake, deps.ObjectStore, deps.Logger, "")
 	router.POST("/webhooks/whatsapp", handlers.whatsappWebhook)

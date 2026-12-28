@@ -21,6 +21,8 @@ type EmbeddingEvalConfig struct {
 	VoyageAPIBaseURL     string
 	NeuralWattAPIKey     string
 	NeuralWattAPIBaseURL string
+	RRFFTSWeight         float64
+	RRFVectorWeight      float64
 }
 
 // LoadEmbeddingEval loads the fail-closed evaluation guard and provider
@@ -54,6 +56,12 @@ func LoadEmbeddingEval() (EmbeddingEvalConfig, error) {
 		return EmbeddingEvalConfig{}, err
 	}
 	if cfg.ProviderBatch, err = intEnv("KNOWLEDGE_EMBEDDING_BATCH", 16); err != nil {
+		return EmbeddingEvalConfig{}, err
+	}
+	if cfg.RRFFTSWeight, err = weightEnv("KNOWLEDGE_RRF_FTS_WEIGHT", 1.0); err != nil {
+		return EmbeddingEvalConfig{}, err
+	}
+	if cfg.RRFVectorWeight, err = weightEnv("KNOWLEDGE_RRF_VECTOR_WEIGHT", 1.0); err != nil {
 		return EmbeddingEvalConfig{}, err
 	}
 	if cfg.VectorBudget <= 0 || cfg.VectorBudget > 5*time.Second {

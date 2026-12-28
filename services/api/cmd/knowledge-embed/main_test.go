@@ -146,3 +146,35 @@ func TestEvaluateCorpusRejectsFixtureManifestBeforeDatabaseOrProviderUse(t *test
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
+
+func TestEvaluateCorpusRejectsInvalidRRFAndVerifierCacheBeforeDatabaseUse(t *testing.T) {
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_LIVE", "true")
+	t.Setenv("KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL", "")
+	t.Setenv("KNOWLEDGE_RRF_FTS_WEIGHT", "")
+	t.Setenv("KNOWLEDGE_RRF_VECTOR_WEIGHT", "")
+	t.Setenv("VOYAGE_API_KEY", "")
+	t.Setenv("NEURALWATT_API_KEY", "")
+	dir := t.TempDir()
+	manifestPath, _ := writeEvalManifest(t, dir)
+	badCache := filepath.Join(dir, "bad-verifier-cache.json")
+	if err := os.WriteFile(badCache, []byte(`{"cache_version":"1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := [][]string{
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "-1"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "-1"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "-0.5"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "-0.1"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-fts-weight", "NaN"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--rrf-vector-weight", "+Inf"},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--verifier-cache", badCache},
+		{"evaluate-corpus", "--manifest", manifestPath, "--as-of", "2026-06-01", "--verifier-cache", filepath.Join(dir, "missing.json")},
+	}
+	for _, args := range cases {
+		var stdout, stderr bytes.Buffer
+		if err := run(args, &stdout, &stderr); err == nil || stdout.Len() != 0 {
+			t.Fatalf("args %v accepted or wrote stdout: err=%v stdout=%q", args, err, stdout.String())
+		}
+	}
+}
