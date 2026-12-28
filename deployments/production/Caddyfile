@@ -27,6 +27,14 @@ https://{$PRODUCTION_HOSTNAME} {
 	@internal path /internal /internal/*
 	respond @internal 404
 
+	# Permanent auth-email webhook relay. The public URL is
+	# https://{$PRODUCTION_HOSTNAME}/_email/send; only the exact path is proxied
+	# and the /_email prefix is stripped before reaching the relay.
+	handle /_email/send {
+		uri strip_prefix /_email
+		reverse_proxy email-relay:8081
+	}
+
 	reverse_proxy web:3000 {
 		# Overwrite, never append, browser-supplied ingress identity headers.
 		header_up -X-Alulum-Ingress-Secret

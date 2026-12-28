@@ -140,6 +140,7 @@ jobs:
           build_and_push WEB_IMAGE web apps/web apps/web/Dockerfile runner
           build_and_push WEB_TOOLS_IMAGE web-tools apps/web apps/web/Dockerfile tools
           build_and_push AGENT_RUNTIME_IMAGE agent-runtime services/agent-runtime services/agent-runtime/Dockerfile
+          build_and_push EMAIL_RELAY_IMAGE email-relay deployments/production/email-relay deployments/production/email-relay/Dockerfile
 
           (
             # shellcheck source=scripts/deploy/production-common.sh

@@ -40,7 +40,7 @@ Satu monorepo, tetapi build dan deployment per service. Perubahan frontend tidak
 
 ## 5. Secrets
 
-GitHub Actions stores only deployment credentials as secrets; the production workflow pushes application images to GHCR with the ephemeral built-in `GITHUB_TOKEN` and `packages: write` permission, so a registry PAT is not required. Runtime secrets should be provisioned securely on VPS.
+GitHub Actions stores only deployment credentials as secrets; the production workflow pushes application images and the email-relay image to GHCR with the ephemeral built-in `GITHUB_TOKEN` and `packages: write` permission, so a registry PAT is not required. Runtime secrets should be provisioned securely on VPS.
 
 Never commit:
 - `.env`

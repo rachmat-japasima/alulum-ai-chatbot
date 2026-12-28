@@ -72,12 +72,50 @@ services:
     depends_on:
       web:
         condition: service_healthy
+      email-relay:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
       interval: 30s
       timeout: 5s
       retries: 5
       start_period: 15s
+    logging: *prod-logging
+    networks:
+      edge:
+        ipv4_address: 172.30.0.2
+
+  # Permanent auth/security email HTTPS webhook relay. Caddy exposes only
+  # /_email/send; the relay validates the bearer secret and sender, allows
+  # arbitrary valid staff recipients, and sends through Gmail STARTTLS using
+  # the root-only ALERT_SMTP_* Gmail credentials. It has no host port and no
+  # dry-run/backdoor switch.
+  email-relay:
+    image: ${EMAIL_RELAY_IMAGE:?set EMAIL_RELAY_IMAGE}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AUTH_EMAIL_WEBHOOK_SECRET: ${AUTH_EMAIL_WEBHOOK_SECRET:?set AUTH_EMAIL_WEBHOOK_SECRET}
+      AUTH_EMAIL_FROM: ${AUTH_EMAIL_FROM:?set AUTH_EMAIL_FROM}
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: "587"
+      SMTP_REQUIRE_TLS: "true"
+      SMTP_USERNAME: ${ALERT_SMTP_USERNAME:?set ALERT_SMTP_USERNAME}
+      SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:?set ALERT_SMTP_PASSWORD}
+      EMAIL_RELAY_PORT: "8081"
+      EMAIL_RELAY_RATE_PER_MINUTE: "30"
+      EMAIL_RELAY_RATE_BURST: "10"
+      EMAIL_RELAY_MAX_CONCURRENT_SENDERS: "2"
+    expose:
+      - "8081"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     logging: *prod-logging
     networks: [edge]
 
@@ -602,6 +640,9 @@ networks:
   edge:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-edge"
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
   backend:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-backend"
     driver: bridge
