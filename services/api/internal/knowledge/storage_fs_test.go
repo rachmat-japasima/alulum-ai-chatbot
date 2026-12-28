@@ -230,6 +230,8 @@ func TestKnowledgeConfigDefaultsAndValidation(t *testing.T) {
 	setKnowledgeConfigBase(t)
 	for _, key := range []string{
 		"KNOWLEDGE_STORAGE_DRIVER", "KNOWLEDGE_STORAGE_LOCAL_ROOT",
+		"KNOWLEDGE_R2_ENDPOINT", "KNOWLEDGE_R2_BUCKET", "KNOWLEDGE_R2_PREFIX", "KNOWLEDGE_R2_REGION",
+		"KNOWLEDGE_R2_ACCESS_KEY_ID", "KNOWLEDGE_R2_SECRET_ACCESS_KEY",
 		"KNOWLEDGE_MAX_FILE_BYTES", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES",
 		"KNOWLEDGE_MAX_EXTRACTION_BYTES", "KNOWLEDGE_MAX_EXTRACTION_RUNES",
 		"KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES", "KNOWLEDGE_MAX_UPLOAD_ATTEMPTS",
@@ -265,7 +267,7 @@ func TestKnowledgeConfigDefaultsAndValidation(t *testing.T) {
 		key   string
 		value string
 	}{
-		{"unknown driver", "KNOWLEDGE_STORAGE_DRIVER", "r2"},
+		{"unknown driver", "KNOWLEDGE_STORAGE_DRIVER", "s3"},
 		{"relative root", "KNOWLEDGE_STORAGE_LOCAL_ROOT", "relative/path"},
 		{"invalid cap", "KNOWLEDGE_MAX_FILE_BYTES", "0"},
 		{"multipart not larger", "KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", "25000000"},

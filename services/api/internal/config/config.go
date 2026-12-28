@@ -48,6 +48,12 @@ type Config struct {
 	JWTClockSkew                       time.Duration
 	KnowledgeStorageDriver             string
 	KnowledgeStorageLocalRoot          string
+	KnowledgeR2Endpoint                string
+	KnowledgeR2Bucket                  string
+	KnowledgeR2Prefix                  string
+	KnowledgeR2Region                  string
+	KnowledgeR2AccessKeyID             string
+	KnowledgeR2SecretAccessKey         string
 	KnowledgeMaxFileBytes              int64
 	KnowledgeMaxMultipartRequestBytes  int64
 	KnowledgeMaxExtractionBytes        int64
@@ -98,34 +104,40 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		Environment:               env("APP_ENV", "development"),
-		HTTPAddr:                  env("HTTP_ADDR", ":8080"),
-		DatabaseURL:               strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		RedisURL:                  env("REDIS_URL", "redis://localhost:6379/0"),
-		LogLevel:                  strings.ToLower(env("LOG_LEVEL", "info")),
-		CORSAllowedOrigins:        splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
-		AgentRuntimeURL:           strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
-		AgentRuntimeToken:         strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
-		KnowledgeServiceToken:     strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
-		DevAuthBearerToken:        strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
-		DevAuthUserID:             strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
-		AuthMode:                  strings.ToLower(env("AUTH_MODE", "disabled")),
-		JWTIssuer:                 strings.TrimSpace(os.Getenv("AUTH_JWT_ISSUER")),
-		JWTAudience:               strings.TrimSpace(os.Getenv("AUTH_JWT_AUDIENCE")),
-		JWTAlgorithm:              strings.TrimSpace(env("AUTH_JWT_ALGORITHM", "EdDSA")),
-		JWKSURL:                   strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
-		KnowledgeStorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
-		KnowledgeStorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
-		VoyageAPIKey:              strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
-		VoyageAPIBaseURL:          strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
-		NeuralWattAPIKey:          strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
-		NeuralWattAPIBaseURL:      strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
-		KnowledgeVerifierProvider: env("KNOWLEDGE_VERIFIER_PROVIDER", "deepseek"),
-		KnowledgeVerifierModel:    strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_MODEL")),
-		KnowledgeVerifierAPIBase:  strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_BASE")),
-		KnowledgeVerifierAPIKey:   strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_KEY")),
-		WAHAWebhookSecret:         strings.TrimSpace(os.Getenv("WAHA_WEBHOOK_SECRET")),
-		WAHASession:               strings.TrimSpace(env("WAHA_SESSION", "default")),
+		Environment:                env("APP_ENV", "development"),
+		HTTPAddr:                   env("HTTP_ADDR", ":8080"),
+		DatabaseURL:                strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		RedisURL:                   env("REDIS_URL", "redis://localhost:6379/0"),
+		LogLevel:                   strings.ToLower(env("LOG_LEVEL", "info")),
+		CORSAllowedOrigins:         splitCSV(env("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
+		AgentRuntimeURL:            strings.TrimSpace(os.Getenv("AGENT_RUNTIME_URL")),
+		AgentRuntimeToken:          strings.TrimSpace(os.Getenv("AGENT_RUNTIME_SERVICE_TOKEN")),
+		KnowledgeServiceToken:      strings.TrimSpace(os.Getenv("AGENT_GO_INTERNAL_TOKEN")),
+		DevAuthBearerToken:         strings.TrimSpace(os.Getenv("AUTH_DEV_BEARER_TOKEN")),
+		DevAuthUserID:              strings.TrimSpace(os.Getenv("AUTH_DEV_USER_ID")),
+		AuthMode:                   strings.ToLower(env("AUTH_MODE", "disabled")),
+		JWTIssuer:                  strings.TrimSpace(os.Getenv("AUTH_JWT_ISSUER")),
+		JWTAudience:                strings.TrimSpace(os.Getenv("AUTH_JWT_AUDIENCE")),
+		JWTAlgorithm:               strings.TrimSpace(env("AUTH_JWT_ALGORITHM", "EdDSA")),
+		JWKSURL:                    strings.TrimSpace(os.Getenv("AUTH_JWT_JWKS_URL")),
+		KnowledgeStorageDriver:     strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
+		KnowledgeStorageLocalRoot:  strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		KnowledgeR2Endpoint:        strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ENDPOINT")),
+		KnowledgeR2Bucket:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_BUCKET")),
+		KnowledgeR2Prefix:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_PREFIX")),
+		KnowledgeR2Region:          strings.TrimSpace(env("KNOWLEDGE_R2_REGION", "auto")),
+		KnowledgeR2AccessKeyID:     strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ACCESS_KEY_ID")),
+		KnowledgeR2SecretAccessKey: strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY")),
+		VoyageAPIKey:               strings.TrimSpace(os.Getenv("VOYAGE_API_KEY")),
+		VoyageAPIBaseURL:           strings.TrimSpace(env("VOYAGE_API_BASE_URL", "https://api.voyageai.com/v1")),
+		NeuralWattAPIKey:           strings.TrimSpace(os.Getenv("NEURALWATT_API_KEY")),
+		NeuralWattAPIBaseURL:       strings.TrimSpace(os.Getenv("NEURALWATT_API_BASE_URL")),
+		KnowledgeVerifierProvider:  env("KNOWLEDGE_VERIFIER_PROVIDER", "deepseek"),
+		KnowledgeVerifierModel:     strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_MODEL")),
+		KnowledgeVerifierAPIBase:   strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_BASE")),
+		KnowledgeVerifierAPIKey:    strings.TrimSpace(os.Getenv("KNOWLEDGE_VERIFIER_API_KEY")),
+		WAHAWebhookSecret:          strings.TrimSpace(os.Getenv("WAHA_WEBHOOK_SECRET")),
+		WAHASession:                strings.TrimSpace(env("WAHA_SESSION", "default")),
 	}
 
 	var err error
@@ -355,11 +367,17 @@ func Load() (Config, error) {
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return Config{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
-	if cfg.KnowledgeStorageDriver != "fs" {
-		return Config{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs")
-	}
-	if !filepath.IsAbs(cfg.KnowledgeStorageLocalRoot) {
-		return Config{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+	switch cfg.KnowledgeStorageDriver {
+	case "fs":
+		if !filepath.IsAbs(cfg.KnowledgeStorageLocalRoot) {
+			return Config{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+		}
+	case "r2":
+		if err := validateR2StorageConfig(cfg.KnowledgeR2Endpoint, cfg.KnowledgeR2Bucket, cfg.KnowledgeR2Prefix, cfg.KnowledgeR2Region, cfg.KnowledgeR2AccessKeyID, cfg.KnowledgeR2SecretAccessKey); err != nil {
+			return Config{}, err
+		}
+	default:
+		return Config{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs or r2")
 	}
 	if cfg.KnowledgeMaxMultipartRequestBytes <= cfg.KnowledgeMaxFileBytes {
 		return Config{}, errors.New("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed KNOWLEDGE_MAX_FILE_BYTES")
