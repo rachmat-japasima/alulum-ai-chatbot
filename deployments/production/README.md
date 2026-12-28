@@ -63,8 +63,13 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   HTTP to HTTPS; certificates live in the `caddy-data` volume, not in git.
  - **Networks:** `edge` is the bridge network used by Caddy and by services that
    need public egress (web, agent-runtime, WAHA, and the internal email-relay
-   service). The `edge` network pins Caddy at fixed address `172.30.0.2/32` on
-   `172.30.0.0/24` so Next.js can trust only the Caddy container. `backend` is
+   service). Every service attached to `edge` uses a unique static IPv4 address
+   on `172.30.0.0/24` (`proxy` `.2`, `email-relay` `.3`, `agent-runtime` `.4`,
+   `waha` `.5`, `web` `.6`) so dependency-ordered Compose startup cannot
+   allocate a dynamic address collision. Caddy remains pinned at
+   `172.30.0.2/32` so Next.js trusts only the Caddy container; validation
+   fails closed on dynamic, duplicate, out-of-subnet, or wrong-subnet edge
+   addresses. `backend` is
    an internal bridge network (`internal: true`) carrying PostgreSQL, Redis,
    API, workers, migrations, bootstrap, recovery, and the backend side of
    web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached

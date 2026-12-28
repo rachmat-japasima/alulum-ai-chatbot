@@ -25,6 +25,45 @@ fail() {
   exit 1
 }
 
+# Edge-network contract: every attached service must have a unique static
+# address in the fixed subnet, with proxy fixed at 172.30.0.2 so
+# AUTH_TRUSTED_PROXIES=172.30.0.2/32 stays accurate. Fail closed on dynamic
+# addresses, duplicates, out-of-subnet values, or a wrong/missing subnet.
+EDGE_NETWORK_CONTRACT_JQ='
+  def ipv4_num:
+    split(".")
+    | if length != 4 or (map(test("^[0-9]{1,3}$")) | any(not)) then null
+      else map(tonumber) as $o
+      | if ($o | all(. >= 0 and . <= 255))
+        then ($o[0]*16777216 + $o[1]*65536 + $o[2]*256 + $o[3])
+        else null end
+      end;
+  def edge_services:
+    [.services | to_entries[] | select((.value.networks // {}) | has("edge"))];
+  def expected_edge_ips:
+    {
+      "agent-runtime": "172.30.0.4",
+      "email-relay": "172.30.0.3",
+      "proxy": "172.30.0.2",
+      "waha": "172.30.0.5",
+      "web": "172.30.0.6"
+    };
+  (.networks.edge != null) and
+  (.networks.edge.ipam.config | type == "array" and length == 1 and .[0].subnet == "172.30.0.0/24") and
+  (edge_services | length) > 0 and
+  (edge_services | all(.value.networks.edge | type == "object")) and
+  (edge_services | all(.value.networks.edge.ipv4_address | type == "string")) and
+  (edge_services | map(.value.networks.edge.ipv4_address | ipv4_num) | all(. != null)) and
+  (edge_services | map(.value.networks.edge.ipv4_address | ipv4_num | . >= 172*16777216 + 30*65536 + 1 and . <= 172*16777216 + 30*65536 + 254) | all) and
+  (edge_services | map(.value.networks.edge.ipv4_address) | length == (unique | length)) and
+  (.services.proxy.networks.edge.ipv4_address == "172.30.0.2") and
+  (edge_services | map({key: .key, value: .value.networks.edge.ipv4_address}) | sort_by(.key) | from_entries) == expected_edge_ips
+'
+assert_edge_network_contract() {
+  local rendered="$1"
+  jq -e "$EDGE_NETWORK_CONTRACT_JQ" "$rendered" >/dev/null
+}
+
 for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP_ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
   "$ROOT/scripts/backup/lib.sh" "$ROOT/scripts/backup/backup.sh" \
   "$ROOT/scripts/backup/restore.sh" "$ROOT/scripts/backup/drill.sh" \
@@ -285,6 +324,28 @@ docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE
 docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE" config --format json > "$RENDERED_R2"
 docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --profile bootstrap --profile recovery \
   --env-file "$R2_ENV_FILE" config --quiet >/dev/null
+
+for edge_config in "$RENDERED" "$RENDERED_R2" "$RENDERED_ALL"; do
+  if ! assert_edge_network_contract "$edge_config"; then
+    fail "edge network contract invalid: every edge service needs a unique static IPv4 in 172.30.0.0/24 with proxy at 172.30.0.2"
+  fi
+done
+
+EDGE_NEG="$TMP/edge-negative.json"
+check_bad_edge_case() {
+  local name="$1" filter="$2"
+  jq "$filter" "$RENDERED" > "$EDGE_NEG"
+  if assert_edge_network_contract "$EDGE_NEG"; then
+    fail "edge network contract accepted negative case: $name"
+  fi
+  echo "PASS: edge network contract rejected negative case: $name"
+}
+check_bad_edge_case "missing static IPv4 address" '.services["email-relay"].networks.edge = {}'
+check_bad_edge_case "duplicate edge IPv4 address" '.services["email-relay"].networks.edge.ipv4_address = "172.30.0.2"'
+check_bad_edge_case "out-of-subnet edge IPv4 address" '.services.web.networks.edge.ipv4_address = "172.30.1.6"'
+check_bad_edge_case "wrong edge subnet" '.networks.edge.ipam.config[0].subnet = "172.31.0.0/24"'
+check_bad_edge_case "missing edge subnet" 'del(.networks.edge.ipam.config)'
+check_bad_edge_case "proxy not 172.30.0.2" '.services.proxy.networks.edge.ipv4_address = "172.30.0.9"'
 
 # Reject a textfile bind target nested under the read-only /host root bind:
 # Docker cannot create/activate a nested mount under a read-only host root and
@@ -748,6 +809,7 @@ done
 
  echo "PASS: production Compose config validated with dummy local values"
  echo "PASS: private services have no published ports; only proxy exposes 80/443"
+ echo "PASS: edge network has unique static IPv4 addresses (proxy .2, email-relay .3, agent-runtime .4, waha .5, web .6); negative edge-IP cases rejected"
  echo "PASS: image references are immutable @sha256 digests; no build contexts"
  echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
  echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
