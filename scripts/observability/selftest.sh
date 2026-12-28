@@ -91,7 +91,7 @@ echo "PASS: render-template SMTP validation, ENVIRON-only rendering, and 0600 ou
 ALERT_VALID="$TMP/alert-valid.env"
 cat > "$ALERT_VALID" <<'EOF'
 ALERT_ONCALL_NAME=Rachmat
-ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_HOST=smtp.gmail.com
 ALERT_SMTP_PORT=587
 ALERT_SMTP_FROM=alerts@dummy.invalid
 ALERT_SMTP_TO=oncall@dummy.invalid
@@ -110,6 +110,14 @@ fi
 sed 's/^ALERT_SMTP_HOST=.*/ALERT_SMTP_HOST=__OWNER_SMTP_HOST__/' "$ALERT_VALID" > "$TMP/alert-placeholder.env"
 if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-placeholder.env" ) >/dev/null 2>&1; then
   fail "production alert validator accepted placeholder SMTP host"
+fi
+sed 's/^ALERT_SMTP_HOST=.*/ALERT_SMTP_HOST=smtp.example.test/' "$ALERT_VALID" > "$TMP/alert-host.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-host.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted non-Gmail SMTP host"
+fi
+sed 's/^ALERT_SMTP_PORT=.*/ALERT_SMTP_PORT=465/' "$ALERT_VALID" > "$TMP/alert-port.env"
+if ( source "$ROOT/scripts/deploy/production-common.sh"; validate_alert_contract "$TMP/alert-port.env" ) >/dev/null 2>&1; then
+  fail "production alert validator accepted non-587 SMTP port"
 fi
 sed 's/^ALERT_SMTP_USERNAME=.*/ALERT_SMTP_USERNAME=selftest$user/' "$ALERT_VALID" > "$TMP/alert-dollar-user.env"
 chmod 600 "$TMP/alert-dollar-user.env"

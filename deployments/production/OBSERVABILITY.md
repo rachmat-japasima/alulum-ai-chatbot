@@ -73,8 +73,8 @@ print the SMTP credentials, recipient address, or rendered config.
 | Input | Format / expectation (values absent) |
 |---|---|
 | `ALERT_ONCALL_NAME` | Simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`. Used in receiver/routing name `owner-email-<name>`. |
-| `ALERT_SMTP_HOST` | Relay hostname or IPv4 only; no scheme, path, or `:port` embedded. |
-| `ALERT_SMTP_PORT` | Numeric TCP port `1..65535`; use a relay port supporting STARTTLS (for example `587`). |
+| `ALERT_SMTP_HOST` | Must be `smtp.gmail.com`: Alertmanager and the permanent email relay share the root-only Gmail credentials, and validation rejects other hosts. |
+| `ALERT_SMTP_PORT` | Must be `587` (STARTTLS): shared with the permanent email relay, and validation rejects other ports (implicit TLS/465 is unsupported). |
 | `ALERT_SMTP_FROM` | Bare sender email address (`name@domain`, no display name). |
 | `ALERT_SMTP_TO` | Bare recipient email address for Rachmat/on-call inbox (`name@domain`). |
 | `ALERT_SMTP_USERNAME` | Relay auth username; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). |
@@ -175,7 +175,7 @@ with `--network none`. Manual equivalent checks:
 # Render templates with dummy values (output stays in a mode-700 temp dir).
 tmp=$(mktemp -d) && chmod 700 "$tmp"
 env ALERT_ONCALL_NAME=owner-oncall-dummy \
-  ALERT_SMTP_HOST=smtp.dummy.invalid ALERT_SMTP_PORT=587 \
+  ALERT_SMTP_HOST=smtp.gmail.com ALERT_SMTP_PORT=587 \
   ALERT_SMTP_FROM=alerts@dummy.invalid ALERT_SMTP_TO=oncall@dummy.invalid \
   ALERT_SMTP_USERNAME=dummy-user ALERT_SMTP_PASSWORD=dummy-pass-not-real \
   ALERT_SMTP_REQUIRE_TLS=true \

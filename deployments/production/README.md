@@ -19,8 +19,14 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   `/var/lib/alulum/knowledge` mount; `docker-compose.yml` plus this overlay is
   the owner-selected R2 production profile.
 - `Caddyfile` — HTTPS reverse proxy with automatic ACME TLS, HSTS and security
-  headers, explicit trusted proxies, ingress header overwrite, and public
-  `/internal/*` denial.
+  headers, explicit trusted proxies, ingress header overwrite, public
+  `/internal/*` denial, and a single public `/_email/send` route to the
+  internal email relay.
+- `email-relay/` — permanent auth/security email HTTPS webhook relay
+  (`relay.py`), deterministic no-network unit tests (`test_relay.py`), and
+  digest-pinned Python image definition (`Dockerfile`). It implements the app
+  `AUTH_EMAIL_WEBHOOK_URL` contract over Gmail STARTTLS using root-only Gmail
+  credentials; it has no dry-run/backdoor flag and never logs request data.
 - `.env.example` — placeholder-only owner input contract. No real hostnames,
   credentials, digests, or generated secrets belong in this repository.
 - `scripts/deploy/validate-production.sh` — static validation using explicit
@@ -56,24 +62,47 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   publish **no host ports**. Caddy terminates HTTPS and automatically redirects
   HTTP to HTTPS; certificates live in the `caddy-data` volume, not in git.
  - **Networks:** `edge` is the bridge network used by Caddy and by services that
-   need public egress (web, agent-runtime, WAHA). `backend` is an internal
-   bridge network (`internal: true`) carrying PostgreSQL, Redis, API, workers,
-   migrations, bootstrap, recovery, and the backend side of web/agent-runtime/
-   WAHA. `egress` is a dedicated non-internal bridge attached only to
-   `alertmanager` (outbound email SMTP) and `blackbox-exporter` (host-gateway
-   path for the public TLS probe); it does not carry PostgreSQL, Redis, API,
-   ADK, WAHA, Prometheus, or node-exporter. All observability services still
-   publish no host ports, and no service on `backend` publishes a port.
-- **Trusted proxies and ingress identity:** Caddy trusts only the
-  owner-supplied `CADDY_TRUSTED_PROXIES` (`trusted_proxies static`), deletes
-  browser-supplied `X-Alulum-Ingress-Secret` / `X-Alulum-Client-IP`, then
-  overwrites them with `AUTH_INGRESS_SECRET` and `{client_ip}`. Next.js trusts
-  only the owner-supplied `AUTH_TRUSTED_PROXIES` list for forwarded client IP
-  handling. `AUTH_INGRESS_SECRET` and `BETTER_AUTH_SECRET` are independent
-  owner-generated secrets.
-- **Public denial:** Caddy returns `404` for `/internal` and `/internal/*`
-  before proxying. The Go API and ADK service remain private; Go `/internal/*`
-  routes still require their service bearer tokens.
+   need public egress (web, agent-runtime, WAHA, and the internal email-relay
+   service). The `edge` network pins Caddy at fixed address `172.30.0.2/32` on
+   `172.30.0.0/24` so Next.js can trust only the Caddy container. `backend` is
+   an internal bridge network (`internal: true`) carrying PostgreSQL, Redis,
+   API, workers, migrations, bootstrap, recovery, and the backend side of
+   web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached
+   only to `alertmanager` (outbound email SMTP) and `blackbox-exporter`
+   (host-gateway path for the public TLS probe); it does not carry PostgreSQL,
+   Redis, API, ADK, WAHA, Prometheus, or node-exporter. All observability
+   services still publish no host ports, and no service on `backend` publishes
+   a port.
+ - **Trusted proxies and ingress identity:** Caddy trusts only the
+   owner-supplied `CADDY_TRUSTED_PROXIES` (`trusted_proxies static`), deletes
+   browser-supplied `X-Alulum-Ingress-Secret` / `X-Alulum-Client-IP`, then
+   overwrites them with `AUTH_INGRESS_SECRET` and `{client_ip}`. With the
+   Cloudflare-proxied hostname, `CADDY_TRUSTED_PROXIES` is the published
+   Cloudflare IPv4/IPv6 CIDR list (space-separated). Next.js trusts only the
+   owner-supplied `AUTH_TRUSTED_PROXIES` list for forwarded client IP handling;
+   it is `172.30.0.2/32` (the pinned Caddy container only, not the whole edge
+   network). `AUTH_INGRESS_SECRET` and `BETTER_AUTH_SECRET` are independent
+   owner-generated secrets.
+ - **Public denial:** Caddy returns `404` for `/internal` and `/internal/*`
+   before proxying. The Go API and ADK service remain private; Go `/internal/*`
+   routes still require their service bearer tokens.
+ - **Permanent email relay:** Caddy publishes only
+   `https://<PRODUCTION_HOSTNAME>/_email/send` (existing hostname path; no new
+   DNS/subdomain required) and strips `/_email` before proxying to
+   `email-relay:8081` on `edge`. The relay requires the constant-time
+   `Authorization: Bearer <AUTH_EMAIL_WEBHOOK_SECRET>` check, rejects wrong
+   methods/invalid JSON/oversized bodies/invalid recipients, requires
+   `from == AUTH_EMAIL_FROM`, and allows any valid staff/user recipient (no
+   fixed allowlist). It sends through Gmail STARTTLS `smtp.gmail.com:587` using
+   the root-only `ALERT_SMTP_*` Gmail credentials, enforces an authenticated
+   token-bucket limit (30/minute, burst 10) and bounded concurrent SMTP sends,
+   bounds pre-auth connections (64 connections) and enforces a 10s total header
+   deadline plus per-read socket timeout before authentication, exposes no host
+   port, and has no production dry-run/backdoor
+   switch. Because Alertmanager and the relay share Gmail credentials, the alert
+   contract requires `ALERT_SMTP_HOST=smtp.gmail.com` and `ALERT_SMTP_PORT=587`
+   and rejects other host/port values. Its health endpoint is internal only;
+   logs/responses contain no secrets, addresses, subjects, or bodies.
 - **No test-only production path:** the manifest has no local seed service, no
   `waha-harness`/`embedding-harness`, no `AUTH_E2E_*`, no email test capture
   path, no `WAHA_CONTROL_TOKEN`, and no embedding provider activation. Gate 3A
@@ -95,17 +124,17 @@ in GitHub repository/environment configuration:
 | Area | Required input names | Notes |
 |---|---|---|
 | Project/origin | `PRODUCTION_PROJECT`, `PRODUCTION_HOSTNAME`, `BETTER_AUTH_URL`, `ACME_EMAIL` | Use a unique project name (never `alulum-local-core`); `BETTER_AUTH_URL` must be the exact `https://<PRODUCTION_HOSTNAME>` origin with no path. |
-| TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Caddy trusted proxy CIDRs (space-separated for `trusted_proxies static`); Next.js trusted proxy list (comma-separated) identifying this Caddy ingress. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
+| TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Cloudflare published CIDR list (space-separated) for `trusted_proxies static` when the hostname is Cloudflare-proxied; Next.js trusted proxy list `172.30.0.2/32` identifying only the pinned Caddy container. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
 | Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE`, `WAHA_IMAGE`, `WAHA_ENGINE` | Owner-pinned immutable digests and WAHA engine matching the chosen image; never use mutable tags in production. |
 | Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
-| Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); HTTPS email webhook and approved sender identity; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
+| Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); `AUTH_EMAIL_WEBHOOK_URL=https://<PRODUCTION_HOSTNAME>/_email/send`; `AUTH_EMAIL_WEBHOOK_SECRET` shared with the relay bearer check; `AUTH_EMAIL_FROM` must match the configured relay sender and the Gmail account; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Owner-supplied WAHA API key/session and independent webhook HMAC secret; QR pairing is a separate owner-approved live step. |
 | Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). Root-only credential is injected only into `api` and `knowledge-worker`; runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. Only `api` and `knowledge-worker` receive these keys; no other service gets R2 config. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
 | Backup R2 | `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, `BACKUP_R2_PREFIX`, `BACKUP_R2_REGION`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` (root-only backup env, never in production `.env`) | Separate private backup bucket/prefix, distinct from the knowledge bucket, with a static `Object Read & Write` token scoped only to the backup bucket (includes List/Read/Write/Delete needed for retention and verification; no access to the knowledge bucket). Scripts restrict operations to the configured backup prefix. 30-day retention lives in R2; no durable local archive is kept on the VPS. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
-| Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST` (use `ghcr.io`), `PRODUCTION_IMAGE_PREFIX`; built-in `GITHUB_TOKEN` (`packages: write`) | GHCR push uses the workflow-scoped ephemeral `GITHUB_TOKEN` as `github.actor`; no registry PAT secret is required. Only `PRODUCTION_SSH_PRIVATE_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` remain as GitHub deploy secrets. The workflow derives immutable app image digests and records them. |
+| Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST` (use `ghcr.io`), `PRODUCTION_IMAGE_PREFIX`; built-in `GITHUB_TOKEN` (`packages: write`); workflow-injected `API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`, `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE` | GHCR push uses the workflow-scoped ephemeral `GITHUB_TOKEN` as `github.actor`; no registry PAT secret is required. Only `PRODUCTION_SSH_PRIVATE_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` remain as GitHub deploy secrets. The workflow builds/pushes and records immutable digests for all five application/relay images. |
 | SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. |
 | Bootstrap profile | `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`, `AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, optional `AUTH_BOOTSTRAP_NAME` | One-time production bootstrap only; set in root-only env for the approved run, then remove/rotate. No local seed is used. |
 | Recovery profile | `AUTH_RECOVERY_TOKEN_SUPPLIED`, `AUTH_RECOVERY_TOKEN_EXPECTED`, `AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA`, `AUTH_RECOVERY_EMAIL`, `AUTH_RECOVERY_OPERATION_ID`, optional `AUTH_RECOVERY_REASON` | Offline owner-approved break-glass MFA recovery only; persist/reuse the same operation UUID only for retry. Never expose this as a public endpoint. |
@@ -181,7 +210,10 @@ bash scripts/deploy/validate-production.sh
  build contexts and test/harness services or environment keys, checks only
  `proxy` publishes `80/443`, checks the bootstrap/recovery opt-in profiles,
  ensures `KNOWLEDGE_R2_*` values reach only `api` and `knowledge-worker`, and
- asserts `knowledgedata` is absent in `r2` config. Negative knowledge R2 config
+ asserts `knowledgedata` is absent in `r2` config. It also runs the email-relay
+ deterministic unit tests (auth/method/body/sender/recipient/rate/SMTP failure;
+ no network) and asserts the `/_email/send` Caddy route, relay hardening, and
+ no public relay port. Negative knowledge R2 config
  cases (missing fields, invalid driver, non-loopback HTTP, path endpoint,
  traversal prefix, placeholders) must fail without printing endpoint/bucket/key/
  secret values. It also validates `backup.env.example` and validates

@@ -30,6 +30,9 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/backup/restore.sh" "$ROOT/scripts/backup/drill.sh" \
   "$ROOT/scripts/backup/r2-s3.py" "$ROOT/scripts/backup/fake-r2-server.py" \
   "$ROOT/scripts/backup/test-r2-s3-signature.py" \
+  "$ROOT/deployments/production/email-relay/relay.py" \
+  "$ROOT/deployments/production/email-relay/Dockerfile" \
+  "$ROOT/deployments/production/email-relay/test_relay.py" \
   "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_DIR/blackbox.yml.tmpl" \
   "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_DIR/render-template.sh" \
   "$ROOT/scripts/observability/backup-failure-hook.sh" \
@@ -67,7 +70,7 @@ ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
 NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
 BLACKBOX_EXPORTER_IMAGE=dummy.invalid/blackbox-exporter@sha256:$DUMMY_DIGEST
 ALERT_ONCALL_NAME=owner-oncall-dummy
-ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_HOST=smtp.gmail.com
 ALERT_SMTP_PORT=587
 ALERT_SMTP_FROM=alerts@dummy.invalid
 ALERT_SMTP_TO=oncall@dummy.invalid
@@ -78,6 +81,7 @@ API_IMAGE=dummy.invalid/api@sha256:$DUMMY_DIGEST
 WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
 WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
 AGENT_RUNTIME_IMAGE=dummy.invalid/agent-runtime@sha256:$DUMMY_DIGEST
+EMAIL_RELAY_IMAGE=dummy.invalid/email-relay@sha256:$DUMMY_DIGEST
 POSTGRES_USER=dummy
 POSTGRES_DB=dummy
 POSTGRES_PASSWORD=dummy
@@ -86,8 +90,8 @@ BETTER_AUTH_SECRET=dummy
 BETTER_AUTH_SECRETS=
 AUTH_INGRESS_SECRET=dummy
 AUTH_JWT_AUDIENCE=dummy-audience
-AUTH_EMAIL_WEBHOOK_URL=https://mail.dummy.invalid/send
-AUTH_EMAIL_WEBHOOK_SECRET=dummy
+AUTH_EMAIL_WEBHOOK_URL=https://app.dummy.invalid/_email/send
+AUTH_EMAIL_WEBHOOK_SECRET=dummy-auth-email-secret-1234567890
 AUTH_EMAIL_FROM=security@dummy.invalid
 AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service
 AGENT_GO_INTERNAL_TOKEN=dummy-go-internal
@@ -100,6 +104,21 @@ KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
 chmod 600 "$ENV_FILE"
+
+# The permanent email relay reuses the Alertmanager Gmail credentials, so the
+# shared alert SMTP contract must reject non-Gmail host/port values.
+BAD_ALERT_ENV="$TMP/bad-alert.env"
+grep -Ev '^ALERT_SMTP_HOST=' "$ENV_FILE" > "$BAD_ALERT_ENV"
+printf 'ALERT_SMTP_HOST=smtp.example.test\n' >> "$BAD_ALERT_ENV"
+if (validate_alert_contract "$BAD_ALERT_ENV") >/dev/null 2>&1; then
+  fail "ALERT_SMTP_HOST other than smtp.gmail.com must be rejected for the shared Gmail relay"
+fi
+grep -Ev '^ALERT_SMTP_PORT=' "$ENV_FILE" > "$BAD_ALERT_ENV"
+printf 'ALERT_SMTP_PORT=465\n' >> "$BAD_ALERT_ENV"
+if (validate_alert_contract "$BAD_ALERT_ENV") >/dev/null 2>&1; then
+  fail "ALERT_SMTP_PORT other than 587 must be rejected for the shared Gmail relay"
+fi
+rm -f "$BAD_ALERT_ENV"
 
 R2_ENV_FILE="$TMP/dummy-r2.env"
 grep -Ev '^KNOWLEDGE_STORAGE_DRIVER=' "$ENV_FILE" > "$R2_ENV_FILE"
@@ -114,6 +133,9 @@ KNOWLEDGE_R2_SECRET_ACCESS_KEY=dummy-r2-secret-key
 EOF
 chmod 600 "$R2_ENV_FILE"
 
+validate_base_env "$ENV_FILE" >/dev/null
+validate_base_env "$R2_ENV_FILE" >/dev/null
+
 # Every required placeholder must remain documented in the example file.
 required_names=(
   PRODUCTION_PROJECT PRODUCTION_HOSTNAME BETTER_AUTH_URL ACME_EMAIL
@@ -122,7 +144,7 @@ required_names=(
   PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE
   ALERT_ONCALL_NAME ALERT_SMTP_HOST ALERT_SMTP_PORT ALERT_SMTP_FROM ALERT_SMTP_TO
   ALERT_SMTP_USERNAME ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS
-   API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE
+   API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE EMAIL_RELAY_IMAGE
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL
   BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
   AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM
@@ -247,6 +269,12 @@ fi
 SIGV4_OUT="$(python3 "$ROOT/scripts/backup/test-r2-s3-signature.py" 2>&1)" \
   || { printf '%s\n' "$SIGV4_OUT" >&2; fail "R2 SigV4 known-answer test failed"; }
 
+EMAIL_RELAY_TEST_OUT="$TMP/email-relay-test.out"
+if ! PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/deployments/production/email-relay/test_relay.py" >"$EMAIL_RELAY_TEST_OUT" 2>&1; then
+  printf '%s\n' "$EMAIL_RELAY_TEST_OUT" >&2
+  fail "email relay unit tests failed"
+fi
+
 # Compose syntax and rendered shape. Never print the rendered environment.
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --quiet >/dev/null
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json > "$RENDERED"
@@ -275,7 +303,7 @@ assert_compose_shape() {
   jq -e --arg driver "$driver" --argjson expected_volumes "$expected_volumes" '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
-    "knowledge-embedding-worker","knowledge-worker","migrate","node-exporter",
+    "email-relay","knowledge-embedding-worker","knowledge-worker","migrate","node-exporter",
     "postgres","prometheus","proxy","redis","waha","web","whatsapp-worker"
   ] and
   ([.services | to_entries[] | select(.key != "proxy") |
@@ -285,11 +313,29 @@ assert_compose_shape() {
     ["443->443","80->80"] and
   (.networks.backend.internal == true) and
   (.networks.edge != null) and
+  (.networks.edge.ipam.config[0].subnet == "172.30.0.0/24") and
   (.networks.egress != null) and
   ((.networks.egress.internal // false) == false) and
   ([.services | to_entries[] | select(.key != "proxy") |
     (.value.networks // {}) | has("edge")] | any) and
-  (.services.proxy.networks | has("edge")) and
+  (.services.proxy.networks.edge.ipv4_address == "172.30.0.2") and
+  (.services.proxy.depends_on["email-relay"].condition == "service_healthy") and
+  (.services["email-relay"].networks | keys) == ["edge"] and
+  (.services["email-relay"].ports == null) and
+  (.services["email-relay"].expose == ["8081"]) and
+  (.services["email-relay"].read_only == true) and
+  (.services["email-relay"].cap_drop == ["ALL"]) and
+  (.services["email-relay"].security_opt == ["no-new-privileges:true"]) and
+  (.services["email-relay"].environment.AUTH_EMAIL_WEBHOOK_SECRET == "dummy-auth-email-secret-1234567890") and
+  (.services["email-relay"].environment.AUTH_EMAIL_FROM == "security@dummy.invalid") and
+  (.services["email-relay"].environment.SMTP_HOST == "smtp.gmail.com") and
+  (.services["email-relay"].environment.SMTP_PORT == "587") and
+  (.services["email-relay"].environment.SMTP_REQUIRE_TLS == "true") and
+  (.services["email-relay"].environment.SMTP_USERNAME == "dummy-user") and
+  (.services["email-relay"].environment.SMTP_PASSWORD == "dummy-pass-not-real") and
+  (.services["email-relay"].environment.EMAIL_RELAY_MAX_CONNECTIONS == "64") and
+  (.services["email-relay"].environment.EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS == "10") and
+  ((.services["email-relay"].healthcheck.test | tostring) | contains("/healthz")) and
   (.services.postgres.networks | keys) == ["backend"] and
   (.services.api.networks | keys) == ["backend"] and
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
@@ -380,7 +426,7 @@ assert_compose_shape() {
   (all(.services["node-exporter"].volumes[]; .read_only == true)) and
   (any(.services["node-exporter"].volumes[]; .target == "/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
   (.services.alertmanager.environment.ALERT_ONCALL_NAME == "owner-oncall-dummy") and
-  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.gmail.com") and
   (.services.alertmanager.environment.ALERT_SMTP_PORT == "587") and
   (.services.alertmanager.environment.ALERT_SMTP_FROM == "alerts@dummy.invalid") and
   (.services.alertmanager.environment.ALERT_SMTP_TO == "oncall@dummy.invalid") and
@@ -452,7 +498,7 @@ assert_compose_shape "$RENDERED_R2" r2 \
 jq -e '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
-    "bootstrap","knowledge-embedding-worker","knowledge-worker","migrate",
+    "bootstrap","email-relay","knowledge-embedding-worker","knowledge-worker","migrate",
     "node-exporter","postgres","prometheus","proxy","recovery","redis","waha","web",
     "whatsapp-worker"
   ] and
@@ -485,6 +531,9 @@ for required in \
   'X-Frame-Options' \
   '@internal path /internal /internal/*' \
   'respond @internal 404' \
+  'handle /_email/send' \
+  'uri strip_prefix /_email' \
+  'reverse_proxy email-relay:8081' \
   'header_up -X-Alulum-Ingress-Secret' \
   'header_up X-Alulum-Ingress-Secret {$AUTH_INGRESS_SECRET}' \
   'header_up -X-Alulum-Client-IP' \
@@ -507,7 +556,9 @@ for required in \
   'RELEASE_CANDIDATE_SHA' \
   'validate_release_manifest' \
   'buildx build --push' \
-  'deployments/production/docker-compose.r2.yml'; do
+  'deployments/production/docker-compose.r2.yml' \
+  'deployments/production/email-relay/Dockerfile' \
+  'EMAIL_RELAY_IMAGE'; do
   grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow is missing: $required"
 done
  if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
@@ -542,7 +593,7 @@ env AGENT_GO_INTERNAL_TOKEN=dummy-go-internal \
   __AGENT_GO_INTERNAL_TOKEN__ AGENT_GO_INTERNAL_TOKEN \
   __AGENT_RUNTIME_SERVICE_TOKEN__ AGENT_RUNTIME_SERVICE_TOKEN -- /bin/true
 env ALERT_ONCALL_NAME=owner-oncall-dummy \
-  ALERT_SMTP_HOST=smtp.dummy.invalid \
+  ALERT_SMTP_HOST=smtp.gmail.com \
   ALERT_SMTP_PORT=587 \
   ALERT_SMTP_FROM=alerts@dummy.invalid \
   ALERT_SMTP_TO=oncall@dummy.invalid \
@@ -709,3 +760,4 @@ done
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
+ echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"

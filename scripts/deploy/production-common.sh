@@ -29,7 +29,7 @@ validate_release_manifest() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" || "$line" == \#* ]] && continue
     case "$line" in
-      RELEASE_CANDIDATE_SHA=*|API_IMAGE=*|WEB_IMAGE=*|WEB_TOOLS_IMAGE=*|AGENT_RUNTIME_IMAGE=*) ;;
+      RELEASE_CANDIDATE_SHA=*|API_IMAGE=*|WEB_IMAGE=*|WEB_TOOLS_IMAGE=*|AGENT_RUNTIME_IMAGE=*|EMAIL_RELAY_IMAGE=*) ;;
       *) fail "release manifest contains unexpected key" ;;
     esac
     key="${line%%=*}"
@@ -37,17 +37,19 @@ validate_release_manifest() {
       [[ "${line#*=}" =~ ^[0-9a-f]{40}$ ]] || fail "RELEASE_CANDIDATE_SHA must be 40 lowercase hex characters"
     fi
   done < "$file"
-  local sha api web web_tools agent
+  local sha api web web_tools agent email_relay
   sha="$(env_value "$file" RELEASE_CANDIDATE_SHA)"
   api="$(env_value "$file" API_IMAGE)"
   web="$(env_value "$file" WEB_IMAGE)"
   web_tools="$(env_value "$file" WEB_TOOLS_IMAGE)"
   agent="$(env_value "$file" AGENT_RUNTIME_IMAGE)"
+  email_relay="$(env_value "$file" EMAIL_RELAY_IMAGE)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "release manifest is missing a valid RELEASE_CANDIDATE_SHA"
   validate_digest_ref API_IMAGE "$api"
   validate_digest_ref WEB_IMAGE "$web"
   validate_digest_ref WEB_TOOLS_IMAGE "$web_tools"
   validate_digest_ref AGENT_RUNTIME_IMAGE "$agent"
+  validate_digest_ref EMAIL_RELAY_IMAGE "$email_relay"
 }
 
 validate_alert_token() {
@@ -203,6 +205,10 @@ validate_alert_contract() {
   esac
   [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
     || fail "ALERT_SMTP_PORT must be a configured TCP port between 1 and 65535"
+  [ "$host" = "smtp.gmail.com" ] \
+    || fail "ALERT_SMTP_HOST must be smtp.gmail.com (shared with the permanent Gmail email relay)"
+  [ "$port" = "587" ] \
+    || fail "ALERT_SMTP_PORT must be 587 (STARTTLS; shared with the permanent Gmail email relay)"
   [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
     || fail "ALERT_SMTP_FROM must be a configured bare email address"
   [[ "$to" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$to" != __OWNER_* ]] \
@@ -211,6 +217,21 @@ validate_alert_contract() {
   validate_alert_token ALERT_SMTP_PASSWORD "$password"
   [[ "$require_tls" == "true" ]] \
     || fail "ALERT_SMTP_REQUIRE_TLS must be true (STARTTLS is required; insecure SMTP is refused)"
+}
+
+validate_email_webhook_env() {
+  local file="$1" url secret from
+  url="$(env_value "$file" AUTH_EMAIL_WEBHOOK_URL)"
+  secret="$(env_value "$file" AUTH_EMAIL_WEBHOOK_SECRET)"
+  from="$(env_value "$file" AUTH_EMAIL_FROM)"
+  [[ -n "$url" && "$url" != __OWNER_* ]] || fail "AUTH_EMAIL_WEBHOOK_URL must be configured"
+  [[ "$url" =~ ^https://[^[:space:]/?#]+(/[^[:space:]?#]*)?$ ]] \
+    || fail "AUTH_EMAIL_WEBHOOK_URL must be an absolute https URL without query or fragment"
+  [[ -n "$secret" && "$secret" != __OWNER_* ]] || fail "AUTH_EMAIL_WEBHOOK_SECRET must be configured"
+  [ "${#secret}" -ge 32 ] || fail "AUTH_EMAIL_WEBHOOK_SECRET must be at least 32 characters"
+  [[ "$secret" != *[[:space:]]* ]] || fail "AUTH_EMAIL_WEBHOOK_SECRET must not contain whitespace"
+  [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
+    || fail "AUTH_EMAIL_FROM must be a configured bare email address"
 }
 
 validate_base_env() {
@@ -223,12 +244,13 @@ validate_base_env() {
     validate_digest_ref "$key" "$value"
   done
   validate_alert_contract "$file"
+  validate_email_webhook_env "$file"
   validate_knowledge_storage_env "$file"
 }
 
 render_merged_env() {
   local base="$1" manifest="$2" out="$3"
-  grep -Ev '^(RELEASE_CANDIDATE_SHA|API_IMAGE|WEB_IMAGE|WEB_TOOLS_IMAGE|AGENT_RUNTIME_IMAGE)=' "$base" > "$out" || true
+  grep -Ev '^(RELEASE_CANDIDATE_SHA|API_IMAGE|WEB_IMAGE|WEB_TOOLS_IMAGE|AGENT_RUNTIME_IMAGE|EMAIL_RELAY_IMAGE)=' "$base" > "$out" || true
   cat "$manifest" >> "$out"
   chmod 600 "$out"
 }
