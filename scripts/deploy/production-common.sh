@@ -234,6 +234,33 @@ validate_email_webhook_env() {
     || fail "AUTH_EMAIL_FROM must be a configured bare email address"
 }
 
+# Legacy host WAHA preservation contract. WAHA_LEGACY_HOSTNAME is required and
+# must be a distinct lowercase DNS hostname (no scheme/port/path); the Caddy
+# proxy block fails closed without it. LEGACY_WAHA_CONTAINER is a non-secret
+# container name with the safe default `waha`; deploy preflight still verifies
+# that container exists/runs/publishes loopback-only 127.0.0.1:3000 before any
+# ingress change, so a missing legacy WAHA fails closed.
+validate_legacy_waha_env() {
+  local file="$1" hostname container prod_hostname
+  prod_hostname="$(env_value "$file" PRODUCTION_HOSTNAME)"
+  hostname="$(env_value "$file" WAHA_LEGACY_HOSTNAME)"
+  container="$(env_value "$file" LEGACY_WAHA_CONTAINER)"
+  [ -n "$container" ] || container="waha"
+  [[ -n "$hostname" && "$hostname" != __OWNER_* ]] \
+    || fail "WAHA_LEGACY_HOSTNAME must be configured (placeholder/empty values are refused)"
+  [ "${#hostname}" -le 253 ] || fail "WAHA_LEGACY_HOSTNAME is too long"
+  [[ "$hostname" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+    || fail "WAHA_LEGACY_HOSTNAME must be a lowercase DNS hostname without scheme, port, path, or underscore"
+  [[ "$hostname" != *..* ]] || fail "WAHA_LEGACY_HOSTNAME is invalid"
+  if [ -n "$prod_hostname" ] && [ "$hostname" = "$prod_hostname" ]; then
+    fail "WAHA_LEGACY_HOSTNAME must be distinct from PRODUCTION_HOSTNAME"
+  fi
+  [[ "$container" != __OWNER_* ]] \
+    || fail "LEGACY_WAHA_CONTAINER must be configured (placeholder values are refused)"
+  [[ "$container" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || fail "LEGACY_WAHA_CONTAINER must be a valid Docker container name"
+}
+
 validate_base_env() {
   local file="$1"
   [[ -f "$file" && -r "$file" ]] || fail "production base env file is not readable"
@@ -245,6 +272,7 @@ validate_base_env() {
   done
   validate_alert_contract "$file"
   validate_email_webhook_env "$file"
+  validate_legacy_waha_env "$file"
   validate_knowledge_storage_env "$file"
 }
 
@@ -280,8 +308,10 @@ compose_in_dir() {
 # is managed here: its prior active/enabled state is recorded, it is stopped
 # and disabled immediately before the proxy starts, and restored if the deploy
 # fails before Caddy owns 80/443. Host nginx is never started when 80/443 are
-# already bound by something else (the Compose proxy). Other host services
-# (for example a legacy WAHA container on 127.0.0.1:3000) are never touched.
+# already bound by something else (the Compose proxy). The legacy host WAHA
+# container is never stopped, recreated, or reconfigured; only its
+# non-persistent edge-network attachment (alias `legacy-waha`) is managed by the
+# preflight/restore helpers below so Caddy can reach it after the cutover.
 
 INGRESS_CUTOVER_ARMED=0
 INGRESS_NGINX_WAS_ACTIVE=""
@@ -324,6 +354,156 @@ host_ports_in_use() {
 
 host_ports_summary() {
   host_ports_in_use | xargs 2>/dev/null || true
+}
+
+# Legacy host WAHA preservation during the host nginx -> Compose Caddy cutover.
+#
+# The existing legacy WAHA container (PRODUCTION_PROJECT-independent, publishes
+# only 127.0.0.1:3000) keeps its env, volumes, session, and configuration
+# untouched. A Compose proxy container cannot reach a host loopback-only
+# listener via host.docker.internal (the edge gateway is not host loopback), so
+# the deploy attaches that container non-persistently to the Compose edge
+# network under the unique alias `legacy-waha` and verifies DNS + /ping + the
+# upstream's own auth enforcement from the edge network path Caddy uses before
+# host nginx is stopped. The attach is idempotent and is disconnected when a
+# failed cutover restores host nginx. `waha` itself is never used as an upstream
+# alias because the production Compose `waha` service already owns that name on
+# the edge network (only whatsapp-worker resolves it, from backend).
+
+LEGACY_WAHA_ALIAS="legacy-waha"
+LEGACY_WAHA_HTTP_PORT="3000"
+LEGACY_WAHA_ATTACHED=0
+LEGACY_WAHA_CUTOVER_ACTIVE=0
+LEGACY_WAHA_CONTAINER_NAME=""
+LEGACY_WAHA_EDGE_NETWORK=""
+
+# Node probe run inside the running edge-network `web` container through
+# `docker compose exec`. It checks that the unique alias resolves only to the
+# attached legacy container's edge address, WAHA /ping returns 200, and
+# unauthenticated `/` and `/dashboard` stay non-public (401/403/404). Output is
+# limited to fixed codes; no response body, address, or credential is printed.
+LEGACY_WAHA_PROBE_JS='
+const dns = require("dns");
+const [expectedIp, alias, port] = process.argv.slice(1);
+(async () => {
+  const addrs = await dns.promises.lookup(alias, { all: true });
+  const ips = [...new Set(addrs.filter((a) => a.family === 4).map((a) => a.address))];
+  if (ips.length !== 1 || ips[0] !== expectedIp) {
+    console.error("legacy_waha_probe=dns_mismatch");
+    process.exit(10);
+  }
+  const base = "http://" + alias + ":" + port;
+  const get = (path) => fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+  const ping = await get("/ping");
+  if (ping.status !== 200) {
+    console.error("legacy_waha_probe=ping_status_" + ping.status);
+    process.exit(11);
+  }
+  for (const path of ["/", "/dashboard"]) {
+    const res = await get(path);
+    if (![401, 403, 404].includes(res.status)) {
+      console.error("legacy_waha_probe=unprotected_" + path.replace(/\//g, "_"));
+      process.exit(12);
+    }
+  }
+  console.log("legacy_waha_probe=ok");
+})().catch(() => {
+  console.error("legacy_waha_probe=request_failed");
+  process.exit(13);
+});
+'
+
+legacy_waha_detach() {
+  if [ "$LEGACY_WAHA_ATTACHED" != "1" ]; then
+    echo "legacy_waha_detach=not_attached_by_deploy"
+    return 0
+  fi
+  if docker network disconnect "$LEGACY_WAHA_EDGE_NETWORK" "$LEGACY_WAHA_CONTAINER_NAME" >/dev/null 2>&1; then
+    LEGACY_WAHA_ATTACHED=0
+    echo "legacy_waha_detach=disconnected"
+    return 0
+  fi
+  echo "legacy_waha_detach=disconnect_failed" >&2
+  return 1
+}
+
+# Fail-closed preflight that runs after phase 1 (edge network and `web` are up)
+# and before host nginx is stopped. Verifies the legacy container identity/
+# state/binding, idempotently attaches it to the edge network, and probes the
+# exact route Caddy will use. Any failure leaves host nginx untouched.
+legacy_waha_preflight() {
+  local deploy_dir="$1" env_file="$2"
+  local project container network info status health label_project binding attached_ip alias_present
+  LEGACY_WAHA_ATTACHED=0
+  project="$(env_value "$env_file" PRODUCTION_PROJECT)"
+  container="$(env_value "$env_file" LEGACY_WAHA_CONTAINER)"
+  [ -n "$container" ] || container="waha"
+  [[ "$project" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || { echo "legacy_waha_preflight=invalid_production_project" >&2; return 1; }
+  [[ "$container" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || { echo "legacy_waha_preflight=invalid_container_name" >&2; return 1; }
+  network="${project}-edge"
+  LEGACY_WAHA_CONTAINER_NAME="$container"
+  LEGACY_WAHA_EDGE_NETWORK="$network"
+
+  info="$(docker inspect "$container" 2>/dev/null)" \
+    || { echo "legacy_waha_preflight=container_missing" >&2; return 1; }
+  status="$(jq -r '.[0].State.Status // ""' <<<"$info" 2>/dev/null || true)"
+  [ "$status" = "running" ] \
+    || { echo "legacy_waha_preflight=container_not_running" >&2; return 1; }
+  health="$(jq -r '.[0].State.Health.Status // ""' <<<"$info" 2>/dev/null || true)"
+  if [ -n "$health" ] && [ "$health" != "healthy" ]; then
+    echo "legacy_waha_preflight=container_not_healthy" >&2
+    return 1
+  fi
+  label_project="$(jq -r '.[0].Config.Labels["com.docker.compose.project"] // ""' <<<"$info" 2>/dev/null || true)"
+  if [ "$label_project" = "$project" ]; then
+    echo "legacy_waha_preflight=container_in_production_project" >&2
+    return 1
+  fi
+  binding="$(jq -r '.[0].HostConfig.PortBindings["3000/tcp"][]? | ((.HostIp // "") + ":" + (.HostPort // ""))' <<<"$info" 2>/dev/null || true)"
+  if [ "$(printf '%s\n' "$binding" | grep -Fxc '127.0.0.1:3000' || true)" != "1" ] \
+    || [ "$(printf '%s\n' "$binding" | grep -c . || true)" != "1" ]; then
+    echo "legacy_waha_preflight=unexpected_loopback_binding" >&2
+    return 1
+  fi
+  if ! docker network inspect "$network" --format '{{.Name}}' >/dev/null 2>&1; then
+    echo "legacy_waha_preflight=edge_network_missing" >&2
+    return 1
+  fi
+  attached_ip="$(jq -r --arg net "$network" '.[0].NetworkSettings.Networks[$net].IPAddress // ""' <<<"$info" 2>/dev/null || true)"
+  if [ -n "$attached_ip" ]; then
+    alias_present="$(jq -r --arg net "$network" --arg alias "$LEGACY_WAHA_ALIAS" \
+      '((.[0].NetworkSettings.Networks[$net].Aliases // []) | index($alias)) != null' <<<"$info" 2>/dev/null || true)"
+    [ "$alias_present" = "true" ] \
+      || { echo "legacy_waha_preflight=edge_alias_missing" >&2; return 1; }
+    echo "legacy_waha_attach=already_attached"
+  else
+    if ! docker network connect --alias "$LEGACY_WAHA_ALIAS" "$network" "$container" >/dev/null 2>&1; then
+      echo "legacy_waha_preflight=edge_attach_failed" >&2
+      return 1
+    fi
+    LEGACY_WAHA_ATTACHED=1
+    echo "legacy_waha_attach=attached"
+    info="$(docker inspect "$container" 2>/dev/null)" \
+      || { echo "legacy_waha_preflight=container_inspect_failed" >&2; legacy_waha_detach || true; return 1; }
+    attached_ip="$(jq -r --arg net "$network" '.[0].NetworkSettings.Networks[$net].IPAddress // ""' <<<"$info" 2>/dev/null || true)"
+  fi
+  # Dynamic edge address only (172.30.0.7-254); never a Compose static address
+  # (proxy .2, email-relay .3, agent-runtime .4, waha .5, web .6).
+  if ! [[ "$attached_ip" =~ ^172\.30\.0\.(7|[89]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$ ]]; then
+    echo "legacy_waha_preflight=unexpected_edge_address" >&2
+    legacy_waha_detach || true
+    return 1
+  fi
+  if ! compose_in_dir "$deploy_dir" "$env_file" exec -T web node -e "$LEGACY_WAHA_PROBE_JS" \
+      "$attached_ip" "$LEGACY_WAHA_ALIAS" "$LEGACY_WAHA_HTTP_PORT" >/dev/null 2>&1; then
+    echo "legacy_waha_preflight=upstream_unreachable_or_unsafe" >&2
+    legacy_waha_detach || true
+    return 1
+  fi
+  echo "legacy_waha_preflight=ok"
+  return 0
 }
 
 # Stop and disable host nginx so the Compose proxy can bind 80/443. No-op when
@@ -376,6 +556,9 @@ ingress_cutover_prepare() {
 # stopped/disabled. Otherwise restore host nginx so ingress is not left down.
 ingress_cutover_commit() {
   if [ "$INGRESS_CUTOVER_ARMED" != "1" ]; then
+    # No host nginx was stopped (already cut over or no unit present), but the
+    # proxy started; the legacy WAHA attachment is now owned by Caddy ingress.
+    LEGACY_WAHA_CUTOVER_ACTIVE=1
     echo "ingress_after=unchanged"
     return 0
   fi
@@ -387,6 +570,7 @@ ingress_cutover_commit() {
     return 1
   fi
   INGRESS_CUTOVER_ARMED=0
+  LEGACY_WAHA_CUTOVER_ACTIVE=1
   echo "ingress_after=compose_proxy"
   return 0
 }
@@ -414,8 +598,14 @@ ingress_cutover_restore() {
     echo "ingress_restore=host_nginx_restored"
   else
     echo "ingress_restore=host_nginx_restore_failed" >&2
-    return 1
   fi
+  # Host nginx owns the cutover again, so undo any legacy WAHA edge attachment
+  # made by this deploy. When ports stay bound by a Compose proxy this restore
+  # is skipped above and the attachment is left for the active proxy path.
+  if [ "$LEGACY_WAHA_ATTACHED" = "1" ]; then
+    legacy_waha_detach || true
+  fi
+  [ "$failed" = "0" ]
 }
 
 # Services started before the public proxy cutover: every non-profile service
@@ -429,6 +619,7 @@ release_non_proxy_services() {
 
 apply_release() {
   local deploy_dir="$1" base_env="$2" manifest="$3" merged="$4"
+  LEGACY_WAHA_CUTOVER_ACTIVE=0
   validate_release_manifest "$manifest"
   render_merged_env "$base_env" "$manifest" "$merged"
   validate_knowledge_storage_env "$merged"
@@ -448,11 +639,22 @@ apply_release() {
     return 1
   fi
 
+  # Phase 1b: preserve the legacy host WAHA hostname through Caddy. Host nginx
+  # is still active here; any failure aborts before the cutover and reverts the
+  # non-persistent edge attachment.
+  if ! legacy_waha_preflight "$deploy_dir" "$merged"; then
+    echo "legacy_waha_preflight=cutover_aborted" >&2
+    return 1
+  fi
+
   # Phase 2: cut host ingress over, then start only the proxy. Host nginx is
   # stopped/disabled immediately before the proxy can bind 80/443. Any failure
   # before Caddy owns both ports restores host nginx (also via the caller EXIT
   # trap) so public ingress is never left down.
   if ! ingress_cutover_prepare; then
+    if [ "$LEGACY_WAHA_ATTACHED" = "1" ]; then
+      legacy_waha_detach || true
+    fi
     return 1
   fi
   if ! compose_in_dir "$deploy_dir" "$merged" up -d --wait --wait-timeout 600 proxy; then

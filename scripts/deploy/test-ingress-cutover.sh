@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Regression tests for the host nginx <-> Compose Caddy proxy ingress cutover.
+# Regression tests for the host nginx <-> Compose Caddy proxy ingress cutover
+# and the legacy host WAHA preservation path (non-persistent edge attachment).
 # Uses fake docker/systemctl/ss/sudo binaries in a private temp directory: no
-# host service, Docker daemon, or production access is touched.
+# host service, Docker daemon, production host, or legacy WAHA container is
+# touched.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=production-common.sh
@@ -87,65 +89,139 @@ cat > "$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
 . "$FAKE_STATE"
 set_state() { sed -i "s/^$1=.*/$1=$2/" "$FAKE_STATE"; }
-[ "${1:-}" = "compose" ] || { echo "fake docker: only compose is supported" >&2; exit 1; }
-shift
-sub=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -f|--env-file|-p|--profile) shift 2 ;;
-    -*) shift ;;
-    *) sub="$1"; shift; break ;;
-  esac
-done
-case "$sub" in
-  config)
-    for arg in "$@"; do
-      if [ "$arg" = "--services" ]; then
-        printf '%s\n' agent-runtime alertmanager api auth-migrate blackbox-exporter \
-          email-relay knowledge-embedding-worker knowledge-worker migrate node-exporter \
-          postgres prometheus proxy redis waha web whatsapp-worker
-        exit 0
-      fi
-    done
-    exit 0
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  inspect)
+    container="${1:-}"
+    [ "$CONTAINER_EXISTS" = "1" ] && [ "$container" = "waha" ] || exit 1
+    if [ "$LEGACY_ATTACHED" = "1" ]; then
+      aliases='"waha"'
+      [ "$LEGACY_ALIAS" = "1" ] && aliases='"waha","legacy-waha"'
+      networks_json="{\"dummy-production-edge\":{\"IPAddress\":\"$LEGACY_IP\",\"Aliases\":[$aliases]}}"
+    else
+      networks_json='{"waha_default":{"IPAddress":"172.18.0.2","Aliases":["waha"]}}'
+    fi
+    printf '[{"Name":"/waha","State":{"Status":"%s","Health":{"Status":"%s"}},"Config":{"Labels":{"com.docker.compose.project":"%s"}},"HostConfig":{"PortBindings":{"3000/tcp":[{"HostIp":"%s","HostPort":"%s"}]}},"NetworkSettings":{"Networks":%s}}]\n' \
+      "$LEGACY_STATUS" "$LEGACY_HEALTH" "$LEGACY_PROJECT" "$LEGACY_BIND_IP" "$LEGACY_BIND_PORT" "$networks_json"
     ;;
-  pull) exit 0 ;;
-  up)
-    services=()
+  network)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      inspect)
+        net="${1:-}"
+        if [ "$NET_EXISTS" = "1" ] && [ "$net" = "dummy-production-edge" ]; then
+          echo "$net"
+          exit 0
+        fi
+        exit 1
+        ;;
+      connect)
+        alias=""
+        if [ "${1:-}" = "--alias" ]; then
+          alias="${2:-}"
+          shift 2
+        fi
+        net="${1:-}"; container="${2:-}"
+        printf 'docker network connect alias=%s net=%s container=%s\n' "$alias" "$net" "$container" >> "$FAKE_LOG"
+        [ "$CONNECT_EXIT" = "0" ] || exit "$CONNECT_EXIT"
+        [ "$alias" = "legacy-waha" ] && [ "$net" = "dummy-production-edge" ] && [ "$container" = "waha" ] \
+          || { echo "fake docker: unexpected network connect" >&2; exit 94; }
+        [ "$NET_EXISTS" = "1" ] || { echo "fake docker: network missing" >&2; exit 1; }
+        set_state LEGACY_ATTACHED 1
+        set_state LEGACY_ALIAS 1
+        exit 0
+        ;;
+      disconnect)
+        net="${1:-}"; container="${2:-}"
+        printf 'docker network disconnect net=%s container=%s\n' "$net" "$container" >> "$FAKE_LOG"
+        [ "$net" = "dummy-production-edge" ] && [ "$container" = "waha" ] \
+          || { echo "fake docker: unexpected network disconnect" >&2; exit 94; }
+        [ "$DISCONNECT_EXIT" = "0" ] || exit "$DISCONNECT_EXIT"
+        set_state LEGACY_ATTACHED 0
+        set_state LEGACY_ALIAS 0
+        exit 0
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  compose)
+    sub=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
-        -d|--wait) shift ;;
-        --wait-timeout) shift 2 ;;
-        *) services+=("$1"); shift ;;
+        -f|--env-file|-p|--profile) shift 2 ;;
+        -*) shift ;;
+        *) sub="$1"; shift; break ;;
       esac
     done
-    printf 'docker compose up %s\n' "${services[*]}" >> "$FAKE_LOG"
-    has_proxy=0
-    for s in "${services[@]}"; do
-      [ "$s" = "proxy" ] && has_proxy=1
-    done
-    if [ "$has_proxy" = "1" ]; then
-      [ "${#services[@]}" = "1" ] || { echo "proxy batch must only start proxy" >&2; exit 97; }
-      [ "$UP2_BIND" = "1" ] && set_state PORTS_BUSY 1
-      exit "$UP2_EXIT"
-    fi
-    for s in "${services[@]}"; do
-      case "$s" in
-        agent-runtime|alertmanager|api|auth-migrate|blackbox-exporter|email-relay|\
-        knowledge-embedding-worker|knowledge-worker|migrate|node-exporter|postgres|\
-        prometheus|redis|waha|web|whatsapp-worker) ;;
-        *) echo "unexpected service in non-proxy batch: $s" >&2; exit 96 ;;
-      esac
-    done
-    exit "$UP1_EXIT"
+    case "$sub" in
+      config)
+        for arg in "$@"; do
+          if [ "$arg" = "--services" ]; then
+            printf '%s\n' agent-runtime alertmanager api auth-migrate blackbox-exporter \
+              email-relay knowledge-embedding-worker knowledge-worker migrate node-exporter \
+              postgres prometheus proxy redis waha web whatsapp-worker
+            exit 0
+          fi
+        done
+        exit 0
+        ;;
+      pull) exit 0 ;;
+      exec)
+        [ "${1:-}" = "-T" ] && shift
+        [ "${1:-}" = "web" ] || { echo "fake docker: probe must run from web" >&2; exit 93; }
+        shift
+        [ "${1:-}" = "node" ] || { echo "fake docker: probe must use node" >&2; exit 92; }
+        shift
+        [ "${1:-}" = "-e" ] || { echo "fake docker: probe must use node -e" >&2; exit 92; }
+        shift
+        script="${1:-}"; shift
+        [ -n "$script" ] || { echo "fake docker: empty probe script" >&2; exit 92; }
+        ip="${1:-}"; alias="${2:-}"; port="${3:-}"
+        [ "$alias" = "legacy-waha" ] && [ "$port" = "3000" ] && [ "$ip" = "$LEGACY_IP" ] \
+          || { echo "fake docker: unexpected probe target" >&2; exit 91; }
+        printf 'docker compose exec web node probe alias=%s port=%s\n' "$alias" "$port" >> "$FAKE_LOG"
+        [ "$LEGACY_ATTACHED" = "1" ] || exit 90
+        exit "$PROBE_EXIT"
+        ;;
+      up)
+        services=()
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            -d|--wait) shift ;;
+            --wait-timeout) shift 2 ;;
+            *) services+=("$1"); shift ;;
+          esac
+        done
+        printf 'docker compose up %s\n' "${services[*]}" >> "$FAKE_LOG"
+        has_proxy=0
+        for s in "${services[@]}"; do
+          [ "$s" = "proxy" ] && has_proxy=1
+        done
+        if [ "$has_proxy" = "1" ]; then
+          [ "${#services[@]}" = "1" ] || { echo "proxy batch must only start proxy" >&2; exit 97; }
+          [ "$UP2_BIND" = "1" ] && set_state PORTS_BUSY 1
+          exit "$UP2_EXIT"
+        fi
+        for s in "${services[@]}"; do
+          case "$s" in
+            agent-runtime|alertmanager|api|auth-migrate|blackbox-exporter|email-relay|\
+            knowledge-embedding-worker|knowledge-worker|migrate|node-exporter|postgres|\
+            prometheus|redis|waha|web|whatsapp-worker) ;;
+            *) echo "unexpected service in non-proxy batch: $s" >&2; exit 96 ;;
+          esac
+        done
+        exit "$UP1_EXIT"
+        ;;
+      *) exit 1 ;;
+    esac
     ;;
-  *) exit 1 ;;
+  *) echo "fake docker: unsupported command: $cmd" >&2; exit 1 ;;
 esac
 EOF
 
 chmod 700 "$BIN/sudo" "$BIN/systemctl" "$BIN/ss" "$BIN/docker"
 
-set_state() {
+reset_state() {
   {
     echo "UNIT_PRESENT=$1"
     echo "NGINX_ACTIVE=$2"
@@ -154,12 +230,29 @@ set_state() {
     echo "UP1_EXIT=$5"
     echo "UP2_EXIT=$6"
     echo "UP2_BIND=$7"
+    echo "NET_EXISTS=1"
+    echo "CONTAINER_EXISTS=1"
+    echo "LEGACY_STATUS=running"
+    echo "LEGACY_HEALTH=healthy"
+    echo "LEGACY_PROJECT=waha"
+    echo "LEGACY_BIND_IP=127.0.0.1"
+    echo "LEGACY_BIND_PORT=3000"
+    echo "LEGACY_ATTACHED=0"
+    echo "LEGACY_ALIAS=0"
+    echo "LEGACY_IP=172.30.0.7"
+    echo "CONNECT_EXIT=0"
+    echo "DISCONNECT_EXIT=0"
+    echo "PROBE_EXIT=0"
   } > "$FAKE_STATE"
   : > "$FAKE_LOG"
 }
 
 state_get() {
   sed -n "s/^$1=//p" "$FAKE_STATE"
+}
+
+set_var() {
+  sed -i "s/^$1=.*/$1=$2/" "$FAKE_STATE"
 }
 
 expect_eq() {
@@ -183,7 +276,13 @@ mkdir -p "$DEPLOY"
 printf 'name: dummy-production\n' > "$DEPLOY/docker-compose.yml"
 printf '# dummy caddyfile\n' > "$DEPLOY/Caddyfile"
 BASE_ENV="$TMP/base.env"
-printf 'PRODUCTION_PROJECT=dummy-production\nKNOWLEDGE_STORAGE_DRIVER=fs\n' > "$BASE_ENV"
+cat > "$BASE_ENV" <<'EOF'
+PRODUCTION_PROJECT=dummy-production
+PRODUCTION_HOSTNAME=app.dummy.invalid
+WAHA_LEGACY_HOSTNAME=waha.dummy.invalid
+LEGACY_WAHA_CONTAINER=waha
+KNOWLEDGE_STORAGE_DRIVER=fs
+EOF
 DUMMY_DIGEST="$(printf 'a%.0s' {1..64})"
 MANIFEST="$TMP/release.env"
 cat > "$MANIFEST" <<EOF
@@ -202,12 +301,14 @@ run_apply() {
 }
 
 # 1. Phase-1 failure (for example an unhealthy API) happens before any ingress
-#    change: host nginx keeps serving and was never stopped.
-set_state 1 1 1 1 1 0 0
+#    change: host nginx keeps serving, nothing is attached or stopped.
+reset_state 1 1 1 1 1 0 0
 rc="$(run_apply)"
 expect_eq "phase1-failure rc" "$rc" "1"
 expect_contains "phase1-failure output" "compose_up=non_proxy_services_failed"
 expect_log "phase1-failure docker" "docker compose up agent-runtime alertmanager api auth-migrate"
+expect_no_log "phase1-failure legacy attach" "docker network connect"
+expect_no_log "phase1-failure probe" "docker compose exec"
 expect_no_log "phase1-failure stop" "systemctl stop nginx"
 expect_no_log "phase1-failure start" "systemctl start nginx"
 expect_eq "phase1-failure nginx active" "$(state_get NGINX_ACTIVE)" "1"
@@ -215,49 +316,124 @@ expect_eq "phase1-failure nginx enabled" "$(state_get NGINX_ENABLED)" "1"
 expect_eq "phase1-failure ports busy" "$(state_get PORTS_BUSY)" "1"
 echo "PASS: ingress cutover phase-1 failure leaves host nginx serving"
 
-# 2. Proxy failure after the cutover restores the recorded nginx state.
-set_state 1 1 1 1 0 1 0
+# 2. Legacy WAHA upstream unreachable/unsafe at preflight: fail closed before
+#    host nginx is stopped, and undo the non-persistent attachment.
+reset_state 1 1 1 1 0 0 0
+set_var PROBE_EXIT 1
+rc="$(run_apply)"
+expect_eq "legacy-unreachable rc" "$rc" "1"
+expect_contains "legacy-unreachable attach" "legacy_waha_attach=attached"
+expect_contains "legacy-unreachable probe" "legacy_waha_preflight=upstream_unreachable_or_unsafe"
+expect_contains "legacy-unreachable abort" "legacy_waha_preflight=cutover_aborted"
+expect_contains "legacy-unreachable detach" "legacy_waha_detach=disconnected"
+expect_log "legacy-unreachable connect" "docker network connect alias=legacy-waha net=dummy-production-edge container=waha"
+expect_log "legacy-unreachable probe log" "docker compose exec web node probe alias=legacy-waha port=3000"
+expect_log "legacy-unreachable disconnect" "docker network disconnect net=dummy-production-edge container=waha"
+expect_no_log "legacy-unreachable nginx stop" "systemctl stop nginx"
+expect_no_log "legacy-unreachable nginx disable" "systemctl disable nginx"
+expect_no_log "legacy-unreachable proxy" "docker compose up proxy"
+expect_eq "legacy-unreachable nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "legacy-unreachable nginx enabled" "$(state_get NGINX_ENABLED)" "1"
+expect_eq "legacy-unreachable attached" "$(state_get LEGACY_ATTACHED)" "0"
+echo "PASS: legacy WAHA preflight failure fails closed and leaves host nginx active"
+
+# 3. Legacy WAHA container stopped/unsafe identity also fails closed before the
+#    cutover and never attaches.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_STATUS exited
+rc="$(run_apply)"
+expect_eq "legacy-stopped rc" "$rc" "1"
+expect_contains "legacy-stopped output" "legacy_waha_preflight=container_not_running"
+expect_no_log "legacy-stopped connect" "docker network connect"
+expect_no_log "legacy-stopped stop" "systemctl stop nginx"
+expect_eq "legacy-stopped nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "legacy-stopped attached" "$(state_get LEGACY_ATTACHED)" "0"
+echo "PASS: stopped legacy WAHA container fails closed before cutover"
+
+# 4. Edge attach failure fails closed before the cutover and leaves nginx up.
+reset_state 1 1 1 1 0 0 0
+set_var CONNECT_EXIT 1
+rc="$(run_apply)"
+expect_eq "attach-failure rc" "$rc" "1"
+expect_contains "attach-failure output" "legacy_waha_preflight=edge_attach_failed"
+expect_no_log "attach-failure stop" "systemctl stop nginx"
+expect_no_log "attach-failure probe" "docker compose exec"
+expect_eq "attach-failure nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "attach-failure attached" "$(state_get LEGACY_ATTACHED)" "0"
+echo "PASS: legacy WAHA edge attach failure fails closed before cutover"
+
+# 5. Proxy failure after the cutover restores the recorded nginx state and
+#    removes the legacy attachment so host state matches the restored ingress.
+reset_state 1 1 1 1 0 1 0
 rc="$(run_apply)"
 expect_eq "proxy-failure rc" "$rc" "1"
 expect_contains "proxy-failure output" "compose_up=proxy_failed"
+expect_contains "proxy-failure preflight" "legacy_waha_preflight=ok"
 expect_contains "proxy-failure cutover" "ingress_cutover=host_nginx_stopped_disabled"
 expect_contains "proxy-failure restore" "ingress_restore=host_nginx_restored"
+expect_contains "proxy-failure detach" "legacy_waha_detach=disconnected"
+expect_log "proxy-failure connect" "docker network connect alias=legacy-waha"
 expect_log "proxy-failure stop" "systemctl stop nginx"
 expect_log "proxy-failure disable" "systemctl disable nginx"
 expect_log "proxy-failure enable" "systemctl enable nginx"
 expect_log "proxy-failure start" "systemctl start nginx"
+expect_log "proxy-failure disconnect" "docker network disconnect net=dummy-production-edge container=waha"
 expect_eq "proxy-failure nginx active" "$(state_get NGINX_ACTIVE)" "1"
 expect_eq "proxy-failure nginx enabled" "$(state_get NGINX_ENABLED)" "1"
-echo "PASS: ingress cutover proxy failure restores host nginx"
+ expect_eq "proxy-failure attached" "$(state_get LEGACY_ATTACHED)" "0"
+ echo "PASS: ingress cutover proxy failure restores host nginx and detaches legacy WAHA"
 
-# 3. Success: nginx stopped+disabled, Caddy owns 80/443, nginx stays down.
-set_state 1 1 1 1 0 0 1
+# 5b. If the reverse edge detach fails during a proxy-failure restore, host
+#     nginx is still restored and the detach failure is reported clearly (the
+#     alias remains for manual cleanup; nothing is hidden).
+reset_state 1 1 1 1 0 1 0
+set_var DISCONNECT_EXIT 1
+rc="$(run_apply)"
+expect_eq "detach-failure rc" "$rc" "1"
+expect_contains "detach-failure restore" "ingress_restore=host_nginx_restored"
+expect_contains "detach-failure error" "legacy_waha_detach=disconnect_failed"
+expect_eq "detach-failure nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "detach-failure nginx enabled" "$(state_get NGINX_ENABLED)" "1"
+expect_eq "detach-failure attached" "$(state_get LEGACY_ATTACHED)" "1"
+echo "PASS: legacy WAHA detach failure still restores host nginx and reports the failure"
+
+# 6. Success: legacy attach verified first, nginx stopped+disabled, Caddy owns
+#    80/443, nginx stays down, and the legacy attachment stays for Caddy.
+reset_state 1 1 1 1 0 0 1
 rc="$(run_apply)"
 expect_eq "success rc" "$rc" "0"
+expect_contains "success preflight" "legacy_waha_attach=attached"
+expect_contains "success probe" "legacy_waha_preflight=ok"
 expect_contains "success cutover" "ingress_cutover=host_nginx_stopped_disabled"
 expect_contains "success ingress" "ingress_after=compose_proxy"
 expect_log "success stop" "systemctl stop nginx"
 expect_log "success disable" "systemctl disable nginx"
 expect_no_log "success enable" "systemctl enable nginx"
 expect_no_log "success start" "systemctl start nginx"
+expect_no_log "success disconnect" "docker network disconnect"
 expect_eq "success nginx active" "$(state_get NGINX_ACTIVE)" "0"
 expect_eq "success nginx enabled" "$(state_get NGINX_ENABLED)" "0"
 expect_eq "success ports busy" "$(state_get PORTS_BUSY)" "1"
-echo "PASS: ingress cutover success leaves Caddy owning 80/443 with nginx stopped+disabled"
+expect_eq "success attached" "$(state_get LEGACY_ATTACHED)" "1"
+expect_eq "success alias" "$(state_get LEGACY_ALIAS)" "1"
+echo "PASS: ingress cutover success leaves Caddy owning 80/443 with legacy WAHA attached"
 
-# 4. Proxy reported ready without binding 80/443: restore nginx and fail closed.
-set_state 1 1 1 1 0 0 0
+# 7. Proxy reported ready without binding 80/443: restore nginx, detach legacy,
+#    and fail closed.
+reset_state 1 1 1 1 0 0 0
 rc="$(run_apply)"
 expect_eq "unbound-ports rc" "$rc" "1"
 expect_contains "unbound-ports output" "ingress_commit_failed=ports_not_bound"
 expect_contains "unbound-ports restore" "ingress_restore=host_nginx_restored"
+expect_log "unbound-ports disconnect" "docker network disconnect net=dummy-production-edge container=waha"
 expect_eq "unbound-ports nginx active" "$(state_get NGINX_ACTIVE)" "1"
 expect_eq "unbound-ports nginx enabled" "$(state_get NGINX_ENABLED)" "1"
+expect_eq "unbound-ports attached" "$(state_get LEGACY_ATTACHED)" "0"
 echo "PASS: ingress cutover rejects proxy that did not bind 80/443 and restores nginx"
 
-# 5. Ports stay owned by a partially started Caddy after a failed proxy batch:
+# 8. Ports stay owned by a partially started Caddy after a failed proxy batch:
 #    host nginx is never started on top of an existing listener.
-set_state 1 1 1 1 0 1 1
+reset_state 1 1 1 1 0 1 1
 rc="$(run_apply)"
 expect_eq "caddy-owned-failure rc" "$rc" "1"
 expect_contains "caddy-owned-failure skip" "ingress_restore=skipped reason=ports_still_bound ports=80 443"
@@ -266,22 +442,47 @@ expect_no_log "caddy-owned-failure enable" "systemctl enable nginx"
 expect_eq "caddy-owned-failure nginx active" "$(state_get NGINX_ACTIVE)" "0"
 echo "PASS: ingress cutover never starts host nginx while 80/443 remain bound"
 
-# 6. Later release/rollback with nginx already stopped and Caddy serving:
-#    no systemctl mutation, deploy still succeeds.
-set_state 1 0 0 1 0 0 1
+# 9. Later release/rollback with nginx already stopped and Caddy serving, and
+#    the legacy alias already attached from the successful cutover: no systemctl
+#    mutation, no re-attach/disconnect, deploy still succeeds.
+reset_state 1 0 0 1 0 0 1
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 1
 rc="$(run_apply)"
 expect_eq "already-cutover rc" "$rc" "0"
+expect_contains "already-cutover attach" "legacy_waha_attach=already_attached"
 expect_contains "already-cutover output" "ingress_cutover=host_nginx_not_active"
 expect_contains "already-cutover after" "ingress_after=unchanged"
 expect_no_log "already-cutover stop" "systemctl stop nginx"
 expect_no_log "already-cutover start" "systemctl start nginx"
 expect_no_log "already-cutover enable" "systemctl enable nginx"
 expect_no_log "already-cutover disable" "systemctl disable nginx"
+expect_no_log "already-cutover connect" "docker network connect"
+expect_no_log "already-cutover disconnect" "docker network disconnect"
+expect_eq "already-cutover attached" "$(state_get LEGACY_ATTACHED)" "1"
 echo "PASS: ingress cutover leaves an already-cut-over host untouched"
 
-# 7. Abrupt exit while nginx is stopped (EXIT trap pattern used by
-#    deploy-production.sh and rollback-production.sh) restores nginx.
-set_state 1 1 1 1 0 0 1
+# 10. No existing host nginx unit (fresh host): preflight/attach still runs,
+#     proxy starts and binds 80/443, no systemctl mutation, attachment stays.
+reset_state 0 0 0 0 0 0 1
+rc="$(run_apply)"
+expect_eq "no-nginx rc" "$rc" "0"
+expect_contains "no-nginx output" "ingress_cutover=no_host_nginx"
+expect_contains "no-nginx preflight" "legacy_waha_preflight=ok"
+expect_contains "no-nginx after" "ingress_after=unchanged"
+expect_log "no-nginx connect" "docker network connect alias=legacy-waha"
+expect_no_log "no-nginx stop" "systemctl stop nginx"
+expect_no_log "no-nginx start" "systemctl start nginx"
+expect_no_log "no-nginx enable" "systemctl enable nginx"
+expect_no_log "no-nginx disable" "systemctl disable nginx"
+expect_eq "no-nginx ports busy" "$(state_get PORTS_BUSY)" "1"
+expect_eq "no-nginx attached" "$(state_get LEGACY_ATTACHED)" "1"
+echo "PASS: no host nginx unit starts Caddy with legacy WAHA attached and no systemctl change"
+
+# 11. Abrupt exit while nginx is stopped (EXIT trap pattern used by
+#     deploy-production.sh and rollback-production.sh) restores nginx and drops
+#     the non-persistent legacy attachment.
+reset_state 1 1 1 1 0 0 1
 rc="$(bash -c '
   set -euo pipefail
   source "$1"
@@ -289,15 +490,102 @@ rc="$(bash -c '
     local r=$?
     trap - EXIT
     ingress_cutover_restore >/dev/null 2>&1 || true
+    if [ "${LEGACY_WAHA_ATTACHED:-0}" = "1" ] && [ "${LEGACY_WAHA_CUTOVER_ACTIVE:-0}" != "1" ]; then
+      legacy_waha_detach >/dev/null 2>&1 || true
+    fi
     exit "$r"
   }
   trap cleanup EXIT
+  legacy_waha_preflight "$2" "$3" >/dev/null
   ingress_cutover_prepare >/dev/null
   exit 9
-' _ "$SCRIPT_DIR/production-common.sh" >"$OUT_FILE" 2>&1 || printf '%s' "$?")"
+' _ "$SCRIPT_DIR/production-common.sh" "$DEPLOY" "$BASE_ENV" >"$OUT_FILE" 2>&1 || printf '%s' "$?")"
 expect_eq "exit-trap rc" "$rc" "9"
 expect_eq "exit-trap nginx active" "$(state_get NGINX_ACTIVE)" "1"
 expect_eq "exit-trap nginx enabled" "$(state_get NGINX_ENABLED)" "1"
-echo "PASS: ingress cutover EXIT trap restores host nginx after an abrupt exit"
+expect_eq "exit-trap attached" "$(state_get LEGACY_ATTACHED)" "0"
+expect_log "exit-trap disconnect" "docker network disconnect net=dummy-production-edge container=waha"
+echo "PASS: ingress cutover EXIT trap restores host nginx after an abrupt exit and detaches legacy WAHA"
 
-echo "PASS: ingress cutover tests (7 cases) passed"
+# 12. rollback-production.sh over an active Caddy ingress (legacy already
+#     attached) restores the previous manifest, keeps Caddy ingress, keeps the
+#     legacy alias, and never touches host nginx.
+ROLLBACK_DEPLOY="$TMP/rollback-deploy"
+mkdir -p "$ROLLBACK_DEPLOY/observability" "$ROLLBACK_DEPLOY/releases" \
+  "$ROLLBACK_DEPLOY/scripts/observability"
+printf 'name: dummy-production\n' > "$ROLLBACK_DEPLOY/docker-compose.yml"
+printf 'name: dummy-production\nservices: {}\n' > "$ROLLBACK_DEPLOY/docker-compose.r2.yml"
+printf '# dummy caddyfile\n' > "$ROLLBACK_DEPLOY/Caddyfile"
+for rel in observability/prometheus.yml observability/alerts.yml \
+  observability/blackbox.yml.tmpl observability/alertmanager.yml.tmpl \
+  observability/render-template.sh \
+  scripts/observability/backup-metrics-lib.sh scripts/observability/backup-failure-hook.sh \
+  scripts/observability/backup-with-metrics.sh scripts/observability/alert-test-lib.sh \
+  scripts/observability/scan-logs.sh scripts/observability/test-alert.sh; do
+  printf '# dummy\n' > "$ROLLBACK_DEPLOY/$rel"
+done
+ROLLBACK_ENV="$TMP/rollback-base.env"
+cat > "$ROLLBACK_ENV" <<EOF
+PRODUCTION_PROJECT=dummy-production
+PRODUCTION_HOSTNAME=app.dummy.invalid
+WAHA_LEGACY_HOSTNAME=waha.dummy.invalid
+LEGACY_WAHA_CONTAINER=waha
+CADDY_IMAGE=dummy.invalid/caddy@sha256:$DUMMY_DIGEST
+POSTGRES_IMAGE=dummy.invalid/postgres@sha256:$DUMMY_DIGEST
+REDIS_IMAGE=dummy.invalid/redis@sha256:$DUMMY_DIGEST
+WAHA_IMAGE=dummy.invalid/waha@sha256:$DUMMY_DIGEST
+PROMETHEUS_IMAGE=dummy.invalid/prometheus@sha256:$DUMMY_DIGEST
+ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
+NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
+BLACKBOX_EXPORTER_IMAGE=dummy.invalid/blackbox-exporter@sha256:$DUMMY_DIGEST
+ALERT_ONCALL_NAME=owner-oncall-dummy
+ALERT_SMTP_HOST=smtp.gmail.com
+ALERT_SMTP_PORT=587
+ALERT_SMTP_FROM=alerts@dummy.invalid
+ALERT_SMTP_TO=oncall@dummy.invalid
+ALERT_SMTP_USERNAME=dummy-user
+ALERT_SMTP_PASSWORD=dummy-pass-not-real
+ALERT_SMTP_REQUIRE_TLS=true
+AUTH_EMAIL_WEBHOOK_URL=https://app.dummy.invalid/_email/send
+AUTH_EMAIL_WEBHOOK_SECRET=dummy-auth-email-secret-1234567890
+AUTH_EMAIL_FROM=security@dummy.invalid
+KNOWLEDGE_STORAGE_DRIVER=fs
+EOF
+CURRENT_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+PREVIOUS_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+make_manifest() {
+  local sha="$1" path="$2"
+  cat > "$path" <<EOF
+RELEASE_CANDIDATE_SHA=$sha
+API_IMAGE=dummy.invalid/api@sha256:$DUMMY_DIGEST
+WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
+WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
+AGENT_RUNTIME_IMAGE=dummy.invalid/agent-runtime@sha256:$DUMMY_DIGEST
+EMAIL_RELAY_IMAGE=dummy.invalid/email-relay@sha256:$DUMMY_DIGEST
+EOF
+}
+make_manifest "$CURRENT_SHA" "$ROLLBACK_DEPLOY/releases/current.env"
+make_manifest "$PREVIOUS_SHA" "$ROLLBACK_DEPLOY/releases/previous.env"
+reset_state 1 0 0 1 0 0 1
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 1
+rc=0
+CONFIRM_PRODUCTION_ROLLBACK=1 PRODUCTION_DEPLOY_DIR="$ROLLBACK_DEPLOY" \
+  PRODUCTION_ENV_FILE="$ROLLBACK_ENV" \
+  bash "$SCRIPT_DIR/rollback-production.sh" >"$OUT_FILE" 2>&1 || rc=$?
+expect_eq "rollback rc" "$rc" "0"
+expect_contains "rollback from sha" "rolled_back_from_candidate_sha=$CURRENT_SHA"
+expect_contains "rollback to sha" "rollback_candidate_sha=$PREVIOUS_SHA"
+expect_contains "rollback attach" "legacy_waha_attach=already_attached"
+expect_contains "rollback after" "ingress_after=unchanged"
+expect_no_log "rollback stop" "systemctl stop nginx"
+expect_no_log "rollback start" "systemctl start nginx"
+expect_no_log "rollback connect" "docker network connect"
+expect_no_log "rollback disconnect" "docker network disconnect"
+expect_eq "rollback current sha" \
+  "$(sed -n 's/^RELEASE_CANDIDATE_SHA=//p' "$ROLLBACK_DEPLOY/releases/current.env")" "$PREVIOUS_SHA"
+expect_eq "rollback attached" "$(state_get LEGACY_ATTACHED)" "1"
+expect_eq "rollback alias" "$(state_get LEGACY_ALIAS)" "1"
+echo "PASS: rollback preserves Caddy ingress and legacy WAHA attachment while rotating manifests"
+
+echo "PASS: ingress cutover tests (13 cases) passed"
