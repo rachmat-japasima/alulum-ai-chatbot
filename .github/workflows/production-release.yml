@@ -99,6 +99,10 @@ jobs:
           set -euo pipefail
           : "${REGISTRY_HOST:?missing repository variable PRODUCTION_REGISTRY_HOST}"
           : "${IMAGE_PREFIX:?missing repository variable PRODUCTION_IMAGE_PREFIX}"
+          [[ "$REGISTRY_HOST" == "ghcr.io" ]] || {
+            echo "PRODUCTION_REGISTRY_HOST must be ghcr.io when using built-in GITHUB_TOKEN" >&2
+            exit 1
+          }
           : "${GHCR_USERNAME:?missing GitHub actor for GHCR login}"
           : "${GHCR_TOKEN:?missing built-in GITHUB_TOKEN for GHCR login}"
           [[ "${IMAGE_PREFIX}" != */ ]] || IMAGE_PREFIX="${IMAGE_PREFIX%/}"
