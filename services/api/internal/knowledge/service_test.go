@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 )
 
 type fakeStore struct {
+	mu              sync.Mutex
 	execution       ExecutionContext
 	results         []Result
 	queriedUnit     uuid.UUID
@@ -26,16 +28,20 @@ func (s *fakeStore) LoadExecutionContext(context.Context, string) (ExecutionCont
 }
 
 func (s *fakeStore) SearchPublishedChunks(_ context.Context, unitID uuid.UUID, _ string, limit int) ([]Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.queriedUnit = unitID
 	s.queriedLimit = limit
 	s.queriedAllUnits = false
-	return s.results, nil
+	return append([]Result(nil), s.results...), nil
 }
 
 func (s *fakeStore) SearchPublishedChunksAllUnits(_ context.Context, _ string, limit int) ([]Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.queriedAllUnits = true
 	s.queriedLimit = limit
-	return s.results, nil
+	return append([]Result(nil), s.results...), nil
 }
 
 type fakeAccess struct {

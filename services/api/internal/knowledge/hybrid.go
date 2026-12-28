@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sort"
 	"time"
@@ -12,10 +13,49 @@ import (
 
 const DefaultVectorBudget = 2 * time.Second
 
+// RRFWeights configures the reciprocal-rank-fusion contribution of FTS and
+// vector ranks. Defaults are 1.0/1.0, preserving the Gate 3A equal-weight
+// ranking exactly.
+type RRFWeights struct {
+	FTS    float64
+	Vector float64
+}
+
+func DefaultRRFWeights() RRFWeights {
+	return RRFWeights{FTS: 1.0, Vector: 1.0}
+}
+
+func (weights RRFWeights) Validate() error {
+	for _, value := range []float64{weights.FTS, weights.Vector} {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return errors.New("RRF weights must be finite and non-negative")
+		}
+	}
+	return nil
+}
+
+func normalizeRRFWeights(weights *RRFWeights) RRFWeights {
+	if weights == nil {
+		return DefaultRRFWeights()
+	}
+	if weights.Validate() != nil {
+		return DefaultRRFWeights()
+	}
+	return *weights
+}
+
 type ServiceOptions struct {
 	EmbeddingEnabled bool
 	VectorBudget     time.Duration
 	Providers        embedding.ProviderFactory
+	RRFWeights       *RRFWeights
+
+	VerifierEnabled  bool
+	Verifier         EvidenceVerifier
+	VerifierTopN     int
+	VerifierTimeout  time.Duration
+	VerifierIdentity VerifierIdentity
+	VerifierObserver VerifierObserver
 }
 
 type ftsCandidate struct {
@@ -55,6 +95,16 @@ type FusedCandidate struct {
 // FuseRRF applies equal-weight reciprocal rank fusion (k=60) and the
 // deterministic ordering required by Gate 3A.
 func FuseRRF(fts []ftsCandidate, vec []vectorCandidate, limit int) []FusedCandidate {
+	return FuseRRFWithWeights(fts, vec, limit, DefaultRRFWeights())
+}
+
+// FuseRRFWithWeights applies weighted reciprocal-rank fusion (k=60) while
+// preserving the deterministic Gate 3A tie-breaking order. Invalid weights
+// are rejected by configuration validation; callers should validate first.
+func FuseRRFWithWeights(fts []ftsCandidate, vec []vectorCandidate, limit int, weights RRFWeights) []FusedCandidate {
+	if weights.Validate() != nil {
+		weights = DefaultRRFWeights()
+	}
 	type accumulated struct {
 		candidate FusedCandidate
 	}
@@ -66,7 +116,7 @@ func FuseRRF(fts []ftsCandidate, vec []vectorCandidate, limit int) []FusedCandid
 			acc = &accumulated{candidate: FusedCandidate{ChunkID: item.ChunkID, PublishedAt: item.PublishedAt, Sequence: item.Sequence}}
 			byID[item.ChunkID] = acc
 		}
-		acc.candidate.Score += 1.0 / float64(EmbeddingRRFK+rank)
+		acc.candidate.Score += weights.FTS / float64(EmbeddingRRFK+rank)
 		if acc.candidate.FTSRank == 0 || rank < acc.candidate.FTSRank {
 			acc.candidate.FTSRank = rank
 		}
@@ -78,7 +128,7 @@ func FuseRRF(fts []ftsCandidate, vec []vectorCandidate, limit int) []FusedCandid
 			acc = &accumulated{candidate: FusedCandidate{ChunkID: item.ChunkID, PublishedAt: item.PublishedAt, Sequence: item.Sequence}}
 			byID[item.ChunkID] = acc
 		}
-		acc.candidate.Score += 1.0 / float64(EmbeddingRRFK+rank)
+		acc.candidate.Score += weights.Vector / float64(EmbeddingRRFK+rank)
 		if acc.candidate.VecRank == 0 || rank < acc.candidate.VecRank {
 			acc.candidate.VecRank = rank
 		}
@@ -159,13 +209,21 @@ func ftsCandidatesToResults(candidates []ftsCandidate, limit int) []Result {
 // empty fused set, or a failed evidence hydration return the original FTS
 // ranking and scores.
 func hybridResults(ctx context.Context, store HybridStore, unitID *uuid.UUID, fts []ftsCandidate, vec []vectorCandidate, limit int) ([]Result, bool) {
+	return hybridResultsWithWeights(ctx, store, unitID, fts, vec, limit, DefaultRRFWeights())
+}
+
+type hybridChunkFetcher interface {
+	FetchPublishedChunksByIDs(ctx context.Context, unitID *uuid.UUID, chunkIDs []uuid.UUID) ([]Result, error)
+}
+
+func hybridResultsWithWeights(ctx context.Context, store hybridChunkFetcher, unitID *uuid.UUID, fts []ftsCandidate, vec []vectorCandidate, limit int, weights RRFWeights) ([]Result, bool) {
 	fallback := func() []Result {
 		return ftsCandidatesToResults(fts, limit)
 	}
 	if len(vec) == 0 {
 		return fallback(), false
 	}
-	fused := FuseRRF(fts, vec, limit)
+	fused := FuseRRFWithWeights(fts, vec, limit, weights)
 	if len(fused) == 0 {
 		return fallback(), false
 	}

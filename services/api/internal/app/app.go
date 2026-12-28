@@ -142,11 +142,38 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		MaxAttempts:    cfg.KnowledgeEmbeddingProviderAttempts,
 		RetryBaseDelay: cfg.KnowledgeEmbeddingRetryBaseDelay,
 	}}
-	knowledgeService := knowledge.NewServiceWithOptions(knowledge.NewPostgresStore(db.DB), accessService, knowledge.ServiceOptions{
+	verifierMetrics := knowledge.NewVerifierMetricsRecorder()
+	knowledgeServiceOptions := knowledge.ServiceOptions{
 		EmbeddingEnabled: cfg.KnowledgeEmbeddingEnabled,
 		VectorBudget:     cfg.KnowledgeEmbeddingVectorBudget,
 		Providers:        embeddingProviders,
-	})
+		RRFWeights:       &knowledge.RRFWeights{FTS: cfg.KnowledgeRRFFTSWeight, Vector: cfg.KnowledgeRRFVectorWeight},
+		VerifierEnabled:  cfg.KnowledgeVerifierEnabled,
+		VerifierTopN:     cfg.KnowledgeVerifierMaxCandidates,
+		VerifierTimeout:  cfg.KnowledgeVerifierTimeout,
+		VerifierIdentity: knowledge.VerifierIdentity{
+			Provider: cfg.KnowledgeVerifierProvider, Model: cfg.KnowledgeVerifierModel,
+			PromptVersion: cfg.KnowledgeVerifierPromptVersion,
+		},
+		VerifierObserver: knowledge.VerifierObservers{
+			verifierMetrics, knowledge.NewVerifierLogObserver(logger),
+		},
+	}
+	if cfg.KnowledgeVerifierEnabled {
+		verifier, verifierErr := knowledge.NewHTTPVerifier(knowledge.VerifierConfig{
+			Provider: cfg.KnowledgeVerifierProvider, BaseURL: cfg.KnowledgeVerifierAPIBase,
+			APIKey: cfg.KnowledgeVerifierAPIKey, Model: cfg.KnowledgeVerifierModel,
+			RequestTimeout: cfg.KnowledgeVerifierTimeout, MaxAttempts: cfg.KnowledgeVerifierMaxAttempts,
+			RetryBaseDelay: cfg.KnowledgeVerifierRetryBase, MaxOutputTokens: cfg.KnowledgeVerifierMaxOutputTokens,
+		})
+		if verifierErr != nil {
+			_ = redisClient.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("configure knowledge verifier: %w", verifierErr)
+		}
+		knowledgeServiceOptions.Verifier = verifier
+	}
+	knowledgeService := knowledge.NewServiceWithOptions(knowledge.NewPostgresStore(db.DB), accessService, knowledgeServiceOptions)
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Logger:           logger,
 		Environment:      cfg.Environment,
@@ -160,6 +187,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Audit:            auditService,
 		StaffAdmin:       staffadmin.NewService(db.DB, auditService),
 		AdminUsers:       adminusers.NewService(db.DB, auditService),
+		VerifierMetrics:  verifierMetrics,
+		VerifierEnabled:  cfg.KnowledgeVerifierEnabled,
 		Monitoring: monitoring.NewService(db.DB, redisClient, monitoring.Config{
 			QueueAgeWarnSeconds: cfg.MonitoringQueueAgeWarnSeconds,
 			WAHAStaleSeconds:    cfg.MonitoringWahaStaleSeconds,

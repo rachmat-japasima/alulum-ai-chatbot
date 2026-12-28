@@ -25,6 +25,8 @@ const (
 	EvalCorpusModeVectorRaw        = "vector_raw"
 	EvalCorpusModeVectorWithFloor  = "vector_with_floor"
 	EvalCorpusModeHybridWithFloor  = "hybrid_with_floor"
+	EvalCorpusModeHybridWeighted   = "hybrid_weighted"
+	EvalCorpusModeHybridVerifier   = "hybrid_with_verifier"
 	EvalCorpusExecutionFrozen      = "frozen_vectors"
 	EvalCorpusExecutionLive        = "live_providers"
 	EvalCorpusExecutionLiveRefresh = "live_providers_refresh"
@@ -47,6 +49,13 @@ type EvalCorpusRunOptions struct {
 	Batch             int
 	VectorBudget      time.Duration
 	Now               func() time.Time
+	WeightedHybrid    bool
+	RRFWeights        *RRFWeights
+	Verifier          EvidenceVerifier
+	VerifierIdentity  VerifierIdentity
+	VerifierTopN      int
+	VerifierTimeout   time.Duration
+	VerifierSource    string
 }
 
 type EvalCorpusRunResult struct {
@@ -82,6 +91,11 @@ func RunEvalCorpus(ctx context.Context, options EvalCorpusRunOptions) (EvalCorpu
 	}
 	if options.VectorBudget <= 0 {
 		options.VectorBudget = DefaultVectorBudget
+	}
+	if options.RRFWeights != nil {
+		if err := options.RRFWeights.Validate(); err != nil {
+			return EvalCorpusRunResult{}, err
+		}
 	}
 	if options.Now == nil {
 		options.Now = func() time.Time { return time.Now().UTC() }
@@ -183,7 +197,13 @@ func RunEvalCorpus(ctx context.Context, options EvalCorpusRunOptions) (EvalCorpu
 		return EvalCorpusRunResult{}, err
 	}
 
-	modes, err := evaluateEvalCorpusModes(ctx, scratch.client, manifest, cache, asOf, manifestSHA, options.VectorBudget)
+	weights := normalizeRRFWeights(options.RRFWeights)
+	modes, verifierUsage, err := evaluateEvalCorpusModes(ctx, scratch.client, manifest, cache, asOf, manifestSHA, options.VectorBudget, evalCorpusModeOptions{
+		WeightedHybrid: options.WeightedHybrid, RRFWeights: weights,
+		Verifier: options.Verifier, VerifierIdentity: options.VerifierIdentity,
+		VerifierTopN: options.VerifierTopN, VerifierTimeout: options.VerifierTimeout,
+		VerifierSource: options.VerifierSource,
+	})
 	if err != nil {
 		return EvalCorpusRunResult{}, err
 	}
@@ -225,12 +245,15 @@ func RunEvalCorpus(ctx context.Context, options EvalCorpusRunOptions) (EvalCorpu
 		CorpusHash: manifest.CorpusHash, SchemaHash: manifest.SchemaHash, CodeSHA: manifest.CodeSHA,
 		PgvectorVersion: pgvectorVersion,
 		Constants: EvalCorpusConstants{
-			RRFK: EmbeddingRRFK, CandidatePool: EmbeddingCandidatePool, MaxResults: evalMaxRetrievalResults,
+			RRFK: EmbeddingRRFK, RRFFTSWeight: weights.FTS, RRFVectorWeight: weights.Vector,
+			CandidatePool: EmbeddingCandidatePool, MaxResults: evalMaxRetrievalResults,
 			ExpectedDimensions: embedding.Dimensions, HNSWEFSearch: hnswEFSearch,
 			VectorBudgetMS: int64(math.Ceil(float64(options.VectorBudget) / float64(time.Millisecond))), BootstrapIterations: evalBootstrapIterations,
 		},
 		Profiles: profileReports, Modes: modes,
-		ProviderUsage: usage.snapshot(manifest.Profiles, cacheModels), ProviderDrift: drift, Notes: notes,
+		ProviderUsage: usage.snapshot(manifest.Profiles, cacheModels),
+		VerifierUsage: verifierUsage,
+		ProviderDrift: drift, Notes: notes,
 	}
 	result := EvalCorpusRunResult{Report: report}
 	if strings.TrimSpace(options.FrozenVectorsPath) != "" {
