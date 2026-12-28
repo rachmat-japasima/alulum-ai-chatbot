@@ -96,8 +96,9 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    fixed allowlist). It sends through Gmail STARTTLS `smtp.gmail.com:587` using
    the root-only `ALERT_SMTP_*` Gmail credentials, enforces an authenticated
    token-bucket limit (30/minute, burst 10) and bounded concurrent SMTP sends,
-   bounds pre-auth connections (64 connections, 10s socket timeout) before
-   authentication, exposes no host port, and has no production dry-run/backdoor
+   bounds pre-auth connections (64 connections) and enforces a 10s total header
+   deadline plus per-read socket timeout before authentication, exposes no host
+   port, and has no production dry-run/backdoor
    switch. Because Alertmanager and the relay share Gmail credentials, the alert
    contract requires `ALERT_SMTP_HOST=smtp.gmail.com` and `ALERT_SMTP_PORT=587`
    and rejects other host/port values. Its health endpoint is internal only;

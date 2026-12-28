@@ -269,6 +269,30 @@ class RelayServerTestCase(unittest.TestCase):
         status, payload, _ = self.request("GET", "/healthz")
         self.assertEqual((status, payload), (200, {"status": "ok"}))
 
+    def test_header_deadline_releases_slowloris_slot(self):
+        self.restart_server(max_connections=1, connection_timeout=0.4)
+        slow = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        try:
+            slow.sendall(b"GET /healthz HTTP/1.0\r\n")
+            deadline = time.monotonic() + 2
+            while self.server.active_connections < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(self.server.active_connections, 1)
+            for _ in range(8):
+                time.sleep(0.1)
+                try:
+                    slow.sendall(b"X")
+                except OSError:
+                    break
+            deadline = time.monotonic() + 2
+            while self.server.active_connections != 0 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(self.server.active_connections, 0)
+        finally:
+            slow.close()
+        status, payload, _ = self.request("GET", "/healthz")
+        self.assertEqual((status, payload), (200, {"status": "ok"}))
+
 
 class ConfigValidationTests(unittest.TestCase):
     def base_env(self):

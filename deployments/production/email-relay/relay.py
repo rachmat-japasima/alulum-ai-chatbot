@@ -258,10 +258,57 @@ class EmailRelayServer(ThreadingHTTPServer):
         sys.stderr.flush()
 
 
+class HeaderDeadlineReader:
+    """Enforce a total header deadline while preserving per-read body timeouts."""
+
+    def __init__(self, stream, handler: "EmailRelayHandler"):
+        self._stream = stream
+        self._handler = handler
+
+    def _prepare(self) -> None:
+        handler = self._handler
+        server = handler.server
+        if not isinstance(server, EmailRelayServer):
+            return
+        if handler.headers_complete:
+            timeout = server.config.connection_timeout
+        else:
+            remaining = handler.header_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("request headers timed out")
+            timeout = min(server.config.connection_timeout, remaining)
+        handler.connection.settimeout(timeout)
+
+    def readline(self, size: int = -1) -> bytes:
+        self._prepare()
+        return self._stream.readline(size)
+
+    def read(self, size: int = -1) -> bytes:
+        self._prepare()
+        return self._stream.read(size)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class EmailRelayHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     server_version = "alulum-email-relay"
     sys_version = ""
+    headers_complete = False
+    header_deadline = 0.0
+
+    def setup(self) -> None:
+        self.headers_complete = False
+        self.header_deadline = time.monotonic() + self.server.config.connection_timeout
+        super().setup()
+        self.rfile = HeaderDeadlineReader(self.rfile, self)
+
+    def parse_request(self) -> bool:
+        try:
+            return super().parse_request()
+        finally:
+            self.headers_complete = True
 
     def log_message(self, format, *args) -> None:
         return
