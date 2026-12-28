@@ -6,8 +6,10 @@ from __future__ import annotations
 import http.client
 import json
 import pathlib
+import socket
 import sys
 import threading
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -64,6 +66,8 @@ def make_config(**overrides):
         "rate_per_minute": 1000.0,
         "rate_burst": 100.0,
         "max_concurrent_senders": 2,
+        "max_connections": 64,
+        "connection_timeout": 10.0,
     }
     values.update(overrides)
     return relay.RelayConfig(**values)
@@ -120,6 +124,16 @@ class RelayServerTestCase(unittest.TestCase):
         }
         payload.update(overrides)
         return payload
+
+    def restart_server(self, **overrides):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.config = make_config(**overrides)
+        self.server = relay.make_server(self.config, host="127.0.0.1", port=0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
 
     def test_healthz_and_wrong_methods(self):
         status, payload, _ = self.request("GET", "/healthz")
@@ -211,34 +225,49 @@ class RelayServerTestCase(unittest.TestCase):
 
     def test_authenticated_rate_limit(self):
         # New server with burst 1 and negligible refill to prove 429.
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
-        self.config = make_config(rate_burst=1.0, rate_per_minute=0.001)
-        self.server = relay.make_server(self.config, host="127.0.0.1", port=0)
-        self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.restart_server(rate_burst=1.0, rate_per_minute=0.001)
         status, _, _ = self.post(self.valid_payload())
         self.assertEqual(status, 200)
         status, response, _ = self.post(self.valid_payload())
         self.assertEqual((status, response), (429, {"error": "rate_limited"}))
 
     def test_concurrent_send_slots_reject_busy(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
-        self.config = make_config(max_concurrent_senders=1)
-        self.server = relay.make_server(self.config, host="127.0.0.1", port=0)
-        self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.restart_server(max_concurrent_senders=1)
         self.assertTrue(self.server.send_slots.acquire(blocking=False))
         try:
             status, response, _ = self.post(self.valid_payload())
             self.assertEqual((status, response), (503, {"error": "busy"}))
         finally:
             self.server.send_slots.release()
+
+    def test_pre_auth_connection_cap_and_socket_timeout(self):
+        self.restart_server(max_connections=1, connection_timeout=0.5)
+        slow = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+        try:
+            deadline = time.monotonic() + 2
+            while self.server.active_connections < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(self.server.active_connections, 1)
+            rejected = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+            try:
+                rejected.sendall(b"GET /healthz HTTP/1.0\r\n\r\n")
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = rejected.recv(1024)
+                    if not chunk:
+                        break
+                    data += chunk
+                self.assertIn(b"503 Service Unavailable", data)
+            finally:
+                rejected.close()
+            deadline = time.monotonic() + 3
+            while self.server.active_connections != 0 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(self.server.active_connections, 0)
+        finally:
+            slow.close()
+        status, payload, _ = self.request("GET", "/healthz")
+        self.assertEqual((status, payload), (200, {"status": "ok"}))
 
 
 class ConfigValidationTests(unittest.TestCase):
@@ -257,6 +286,8 @@ class ConfigValidationTests(unittest.TestCase):
         config = relay.load_config(self.base_env())
         self.assertEqual(config.smtp_username, "security@example.test")
         self.assertEqual(config.listen_port, 8081)
+        self.assertEqual(config.max_connections, 64)
+        self.assertEqual(config.connection_timeout, 10.0)
 
     def test_invalid_config_rejected(self):
         cases = [
@@ -268,6 +299,8 @@ class ConfigValidationTests(unittest.TestCase):
             {"SMTP_USERNAME": ""},
             {"SMTP_PASSWORD": "has space"},
             {"EMAIL_RELAY_RATE_PER_MINUTE": "0"},
+            {"EMAIL_RELAY_MAX_CONNECTIONS": "0"},
+            {"EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS": "0"},
         ]
         for override in cases:
             env = self.base_env()

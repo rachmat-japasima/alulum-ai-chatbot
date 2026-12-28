@@ -205,6 +205,10 @@ validate_alert_contract() {
   esac
   [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
     || fail "ALERT_SMTP_PORT must be a configured TCP port between 1 and 65535"
+  [ "$host" = "smtp.gmail.com" ] \
+    || fail "ALERT_SMTP_HOST must be smtp.gmail.com (shared with the permanent Gmail email relay)"
+  [ "$port" = "587" ] \
+    || fail "ALERT_SMTP_PORT must be 587 (STARTTLS; shared with the permanent Gmail email relay)"
   [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
     || fail "ALERT_SMTP_FROM must be a configured bare email address"
   [[ "$to" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$to" != __OWNER_* ]] \

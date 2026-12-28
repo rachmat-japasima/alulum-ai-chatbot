@@ -70,7 +70,7 @@ ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
 NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
 BLACKBOX_EXPORTER_IMAGE=dummy.invalid/blackbox-exporter@sha256:$DUMMY_DIGEST
 ALERT_ONCALL_NAME=owner-oncall-dummy
-ALERT_SMTP_HOST=smtp.dummy.invalid
+ALERT_SMTP_HOST=smtp.gmail.com
 ALERT_SMTP_PORT=587
 ALERT_SMTP_FROM=alerts@dummy.invalid
 ALERT_SMTP_TO=oncall@dummy.invalid
@@ -104,6 +104,21 @@ KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
 chmod 600 "$ENV_FILE"
+
+# The permanent email relay reuses the Alertmanager Gmail credentials, so the
+# shared alert SMTP contract must reject non-Gmail host/port values.
+BAD_ALERT_ENV="$TMP/bad-alert.env"
+grep -Ev '^ALERT_SMTP_HOST=' "$ENV_FILE" > "$BAD_ALERT_ENV"
+printf 'ALERT_SMTP_HOST=smtp.example.test\n' >> "$BAD_ALERT_ENV"
+if (validate_alert_contract "$BAD_ALERT_ENV") >/dev/null 2>&1; then
+  fail "ALERT_SMTP_HOST other than smtp.gmail.com must be rejected for the shared Gmail relay"
+fi
+grep -Ev '^ALERT_SMTP_PORT=' "$ENV_FILE" > "$BAD_ALERT_ENV"
+printf 'ALERT_SMTP_PORT=465\n' >> "$BAD_ALERT_ENV"
+if (validate_alert_contract "$BAD_ALERT_ENV") >/dev/null 2>&1; then
+  fail "ALERT_SMTP_PORT other than 587 must be rejected for the shared Gmail relay"
+fi
+rm -f "$BAD_ALERT_ENV"
 
 R2_ENV_FILE="$TMP/dummy-r2.env"
 grep -Ev '^KNOWLEDGE_STORAGE_DRIVER=' "$ENV_FILE" > "$R2_ENV_FILE"
@@ -318,6 +333,8 @@ assert_compose_shape() {
   (.services["email-relay"].environment.SMTP_REQUIRE_TLS == "true") and
   (.services["email-relay"].environment.SMTP_USERNAME == "dummy-user") and
   (.services["email-relay"].environment.SMTP_PASSWORD == "dummy-pass-not-real") and
+  (.services["email-relay"].environment.EMAIL_RELAY_MAX_CONNECTIONS == "64") and
+  (.services["email-relay"].environment.EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS == "10") and
   ((.services["email-relay"].healthcheck.test | tostring) | contains("/healthz")) and
   (.services.postgres.networks | keys) == ["backend"] and
   (.services.api.networks | keys) == ["backend"] and
@@ -409,7 +426,7 @@ assert_compose_shape() {
   (all(.services["node-exporter"].volumes[]; .read_only == true)) and
   (any(.services["node-exporter"].volumes[]; .target == "/textfile" and .read_only == true and (.source | endswith("/deployments/production/observability/textfile")))) and
   (.services.alertmanager.environment.ALERT_ONCALL_NAME == "owner-oncall-dummy") and
-  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.dummy.invalid") and
+  (.services.alertmanager.environment.ALERT_SMTP_HOST == "smtp.gmail.com") and
   (.services.alertmanager.environment.ALERT_SMTP_PORT == "587") and
   (.services.alertmanager.environment.ALERT_SMTP_FROM == "alerts@dummy.invalid") and
   (.services.alertmanager.environment.ALERT_SMTP_TO == "oncall@dummy.invalid") and
@@ -576,7 +593,7 @@ env AGENT_GO_INTERNAL_TOKEN=dummy-go-internal \
   __AGENT_GO_INTERNAL_TOKEN__ AGENT_GO_INTERNAL_TOKEN \
   __AGENT_RUNTIME_SERVICE_TOKEN__ AGENT_RUNTIME_SERVICE_TOKEN -- /bin/true
 env ALERT_ONCALL_NAME=owner-oncall-dummy \
-  ALERT_SMTP_HOST=smtp.dummy.invalid \
+  ALERT_SMTP_HOST=smtp.gmail.com \
   ALERT_SMTP_PORT=587 \
   ALERT_SMTP_FROM=alerts@dummy.invalid \
   ALERT_SMTP_TO=oncall@dummy.invalid \

@@ -157,10 +157,12 @@ Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
 in `.env.example`; never commit, print, or log them):
 
 - `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
-- `ALERT_SMTP_HOST`: relay hostname or IPv4 only (no scheme/path/port).
-- `ALERT_SMTP_PORT`: numeric `1..65535`; use a STARTTLS-capable relay port
-  (for example `587`); implicit-TLS/SMTPS (for example port `465`) is not
-  supported.
+- `ALERT_SMTP_HOST`: must be `smtp.gmail.com`; Alertmanager and the permanent
+  email relay share the root-only Gmail credentials, and validation rejects
+  other hosts.
+- `ALERT_SMTP_PORT`: must be `587` (STARTTLS), shared with the permanent email
+  relay; validation rejects other ports; implicit-TLS/SMTPS (for example port
+  `465`) is not supported.
 - `ALERT_SMTP_FROM`: bare sender email address.
 - `ALERT_SMTP_TO`: bare recipient email address for Rachmat/on-call inbox.
 - `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env; no

@@ -41,6 +41,8 @@ DEFAULT_LISTEN_PORT = 8081
 DEFAULT_RATE_PER_MINUTE = 30.0
 DEFAULT_RATE_BURST = 10.0
 DEFAULT_MAX_CONCURRENT_SENDERS = 2
+DEFAULT_MAX_CONNECTIONS = 64
+DEFAULT_CONNECTION_TIMEOUT_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,8 @@ class RelayConfig:
     rate_per_minute: float
     rate_burst: float
     max_concurrent_senders: int
+    max_connections: int
+    connection_timeout: float
 
 
 def _valid_email(value: str, *, max_len: int = MAX_EMAIL_CHARS) -> bool:
@@ -147,6 +151,16 @@ def load_config(environment: Mapping[str, str]) -> RelayConfig:
         "EMAIL_RELAY_MAX_CONCURRENT_SENDERS",
         DEFAULT_MAX_CONCURRENT_SENDERS,
     )
+    max_connections = _positive_int(
+        environment.get("EMAIL_RELAY_MAX_CONNECTIONS", ""),
+        "EMAIL_RELAY_MAX_CONNECTIONS",
+        DEFAULT_MAX_CONNECTIONS,
+    )
+    connection_timeout = _positive_float(
+        environment.get("EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS", ""),
+        "EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS",
+        DEFAULT_CONNECTION_TIMEOUT_SECONDS,
+    )
     return RelayConfig(
         secret=secret,
         from_addr=from_addr,
@@ -156,6 +170,8 @@ def load_config(environment: Mapping[str, str]) -> RelayConfig:
         rate_per_minute=rate_per_minute,
         rate_burst=rate_burst,
         max_concurrent_senders=max_concurrent,
+        max_connections=max_connections,
+        connection_timeout=connection_timeout,
     )
 
 
@@ -182,13 +198,59 @@ class TokenBucket:
 class EmailRelayServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
-    request_queue_size = 32
+    request_queue_size = 64
 
     def __init__(self, server_address, handler_class, config: RelayConfig):
         self.config = config
         self.rate_limiter = TokenBucket(config.rate_burst, config.rate_per_minute)
         self.send_slots = threading.BoundedSemaphore(config.max_concurrent_senders)
+        self.connection_slots = threading.BoundedSemaphore(config.max_connections)
+        self._active_connections = 0
+        self._active_lock = threading.Lock()
         super().__init__(server_address, handler_class)
+
+    @property
+    def active_connections(self) -> int:
+        with self._active_lock:
+            return self._active_connections
+
+    def _release_connection_slot(self) -> None:
+        with self._active_lock:
+            if self._active_connections > 0:
+                self._active_connections -= 1
+                self.connection_slots.release()
+
+    def process_request(self, request, client_address) -> None:
+        # Bound pre-auth connections/threads and reject overflow before reading
+        # headers; authenticated request limits alone cannot stop slowloris.
+        if not self.connection_slots.acquire(blocking=False):
+            try:
+                request.settimeout(1.0)
+                request.sendall(
+                    b"HTTP/1.0 503 Service Unavailable\r\n"
+                    b"Connection: close\r\n"
+                    b"Content-Length: 0\r\n\r\n"
+                )
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        with self._active_lock:
+            self._active_connections += 1
+        try:
+            request.settimeout(self.config.connection_timeout)
+            super().process_request(request, client_address)
+        except Exception:
+            self._release_connection_slot()
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release_connection_slot()
 
     def handle_error(self, request, client_address) -> None:
         # Never print exception details: SMTP/request data could contain PII.
