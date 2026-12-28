@@ -58,8 +58,14 @@ Copy the values into your local process environment. Never commit an `.env` file
 | `SHUTDOWN_DRAIN` | no | `5s` | Time allowed for request draining after readiness turns 503 |
 | `AUTH_DEV_BEARER_TOKEN` | no | none | Explicit development-only login |
 | `AUTH_DEV_USER_ID` | with dev token | none | Existing active user mapped to the dev token |
-| `KNOWLEDGE_STORAGE_DRIVER` | no | `fs` | Knowledge source storage driver. `fs` is the only v1 value. |
-| `KNOWLEDGE_STORAGE_LOCAL_ROOT` | no | `/var/lib/alulum/knowledge` | Absolute root shared by the API and worker. Must be writable by UID 65532. |
+| `KNOWLEDGE_STORAGE_DRIVER` | no | `fs` | Knowledge source storage driver: `fs` (local default, unchanged) or `r2` (private Cloudflare R2). |
+| `KNOWLEDGE_STORAGE_LOCAL_ROOT` | no | `/var/lib/alulum/knowledge` | Absolute root shared by the API and worker when driver is `fs`. Must be writable by UID 65532. |
+| `KNOWLEDGE_R2_ENDPOINT` | with `r2` | none | Server-only S3 API endpoint URL (absolute `https://`, no path/query/fragment; `http://` only loopback for tests). Never logged or exposed. |
+| `KNOWLEDGE_R2_BUCKET` | with `r2` | none | Private R2 bucket name. Never public. Server-only. |
+| `KNOWLEDGE_R2_PREFIX` | no | empty | Relative object prefix under the bucket for all opaque knowledge keys. No leading slash or traversal segments. Server-only. |
+| `KNOWLEDGE_R2_REGION` | no | `auto` | R2 signing region. Server-only. |
+| `KNOWLEDGE_R2_ACCESS_KEY_ID` | with `r2` | none | R2 access key ID scoped to the private knowledge bucket. Server-only: API and knowledge-worker only, never web/worker processes without storage access. |
+| `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | with `r2` | none | R2 secret access key. Server-only secret, never commit, log, or expose. |
 | `KNOWLEDGE_WORKER_OWNER` | no | hostname and PID | Stable lease owner identity for the worker instance. |
 | `KNOWLEDGE_WORKER_BATCH` | no | `5` | Maximum jobs claimed per poll. |
 | `KNOWLEDGE_WORKER_INTERVAL` | no | `2s` | Idle poll interval. |
@@ -128,7 +134,7 @@ Full flags, JSON fields, policies, audit metadata, and Rig runbook handoff contr
 
 ## Knowledge worker
 
-`cmd/knowledge-worker` consumes the PostgreSQL extraction queue that the API writes when it creates a document or version. PostgreSQL is the queue; Redis is not required. The worker is the same image with a command override and must share `KNOWLEDGE_STORAGE_LOCAL_ROOT` with the API:
+`cmd/knowledge-worker` consumes the PostgreSQL extraction queue that the API writes when it creates a document or version. PostgreSQL is the queue; Redis is not required. The worker is the same image with a command override. With the default `fs` driver it must share `KNOWLEDGE_STORAGE_LOCAL_ROOT` with the API; with `r2` both processes use the same server-only R2 configuration and private bucket/prefix:
 
 ```sh
 go run ./cmd/knowledge-worker
@@ -148,7 +154,11 @@ Extraction: TXT, MD, CSV, and DOCX sources are opened through the K2 `ObjectStor
 
 Retry and failure: permanent validation or extraction errors record one stable failure code (`UNSUPPORTED_TYPE`, `EXTRACT_CORRUPT`, `EXTRACT_EMPTY`, `EXTRACT_TOO_LARGE`) and finish the job. Transient storage and database failures keep or release the lease and retry after 5s on attempt 1 and 30s on attempt 2. After the third attempt the job and version are terminal with `SOURCE_UNAVAILABLE` or `INTERNAL`. Archive cancels queued and leased jobs and increments their fencing generation. On SIGTERM or SIGINT the worker stops claiming and releases a claimed job back to the queue as retryable; the job identity is stable, so shutdown never creates a duplicate job or partial extraction. Each release is bounded by `KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` (default `10s`) and claims are released sequentially, so the worst-case release budget is `KNOWLEDGE_WORKER_BATCH * KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT` (50s with defaults); Compose `stop_grace_period` must cover that budget or be paired with lower batch/shutdown values.
 
-The worker supports `knowledge-worker healthcheck`, which loads the worker-scoped production configuration, verifies `KNOWLEDGE_STORAGE_LOCAL_ROOT` is usable through the object store, and runs PostgreSQL `SELECT 1` with 3s open/query budgets. It prints only stable failure codes (`configuration`, `storage_unavailable`, `database_unavailable`) and has no API/JWT/Redis/WAHA config dependency.
+The worker supports `knowledge-worker healthcheck`, which loads the worker-scoped production configuration, verifies the configured object storage (filesystem root is present for `fs`; read-only bucket `HEAD`/reachability for `r2`), and runs PostgreSQL `SELECT 1` with 3s open/query budgets. API `/health/ready` also runs the same read-only storage check and fails closed while storage is unavailable. Health checks never write, delete, list user data, or log secrets, endpoints, buckets, keys, or raw provider responses. It prints only stable failure codes (`configuration`, `storage_unavailable`, `database_unavailable`) and has no API/JWT/Redis/WAHA config dependency.
+
+### R2 object storage (ADR-010)
+
+R2 is opt-in via `KNOWLEDGE_STORAGE_DRIVER=r2`; `fs` stays the default and unchanged. Only the API and `knowledge-worker` receive R2 credentials; `knowledge-embedding-worker`, web, and other services must not. Objects keep the existing opaque immutable keys under `KNOWLEDGE_R2_PREFIX`, are written with a single streaming conditional `PUT` (`If-None-Match: *`, up to 25 MB) so an existing key is never overwritten, and the bucket stays private with no public access. R2 object versioning is not required because keys are immutable. Runtime API/worker use the owner-accepted bucket-scoped static R2 `Object Read & Write` token for the private knowledge bucket (owner decision `e5889`, #382); it includes `DeleteObject`, accepted with compensating controls: root-only credential, only `api` and `knowledge-worker` receive it, runtime code does not call `Delete`, bucket remains private with no public access, and backups use a separate private bucket/token. `DeletableObjectStore.Delete` exists only for explicit authorized admin/cleanup tooling with proof no committed row references the object; a delete denial still maps to `STORAGE_UNAVAILABLE`. Temporary action-scoped credentials without delete are not implemented and remain a future option. API `app.New` and knowledge-worker startup run a bounded (3s) read-only bucket check for `r2` and fail closed with resource cleanup when unavailable; `fs` startup behavior is unchanged. See [ADR-010](../../docs/adr/ADR-010-r2-object-storage.md).
 
 Focused worker tests:
 

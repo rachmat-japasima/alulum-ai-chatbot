@@ -38,6 +38,12 @@ type KnowledgeWorkerConfig struct {
 	LogLevel                 string
 	StorageDriver            string
 	StorageLocalRoot         string
+	R2Endpoint               string
+	R2Bucket                 string
+	R2Prefix                 string
+	R2Region                 string
+	R2AccessKeyID            string
+	R2SecretAccessKey        string
 	MaxFileBytes             int64
 	MaxMultipartRequestBytes int64
 	MaxExtractionBytes       int64
@@ -62,13 +68,19 @@ type KnowledgeWorkerConfig struct {
 
 func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
 	cfg := KnowledgeWorkerConfig{
-		Environment:      env("APP_ENV", "development"),
-		DatabaseURL:      strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		LogLevel:         strings.ToLower(env("LOG_LEVEL", "info")),
-		StorageDriver:    strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
-		StorageLocalRoot: strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
-		WorkerOwner:      strings.TrimSpace(os.Getenv("KNOWLEDGE_WORKER_OWNER")),
-		MetricsAddr:      strings.TrimSpace(os.Getenv("METRICS_ADDR")),
+		Environment:       env("APP_ENV", "development"),
+		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		LogLevel:          strings.ToLower(env("LOG_LEVEL", "info")),
+		StorageDriver:     strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
+		StorageLocalRoot:  strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		R2Endpoint:        strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ENDPOINT")),
+		R2Bucket:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_BUCKET")),
+		R2Prefix:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_PREFIX")),
+		R2Region:          strings.TrimSpace(env("KNOWLEDGE_R2_REGION", "auto")),
+		R2AccessKeyID:     strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ACCESS_KEY_ID")),
+		R2SecretAccessKey: strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY")),
+		WorkerOwner:       strings.TrimSpace(os.Getenv("KNOWLEDGE_WORKER_OWNER")),
+		MetricsAddr:       strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 	var err error
 	if cfg.MaxFileBytes, err = int64Env("KNOWLEDGE_MAX_FILE_BYTES", 25_000_000); err != nil {
@@ -134,11 +146,17 @@ func LoadKnowledgeWorker() (KnowledgeWorkerConfig, error) {
 	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
 		return KnowledgeWorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
-	if cfg.StorageDriver != "fs" {
-		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs")
-	}
-	if !filepath.IsAbs(cfg.StorageLocalRoot) {
-		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+	switch cfg.StorageDriver {
+	case "fs":
+		if !filepath.IsAbs(cfg.StorageLocalRoot) {
+			return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+		}
+	case "r2":
+		if err := validateR2StorageConfig(cfg.R2Endpoint, cfg.R2Bucket, cfg.R2Prefix, cfg.R2Region, cfg.R2AccessKeyID, cfg.R2SecretAccessKey); err != nil {
+			return KnowledgeWorkerConfig{}, err
+		}
+	default:
+		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs or r2")
 	}
 	if cfg.MaxMultipartRequestBytes <= cfg.MaxFileBytes {
 		return KnowledgeWorkerConfig{}, errors.New("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES must exceed KNOWLEDGE_MAX_FILE_BYTES")

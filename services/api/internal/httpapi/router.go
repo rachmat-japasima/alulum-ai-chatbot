@@ -79,7 +79,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	})
 
 	router.GET("/health/live", liveHandler)
-	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema))
+	router.GET("/health/ready", readyHandler(deps.Draining, deps.Database, deps.Schema, deps.ObjectStore))
 
 	handlers := handlers{education: deps.Education, conversations: deps.Conversations, knowledge: deps.Knowledge, staffInvitations: deps.StaffInvitations, authRecovery: deps.AuthRecovery, audit: deps.Audit, staffAdmin: deps.StaffAdmin, adminUsers: deps.AdminUsers, monitoring: deps.Monitoring, verifierMetrics: deps.VerifierMetrics, verifierEnabled: deps.VerifierEnabled, whatsappIngestor: deps.WhatsAppWebhook, wahaWebhookSecret: deps.WAHAWebhookSecret, wahaSession: deps.WAHASession}
 	router.GET("/internal/metrics", requireServiceAuthentication(deps.KnowledgeServiceToken, deps.Logger), handlers.metrics)
@@ -150,6 +150,7 @@ func readyHandler(
 	draining func() bool,
 	database PingChecker,
 	schema SchemaChecker,
+	store knowledge.ObjectStore,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if draining != nil && draining() {
@@ -163,6 +164,10 @@ func readyHandler(
 			return
 		}
 		if schema == nil || schema.Check(ctx) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
+			return
+		}
+		if checker, ok := store.(knowledge.ObjectStoreHealthChecker); ok && checker.Check(ctx) != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
 			return
 		}

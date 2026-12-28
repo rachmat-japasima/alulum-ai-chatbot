@@ -188,6 +188,22 @@ func (s *FSObjectStore) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// Check verifies the configured storage directory is still present without
+// writing or exposing the root path.
+func (s *FSObjectStore) Check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return storageUnavailable(err)
+	}
+	info, err := os.Stat(s.root)
+	if err != nil {
+		return storageUnavailable(err)
+	}
+	if !info.IsDir() {
+		return storageUnavailable(errors.New("knowledge storage root is not a directory"))
+	}
+	return nil
+}
+
 func (s *FSObjectStore) path(key string) (string, error) {
 	if err := ValidateObjectKey(key); err != nil {
 		return "", err
