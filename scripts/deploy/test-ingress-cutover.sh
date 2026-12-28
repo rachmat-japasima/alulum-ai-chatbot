@@ -101,7 +101,7 @@ case "$cmd" in
     else
       networks_json='{"waha_default":{"IPAddress":"172.18.0.2","Aliases":["waha"]}}'
     fi
-    printf '[{"Name":"/waha","State":{"Status":"%s","Health":{"Status":"%s"}},"Config":{"Labels":{"com.docker.compose.project":"%s"}},"HostConfig":{"PortBindings":{"3000/tcp":[{"HostIp":"%s","HostPort":"%s"}]}},"NetworkSettings":{"Networks":%s}}]\n' \
+    printf '[{"Id":"waha-cid-0001","Name":"/waha","State":{"Status":"%s","Health":{"Status":"%s"}},"Config":{"Labels":{"com.docker.compose.project":"%s"}},"HostConfig":{"PortBindings":{"3000/tcp":[{"HostIp":"%s","HostPort":"%s"}]}},"NetworkSettings":{"Networks":%s}}]\n' \
       "$LEGACY_STATUS" "$LEGACY_HEALTH" "$LEGACY_PROJECT" "$LEGACY_BIND_IP" "$LEGACY_BIND_PORT" "$networks_json"
     ;;
   network)
@@ -109,26 +109,54 @@ case "$cmd" in
     case "$sub" in
       inspect)
         net="${1:-}"
+        shift || true
+        fmt=""
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --format|-f) fmt="${2:-}"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
         if [ "$NET_EXISTS" = "1" ] && [ "$net" = "dummy-production-edge" ]; then
-          echo "$net"
+          if [ -n "$fmt" ]; then
+            echo "$net"
+            exit 0
+          fi
+          containers=""
+          if [ "$LEGACY_ATTACHED" = "1" ]; then
+            containers="\"waha-cid-0001\":{\"Name\":\"waha\",\"IPv4Address\":\"$LEGACY_IP/24\"}"
+          fi
+          if [ -n "${OCCUPIED_IP:-}" ]; then
+            [ -n "$containers" ] && containers="$containers,"
+            containers="$containers\"other-cid-0002\":{\"Name\":\"other\",\"IPv4Address\":\"$OCCUPIED_IP/24\"}"
+          fi
+          printf '[{"Name":"%s","IPAM":{"Config":[{"Subnet":"%s","Gateway":"%s"}]},"Containers":{%s}}]\n' \
+            "$net" "${EDGE_SUBNET-172.30.0.0/24}" "${EDGE_GATEWAY-172.30.0.1}" "$containers"
           exit 0
         fi
         exit 1
         ;;
       connect)
-        alias=""
-        if [ "${1:-}" = "--alias" ]; then
-          alias="${2:-}"
-          shift 2
-        fi
+        alias=""; ip=""
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --alias) alias="${2:-}"; shift 2 ;;
+            --ip) ip="${2:-}"; shift 2 ;;
+            *) break ;;
+          esac
+        done
         net="${1:-}"; container="${2:-}"
-        printf 'docker network connect alias=%s net=%s container=%s\n' "$alias" "$net" "$container" >> "$FAKE_LOG"
+        printf 'docker network connect alias=%s net=%s container=%s ip=%s\n' "$alias" "$net" "$container" "$ip" >> "$FAKE_LOG"
         [ "$CONNECT_EXIT" = "0" ] || exit "$CONNECT_EXIT"
         [ "$alias" = "legacy-waha" ] && [ "$net" = "dummy-production-edge" ] && [ "$container" = "waha" ] \
           || { echo "fake docker: unexpected network connect" >&2; exit 94; }
+        [ "$ip" = "172.30.0.10" ] \
+          || { echo "fake docker: network connect must pin explicit legacy edge IP" >&2; exit 95; }
         [ "$NET_EXISTS" = "1" ] || { echo "fake docker: network missing" >&2; exit 1; }
+        [ "${OCCUPIED_IP:-}" != "$ip" ] || { echo "fake docker: address already in use" >&2; exit 1; }
         set_state LEGACY_ATTACHED 1
         set_state LEGACY_ALIAS 1
+        set_state LEGACY_IP "${CONNECT_IP_OVERRIDE:-$ip}"
         exit 0
         ;;
       disconnect)
@@ -239,8 +267,12 @@ reset_state() {
     echo "LEGACY_BIND_PORT=3000"
     echo "LEGACY_ATTACHED=0"
     echo "LEGACY_ALIAS=0"
-    echo "LEGACY_IP=172.30.0.7"
+    echo "LEGACY_IP=172.30.0.10"
+    echo "EDGE_SUBNET=172.30.0.0/24"
+    echo "EDGE_GATEWAY=172.30.0.1"
+    echo "OCCUPIED_IP="
     echo "CONNECT_EXIT=0"
+    echo "CONNECT_IP_OVERRIDE="
     echo "DISCONNECT_EXIT=0"
     echo "PROBE_EXIT=0"
   } > "$FAKE_STATE"
@@ -252,7 +284,7 @@ state_get() {
 }
 
 set_var() {
-  sed -i "s/^$1=.*/$1=$2/" "$FAKE_STATE"
+  sed -i "s|^$1=.*|$1=$2|" "$FAKE_STATE"
 }
 
 expect_eq() {
@@ -406,6 +438,7 @@ expect_contains "success preflight" "legacy_waha_attach=attached"
 expect_contains "success probe" "legacy_waha_preflight=ok"
 expect_contains "success cutover" "ingress_cutover=host_nginx_stopped_disabled"
 expect_contains "success ingress" "ingress_after=compose_proxy"
+expect_log "success explicit legacy edge IP" "docker network connect alias=legacy-waha net=dummy-production-edge container=waha ip=172.30.0.10"
 expect_log "success stop" "systemctl stop nginx"
 expect_log "success disable" "systemctl disable nginx"
 expect_no_log "success enable" "systemctl enable nginx"
@@ -588,4 +621,138 @@ expect_eq "rollback attached" "$(state_get LEGACY_ATTACHED)" "1"
 expect_eq "rollback alias" "$(state_get LEGACY_ALIAS)" "1"
 echo "PASS: rollback preserves Caddy ingress and legacy WAHA attachment while rotating manifests"
 
-echo "PASS: ingress cutover tests (13 cases) passed"
+# 13. Pre-existing legacy attachment on a reserved Compose static address (the
+#     original dynamic-allocation failure mode, e.g. proxy's .2): fail closed,
+#     never detach an attachment this deploy did not create, keep nginx active.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 1
+set_var LEGACY_IP 172.30.0.2
+rc="$(run_apply)"
+expect_eq "reserved-attached rc" "$rc" "1"
+expect_contains "reserved-attached output" "legacy_waha_preflight=edge_attachment_conflict"
+expect_contains "reserved-attached abort" "legacy_waha_preflight=cutover_aborted"
+expect_no_log "reserved-attached connect" "docker network connect"
+expect_no_log "reserved-attached disconnect" "docker network disconnect"
+expect_no_log "reserved-attached stop" "systemctl stop nginx"
+expect_eq "reserved-attached nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "reserved-attached attached" "$(state_get LEGACY_ATTACHED)" "1"
+expect_eq "reserved-attached ip" "$(state_get LEGACY_IP)" "172.30.0.2"
+echo "PASS: pre-existing reserved/static-range legacy attachment fails closed without detach"
+
+# 14. The chosen legacy address is already used by another edge endpoint: fail
+#     closed before attach and leave host nginx active.
+reset_state 1 1 1 1 0 0 0
+set_var OCCUPIED_IP 172.30.0.10
+rc="$(run_apply)"
+expect_eq "address-conflict rc" "$rc" "1"
+expect_contains "address-conflict output" "legacy_waha_preflight=edge_address_conflict"
+expect_contains "address-conflict abort" "legacy_waha_preflight=cutover_aborted"
+expect_no_log "address-conflict connect" "docker network connect"
+expect_no_log "address-conflict disconnect" "docker network disconnect"
+expect_no_log "address-conflict stop" "systemctl stop nginx"
+expect_eq "address-conflict nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "address-conflict attached" "$(state_get LEGACY_ATTACHED)" "0"
+echo "PASS: occupied static legacy edge address fails closed before attach"
+
+# 15. Post-attach verification: if the container ends up on a different address
+#     (for example Docker allocated a reserved static-range address), abort,
+#     detach the deploy-created attachment, and keep host nginx active.
+reset_state 1 1 1 1 0 0 0
+set_var CONNECT_IP_OVERRIDE 172.30.0.2
+rc="$(run_apply)"
+expect_eq "attach-verify rc" "$rc" "1"
+expect_contains "attach-verify output" "legacy_waha_preflight=edge_attach_verification_failed"
+expect_contains "attach-verify abort" "legacy_waha_preflight=cutover_aborted"
+expect_contains "attach-verify detach" "legacy_waha_detach=disconnected"
+expect_log "attach-verify disconnect" "docker network disconnect net=dummy-production-edge container=waha"
+expect_no_log "attach-verify stop" "systemctl stop nginx"
+expect_eq "attach-verify nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "attach-verify attached" "$(state_get LEGACY_ATTACHED)" "0"
+echo "PASS: post-attach wrong legacy edge address aborts and detaches the deploy-created attachment"
+
+# 16. Non-loopback legacy WAHA port binding: fail closed before attach.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_BIND_IP 0.0.0.0
+rc="$(run_apply)"
+expect_eq "non-loopback rc" "$rc" "1"
+expect_contains "non-loopback output" "legacy_waha_preflight=unexpected_loopback_binding"
+expect_no_log "non-loopback connect" "docker network connect"
+expect_no_log "non-loopback stop" "systemctl stop nginx"
+expect_eq "non-loopback nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: non-loopback legacy WAHA binding fails closed before attach"
+
+# 17. Legacy WAHA labelled with the production Compose project: fail closed.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_PROJECT dummy-production
+rc="$(run_apply)"
+expect_eq "prod-project rc" "$rc" "1"
+expect_contains "prod-project output" "legacy_waha_preflight=container_in_production_project"
+expect_no_log "prod-project connect" "docker network connect"
+expect_no_log "prod-project stop" "systemctl stop nginx"
+expect_eq "prod-project nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: legacy WAHA in the production Compose project fails closed before attach"
+
+# 18. Already-attached legacy container missing the legacy-waha alias: fail
+#     closed, never detach the pre-existing attachment, keep nginx active.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 0
+rc="$(run_apply)"
+expect_eq "missing-alias rc" "$rc" "1"
+expect_contains "missing-alias output" "legacy_waha_preflight=edge_alias_missing"
+expect_no_log "missing-alias connect" "docker network connect"
+expect_no_log "missing-alias disconnect" "docker network disconnect"
+expect_no_log "missing-alias stop" "systemctl stop nginx"
+expect_eq "missing-alias nginx active" "$(state_get NGINX_ACTIVE)" "1"
+expect_eq "missing-alias attached" "$(state_get LEGACY_ATTACHED)" "1"
+echo "PASS: already-attached legacy container without legacy-waha alias fails closed without detach"
+
+# 19. Unexpected edge subnet: fail closed before attach.
+reset_state 1 1 1 1 0 0 0
+set_var EDGE_SUBNET 172.31.0.0/24
+rc="$(run_apply)"
+expect_eq "edge-subnet rc" "$rc" "1"
+expect_contains "edge-subnet output" "legacy_waha_preflight=edge_network_unexpected"
+expect_no_log "edge-subnet connect" "docker network connect"
+expect_no_log "edge-subnet stop" "systemctl stop nginx"
+expect_eq "edge-subnet nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: unexpected edge subnet fails closed before attach"
+
+# 20. Unexpected explicit edge gateway: fail closed before attach.
+reset_state 1 1 1 1 0 0 0
+set_var EDGE_GATEWAY 172.30.0.99
+rc="$(run_apply)"
+expect_eq "edge-gateway rc" "$rc" "1"
+expect_contains "edge-gateway output" "legacy_waha_preflight=edge_network_unexpected"
+expect_no_log "edge-gateway connect" "docker network connect"
+expect_no_log "edge-gateway stop" "systemctl stop nginx"
+expect_eq "edge-gateway nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: unexpected edge gateway fails closed before attach"
+
+# 21. Missing edge network: fail closed before attach.
+reset_state 1 1 1 1 0 0 0
+set_var NET_EXISTS 0
+rc="$(run_apply)"
+expect_eq "missing-edge-network rc" "$rc" "1"
+expect_contains "missing-edge-network output" "legacy_waha_preflight=edge_network_missing"
+expect_no_log "missing-edge-network connect" "docker network connect"
+expect_no_log "missing-edge-network stop" "systemctl stop nginx"
+expect_eq "missing-edge-network nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: missing edge network fails closed before attach"
+
+# 22. Compose-created edge network without an explicit IPAM gateway (Docker
+#     omits the default .1 gateway from network inspect): attach still pins the
+#     explicit legacy address and the cutover succeeds.
+reset_state 1 1 1 1 0 0 1
+set_var EDGE_GATEWAY ""
+rc="$(run_apply)"
+expect_eq "default-gateway rc" "$rc" "0"
+expect_contains "default-gateway attach" "legacy_waha_attach=attached"
+expect_contains "default-gateway preflight" "legacy_waha_preflight=ok"
+expect_contains "default-gateway ingress" "ingress_after=compose_proxy"
+expect_log "default-gateway connect" "docker network connect alias=legacy-waha net=dummy-production-edge container=waha ip=172.30.0.10"
+expect_eq "default-gateway attached" "$(state_get LEGACY_ATTACHED)" "1"
+echo "PASS: subnet-only Compose edge network default gateway is accepted with explicit legacy IP"
+
+echo "PASS: ingress cutover tests (23 cases) passed"
