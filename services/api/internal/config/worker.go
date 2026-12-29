@@ -22,6 +22,7 @@ const (
 	DefaultWhatsAppWorkerRetry       = 5 * time.Second
 	DefaultWhatsAppWorkerShutdown    = 10 * time.Second
 	DefaultWhatsAppWorkerMaxAttempts = 5
+	DefaultWhatsAppStatusInterval    = 30 * time.Second
 )
 
 // WorkerConfig is loaded only by cmd/whatsapp-worker. It intentionally has no
@@ -41,6 +42,7 @@ type WorkerConfig struct {
 	WorkerRetryInterval   time.Duration
 	WorkerShutdownTimeout time.Duration
 	WorkerMaxAttempts     int
+	WorkerStatusInterval  time.Duration
 	AgentRuntimeURL       string
 	AgentRuntimeToken     string
 	AgentRuntimeTimeout   time.Duration
@@ -78,6 +80,9 @@ func LoadWorker() (WorkerConfig, error) {
 	if cfg.WorkerShutdownTimeout, err = durationEnv("WHATSAPP_WORKER_SHUTDOWN_TIMEOUT", DefaultWhatsAppWorkerShutdown); err != nil {
 		return WorkerConfig{}, err
 	}
+	if cfg.WorkerStatusInterval, err = durationEnv("WHATSAPP_STATUS_INTERVAL", DefaultWhatsAppStatusInterval); err != nil {
+		return WorkerConfig{}, err
+	}
 	if cfg.AgentRuntimeTimeout, err = durationEnv("AGENT_RUNTIME_TIMEOUT", 60*time.Second); err != nil {
 		return WorkerConfig{}, err
 	}
@@ -106,8 +111,8 @@ func LoadWorker() (WorkerConfig, error) {
 	if len(cfg.WorkerOwner) > 128 {
 		return WorkerConfig{}, errors.New("WHATSAPP_WORKER_OWNER must not exceed 128 characters")
 	}
-	if cfg.WorkerInterval <= 0 || cfg.WorkerLease <= 0 || cfg.WorkerRetryInterval <= 0 || cfg.WorkerShutdownTimeout <= 0 || cfg.WAHAHTTPTimeout <= 0 {
-		return WorkerConfig{}, errors.New("worker and WAHA timeouts must be positive durations")
+	if cfg.WorkerInterval <= 0 || cfg.WorkerLease <= 0 || cfg.WorkerRetryInterval <= 0 || cfg.WorkerShutdownTimeout <= 0 || cfg.WAHAHTTPTimeout <= 0 || cfg.WorkerStatusInterval <= 0 {
+		return WorkerConfig{}, errors.New("worker, WAHA, and status timeouts must be positive durations")
 	}
 	if cfg.AgentRuntimeTimeout <= 0 || cfg.AgentRuntimeTimeout > 5*time.Minute {
 		return WorkerConfig{}, errors.New("AGENT_RUNTIME_TIMEOUT must be between 1ns and 5m")

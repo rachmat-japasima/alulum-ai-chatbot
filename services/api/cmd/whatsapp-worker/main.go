@@ -71,6 +71,7 @@ func run() error {
 	metrics := observability.NewWorkerMetrics()
 	inboundMetrics := metrics.Tracker("whatsapp-worker-inbound", true)
 	outboxMetrics := metrics.Tracker("whatsapp-worker-outbox", true)
+	statusMetrics := metrics.Tracker("whatsapp-worker-status", true)
 	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metrics.Samples, logger)
 	if err != nil {
 		logger.Error("metrics_server_start_failed")
@@ -111,11 +112,18 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("inbound_configuration_error")
 	}
+	statusWorker, err := whatsapp.NewStatusWorker(store, wahaClient, whatsapp.StatusWorkerConfig{
+		Owner: cfg.WorkerOwner, Interval: cfg.WorkerStatusInterval, Logger: logger, Metrics: statusMetrics,
+	})
+	if err != nil {
+		return fmt.Errorf("status_configuration_error")
+	}
 	logger.Info("whatsapp_worker_started", "owner", cfg.WorkerOwner, "session", cfg.WAHASession)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); outbox.Run(ctx) }()
 	go func() { defer wg.Done(); inbound.Run(ctx) }()
+	go func() { defer wg.Done(); statusWorker.Run(ctx) }()
 	<-ctx.Done()
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()

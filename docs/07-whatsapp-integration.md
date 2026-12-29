@@ -71,3 +71,4 @@ Cloud API menjadi adapter lain dengan kontrak yang sama. Migrasi provider tidak 
 - Gunakan internal Docker network bila memungkinkan.
 - Simpan secret di environment/secret manager, bukan repository.
 - Monitor session status dan webhook failures.
+- `whatsapp-worker` menjalankan heartbeat status sesi: probe `GET /api/sessions/<WAHA_SESSION>` terautentikasi `X-Api-Key` setiap `WHATSAPP_STATUS_INTERVAL` (default `30s`, harus positif). Probe sukses memperbarui `channels.status` dan `updated_at` (`WORKING` -> `active`/connected, status non-`WORKING` -> `disconnected`/degraded). Error transport, timeout, non-2xx, payload rusak, atau sesi hilang/tidak cocok tidak mengubah baris channel sehingga observasi menua secara jujur dan memicu aturan stale yang ada; webhook `session.status` dan verifikasi HMAC tidak berubah. Healthcheck worker tetap bebas WAHA, dan log probe tidak pernah memuat API key, materi sesi, URL endpoint, atau respons mentah provider.
