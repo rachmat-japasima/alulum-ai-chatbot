@@ -326,9 +326,9 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
    IP, fails closed on alias conflicts or a pre-existing attachment without
    the alias) and probes both private directions:
    `whatsapp-worker` -> `http://legacy-waha-internal:3000/ping` and legacy container ->
-   `http://api:8080/health/live`. With the legacy wiring verified, the deploy
+   `http://api:8080/health/live`. After the ingress cutover commits, the deploy
    removes the retired unpaired Compose WAHA container (`docker rm -f`, keeping
-   named volumes) before the ingress cutover. A pre-existing legacy attachment
+   named volumes). A pre-existing legacy attachment
    on a different edge address or without the alias fails closed and is never
    detached by this deploy. A legacy WAHA
    container cannot be reached over host.docker.internal because the host

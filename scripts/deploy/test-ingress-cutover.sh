@@ -49,6 +49,7 @@ case "$cmd" in
     ;;
   stop)
     printf 'systemctl stop %s\n' "$*" >> "$FAKE_LOG"
+    [ "${SYSTEMCTL_STOP_EXIT:-0}" = "0" ] || exit "$SYSTEMCTL_STOP_EXIT"
     set_state NGINX_ACTIVE 0
     set_state PORTS_BUSY 0
     exit 0
@@ -359,7 +360,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 key=""
-[ -n "$keycfg" ] && key="$(sed -n 's/^header = "X-Api-Key: \(.*\)"$/\1/p' "$keycfg")"
+if [ "$keycfg" = "-" ]; then
+  key="$(sed -n 's/^header = "X-Api-Key: \(.*\)"$/\1/p' -)"
+elif [ -n "$keycfg" ]; then
+  key="$(sed -n 's/^header = "X-Api-Key: \(.*\)"$/\1/p' "$keycfg")"
+fi
 path="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+##')"
 printf 'curl %s %s\n' "$method" "$path" >> "$FAKE_LOG"
 code=200; body_content="{}"
@@ -454,6 +459,7 @@ reset_state() {
     echo "CONNECT_EXIT=0"
     echo "CONNECT_IP_OVERRIDE="
     echo "DISCONNECT_EXIT=0"
+    echo "SYSTEMCTL_STOP_EXIT=0"
     echo "PROBE_EXIT=0"
     echo "WORKER_PROBE_EXIT=0"
     echo "API_PROBE_EXIT=0"
@@ -621,6 +627,21 @@ expect_eq "detach-failure nginx active" "$(state_get NGINX_ACTIVE)" "1"
 expect_eq "detach-failure nginx enabled" "$(state_get NGINX_ENABLED)" "1"
 expect_eq "detach-failure attached" "$(state_get LEGACY_ATTACHED)" "1"
 echo "PASS: legacy WAHA detach failure still restores host nginx and reports the failure"
+
+# 5c. Proxy failure when the edge attachment pre-existed still detaches the
+#     backend attachment created by this deploy and restores host nginx.
+reset_state 1 1 1 1 0 1 0
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 1
+rc="$(run_apply)"
+expect_eq "proxy-failure-backend-only rc" "$rc" "1"
+expect_contains "proxy-failure-backend-only restore" "ingress_restore=host_nginx_restored"
+expect_log "proxy-failure-backend-only backend disconnect" "docker network disconnect net=dummy-production-backend container=waha"
+expect_no_log "proxy-failure-backend-only edge disconnect" "docker network disconnect net=dummy-production-edge container=waha"
+expect_eq "proxy-failure-backend-only backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "0"
+expect_eq "proxy-failure-backend-only edge" "$(state_get LEGACY_ATTACHED)" "1"
+expect_eq "proxy-failure-backend-only nginx active" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: proxy failure detaches deploy-created backend attach when edge pre-existed"
 
 # 6. Success: legacy attach verified first, nginx stopped+disabled, Caddy owns
 #    80/443, nginx stays down, and the legacy attachment stays for Caddy.
@@ -967,6 +988,17 @@ expect_no_log "api-key-mismatch connect" "docker network connect"
 expect_eq "api-key-mismatch nginx active" "$(state_get NGINX_ACTIVE)" "1"
 echo "PASS: legacy WAHA API key mismatch fails closed before attach"
 
+# 23b. The API key header config is passed via process substitution; no temp
+#      key file is left behind.
+CFG_DIR="$TMP/cfgcheck"
+mkdir -p "$CFG_DIR"
+rc="$(TMPDIR="$CFG_DIR" legacy_waha_api_request "http://127.0.0.1:3000" GET \
+  "/api/sessions/$(state_get FAKE_WAHA_SESSION)" "$(state_get FAKE_WAHA_KEY)" "$TMP/api-out")"
+expect_eq "api-request rc" "$rc" "200"
+[ -z "$(ls -A "$CFG_DIR")" ] || fail "api request left a temp config file"
+expect_no_log "api-request key log" "dummy-waha-api-key"
+echo "PASS: legacy WAHA API request leaves no temp key config file"
+
 # 24. Session not WORKING (STOPPED) fails closed before any attach.
 reset_state 1 1 1 1 0 0 0
 set_var WAHA_STATUS STOPPED
@@ -1085,7 +1117,31 @@ expect_log "retire-compose-waha worker probe" "docker compose exec whatsapp-work
 expect_log "retire-compose-waha api probe" "docker exec waha node api probe"
 expect_eq "retire-compose-waha state" "$(state_get COMPOSE_WAHA_PRESENT)" "0"
 expect_eq "retire-compose-waha ingress" "$(state_get PORTS_BUSY)" "1"
+proxy_line="$(grep -nF -- 'docker compose up proxy' "$FAKE_LOG" | head -n1 | cut -d: -f1)"
+rm_line="$(grep -nF -- 'docker rm -f compose-waha-cid' "$FAKE_LOG" | head -n1 | cut -d: -f1)"
+[ -n "$proxy_line" ] && [ -n "$rm_line" ] && [ "$rm_line" -gt "$proxy_line" ] \
+  || fail "retire-compose-waha: expected Compose WAHA removal after proxy up"
 echo "PASS: successful deploy retires the unpaired Compose WAHA container"
+
+# 33b. Ingress prepare failure with a pre-existing edge attachment detaches only
+#      the backend attach created by this deploy and leaves the unpaired Compose
+#      WAHA container (not yet retired) untouched.
+reset_state 1 1 1 1 0 0 0
+set_var LEGACY_ATTACHED 1
+set_var LEGACY_ALIAS 1
+set_var COMPOSE_WAHA_PRESENT 1
+set_var SYSTEMCTL_STOP_EXIT 1
+rc="$(run_apply)"
+expect_eq "prepare-failure-backend-only rc" "$rc" "1"
+expect_contains "prepare-failure-backend-only error" "ingress_cutover=host_nginx_stop_failed"
+expect_log "prepare-failure-backend-only disconnect" "docker network disconnect net=dummy-production-backend container=waha"
+expect_no_log "prepare-failure-backend-only edge disconnect" "docker network disconnect net=dummy-production-edge container=waha"
+expect_no_log "prepare-failure-backend-only rm" "docker rm"
+expect_eq "prepare-failure-backend-only backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "0"
+expect_eq "prepare-failure-backend-only edge" "$(state_get LEGACY_ATTACHED)" "1"
+expect_eq "prepare-failure-backend-only compose" "$(state_get COMPOSE_WAHA_PRESENT)" "1"
+expect_eq "prepare-failure-backend-only nginx" "$(state_get NGINX_ACTIVE)" "1"
+echo "PASS: ingress prepare failure detaches deploy-created backend attach and preserves Compose WAHA"
 
 # --- Legacy WAHA cutover script (webhook snapshot/apply/verify/rollback) ----
 CUTOVER_DEPLOY="$TMP/cutover-deploy"
@@ -1329,4 +1385,4 @@ grep -Fqx 'BACKEND_ATTACHED_CREATED=yes' "$CUTOVER_DEPLOY/legacy-waha-cutover/st
   || fail "attach failure did not track backend attachment state"
 echo "PASS: cutover apply tracks state before backend attach and fails closed on attach failure"
 
-echo "PASS: ingress cutover tests (47 cases) passed"
+echo "PASS: ingress cutover tests (50 cases) passed"

@@ -547,16 +547,15 @@ legacy_waha_secret_hash() {
 # written to <out_file>; the API key is only ever written to a 600 temp file.
 legacy_waha_api_request() {
   local base="$1" method="$2" path="$3" key="$4" out="$5" body="${6:-}"
-  local cfg code
-  cfg="$(mktemp)" || { printf '000'; return 0; }
-  chmod 600 "$cfg"
-  printf 'header = "X-Api-Key: %s"\n' "$key" > "$cfg"
-  local args=(-sS --max-time 15 -K "$cfg" -o "$out" -w '%{http_code}' -X "$method")
+  local code
+  # Feed the API key config on stdin (`-K -`) so no readable key file is left
+  # in /tmp if curl is interrupted.
+  local args=(-sS --max-time 15 -o "$out" -w '%{http_code}' -X "$method")
   if [ -n "$body" ]; then
     args+=(-H 'Content-Type: application/json' --data-binary "@$body")
   fi
-  code="$(curl "${args[@]}" "${base}${path}" 2>/dev/null)" || code="000"
-  rm -f "$cfg"
+  code="$(printf 'header = "X-Api-Key: %s"\n' "$key" \
+    | curl -K - "${args[@]}" "${base}${path}" 2>/dev/null)" || code="000"
   printf '%s' "$code"
 }
 
@@ -716,7 +715,7 @@ legacy_waha_backend_precheck() {
 }
 
 # Idempotently attaches the legacy container to the internal production backend
-# network under the unique `legacy-waha` alias. Fails closed on missing network,
+# network under the unique `legacy-waha-internal` alias. Fails closed on missing network,
 # alias conflicts, or a pre-existing attachment without the expected alias
 # (never detaches an attachment it did not create). Sets
 # LEGACY_WAHA_BACKEND_RESULT to attached|already_attached or a fixed failure
@@ -1428,10 +1427,11 @@ ingress_cutover_restore() {
   else
     echo "ingress_restore=host_nginx_restore_failed" >&2
   fi
-  # Host nginx owns the cutover again, so undo any legacy WAHA edge attachment
-  # made by this deploy. When ports stay bound by a Compose proxy this restore
-  # is skipped above and the attachment is left for the active proxy path.
-  if [ "$LEGACY_WAHA_ATTACHED" = "1" ]; then
+  # Host nginx owns the cutover again, so undo any legacy WAHA attachment
+  # made by this deploy (edge and/or internal backend). When ports stay bound by
+  # a Compose proxy this restore is skipped above and the attachment is left
+  # for the active proxy path.
+  if [ "$LEGACY_WAHA_ATTACHED" = "1" ] || [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ]; then
     legacy_waha_detach || true
   fi
   [ "$failed" = "0" ]
@@ -1476,24 +1476,12 @@ apply_release() {
     echo "legacy_waha_preflight=cutover_aborted" >&2
     return 1
   fi
-  # Retire the unpaired Compose WAHA container now that the legacy WAHA is the
-  # verified single endpoint for the app. Named volumes are not deleted.
-  local project
-  project="$(env_value "$merged" PRODUCTION_PROJECT)"
-  if ! remove_unpaired_compose_waha "$project"; then
-    echo "legacy_waha_preflight=cutover_aborted" >&2
-    if [ "$LEGACY_WAHA_ATTACHED" = "1" ] || [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ]; then
-      legacy_waha_detach || true
-    fi
-    return 1
-  fi
-
   # Phase 2: cut host ingress over, then start only the proxy. Host nginx is
   # stopped/disabled immediately before the proxy can bind 80/443. Any failure
   # before Caddy owns both ports restores host nginx (also via the caller EXIT
   # trap) so public ingress is never left down.
   if ! ingress_cutover_prepare; then
-    if [ "$LEGACY_WAHA_ATTACHED" = "1" ]; then
+    if [ "$LEGACY_WAHA_ATTACHED" = "1" ] || [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ]; then
       legacy_waha_detach || true
     fi
     return 1
@@ -1504,6 +1492,13 @@ apply_release() {
     return 1
   fi
   ingress_cutover_commit || return 1
+  # Retire the unpaired Compose WAHA container only after the ingress cutover is
+  # committed. Named volumes are not deleted.
+  local project
+  project="$(env_value "$merged" PRODUCTION_PROJECT)"
+  if ! remove_unpaired_compose_waha "$project"; then
+    return 1
+  fi
   return 0
 }
 
