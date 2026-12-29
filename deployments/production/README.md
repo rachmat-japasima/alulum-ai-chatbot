@@ -137,14 +137,15 @@ in GitHub repository/environment configuration:
 | Area | Required input names | Notes |
 |---|---|---|
 | Project/origin | `PRODUCTION_PROJECT`, `PRODUCTION_HOSTNAME`, `BETTER_AUTH_URL`, `ACME_EMAIL` | Use a unique project name (never `alulum-local-core`); `BETTER_AUTH_URL` must be the exact `https://<PRODUCTION_HOSTNAME>` origin with no path. |
-| Legacy WAHA preservation | `WAHA_LEGACY_HOSTNAME`, `LEGACY_WAHA_CONTAINER` | `WAHA_LEGACY_HOSTNAME` is the existing legacy host WAHA public hostname (non-secret; required, no default, lowercase DNS name distinct from `PRODUCTION_HOSTNAME`; placeholder/empty/malformed/duplicate values fail closed). `LEGACY_WAHA_CONTAINER` is the non-secret legacy host container name (exact value `waha`; default `waha`). Deploy preflight fails closed unless that container is running/healthy, is not in the production Compose project, publishes only `127.0.0.1:3000`, and answers `/ping` 200 with unauthenticated `/` and `/dashboard` still 401/403/404 from the edge-network path. Preflight requires the edge network to be `172.30.0.0/24` and rejects an explicit gateway other than `172.30.0.1` (Docker default when omitted), verifies the fixed legacy address `172.30.0.10` is unused by any other endpoint and distinct from `.2-.6`, attaches non-persistently with `docker network connect --alias legacy-waha --ip 172.30.0.10`, and re-verifies the address and alias before probing; an existing legacy attachment on a conflicting address or without the alias fails closed without being detached. This deploy detaches only the attachment it created when a failed cutover restores host nginx. Its env, volumes, session, and container configuration are never modified. |
+| Legacy WAHA preservation | `WAHA_LEGACY_HOSTNAME`, `LEGACY_WAHA_CONTAINER` | `WAHA_LEGACY_HOSTNAME` is the existing legacy host WAHA public hostname (non-secret; required, no default, lowercase DNS name distinct from `PRODUCTION_HOSTNAME`; placeholder/empty/malformed/duplicate values fail closed). `LEGACY_WAHA_CONTAINER` is the non-secret legacy host container name (exact value `waha`; default `waha`). Deploy preflight fails closed unless that container is running/healthy, is not in the production Compose project, publishes only `127.0.0.1:3000`, and answers `/ping` 200 with unauthenticated `/` and `/dashboard` still 401/403/404 from the edge-network path. Preflight requires the edge network to be `172.30.0.0/24` and rejects an explicit gateway other than `172.30.0.1` (Docker default when omitted), verifies the fixed legacy address `172.30.0.10` is unused by any other endpoint and distinct from `.2-.6`, attaches non-persistently with `docker network connect --alias legacy-waha --ip 172.30.0.10`, and re-verifies the address and alias before probing; an existing legacy attachment on a conflicting address or without the alias fails closed without being detached. This deploy detaches only the attachment it created when a failed cutover restores host nginx. Its container env, volumes, and paired session are never modified; only its session webhook is changed by the owner-approved `cutover-legacy-waha.sh` step. |
 | TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Cloudflare published CIDR list (space-separated) for `trusted_proxies static` when the hostname is Cloudflare-proxied; Next.js trusted proxy list `172.30.0.2/32` identifying only the pinned Caddy container. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
-| Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE`, `WAHA_IMAGE`, `WAHA_ENGINE` | Owner-pinned immutable digests and WAHA engine matching the chosen image; never use mutable tags in production. |
+| Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE` | Owner-pinned immutable digests; never use mutable tags in production. The retired Compose WAHA service/volume pin is no longer part of the image contract; the canonical WAHA is the host-managed legacy container. |
 | Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
 | Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); `AUTH_EMAIL_WEBHOOK_URL=https://<PRODUCTION_HOSTNAME>/_email/send`; `AUTH_EMAIL_WEBHOOK_SECRET` shared with the relay bearer check; `AUTH_EMAIL_FROM` must match the configured relay sender and the Gmail account; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
-| WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Owner-supplied WAHA API key/session and independent webhook HMAC secret; QR pairing is a separate owner-approved live step. |
+| WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Required and placeholder-refused. `WAHA_API_KEY` must be the preserved legacy host WAHA container's API key; `WAHA_SESSION` must be its WORKING session name (no `default` fallback; for this deployment `Al-Ulum-Bot`); `WAHA_WEBHOOK_SECRET` (>=32 chars) is also written as the legacy session webhook HMAC key by `cutover-legacy-waha.sh`. No live pairing or provider call occurs until owner approval. |
+| Legacy WAHA app wiring | `WAHA_SESSION`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` | `whatsapp-worker` sends over `http://legacy-waha-internal:3000` (internal backend alias, distinct from the edge `legacy-waha` alias, no published port); `api` receives HMAC-signed `message`, `message.ack`, `session.status` webhooks at `http://api:8080/webhooks/whatsapp`. Deploy/rollback preflight fails closed unless the legacy session is `WORKING`, the key authenticates, the session's only webhook is that app endpoint with the matching HMAC (verified by hash, never printed), and both internal probes pass. `scripts/deploy/cutover-legacy-waha.sh` snapshots and rewrites the obsolete n8n webhook targets. |
 | Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). Root-only credential is injected only into `api` and `knowledge-worker`; runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. Only `api` and `knowledge-worker` receive these keys; no other service gets R2 config. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
 | Backup R2 | `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, `BACKUP_R2_PREFIX`, `BACKUP_R2_REGION`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` (root-only backup env, never in production `.env`) | Separate private backup bucket/prefix, distinct from the knowledge bucket, with a static `Object Read & Write` token scoped only to the backup bucket (includes List/Read/Write/Delete needed for retention and verification; no access to the knowledge bucket). Scripts restrict operations to the configured backup prefix. 30-day retention lives in R2; no durable local archive is kept on the VPS. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
@@ -177,9 +178,11 @@ in GitHub repository/environment configuration:
    retention, and a tested drill must be available before first production
    data is relied upon. See `BACKUP-RESTORE.md` and `scripts/backup/` for the
    scripts, Redis policy, R2 immutable-key/checksum/no-versioning contract,
-   owner inputs, and local fake-R2 drill. `pgdata`, `agentdata`, and
-   `wahasessiondata` are always backed up; `knowledgedata` is included only in
-   `fs` mode and absent in `r2` mode.
+   owner inputs, and local fake-R2 drill. `pgdata` and `agentdata` are always
+   backed up; `knowledgedata` is included only in `fs` mode and absent in `r2`
+   mode. The retired Compose `wahasessiondata` volume is no longer part of the
+   backup scope; the legacy host WAHA session bind mount is an open gap (see
+   the legacy WAHA wiring section and `BACKUP-RESTORE.md`).
 
    **R2 free-tier envelope (owner constraint):** 10 GB-month total storage
    across buckets, 1M Class A operations/month, 10M Class B operations/month,
@@ -303,20 +306,36 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
    phase 1, the deploy validates `WAHA_LEGACY_HOSTNAME`, checks the legacy host
    WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is running/healthy,
    is not in the production Compose project, and publishes only
-   `127.0.0.1:3000`. It also validates the edge network subnet/gateway and
+   `127.0.0.1:3000`. Before any network change it verifies the legacy WAHA app
+   wiring read-only through `127.0.0.1:3000`: `WAHA_API_KEY` must
+   authenticate, `WAHA_SESSION` must be `WORKING`, and the session's only
+   webhook must already be `http://api:8080/webhooks/whatsapp` with events
+   `message,message.ack,session.status` and the `WAHA_WEBHOOK_SECRET` HMAC
+   (run `cutover-legacy-waha.sh apply` first; legacy n8n targets or ambiguous
+   state fail closed). It also validates the edge network subnet/gateway and
    that the fixed legacy address `172.30.0.10` is unused by other endpoints
    and outside the `.2-.6` Compose pins; then attaches that container
    non-persistently to the edge network with
    `docker network connect --alias legacy-waha --ip 172.30.0.10` and probes
    the exact route Caddy will use from the edge-network `web` container (alias
    resolves only to the legacy edge address, `/ping` returns 200, and
-   unauthenticated `/` and `/dashboard` are 401/403/404). A pre-existing
-   legacy attachment on a different edge address or without the alias fails
-   closed and is never detached by this deploy. A legacy WAHA
+   unauthenticated `/` and `/dashboard` are 401/403/404). It then attaches the
+   same container to the internal `backend` network under alias
+   `legacy-waha-internal` (distinct from the edge alias so `web`, which joins
+   both networks, still resolves `legacy-waha` to one edge address; no static
+   IP, fails closed on alias conflicts or a pre-existing attachment without
+   the alias) and probes both private directions:
+   `whatsapp-worker` -> `http://legacy-waha-internal:3000/ping` and legacy container ->
+   `http://api:8080/health/live`. After the ingress cutover commits, the deploy
+   removes the retired unpaired Compose WAHA container (`docker rm -f`, keeping
+   named volumes). A pre-existing legacy attachment
+   on a different edge address or without the alias fails closed and is never
+   detached by this deploy. A legacy WAHA
    container cannot be reached over host.docker.internal because the host
-   listener is loopback-only; the alias attachment leaves its env, volumes,
+   listener is loopback-only; the alias attachments leave its env, volumes,
    session, and configuration untouched. Any preflight failure aborts before
-   nginx changes (detaching the alias if this deploy attached it). Immediately
+   nginx changes (detaching the edge/backend attachments if this deploy
+   created them). Immediately
    before the proxy can bind `80/443`, the deploy records host nginx
    `is-active`/`is-enabled`, stops and disables only `nginx.service`, then runs
    `docker compose up -d --wait --wait-timeout 600 proxy`. On success the proxy
@@ -348,11 +367,12 @@ Host ingress ownership notes:
   Basic-auth protection; Caddy does not add a dashboard bypass, new public
   dashboard, or new published port. The deploy attaches the running legacy
   container to the edge network non-persistently (explicit address
-  `172.30.0.10`, alias `legacy-waha`, never the ambiguous `waha` name owned by
-  the production Compose `waha` service) and removes that attachment only when
-  a failed cutover restores host nginx and this deploy created it.
+  `172.30.0.10`, alias `legacy-waha`, never the retired Compose `waha` service
+  name) and removes that attachment only when a failed cutover restores host
+  nginx and this deploy created it.
   The legacy container is never stopped, removed, recreated, or reconfigured;
-  its network attachment is idempotent and reversible. Caddy obtains a new
+  its network attachments are idempotent and reversible. Its session webhook is
+  changed only by the owner-approved `cutover-legacy-waha.sh` step. Caddy obtains a new
   certificate for `WAHA_LEGACY_HOSTNAME` through ACME once it owns `80/443`;
   the old host nginx vhost files remain on the host untouched for rollback.
   Retiring the legacy host WAHA and its temporary attachment is a separate
@@ -397,6 +417,61 @@ PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
 operation. The recovery command is offline/profile-only, never exposed as an
 HTTP route. Remove one-time recovery values after the operation and follow the
 existing P8.4-C recovery runbook for operator/evidence rules.
+
+**Legacy WAHA wiring cutover (Gate 6, owner-approved):** the preserved legacy
+host WAHA session (`WAHA_SESSION=Al-Ulum-Bot` for this deployment) is the
+single canonical WhatsApp endpoint. The production Compose `waha` service is
+retired; `whatsapp-worker` resolves `http://legacy-waha-internal:3000` over the private
+`backend` alias and legacy WAHA posts HMAC-signed webhooks to
+`http://api:8080/webhooks/whatsapp`. Before deploying the release:
+
+1. Owner aligns `WAHA_API_KEY` in the root-only production env with the legacy
+   container's API key (a mismatch fails preflight with `api_key_mismatch`),
+   sets `WAHA_SESSION=Al-Ulum-Bot`, and keeps the 32+ character
+   `WAHA_WEBHOOK_SECRET`.
+2. Run the read-only preflight on the host (no mutation, no secrets printed):
+   ```bash
+   PRODUCTION_DEPLOY_DIR=/owner/dir PRODUCTION_ENV_FILE=/owner/dir/production.env \
+     bash scripts/deploy/cutover-legacy-waha.sh preflight
+   ```
+   `webhooks_state=obsolete` means the known n8n targets are present and ready
+   to replace; `webhooks_state=ambiguous` fails closed and needs owner review.
+3. With owner approval, apply the webhook cutover:
+   ```bash
+   CONFIRM_LEGACY_WAHA_CUTOVER=1 PRODUCTION_DEPLOY_DIR=/owner/dir \
+     PRODUCTION_ENV_FILE=/owner/dir/production.env \
+     bash scripts/deploy/cutover-legacy-waha.sh apply
+   ```
+   This verifies the backend DNS/probes, saves a root-only (600) snapshot of
+   the full prior session config under `<deploy-dir>/legacy-waha-cutover/`,
+   rewrites the session webhook to the single app endpoint with HMAC, verifies
+   the readback, and waits for the session to return to `WORKING`. WAHA's
+   session PUT stops and restarts the running session (`session.status` event)
+   without unpairing, logging out, stopping the container, or touching its
+   volumes. The obsolete n8n targets are removed for this session only; n8n
+   itself is not changed. A re-run is idempotent (`already_configured`).
+4. Run `bash scripts/deploy/cutover-legacy-waha.sh verify` (read-only) after
+   the deploy: session `WORKING`, app-only webhook + HMAC, backend alias
+   attached, both internal probes pass.
+5. Rollback (owner-approved) restores the exact snapshot webhook config and
+   detaches the backend attachment only when `apply` created it; it never stops
+   or deletes the legacy container, session, or volumes:
+   ```bash
+   CONFIRM_LEGACY_WAHA_ROLLBACK=1 PRODUCTION_DEPLOY_DIR=/owner/dir \
+     PRODUCTION_ENV_FILE=/owner/dir/production.env \
+     bash scripts/deploy/cutover-legacy-waha.sh rollback
+   ```
+6. Post-cutover checks: monitoring freshness (`channels.updated_at` refreshed by
+   `session.status` + the worker status heartbeat), `webhook_events` receives
+   app events, no duplicate reply from n8n targets, and the retired Compose
+   WAHA container is absent. Do not delete the host legacy WAHA session bind
+   mount or the retired `wahasessiondata` volume.
+- **Backup gap (must be resolved before Gate 6 close):** the legacy WAHA
+  session lives in the host container's `/app/.sessions` bind mount, which is
+  not in the `scripts/backup` scope (backup no longer archives the retired
+  Compose `wahasessiondata` volume either). Keep the existing owner
+  snapshot/escrow until the WS2 backup contract covers the legacy bind mount
+  and the restore drill is re-run; do not delete either volume.
 
 **WAHA pairing and live smoke:** first WAHA session/QR pairing, provider/LLM
 calls, email delivery, and admin browser/a11y live evidence are separate

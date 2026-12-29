@@ -77,19 +77,26 @@ provider, WAHA, email, DNS, or production changes.
 | PostgreSQL (`pgdata`) | `postgres.dump.enc` (custom-format logical dump) | Fresh volume, `pg_restore --single-transaction`; verify migration version/dirty, row counts, auth tables/trigger |
 | Redis (`redisdata`) | None (excluded; recreate-empty) | Empty target volume; `redis-cli ping` and API `/health/ready` after startup |
 | Agent/ADK files (`agentdata`) | `agentdata.tar.gz.enc` | Fresh volume; preserve ownership; SQLite/WAL/SHM integrity check on a copy |
-| WAHA session (`wahasessiondata`) | `wahasessiondata.tar.gz.enc` | Fresh volume; preserve ownership; synthetic/session file verification |
+| WAHA session | Not in Compose backup scope | The retired Compose `wahasessiondata` volume is no longer archived; the canonical legacy host WAHA session bind mount (`/app/.sessions`) is an open gap (see below) and must be backed up by an owner-approved follow-up before Gate 6 close. |
 | Caddy TLS/config (`caddy_data`, `caddy_config`) | `caddy_data.tar.gz.enc`, `caddy_config.tar.gz.enc` | Fresh volumes; preserve ownership; restore only on a clean target |
 | Knowledge files (`knowledgedata`) | `knowledgedata.tar.gz.enc` only for `fs`; **excluded for `r2`** | `fs`: fresh volume, preserve ownership, require all files `65532:65532`. `r2`: target must also use `r2` and no `knowledgedata` volume is created; knowledge objects live in private R2 and are not part of the backup archive. |
 | Metadata | `manifest.json.enc` + `manifest.json.enc.sha256` | Encrypted manifest records postgres/volumes/artifacts driver/Redis policy; checksum verified before decrypt |
 
 The legacy host WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is
 outside the production Compose project and is not part of this backup/restore
-scope. The ingress cutover only adds a non-persistent edge-network attachment
-(`--alias legacy-waha --ip 172.30.0.10`) so the Compose Caddy proxy can reach
-it, and removes that attachment only when a failed cutover restores host nginx
-and this deploy created the attachment; it never changes
-the legacy container's env, volumes, or session. Backup and restore never touch
-the legacy container, its network attachment, or host nginx.
+scope. It is the canonical WhatsApp endpoint for the app after the legacy WAHA
+wiring cutover (`cutover-legacy-waha.sh`), with non-persistent edge
+(`--alias legacy-waha --ip 172.30.0.10`) and private backend (`--alias
+legacy-waha-internal`) attachments that are removed only on a failed cutover that this
+deploy created; its env, volumes, and paired session are never modified (only
+its session webhook is changed by the owner-approved `cutover-legacy-waha.sh`
+step). Backup and restore never touch the legacy container, its network attachments, or host
+nginx. **Gap:** the approved legacy session data lives in that container's
+`/app/.sessions` bind mount, outside this runbook's scope (the retired Compose
+`wahasessiondata` volume is no longer archived). Until WS2 extends
+backup/restore and the drill to cover the legacy bind mount, keep the existing
+owner snapshot/escrow and do not treat any older `wahasessiondata` archive as a
+backup of the legacy session.
 
 ## Encryption, upload, verification, and retention
 

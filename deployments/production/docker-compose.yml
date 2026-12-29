@@ -62,7 +62,8 @@ services:
       # Legacy host WAHA hostname preserved by Caddy during the ingress
       # cutover; required and validated (no default; never equals
       # PRODUCTION_HOSTNAME). The legacy WAHA container is attached to the
-      # edge network at deploy time with the unique alias `legacy-waha`.
+      # edge network (alias `legacy-waha`, 172.30.0.10) and the private backend
+      # network (alias `legacy-waha-internal`) by deploy preflight.
       WAHA_LEGACY_HOSTNAME: ${WAHA_LEGACY_HOSTNAME:?set WAHA_LEGACY_HOSTNAME}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
       CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:?set CADDY_TRUSTED_PROXIES}
@@ -214,7 +215,7 @@ services:
       AUTH_JWKS_CACHE_TTL: 5m
       AUTH_JWKS_NEGATIVE_TTL: 30s
       WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET:?set WAHA_WEBHOOK_SECRET}
-      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_SESSION: ${WAHA_SESSION:?set WAHA_SESSION}
       MONITORING_QUEUE_AGE_WARN_SECONDS: ${MONITORING_QUEUE_AGE_WARN_SECONDS:-300}
       MONITORING_WAHA_STALE_SECONDS: ${MONITORING_WAHA_STALE_SECONDS:-120}
       KNOWLEDGE_EMBEDDING_ENABLED: "false"
@@ -331,9 +332,13 @@ services:
       AGENT_RUNTIME_SERVICE_TOKEN: ${AGENT_RUNTIME_SERVICE_TOKEN:?set AGENT_RUNTIME_SERVICE_TOKEN}
       AGENT_GO_INTERNAL_TOKEN: ${AGENT_GO_INTERNAL_TOKEN:?set AGENT_GO_INTERNAL_TOKEN}
       AGENT_RUNTIME_TIMEOUT: 60s
-      WAHA_BASE_URL: http://waha:3000
+      # Legacy host WAHA container attached by deploy to the internal backend
+      # network under the unique alias `legacy-waha-internal` (distinct from
+      # the edge alias `legacy-waha`; the unpaired Compose WAHA service is
+      # retired).
+      WAHA_BASE_URL: http://legacy-waha-internal:3000
       WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY}
-      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_SESSION: ${WAHA_SESSION:?set WAHA_SESSION}
       WAHA_HTTP_TIMEOUT: 10s
       WHATSAPP_WORKER_OWNER: production-whatsapp-worker
       WHATSAPP_WORKER_BATCH: "5"
@@ -437,30 +442,13 @@ services:
         ipv4_address: 172.30.0.6
       backend: {}
 
-  waha:
-    image: ${WAHA_IMAGE:?set WAHA_IMAGE}
-    restart: unless-stopped
-    environment:
-      WAHA_API_KEY: ${WAHA_API_KEY:?set WAHA_API_KEY}
-      WAHA_SESSION: ${WAHA_SESSION:-default}
-      WHATSAPP_DEFAULT_ENGINE: ${WAHA_ENGINE:?set WAHA_ENGINE}
-      WAHA_DASHBOARD_ENABLED: "false"
-      WHATSAPP_HOOK_URL: http://api:8080/webhooks/whatsapp
-      WHATSAPP_HOOK_EVENTS: "message,message.ack,session.status"
-      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_WEBHOOK_SECRET:?set WAHA_WEBHOOK_SECRET}
-    volumes:
-      - wahasessiondata:/app/.sessions
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/ping',{headers:{'X-Api-Key':process.env.WAHA_API_KEY}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-      interval: 10s
-      timeout: 5s
-      retries: 18
-      start_period: 30s
-    logging: *prod-logging
-    networks:
-      edge:
-        ipv4_address: 172.30.0.5
-      backend: {}
+  # The unpaired Compose WAHA service is retired. The canonical WhatsApp
+  # endpoint is the preserved legacy host WAHA container (LEGACY_WAHA_CONTAINER,
+  # session WAHA_SESSION), attached non-persistently to `edge` (alias
+  # `legacy-waha`, for Caddy's WAHA_LEGACY_HOSTNAME vhost) and `backend` (alias
+  # `legacy-waha-internal`, for whatsapp-worker sends and legacy -> api webhooks) by
+  # deploy/rollback preflight. Its session webhook is managed by
+  # scripts/deploy/cutover-legacy-waha.sh.
 
   # WS5 internal observability stack. All services run on the internal backend
   # network, are digest pinned, unpublished, and rotate logs via x-prod-logging.
@@ -653,8 +641,6 @@ volumes:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-agentdata"
   knowledgedata:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-knowledgedata"
-  wahasessiondata:
-    name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-wahasessiondata"
   caddy_data:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-caddy-data"
   caddy_config:

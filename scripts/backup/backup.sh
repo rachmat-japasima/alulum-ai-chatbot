@@ -63,7 +63,7 @@ install -d -m 700 "$STAGING_DIR"
 KNOWLEDGE_DRIVER="$(jq -r '.services.api.environment.KNOWLEDGE_STORAGE_DRIVER // "fs"' <<<"$RENDERED_JSON")"
 case "$KNOWLEDGE_DRIVER" in
   fs)
-    VOLUME_REQUIRED_KEYS=(knowledgedata agentdata wahasessiondata)
+    VOLUME_REQUIRED_KEYS=(knowledgedata agentdata)
     ;;
   r2)
     jq -e '
@@ -72,7 +72,7 @@ case "$KNOWLEDGE_DRIVER" in
         select((.source // "") == "knowledgedata" or (.target // "") == "/var/lib/alulum/knowledge")] | length) == 0
     ' >/dev/null <<<"$RENDERED_JSON" \
       || fail "R2 mode must not declare or mount the knowledgedata local volume"
-    VOLUME_REQUIRED_KEYS=(agentdata wahasessiondata)
+    VOLUME_REQUIRED_KEYS=(agentdata)
     ;;
   *) fail "KNOWLEDGE_STORAGE_DRIVER must be fs or r2" ;;
 esac
@@ -89,6 +89,14 @@ for key in caddy_data caddy_config; do
     VOLUME_KEYS+=("$key")
   fi
 done
+# The retired Compose WAHA volume is absent from the production manifest (the
+# canonical legacy WAHA session is the host container's bind mount, an open
+# WS2 gap). Archive it only when a compose manifest still declares it (for
+# example the standalone backup/restore drill fixture).
+if [ -n "$(jq -r '.volumes.wahasessiondata.name // empty' <<<"$RENDERED_JSON")" ]; then
+  VOLUME_NAMES["wahasessiondata"]="$(compose_volume_name wahasessiondata)"
+  VOLUME_KEYS+=("wahasessiondata")
+fi
 
 CURRENT_STEP="postgres_dump"
 "${COMPOSE[@]}" exec -T postgres sh -eu -c \

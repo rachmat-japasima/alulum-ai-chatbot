@@ -46,13 +46,14 @@ https://{$PRODUCTION_HOSTNAME} {
 
 # Legacy host WAHA preservation during the host nginx -> Compose Caddy cutover.
 # WAHA stays in its existing host container (127.0.0.1:3000) with its env,
-# volumes, and session untouched. The deploy attaches that container
-# non-persistently to the Compose edge network with the unique alias
-# `legacy-waha` (never the ambiguous hostname `waha`) and verifies the route
-# from the same edge-network path before host nginx is stopped. WAHA keeps its
-# own API-key and dashboard Basic-auth protection; Caddy adds no bypass and no
-# new public dashboard or published port. Preserve the host nginx 64 MiB body
-# limit and long proxy timeouts.
+# volumes, and session untouched and is also the canonical WhatsApp endpoint for
+# the app. The deploy attaches that container non-persistently to the Compose
+# edge network with the unique alias `legacy-waha` (never the retired Compose
+# `waha` service name) and verifies the route from the same edge-network path
+# before host nginx is stopped. WAHA keeps its own API-key and dashboard
+# Basic-auth protection; Caddy adds no bypass and no new public dashboard or
+# published port. Preserve the host nginx 64 MiB body limit and long proxy
+# timeouts.
 https://{$WAHA_LEGACY_HOSTNAME} {
 	encode zstd gzip
 
