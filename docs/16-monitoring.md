@@ -43,11 +43,18 @@ owner inputs, and activation procedure.
   root, and PostgreSQL `SELECT 1`; `/app/knowledge-embedding-worker healthcheck`
   verifies configuration and PostgreSQL `SELECT 1` without provider calls;
   `/app/whatsapp-worker healthcheck` verifies configuration and PostgreSQL
-  `SELECT 1` without WAHA/ADK calls. Poll-loop/queue liveness is observed through
-  worker logs (`*_started`, `*_stopped`, claim/scan failures) and, when
-  `METRICS_ADDR` is set, an optional private worker Prometheus endpoint on
-  `/internal/metrics` (empty `METRICS_ADDR` disables it; never started by
-  `healthcheck` and must not be published on the host).
+  `SELECT 1` without WAHA/ADK calls. The long-running `whatsapp-worker` runs a
+  status heartbeat loop that probes the configured WAHA session every
+  `WHATSAPP_STATUS_INTERVAL` (default `30s`, positive) over the authenticated
+  `GET /api/sessions/<WAHA_SESSION>` endpoint without exposing secrets or raw
+  provider bodies. Probe success updates `channels.status` and refreshes
+  `updated_at` (`WORKING` -> `active`, non-`WORKING` -> `disconnected`); probe
+  failures leave the row untouched so real outages age stale honestly. Existing
+  `session.status` webhooks remain unchanged. Poll-loop/queue liveness is
+  observed through worker logs (`*_started`, `*_stopped`, claim/scan failures)
+  and, when `METRICS_ADDR` is set, an optional private worker Prometheus
+  endpoint on `/internal/metrics` (empty `METRICS_ADDR` disables it; never
+  started by `healthcheck` and must not be published on the host).
 - **Infrastructure:** PostgreSQL healthy; Redis ping is monitored as a
   non-fatal alert and never blocks API readiness; WAHA status is observed through
   API metrics and bounded read-only probes. Do not expose detailed dependency
@@ -125,7 +132,8 @@ sink or trace export is configured.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
   private backend network only (never host-published); per-worker enabled,
   last success timestamp, cycles/errors counters, and last batch items for
-  knowledge, embedding (dark/parked), WhatsApp inbound, and WhatsApp outbox.
+  knowledge, embedding (dark/parked), WhatsApp inbound, WhatsApp outbox, and
+  WhatsApp session status (`whatsapp-worker-status`).
 - **Infrastructure:** node-exporter host CPU/memory/disk/filesystem metrics plus
   textfile metrics from WS5 backup hook/wrapper (`alulum_backup_failed`,
   `alulum_backup_last_success_timestamp_seconds`,
@@ -215,7 +223,11 @@ Accepted threshold baseline:
 - Oldest inbound queued / outbox pending age >300s (`MONITORING_QUEUE_AGE_WARN_SECONDS=300`)
   for 5m, warning; oldest active agent run >900s warning.
 - WAHA unavailable `waha_ok=0` for 5m critical; stale flag beyond
-  `MONITORING_WAHA_STALE_SECONDS=120` for 5m warning.
+  `MONITORING_WAHA_STALE_SECONDS=120` for 5m warning. The `whatsapp-worker`
+  status heartbeat keeps the channel observation fresh while the probe
+  succeeds; on probe failure it leaves `channels.updated_at` untouched, so the
+  observation ages past the 120s threshold and the existing `AlulumWahaStale`
+  5m rule can fire. Thresholds and alert rules are unchanged.
 - Redis unavailable for 5m warning/degraded only, gated by
   `alulum_monitoring_up == 1` and `alulum_redis_up == 0` (a missing monitoring
   snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness
