@@ -193,8 +193,12 @@ Replace every `__OWNER_*__` placeholder. The production deploy directory must
 already contain `docker-compose.yml`, `docker-compose.r2.yml`,
 `releases/current.env`, and `scripts/deploy/production-common.sh` from the
 approved release/deploy process. The WS1 release workflow uploads
-`docker-compose.r2.yml`; copying `scripts/backup` above (or an approved
-follow-up workflow upload) is required before scheduled use.
+`docker-compose.r2.yml` and `scripts/observability` (`backup-with-metrics.sh`,
+`backup-metrics-lib.sh`, `backup-failure-hook.sh`); copying `scripts/backup`
+above (or an approved follow-up workflow upload) is required before scheduled
+use. The mounted textfile directory `<deploy dir>/observability/textfile` must
+be `0755` and not group/world-writable so node-exporter (uid/gid `65534`) can
+read `alulum_backup.prom` while only the root backup operator can write it.
 
 Generate the encryption key (owner-approved; keep the offline escrow separately):
 
@@ -203,19 +207,28 @@ sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/alulum-backup/encryption.key;
 ```
 
 Create `/etc/alulum-backup/failure-hook` (mode 0700, root-owned) as a small
-wrapper to the WS5 notifier; the contract is:
+wrapper to the WS5 implementation
+`scripts/observability/backup-failure-hook.sh`; the contract is
+`backup-failure-hook.sh <operation> <run_id> <step> <exit_code>`:
 
 ```bash
 #!/usr/bin/env bash
 # Args: operation run_id step exit_code. No secrets/backup data are passed.
-exec /owner/path/to/ws5-notifier backup_failed "$@"
+exec /owner/production/dir/scripts/observability/backup-failure-hook.sh "$@"
 ```
 
 ## Nightly backup
 
+Schedule the metrics wrapper, not `backup.sh` directly, so each run records
+`alulum_backup_failed` and `alulum_backup_last_success_timestamp_seconds` for
+node-exporter. `OBSERVABILITY_TEXTFILE_DIR` must be the Compose-mounted
+textfile directory (`<deploy dir>/observability/textfile`), never the
+unmounted default path.
+
 ```bash
-sudo BACKUP_CONFIG=/etc/alulum-backup/backup.env \
-  bash /owner/production/dir/scripts/backup/backup.sh
+sudo OBSERVABILITY_TEXTFILE_DIR=/owner/production/dir/observability/textfile \
+  BACKUP_CONFIG=/etc/alulum-backup/backup.env \
+  bash /owner/production/dir/scripts/observability/backup-with-metrics.sh
 ```
 
 Success prints only safe metadata: `backup_run_id`, artifact/volume counts,
@@ -237,7 +250,8 @@ After=network-online.target docker.service
 Type=oneshot
 User=root
 Environment=BACKUP_CONFIG=/etc/alulum-backup/backup.env
-ExecStart=/usr/bin/env bash /owner/production/dir/scripts/backup/backup.sh
+Environment=OBSERVABILITY_TEXTFILE_DIR=/owner/production/dir/observability/textfile
+ExecStart=/usr/bin/env bash /owner/production/dir/scripts/observability/backup-with-metrics.sh
 TimeoutStartSec=2h
 ```
 

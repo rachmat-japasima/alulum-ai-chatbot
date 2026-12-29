@@ -276,6 +276,20 @@ for required in \
   grep -Fq -- "$required" "$ROOT/deployments/production/BACKUP-RESTORE.md" \
     || fail "backup/restore runbook is missing R2 contract phrase: $required"
 done
+# Scheduled-backup unit contract: the runbook must schedule the WS5 metrics
+# wrapper with the Compose-mounted textfile directory and use the WS5 failure
+# hook, never call backup.sh directly from the systemd unit (a direct call
+# writes no success metric and node-exporter sees zero alulum_backup series).
+for required in \
+  'ExecStart=/usr/bin/env bash /owner/production/dir/scripts/observability/backup-with-metrics.sh' \
+  'Environment=OBSERVABILITY_TEXTFILE_DIR=/owner/production/dir/observability/textfile' \
+  'exec /owner/production/dir/scripts/observability/backup-failure-hook.sh "$@"'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+    || fail "backup/restore runbook is missing scheduled-metrics unit contract: $required"
+done
+if grep -Eq '^ExecStart=.*scripts/backup/backup\.sh' "$ROOT/deployments/production/BACKUP-RESTORE.md"; then
+  fail "backup/restore runbook systemd unit must schedule backup-with-metrics.sh, not backup.sh directly"
+fi
 for required in \
   'Object Read & Write' 'includes Read/Write/List/DeleteObject' \
   'runtime code does not call Delete' 'Temporary action-scoped credentials'; do
@@ -1005,6 +1019,7 @@ done
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
  echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
+ echo "PASS: backup scheduling contract validated (runbook unit schedules backup-with-metrics.sh with Compose-mounted OBSERVABILITY_TEXTFILE_DIR and WS5 failure hook; direct backup.sh ExecStart forbidden)"
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
