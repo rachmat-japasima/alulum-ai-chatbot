@@ -45,7 +45,6 @@ EDGE_NETWORK_CONTRACT_JQ='
       "agent-runtime": "172.30.0.4",
       "email-relay": "172.30.0.3",
       "proxy": "172.30.0.2",
-      "waha": "172.30.0.5",
       "web": "172.30.0.6"
     };
   (.networks.edge != null) and
@@ -80,6 +79,7 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/observability/alert-test-lib.sh" \
   "$ROOT/scripts/observability/scan-logs.sh" \
   "$ROOT/scripts/observability/test-alert.sh" \
+  "$ROOT/scripts/deploy/cutover-legacy-waha.sh" \
   "$ROOT/scripts/deploy/test-ingress-cutover.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"
 done
@@ -105,8 +105,6 @@ AUTH_TRUSTED_ORIGINS=
 CADDY_IMAGE=dummy.invalid/caddy@sha256:$DUMMY_DIGEST
 POSTGRES_IMAGE=dummy.invalid/postgres@sha256:$DUMMY_DIGEST
 REDIS_IMAGE=dummy.invalid/redis@sha256:$DUMMY_DIGEST
-WAHA_IMAGE=dummy.invalid/waha@sha256:$DUMMY_DIGEST
-WAHA_ENGINE=GOWS
 PROMETHEUS_IMAGE=dummy.invalid/prometheus@sha256:$DUMMY_DIGEST
 ALERTMANAGER_IMAGE=dummy.invalid/alertmanager@sha256:$DUMMY_DIGEST
 NODE_EXPORTER_IMAGE=dummy.invalid/node-exporter@sha256:$DUMMY_DIGEST
@@ -139,9 +137,9 @@ AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service
 AGENT_GO_INTERNAL_TOKEN=dummy-go-internal
 AGENT_LLM_API_KEY=dummy
 AGENT_LLM_MODEL=dummy-model
-WAHA_API_KEY=dummy
-WAHA_WEBHOOK_SECRET=dummy
-WAHA_SESSION=default
+WAHA_API_KEY=dummy-waha-api-key
+WAHA_WEBHOOK_SECRET=dummy-waha-webhook-secret-1234567890
+WAHA_SESSION=legacy-session-dummy
 KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
@@ -206,6 +204,27 @@ check_bad_legacy_waha_env underscore_hostname WAHA_LEGACY_HOSTNAME waha_dummy.in
 check_bad_legacy_waha_env single_label_hostname WAHA_LEGACY_HOSTNAME waha
 check_bad_legacy_waha_env placeholder_container LEGACY_WAHA_CONTAINER __OWNER_LEGACY_WAHA_CONTAINER__
 check_bad_legacy_waha_env bad_container LEGACY_WAHA_CONTAINER 'bad container'
+# Legacy WAHA wiring env contract: session, API key and webhook HMAC secret
+# must all be configured (placeholder/empty/weak fail closed).
+check_bad_legacy_waha_wiring_env() {
+  local name="$1" key="$2" value="$3"
+  local bad_file="$TMP/bad-wiring-${name}.env"
+  grep -Ev "^${key}=" "$ENV_FILE" > "$bad_file"
+  if [ -n "$value" ]; then
+    printf '%s=%s\n' "$key" "$value" >> "$bad_file"
+  fi
+  chmod 600 "$bad_file"
+  if ( validate_legacy_waha_wiring_env "$bad_file" ) >/dev/null 2>&1; then
+    fail "invalid legacy WAHA wiring configuration accepted: $name"
+  fi
+}
+check_bad_legacy_waha_wiring_env missing_session WAHA_SESSION ""
+check_bad_legacy_waha_wiring_env placeholder_session WAHA_SESSION __OWNER_WAHA_SESSION__
+check_bad_legacy_waha_wiring_env unsafe_session WAHA_SESSION 'bad session'
+check_bad_legacy_waha_wiring_env missing_key WAHA_API_KEY ""
+check_bad_legacy_waha_wiring_env placeholder_key WAHA_API_KEY __OWNER_WAHA_API_KEY__
+check_bad_legacy_waha_wiring_env short_secret WAHA_WEBHOOK_SECRET too-short
+check_bad_legacy_waha_wiring_env placeholder_secret WAHA_WEBHOOK_SECRET __OWNER_WAHA_WEBHOOK_SECRET__
 # Default `waha` remains accepted when LEGACY_WAHA_CONTAINER is absent.
 DEFAULT_LEGACY_ENV="$TMP/default-legacy.env"
 grep -Ev '^LEGACY_WAHA_CONTAINER=' "$ENV_FILE" > "$DEFAULT_LEGACY_ENV"
@@ -219,7 +238,7 @@ required_names=(
   PRODUCTION_PROJECT PRODUCTION_HOSTNAME WAHA_LEGACY_HOSTNAME
   LEGACY_WAHA_CONTAINER BETTER_AUTH_URL ACME_EMAIL
   CADDY_TRUSTED_PROXIES AUTH_TRUSTED_PROXIES
-   CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE WAHA_IMAGE WAHA_ENGINE
+   CADDY_IMAGE POSTGRES_IMAGE REDIS_IMAGE
   PROMETHEUS_IMAGE ALERTMANAGER_IMAGE NODE_EXPORTER_IMAGE BLACKBOX_EXPORTER_IMAGE
   ALERT_ONCALL_NAME ALERT_SMTP_HOST ALERT_SMTP_PORT ALERT_SMTP_FROM ALERT_SMTP_TO
   ALERT_SMTP_USERNAME ALERT_SMTP_PASSWORD ALERT_SMTP_REQUIRE_TLS
@@ -228,7 +247,7 @@ required_names=(
   BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
   AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM
   AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN
-  AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET
+  AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_SESSION
   KNOWLEDGE_STORAGE_DRIVER KNOWLEDGE_R2_ENDPOINT KNOWLEDGE_R2_BUCKET \
   KNOWLEDGE_R2_PREFIX KNOWLEDGE_R2_REGION KNOWLEDGE_R2_ACCESS_KEY_ID \
   KNOWLEDGE_R2_SECRET_ACCESS_KEY
@@ -244,6 +263,12 @@ for doc in "$ROOT/deployments/production/README.md" \
     || fail "$doc is missing the legacy-waha edge alias contract"
   grep -Fq 'LEGACY_WAHA_CONTAINER' "$doc" \
     || fail "$doc is missing the legacy WAHA container contract"
+  grep -Fq 'cutover-legacy-waha.sh' "$doc" \
+    || fail "$doc is missing the legacy WAHA wiring cutover contract"
+  grep -Fq 'http://legacy-waha-internal:3000' "$doc" \
+    || fail "$doc is missing the internal legacy WAHA worker URL contract"
+  grep -Fq 'WAHA_SESSION' "$doc" \
+    || fail "$doc is missing the WAHA_SESSION wiring contract"
 done
 grep -Fq 'legacy-waha' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
   || fail "BACKUP-RESTORE.md is missing the legacy WAHA cutover note"
@@ -455,8 +480,9 @@ compose_shape_jq() {
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
     "email-relay","knowledge-embedding-worker","knowledge-worker","migrate","node-exporter",
-    "postgres","prometheus","proxy","redis","waha","web","whatsapp-worker"
+    "postgres","prometheus","proxy","redis","web","whatsapp-worker"
   ] and
+  (.services | has("waha") | not) and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.ports // []) | length) > 0)] | length) == 0 and
   (.services.proxy.ports | length) == 2 and
@@ -551,7 +577,10 @@ compose_shape_jq() {
    ((.services["knowledge-embedding-worker"].stop_grace_period == "170s") or (.services["knowledge-embedding-worker"].stop_grace_period == "2m50s")) and
    (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_BATCH == "16") and
    (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_SHUTDOWN_TIMEOUT == "10s") and
-   (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://waha:3000") and
+   (.services["whatsapp-worker"].environment.WAHA_BASE_URL == "http://legacy-waha-internal:3000") and
+   (.services["whatsapp-worker"].environment.WAHA_SESSION == "legacy-session-dummy") and
+   (.services.api.environment.WAHA_SESSION == "legacy-session-dummy") and
+   (.services.api.environment.WAHA_WEBHOOK_SECRET == "dummy-waha-webhook-secret-1234567890") and
    (.services["whatsapp-worker"].environment | has("WAHA_WEBHOOK_SECRET") | not) and
    (.services["whatsapp-worker"].healthcheck.test == ["CMD", "/app/whatsapp-worker", "healthcheck"]) and
    (.services["whatsapp-worker"].healthcheck.timeout == "5s") and
@@ -641,7 +670,6 @@ compose_shape_jq() {
     (.services["knowledge-worker"].environment.KNOWLEDGE_R2_ACCESS_KEY_ID == "dummy-r2-access-key") and
     (.services["knowledge-worker"].environment.KNOWLEDGE_R2_SECRET_ACCESS_KEY == "dummy-r2-secret-key")
    else false end) and
-  (.services.waha.environment.WAHA_DASHBOARD_ENABLED == "false") and
    (.services["agent-runtime"].environment.AGENT_REQUIRE_PERSISTENT_STORAGE == "true") and
    (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
    ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
@@ -657,8 +685,8 @@ assert_compose_shape() {
   compose_shape_jq "$rendered" "$driver" "$expected_volumes" || fail "$label"
 }
 
-FS_VOLUMES='["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata","wahasessiondata"]'
-R2_VOLUMES='["agentdata","caddy_config","caddy_data","pgdata","redisdata","wahasessiondata"]'
+FS_VOLUMES='["agentdata","caddy_config","caddy_data","knowledgedata","pgdata","redisdata"]'
+R2_VOLUMES='["agentdata","caddy_config","caddy_data","pgdata","redisdata"]'
 assert_compose_shape "$RENDERED" fs "$FS_VOLUMES" \
   "rendered production Compose shape assertions failed"
 assert_compose_shape "$RENDERED_R2" r2 "$R2_VOLUMES" \
@@ -700,12 +728,17 @@ check_bad_compose_case() {
 check_bad_compose_case "proxy missing legacy WAHA hostname" 'del(.services.proxy.environment.WAHA_LEGACY_HOSTNAME)'
 check_bad_compose_case "legacy hostname leaked into web env" '.services.web.environment.WAHA_LEGACY_HOSTNAME = "waha.dummy.invalid"'
 check_bad_compose_case "legacy container name leaked into proxy env" '.services.proxy.environment.LEGACY_WAHA_CONTAINER = "waha"'
+check_bad_compose_case "worker points at retired Compose WAHA" '.services["whatsapp-worker"].environment.WAHA_BASE_URL = "http://waha:3000"'
+check_bad_compose_case "worker uses edge alias instead of internal alias" '.services["whatsapp-worker"].environment.WAHA_BASE_URL = "http://legacy-waha:3000"'
+check_bad_compose_case "worker missing WAHA_SESSION" 'del(.services["whatsapp-worker"].environment.WAHA_SESSION)'
+check_bad_compose_case "api inherits WAHA_API_KEY" '.services.api.environment.WAHA_API_KEY = "leaked"'
+check_bad_compose_case "worker receives WAHA_WEBHOOK_SECRET" '.services["whatsapp-worker"].environment.WAHA_WEBHOOK_SECRET = "leaked"'
 
 jq -e '
   (.services | keys | sort) == [
     "agent-runtime","alertmanager","api","auth-migrate","blackbox-exporter",
     "bootstrap","email-relay","knowledge-embedding-worker","knowledge-worker","migrate",
-    "node-exporter","postgres","prometheus","proxy","recovery","redis","waha","web",
+    "node-exporter","postgres","prometheus","proxy","recovery","redis","web",
     "whatsapp-worker"
   ] and
   (.services.bootstrap.profiles == ["bootstrap"]) and
@@ -752,9 +785,9 @@ for required in \
   'max_size 64MiB'; do
   grep -Fq -- "$required" "$CADDYFILE" || fail "Caddyfile is missing required directive: $required"
 done
-# The legacy WAHA upstream must use the unique edge alias (never the ambiguous
-# `waha` hostname owned by the production Compose waha service), and the legacy
-# site block must not receive the chat ingress secret or bypass WAHA auth.
+# The legacy WAHA upstream must use the unique edge alias (never the retired
+# Compose `waha` service name), and the legacy site block must not receive the
+# chat ingress secret or bypass WAHA auth.
 if grep -Eq 'reverse_proxy[[:space:]]+waha:' "$CADDYFILE"; then
   fail "Caddyfile must reverse_proxy the unique legacy-waha alias, not waha"
 fi
@@ -793,6 +826,7 @@ done
  for required in \
    'deployments/production/observability/.' \
    'scripts/observability/.' \
+   'scripts/deploy/cutover-legacy-waha.sh' \
    'observability/textfile' \
    'chmod 755 "$deploy_dir/observability/textfile"'; do
    grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow does not upload/install: $required"
@@ -809,7 +843,14 @@ done
    'host_ports_in_use' \
    'legacy_waha_preflight' \
    'legacy_waha_detach' \
+   'legacy_waha_verify_session_wired' \
+   'legacy_waha_backend_ensure' \
+   'legacy_waha_backend_probes' \
+   'legacy_waha_cutover_apply' \
+   'legacy_waha_cutover_rollback' \
+   'remove_unpaired_compose_waha' \
    'LEGACY_WAHA_ALIAS="legacy-waha"' \
+   'LEGACY_WAHA_BACKEND_ALIAS="legacy-waha-internal"' \
    'LEGACY_WAHA_EDGE_IP="172.30.0.10"' \
    'LEGACY_WAHA_EDGE_SUBNET="172.30.0.0/24"' \
    'LEGACY_WAHA_EDGE_GATEWAY="172.30.0.1"' \
@@ -1008,7 +1049,7 @@ done
 
  echo "PASS: production Compose config validated with dummy local values"
  echo "PASS: private services have no published ports; only proxy exposes 80/443"
- echo "PASS: edge network has unique static IPv4 addresses (proxy .2, email-relay .3, agent-runtime .4, waha .5, web .6); negative edge-IP cases rejected"
+ echo "PASS: edge network has unique static IPv4 addresses (proxy .2, email-relay .3, agent-runtime .4, web .6); negative edge-IP cases rejected"
  echo "PASS: image references are immutable @sha256 digests; no build contexts"
  echo "PASS: bootstrap/recovery are opt-in profiles; no seed/harness/test overrides"
  echo "PASS: Caddyfile validated (HTTPS/TLS, HSTS/security headers, ingress overwrite, /internal/* denial, trusted proxies)"
@@ -1024,5 +1065,6 @@ done
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
  echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
- echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 23 fake-docker/trap/rollback/no-nginx/detach-failure/reserved-IP cases)"
+ echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 42 fake-docker/curl/trap/rollback/no-nginx/detach-failure/reserved-IP/legacy-WAHA-wiring/cutover cases)"
  echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"
+ echo "PASS: legacy WAHA app wiring validated (worker URL http://legacy-waha-internal:3000 on internal backend, WAHA_SESSION required, API-only webhook secret, session/key/HMAC preflight, cutover snapshot/apply/rollback, unpaired Compose WAHA retired)"

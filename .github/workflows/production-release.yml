@@ -218,7 +218,7 @@ jobs:
           REMOTE
 
           scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/docker-compose.r2.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
-          scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
+          scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh scripts/deploy/cutover-legacy-waha.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
           scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
           scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
 

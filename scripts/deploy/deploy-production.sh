@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/production-common.sh"
 
 require_cmd docker
 require_cmd jq
+require_cmd curl
 [[ "${CONFIRM_PRODUCTION_DEPLOY:-}" == "1" ]] \
   || fail "refusing deploy: set CONFIRM_PRODUCTION_DEPLOY=1 after owner activation approval"
 [[ "$#" -eq 1 ]] || fail "usage: deploy-production.sh <release-manifest.env>"
@@ -43,8 +44,10 @@ cleanup() {
   ingress_cutover_restore >/dev/null 2>&1 || true
   # If a failed run left the legacy WAHA attached without a committed Caddy
   # ingress, drop the non-persistent attachment so host state is unchanged.
-  if [ "${LEGACY_WAHA_ATTACHED:-0}" = "1" ] && [ "${LEGACY_WAHA_CUTOVER_ACTIVE:-0}" != "1" ]; then
-    legacy_waha_detach >/dev/null 2>&1 || true
+  if [ "${LEGACY_WAHA_CUTOVER_ACTIVE:-0}" != "1" ]; then
+    if [ "${LEGACY_WAHA_BACKEND_ATTACHED:-0}" = "1" ] || [ "${LEGACY_WAHA_ATTACHED:-0}" = "1" ]; then
+      legacy_waha_detach >/dev/null 2>&1 || true
+    fi
   fi
   rm -rf "$WORK"
   exit "$rc"
