@@ -1094,9 +1094,9 @@ CUTOVER_TEST_SECRET="dummy-waha-webhook-secret-1234567890"
 CUTOVER_TEST_KEY="dummy-waha-api-key"
 
 run_cutover() {
-  local action="$1" confirm="${2:-}" rc=0
+  local action="$1" confirm="${2:-}" env_file="${3:-$ROLLBACK_ENV}" rc=0
   env CONFIRM_LEGACY_WAHA_CUTOVER="$confirm" CONFIRM_LEGACY_WAHA_ROLLBACK="$confirm" \
-    PRODUCTION_DEPLOY_DIR="$CUTOVER_DEPLOY" PRODUCTION_ENV_FILE="$ROLLBACK_ENV" \
+    PRODUCTION_DEPLOY_DIR="$CUTOVER_DEPLOY" PRODUCTION_ENV_FILE="$env_file" \
     LEGACY_WAHA_WORKING_TIMEOUT_SECONDS=1 LEGACY_WAHA_WORKING_POLL_SECONDS=0 \
     bash "$SCRIPT_DIR/cutover-legacy-waha.sh" "$action" >"$OUT_FILE" 2>&1 || rc=$?
   printf '%s' "$rc"
@@ -1234,4 +1234,99 @@ expect_eq "cutover-broken-once backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "
 expect_eq "cutover-broken-once session file" "$(jq -r '.status' "$FAKE_SESSION_FILE")" "WORKING"
 echo "PASS: cutover apply restores snapshot when the session is not WORKING after PUT"
 
-echo "PASS: ingress cutover tests (42 cases) passed"
+# 43. Rollback targets the session recorded in state.env even if WAHA_SESSION
+#     in the environment changes after apply.
+reset_state 1 0 0 1 0 0 1
+set_var WAHA_WEBHOOK_MODE legacy
+build_session
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+rc="$(run_cutover apply 1)"
+expect_eq "rollback-state-session apply rc" "$rc" "0"
+CHANGED_SESSION_ENV="$TMP/rollback-base-changed-session.env"
+sed 's/^WAHA_SESSION=.*/WAHA_SESSION=Changed-Session/' "$ROLLBACK_ENV" > "$CHANGED_SESSION_ENV"
+chmod 600 "$CHANGED_SESSION_ENV"
+: > "$FAKE_LOG"
+rc="$(run_cutover rollback 1 "$CHANGED_SESSION_ENV")"
+expect_eq "rollback-state-session rc" "$rc" "0"
+expect_contains "rollback-state-session restore" "restore=ok"
+expect_contains "rollback-state-session output" "legacy_waha_cutover=rolled_back"
+expect_log "rollback-state-session GET" "curl GET /api/sessions/Al-Ulum-Bot"
+expect_log "rollback-state-session PUT" "curl PUT /api/sessions/Al-Ulum-Bot"
+expect_no_log "rollback-state-session wrong target" "/api/sessions/Changed-Session"
+grep -Fqx 'SESSION=Al-Ulum-Bot' "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env" \
+  || fail "rollback rewrote the recorded session"
+echo "PASS: cutover rollback uses the state-recorded session after env change"
+
+# 44. Rollback rejects an unsafe session name in state.env before any API call.
+reset_state 1 0 0 1 0 0 1
+set_var WAHA_WEBHOOK_MODE legacy
+build_session
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+rc="$(run_cutover apply 1)"
+expect_eq "rollback-invalid-session apply rc" "$rc" "0"
+sed -i 's/^SESSION=.*/SESSION=..\/bad/' "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env"
+: > "$FAKE_LOG"
+rc="$(run_cutover rollback 1)"
+expect_eq "rollback-invalid-session rc" "$rc" "1"
+expect_contains "rollback-invalid-session output" "legacy_waha_cutover=state_session_invalid"
+expect_no_log "rollback-invalid-session GET" "curl GET"
+expect_no_log "rollback-invalid-session PUT" "curl PUT"
+echo "PASS: cutover rollback rejects an unsafe state session name"
+
+# 45. Failure creating the state directory happens before any network attach.
+reset_state 1 0 0 1 0 0 1
+set_var WAHA_WEBHOOK_MODE legacy
+build_session
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+printf 'not-a-directory\n' > "$CUTOVER_DEPLOY/legacy-waha-cutover"
+: > "$FAKE_LOG"
+rc="$(run_cutover apply 1)"
+expect_eq "cutover-state-dir rc" "$rc" "1"
+expect_contains "cutover-state-dir output" "legacy_waha_cutover=state_dir_failed"
+expect_no_log "cutover-state-dir connect" "docker network connect"
+expect_no_log "cutover-state-dir PUT" "curl PUT"
+expect_eq "cutover-state-dir backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "0"
+rm -f "$CUTOVER_DEPLOY/legacy-waha-cutover"
+echo "PASS: cutover apply fails before network mutation when the state directory cannot be created"
+
+# 46. Failure persisting state.env happens before any network attach.
+reset_state 1 0 0 1 0 0 1
+set_var WAHA_WEBHOOK_MODE legacy
+build_session
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+mkdir -p "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env.tmp"
+: > "$FAKE_LOG"
+rc="$(run_cutover apply 1)"
+expect_eq "cutover-state-write rc" "$rc" "1"
+expect_contains "cutover-state-write output" "legacy_waha_cutover=state_write_failed"
+expect_no_log "cutover-state-write connect" "docker network connect"
+expect_no_log "cutover-state-write PUT" "curl PUT"
+expect_eq "cutover-state-write backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "0"
+[ ! -e "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env" ] \
+  || fail "cutover state file exists after state persistence failure"
+if compgen -G "$CUTOVER_DEPLOY/legacy-waha-cutover/session-*.json" >/dev/null; then
+  fail "cutover snapshot left behind after state persistence failure"
+fi
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+echo "PASS: cutover apply fails before network mutation when state persistence fails"
+
+# 47. Backend attach failure after the state file is written fails closed, leaves
+#     no attachment, and records apply_failed.
+reset_state 1 0 0 1 0 0 1
+set_var WAHA_WEBHOOK_MODE legacy
+set_var CONNECT_EXIT 1
+build_session
+rm -rf "$CUTOVER_DEPLOY/legacy-waha-cutover"
+: > "$FAKE_LOG"
+rc="$(run_cutover apply 1)"
+expect_eq "cutover-attach-fail rc" "$rc" "1"
+expect_contains "cutover-attach-fail output" "legacy_waha_cutover=backend_backend_attach_failed"
+expect_no_log "cutover-attach-fail PUT" "curl PUT"
+expect_eq "cutover-attach-fail backend" "$(state_get LEGACY_BACKEND_ATTACHED)" "0"
+grep -Fqx 'PHASE=apply_failed' "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env" \
+  || fail "attach failure did not record apply_failed"
+grep -Fqx 'BACKEND_ATTACHED_CREATED=yes' "$CUTOVER_DEPLOY/legacy-waha-cutover/state.env" \
+  || fail "attach failure did not track backend attachment state"
+echo "PASS: cutover apply tracks state before backend attach and fails closed on attach failure"
+
+echo "PASS: ingress cutover tests (47 cases) passed"

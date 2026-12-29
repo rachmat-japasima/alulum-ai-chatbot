@@ -261,6 +261,12 @@ validate_legacy_waha_env() {
     || fail "LEGACY_WAHA_CONTAINER must be a valid Docker container name"
 }
 
+# Shared safe WAHA session-name contract (env and rollback state).
+waha_session_name_is_safe() {
+  local session="$1"
+  [[ "$session" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]
+}
+
 # Legacy WAHA wiring contract. The legacy host WAHA container is the single
 # canonical WhatsApp endpoint for the app: the worker talks to it over the
 # internal backend alias, and its session posts HMAC-signed webhooks to the
@@ -274,7 +280,7 @@ validate_legacy_waha_wiring_env() {
   secret="$(env_value "$file" WAHA_WEBHOOK_SECRET)"
   [[ -n "$session" && "$session" != __OWNER_* ]] \
     || fail "WAHA_SESSION must be configured (placeholder/empty values are refused)"
-  [[ "$session" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
+  waha_session_name_is_safe "$session" \
     || fail "WAHA_SESSION must be a single safe session name (letters, digits, ._-)"
   [[ -n "$key" && "$key" != __OWNER_* ]] \
     || fail "WAHA_API_KEY must be configured (placeholder/empty values are refused)"
@@ -528,6 +534,10 @@ const [expectedIp, alias, port] = process.argv.slice(1);
 LEGACY_WAHA_CONTAINER_INFO=""
 LEGACY_WAHA_CONTAINER_ID=""
 
+# Verified against the deployed legacy image (devlikeapro/waha:gows,
+# sha256:21fe3a3b...): GET /api/sessions/<name> returns the stored
+# config.webhooks[].hmac.key verbatim (SessionRuntimeInfoPlugin merges the raw
+# session config and no serializer masks hmac). Comparisons use only a hash.
 legacy_waha_secret_hash() {
   printf '%s' "$1" | sha256sum | awk '{print $1}'
 }
@@ -925,9 +935,9 @@ legacy_waha_cutover_write_state() {
     printf 'SNAPSHOT_FILE=%s\n' "$snapshot"
     printf 'BACKEND_ATTACHED_CREATED=%s\n' "$backend_created"
     printf 'SESSION=%s\n' "$session"
-  } > "$tmp"
-  chmod 600 "$tmp"
-  mv "$tmp" "$file"
+  } > "$tmp" || return 1
+  chmod 600 "$tmp" || return 1
+  mv "$tmp" "$file" || return 1
 }
 
 legacy_waha_wait_working() {
@@ -979,22 +989,35 @@ legacy_waha_restore_config() {
 # Detaches a backend attachment created by apply when the apply fails and is
 # restored, so network state returns to its prior form.
 legacy_waha_cutover_backend_cleanup() {
-  local container="$1" backend_created="$2"
+  local container="$1" backend_created="$2" info
   [ "$backend_created" = "yes" ] || return 0
+  if ! info="$(docker inspect "$container" 2>/dev/null)"; then
+    echo "legacy_waha_backend_detach=inspect_failed" >&2
+    return 1
+  fi
+  if ! jq -e --arg net "$LEGACY_WAHA_BACKEND_NETWORK" \
+      '.[0].NetworkSettings.Networks[$net] != null' <<<"$info" >/dev/null 2>&1; then
+    echo "legacy_waha_backend_detach=not_attached"
+    return 0
+  fi
   if docker network disconnect "$LEGACY_WAHA_BACKEND_NETWORK" "$container" >/dev/null 2>&1; then
     echo "legacy_waha_backend_detach=disconnected"
-  else
-    echo "legacy_waha_backend_detach=disconnect_failed" >&2
+    return 0
   fi
+  echo "legacy_waha_backend_detach=disconnect_failed" >&2
+  return 1
 }
 
 # Applies the app webhook to the legacy WAHA session. Preflight checks run
 # before any network or session change; ambiguous webhook state fails closed.
+# For the obsolete->app transition the root-only snapshot and state file are
+# written before the backend network attachment so every attachment created by
+# apply is tracked from the first mutation, even if the process aborts later.
 legacy_waha_cutover_apply() {
   local deploy_dir="$1" env_file="$2"
   local project container session key secret hash tmp out code label state
-  local root stamp snapshot state_file backend_created=no
-  local container_check backend_result probe_result restore_result out2
+  local root stamp snapshot state_file backend_created=no backend_preexisting=no
+  local container_check backend_result probe_result restore_result out2 backend_net info
   project="$(env_value "$env_file" PRODUCTION_PROJECT)"
   container="$(env_value "$env_file" LEGACY_WAHA_CONTAINER)"
   [ -n "$container" ] || container="waha"
@@ -1032,39 +1055,96 @@ legacy_waha_cutover_apply() {
     return 1
   fi
 
-  if ! legacy_waha_backend_ensure "$project" "$container" "$LEGACY_WAHA_CONTAINER_ID"; then
-    echo "legacy_waha_cutover=backend_${LEGACY_WAHA_BACKEND_RESULT}"
-    if [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ]; then
-      docker network disconnect "$LEGACY_WAHA_BACKEND_NETWORK" "$container" >/dev/null 2>&1 || true
-    fi
-    rm -rf "$tmp"
-    return 1
-  fi
-  [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ] && backend_created=yes
-  echo "legacy_waha_backend_attach=${LEGACY_WAHA_BACKEND_RESULT}"
-  if ! probe_result="$(legacy_waha_backend_probes "$deploy_dir" "$env_file")"; then
-    echo "legacy_waha_cutover=backend_probe_${probe_result}"
-    if [ "$backend_created" = "yes" ]; then
-      docker network disconnect "$LEGACY_WAHA_BACKEND_NETWORK" "$container" >/dev/null 2>&1 || true
-    fi
-    rm -rf "$tmp"
-    return 1
-  fi
-
   if [ "$state" = "managed" ]; then
+    if ! legacy_waha_backend_ensure "$project" "$container" "$LEGACY_WAHA_CONTAINER_ID"; then
+      echo "legacy_waha_cutover=backend_${LEGACY_WAHA_BACKEND_RESULT}"
+      if [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ]; then
+        docker network disconnect "$LEGACY_WAHA_BACKEND_NETWORK" "$container" >/dev/null 2>&1 || true
+      fi
+      rm -rf "$tmp"
+      return 1
+    fi
+    [ "$LEGACY_WAHA_BACKEND_ATTACHED" = "1" ] && backend_created=yes
+    echo "legacy_waha_backend_attach=${LEGACY_WAHA_BACKEND_RESULT}"
+    if ! probe_result="$(legacy_waha_backend_probes "$deploy_dir" "$env_file")"; then
+      echo "legacy_waha_cutover=backend_probe_${probe_result}"
+      legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+      rm -rf "$tmp"
+      return 1
+    fi
     echo "legacy_waha_cutover=already_configured"
     rm -rf "$tmp"
     return 0
   fi
 
+  backend_net="${project}-backend"
+  if ! backend_result="$(legacy_waha_backend_precheck "$project" "$container" "$LEGACY_WAHA_CONTAINER_ID")"; then
+    echo "legacy_waha_cutover=backend_${backend_result}"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! info="$(docker inspect "$container" 2>/dev/null)"; then
+    echo "legacy_waha_cutover=container_inspect_failed"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if jq -e --arg net "$backend_net" '.[0].NetworkSettings.Networks[$net] != null' \
+      <<<"$info" >/dev/null 2>&1; then
+    backend_preexisting=yes
+    backend_created=no
+  else
+    backend_preexisting=no
+    backend_created=yes
+  fi
+
   root="$(legacy_waha_cutover_state_dir "$deploy_dir")"
-  mkdir -p "$root"
-  chmod 700 "$root"
+  if ! mkdir -p "$root" 2>/dev/null || ! chmod 700 "$root" 2>/dev/null; then
+    echo "legacy_waha_cutover=state_dir_failed"
+    rm -rf "$tmp"
+    return 1
+  fi
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   snapshot="$root/session-$stamp.json"
-  install -m 600 "$out" "$snapshot"
+  if ! install -m 600 "$out" "$snapshot" 2>/dev/null; then
+    echo "legacy_waha_cutover=snapshot_write_failed"
+    rm -rf "$tmp"
+    return 1
+  fi
   state_file="$root/state.env"
-  legacy_waha_cutover_write_state "$state_file" apply_pending "$snapshot" "$backend_created" "$session"
+  if ! legacy_waha_cutover_write_state "$state_file" apply_pending "$snapshot" "$backend_created" "$session"; then
+    rm -f "$snapshot" 2>/dev/null || true
+    echo "legacy_waha_cutover=state_write_failed"
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  if ! legacy_waha_backend_ensure "$project" "$container" "$LEGACY_WAHA_CONTAINER_ID"; then
+    echo "legacy_waha_cutover=backend_${LEGACY_WAHA_BACKEND_RESULT}"
+    legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ "${LEGACY_WAHA_BACKEND_ATTACHED:-0}" = "1" ]; then
+    backend_created=yes
+  else
+    backend_created=no
+  fi
+  if ! legacy_waha_cutover_write_state "$state_file" apply_pending "$snapshot" "$backend_created" "$session"; then
+    echo "legacy_waha_cutover=state_write_failed"
+    legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+    rm -rf "$tmp"
+    return 1
+  fi
+  echo "legacy_waha_backend_attach=${LEGACY_WAHA_BACKEND_RESULT}"
+  if ! probe_result="$(legacy_waha_backend_probes "$deploy_dir" "$env_file")"; then
+    echo "legacy_waha_cutover=backend_probe_${probe_result}"
+    legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
+    rm -rf "$tmp"
+    return 1
+  fi
+
   printf '%s' "$secret" > "$tmp/secret"
   chmod 600 "$tmp/secret"
   if ! jq -c --rawfile secret "$tmp/secret" --arg url "$LEGACY_WAHA_APP_WEBHOOK_URL" \
@@ -1074,6 +1154,7 @@ legacy_waha_cutover_apply() {
     || ! jq -c '{config: .}' "$tmp/config.json" > "$tmp/body.json" 2>/dev/null; then
     echo "legacy_waha_cutover=config_build_failed"
     legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
     rm -rf "$tmp"
     return 1
   fi
@@ -1081,7 +1162,7 @@ legacy_waha_cutover_apply() {
   code="$(legacy_waha_api_request "$LEGACY_WAHA_API_URL" PUT "/api/sessions/$session" "$key" \
     "$tmp/put-response.json" "$tmp/body.json")"
   if [ "$code" != "200" ]; then
-    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session"
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
     echo "legacy_waha_cutover=put_failed_http_$code"
     legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
     rm -rf "$tmp"
@@ -1089,7 +1170,7 @@ legacy_waha_cutover_apply() {
   fi
   if ! legacy_waha_wait_working "$session" "$key" "$tmp"; then
     restore_result="$(legacy_waha_restore_config "$session" "$key" "$snapshot" "$tmp")" || true
-    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session"
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
     echo "legacy_waha_cutover=session_not_working_after_apply"
     echo "$restore_result"
     legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
@@ -1100,7 +1181,7 @@ legacy_waha_cutover_apply() {
   code="$(legacy_waha_api_request "$LEGACY_WAHA_API_URL" GET "/api/sessions/$session" "$key" "$out2")"
   if [ "$code" != "200" ] || ! legacy_waha_webhooks_managed "$out2" "$hash"; then
     restore_result="$(legacy_waha_restore_config "$session" "$key" "$snapshot" "$tmp")" || true
-    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session"
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
     echo "legacy_waha_cutover=webhook_verification_failed"
     echo "$restore_result"
     legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
@@ -1109,14 +1190,21 @@ legacy_waha_cutover_apply() {
   fi
   if ! probe_result="$(legacy_waha_backend_probes "$deploy_dir" "$env_file")"; then
     restore_result="$(legacy_waha_restore_config "$session" "$key" "$snapshot" "$tmp")" || true
-    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session"
+    legacy_waha_cutover_write_state "$state_file" apply_failed "$snapshot" "$backend_created" "$session" || true
     echo "legacy_waha_cutover=post_change_probe_failed"
     echo "$restore_result"
     legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
     rm -rf "$tmp"
     return 1
   fi
-  legacy_waha_cutover_write_state "$state_file" applied "$snapshot" "$backend_created" "$session"
+  if ! legacy_waha_cutover_write_state "$state_file" applied "$snapshot" "$backend_created" "$session"; then
+    restore_result="$(legacy_waha_restore_config "$session" "$key" "$snapshot" "$tmp")" || true
+    echo "legacy_waha_cutover=state_write_failed"
+    echo "$restore_result"
+    legacy_waha_cutover_backend_cleanup "$container" "$backend_created" || true
+    rm -rf "$tmp"
+    return 1
+  fi
   echo "legacy_waha_cutover=applied session=$session events=$LEGACY_WAHA_APP_EVENTS_CSV webhook=app_internal"
   rm -rf "$tmp"
   return 0
@@ -1124,7 +1212,9 @@ legacy_waha_cutover_apply() {
 
 # Reverts the session webhooks to the snapshot saved by apply and detaches the
 # backend attachment only when apply created it. Never stops or deletes the
-# legacy container/session/volumes.
+# legacy container/session/volumes. The target session is the one recorded by
+# apply in state.env (not the current env), so an env change after apply cannot
+# restore the snapshot into a different session.
 legacy_waha_cutover_rollback() {
   local deploy_dir="$1" env_file="$2"
   local project container session key root state_file snapshot backend_created
@@ -1132,16 +1222,24 @@ legacy_waha_cutover_rollback() {
   project="$(env_value "$env_file" PRODUCTION_PROJECT)"
   container="$(env_value "$env_file" LEGACY_WAHA_CONTAINER)"
   [ -n "$container" ] || container="waha"
-  session="$(env_value "$env_file" WAHA_SESSION)"
   key="$(env_value "$env_file" WAHA_API_KEY)"
   LEGACY_WAHA_CONTAINER_NAME="$container"
   LEGACY_WAHA_BACKEND_NETWORK="${project}-backend"
   root="$(legacy_waha_cutover_state_dir "$deploy_dir")"
   state_file="$root/state.env"
   [[ -f "$state_file" ]] || { echo legacy_waha_cutover=no_state; return 1; }
+  session="$(env_value "$state_file" SESSION)"
+  if [ -z "$session" ] || [ "$session" = __OWNER_* ] || ! waha_session_name_is_safe "$session"; then
+    echo "legacy_waha_cutover=state_session_invalid"
+    return 1
+  fi
   snapshot="$(env_value "$state_file" SNAPSHOT_FILE)"
   backend_created="$(env_value "$state_file" BACKEND_ATTACHED_CREATED)"
   [[ -n "$snapshot" && -f "$snapshot" ]] || { echo legacy_waha_cutover=snapshot_missing; return 1; }
+  if [ "$(jq -r '.name // ""' "$snapshot" 2>/dev/null || true)" != "$session" ]; then
+    echo "legacy_waha_cutover=snapshot_session_mismatch"
+    return 1
+  fi
   if ! legacy_waha_container_validate "$container" "$project"; then
     echo "legacy_waha_cutover=container_${LEGACY_WAHA_CONTAINER_RESULT}"
     return 1

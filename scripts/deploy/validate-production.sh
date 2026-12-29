@@ -1065,6 +1065,6 @@ done
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
  echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
- echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 42 fake-docker/curl/trap/rollback/no-nginx/detach-failure/reserved-IP/legacy-WAHA-wiring/cutover cases)"
+  echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 47 fake-docker/curl/trap/rollback/no-nginx/detach-failure/reserved-IP/legacy-WAHA-wiring/cutover cases)"
  echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"
  echo "PASS: legacy WAHA app wiring validated (worker URL http://legacy-waha-internal:3000 on internal backend, WAHA_SESSION required, API-only webhook secret, session/key/HMAC preflight, cutover snapshot/apply/rollback, unpaired Compose WAHA retired)"
