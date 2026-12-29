@@ -23,6 +23,7 @@ func setHealthcheckEnv(t *testing.T, databaseURL, wahaURL, runtimeURL string) {
 	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "runtime-token")
 	t.Setenv("AGENT_RUNTIME_TIMEOUT", "5s")
 	t.Setenv("WHATSAPP_WORKER_OWNER", "test-worker")
+	t.Setenv("WHATSAPP_STATUS_INTERVAL", "")
 }
 
 func TestHealthcheckFailsClosedWithoutContacts(t *testing.T) {

@@ -242,6 +242,7 @@ func baseWorkerEnv(t *testing.T) {
 		"WHATSAPP_WORKER_OWNER", "WHATSAPP_WORKER_BATCH", "WHATSAPP_WORKER_INTERVAL",
 		"WHATSAPP_WORKER_LEASE", "WHATSAPP_WORKER_RETRY_INTERVAL",
 		"WHATSAPP_WORKER_SHUTDOWN_TIMEOUT", "WHATSAPP_WORKER_MAX_ATTEMPTS",
+		"WHATSAPP_STATUS_INTERVAL",
 		"AGENT_RUNTIME_URL", "AGENT_RUNTIME_SERVICE_TOKEN", "AGENT_RUNTIME_TIMEOUT", "METRICS_ADDR",
 	} {
 		t.Setenv(key, "")
@@ -261,7 +262,8 @@ func TestWorkerConfigDefaultsAndSplit(t *testing.T) {
 		cfg.WAHAHTTPTimeout != 10*time.Second || cfg.WorkerOwner != "local-core-whatsapp-worker" ||
 		cfg.WorkerBatch != 5 || cfg.WorkerInterval != 2*time.Second || cfg.WorkerLease != 30*time.Second ||
 		cfg.WorkerRetryInterval != 5*time.Second || cfg.WorkerShutdownTimeout != 10*time.Second ||
-		cfg.WorkerMaxAttempts != 5 || cfg.AgentRuntimeTimeout != 60*time.Second {
+		cfg.WorkerMaxAttempts != 5 || cfg.WorkerStatusInterval != 30*time.Second ||
+		cfg.AgentRuntimeTimeout != 60*time.Second {
 		t.Fatalf("unexpected worker defaults: %+v", cfg)
 	}
 	workerType := reflect.TypeOf(cfg)
@@ -296,6 +298,7 @@ func TestWorkerConfigEnvParsingAndBounds(t *testing.T) {
 	t.Setenv("WHATSAPP_WORKER_RETRY_INTERVAL", "4s")
 	t.Setenv("WHATSAPP_WORKER_SHUTDOWN_TIMEOUT", "12s")
 	t.Setenv("WHATSAPP_WORKER_MAX_ATTEMPTS", "7")
+	t.Setenv("WHATSAPP_STATUS_INTERVAL", "15s")
 	t.Setenv("AGENT_RUNTIME_URL", "http://agent-runtime:8000")
 	t.Setenv("AGENT_RUNTIME_SERVICE_TOKEN", "runtime-token")
 	t.Setenv("AGENT_RUNTIME_TIMEOUT", "90s")
@@ -307,7 +310,8 @@ func TestWorkerConfigEnvParsingAndBounds(t *testing.T) {
 		cfg.WAHAApiKey != "waha-key" || cfg.WAHAHTTPTimeout != 7*time.Second || cfg.WorkerOwner != "worker-a" ||
 		cfg.WorkerBatch != 9 || cfg.WorkerInterval != 3*time.Second || cfg.WorkerLease != 45*time.Second ||
 		cfg.WorkerRetryInterval != 4*time.Second || cfg.WorkerShutdownTimeout != 12*time.Second ||
-		cfg.WorkerMaxAttempts != 7 || cfg.AgentRuntimeTimeout != 90*time.Second {
+		cfg.WorkerMaxAttempts != 7 || cfg.WorkerStatusInterval != 15*time.Second ||
+		cfg.AgentRuntimeTimeout != 90*time.Second {
 		t.Fatalf("unexpected parsed worker config: %+v", cfg)
 	}
 
@@ -321,6 +325,8 @@ func TestWorkerConfigEnvParsingAndBounds(t *testing.T) {
 		{"WHATSAPP_WORKER_BATCH", "101", "WHATSAPP_WORKER_BATCH"},
 		{"WHATSAPP_WORKER_MAX_ATTEMPTS", "0", "WHATSAPP_WORKER_MAX_ATTEMPTS"},
 		{"WHATSAPP_WORKER_INTERVAL", "0s", "must be a positive duration"},
+		{"WHATSAPP_STATUS_INTERVAL", "0s", "must be a positive duration"},
+		{"WHATSAPP_STATUS_INTERVAL", "-1s", "must be a positive duration"},
 		{"WAHA_HTTP_TIMEOUT", "-1s", "must be a positive duration"},
 		{"AGENT_RUNTIME_URL", "", "AGENT_RUNTIME_URL is required"},
 		{"AGENT_RUNTIME_URL", "/relative", "AGENT_RUNTIME_URL must be an absolute"},
