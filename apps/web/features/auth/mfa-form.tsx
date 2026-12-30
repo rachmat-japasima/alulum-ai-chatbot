@@ -2,18 +2,22 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { TotpQr } from "@/features/auth/totp-qr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
+import { formatSetupKey, parseTotpSetup } from "@/lib/auth/totp";
 
 type MfaMode = "challenge" | "enroll";
 
 export function MfaForm({
   mode,
   onboarding = false,
+  redirectTo = "/dashboard",
 }: {
   mode: MfaMode;
   onboarding?: boolean;
+  redirectTo?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -46,7 +50,7 @@ export function MfaForm({
           });
           if (!completion.ok) throw new Error("ONBOARDING_UNAVAILABLE");
         }
-        router.push("/dashboard");
+        router.push(redirectTo);
         router.refresh();
       } catch (requestError) {
         setError(
@@ -94,9 +98,10 @@ export function MfaForm({
           name="password"
           type="password"
           autoComplete="current-password"
+          minLength={12}
           required
         />
-        <Button type="submit" className="w-full" disabled={pending}>
+        <Button type="submit" className="h-11 w-full" disabled={pending}>
           {pending ? "Menyiapkan..." : "Mulai pendaftaran MFA"}
         </Button>
         {error ? (
@@ -108,22 +113,73 @@ export function MfaForm({
     );
   }
 
+  const setup = enrollment ? parseTotpSetup(enrollment.totpURI) : null;
+
   return (
     <div className="space-y-5">
       {enrollment ? (
         <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
           <p className="text-sm font-medium">
-            Tambahkan akun ke aplikasi authenticator.
+            Pindai kode QR dengan aplikasi authenticator.
           </p>
-          <code className="block break-all rounded bg-background p-3 text-xs">
-            {enrollment.totpURI}
-          </code>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <TotpQr
+              totpURI={enrollment.totpURI}
+              alt={`Kode QR pendaftaran authenticator untuk ${setup?.issuer ?? "Al-Ulum"}${setup?.account ? ` akun ${setup.account}` : ""}`}
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <p className="text-sm font-medium">Atau masukkan kunci manual</p>
+              <dl className="space-y-1 text-xs text-muted-foreground">
+                {setup ? (
+                  <>
+                    <div>
+                      <dt className="inline font-medium text-foreground">Akun: </dt>
+                      <dd className="inline break-words">
+                        {setup.issuer}
+                        {setup.account ? ` · ${setup.account}` : ""}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-medium text-foreground">
+                        Jenis kunci:{" "}
+                      </dt>
+                      <dd className="inline">
+                        Berbasis waktu · {setup.digits} digit · {setup.period} detik
+                      </dd>
+                    </div>
+                  </>
+                ) : null}
+              </dl>
+              {setup ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Gunakan kunci ini jika kamera tidak dapat memindai kode QR.
+                  </p>
+                  <code
+                    data-testid="totp-setup-key"
+                    className="block select-all break-all rounded bg-background p-3 font-mono text-sm"
+                  >
+                    {formatSetupKey(setup.secret)}
+                  </code>
+                </>
+              ) : (
+                <p className="text-xs text-destructive">
+                  Kunci setup manual tidak dapat dibaca. Coba mulai pendaftaran
+                  ulang atau gunakan kode QR.
+                </p>
+              )}
+            </div>
+          </div>
           <div>
             <p className="text-sm font-medium">Kode pemulihan</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Simpan kode ini sekarang. Kode tidak ditampilkan lagi.
+              Simpan kode ini sekarang. Kode hanya ditampilkan selama
+              pendaftaran dan tidak ditampilkan lagi.
             </p>
-            <code className="mt-2 block whitespace-pre-wrap rounded bg-background p-3 text-xs">
+            <code
+              data-testid="mfa-backup-codes"
+              className="mt-2 block whitespace-pre-wrap rounded bg-background p-3 text-xs"
+            >
               {enrollment.backupCodes.join("\n")}
             </code>
           </div>
@@ -140,7 +196,7 @@ export function MfaForm({
           autoComplete="one-time-code"
           required
         />
-        <Button type="submit" className="w-full" disabled={pending}>
+        <Button type="submit" className="h-11 w-full" disabled={pending}>
           {pending ? "Memverifikasi..." : "Verifikasi"}
         </Button>
       </form>
@@ -164,7 +220,7 @@ export function MfaForm({
           <Button
             type="submit"
             variant="outline"
-            className="w-full"
+            className="h-11 w-full"
             disabled={pending}
           >
             Verifikasi kode pemulihan
