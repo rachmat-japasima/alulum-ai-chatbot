@@ -259,6 +259,83 @@ for leaked in 'private tail' 'private detail' 'secret part' 'https://example.tes
 done
 echo "PASS: multi-word and nested JSON redaction probes match exact output"
 
+# Compound secret/content/PII field names (dot/underscore/hyphen/camelCase)
+# must use the same key classification for quoted, unquoted, JSON direct and
+# escaped JSON values.
+COMPOUND_IN="$TMP/compound-probes.txt"
+COMPOUND_EXPECT="$TMP/compound-probes.expected"
+COMPOUND_OUT="$TMP/compound-probes.out"
+cat > "$COMPOUND_IN" <<'EOF'
+user.password="dotted secret password"
+request.email=user@example.test
+payload.content="private dotted content"
+{"user.password":"json dotted password with spaces","request.email":"dotted@example.test","payload.content":"json private content"}
+user_email=prefixed@example.test sender_name=Prefixed Name chat_message="prefixed message secret"
+userEmail=camel@example.test senderName="Camel Name" messageText="camel message secret"
+data.user.password=deep secret value
+{"error":"{\"user.password\":\"escaped dotted password\",\"request.email\":\"escaped_dotted@example.test\",\"payload.content\":\"escaped private content\"}"}
+account.token="compound token secret"
+app.secret="compound app secret"
+client_api_key="compound api key secret"
+r2-accessKey="compound access key secret"
+contact.nama="Nama Compound"
+nomor_phone="+628000000000"
+wa.msisdn=628111111111
+chat.body="compound body secret"
+user.text="compound text secret"
+user.prompt="compound prompt secret"
+search.query="compound query secret"
+reply.answer="compound answer secret"
+media_caption="compound caption secret"
+article.title="compound title secret"
+documentContent="compound document content"
+chunkText="compound chunk text"
+sessionId="compound session id"
+EOF
+cat > "$COMPOUND_EXPECT" <<'EOF'
+user.password="[REDACTED]"
+request.email=[REDACTED_FIELD]
+payload.content="[REDACTED_FIELD]"
+{"user.password":"[REDACTED]","request.email":"[REDACTED_FIELD]","payload.content":"[REDACTED_FIELD]"}
+user_email=[REDACTED_FIELD] sender_name=[REDACTED_FIELD] chat_message="[REDACTED_FIELD]"
+userEmail=[REDACTED_FIELD] senderName="[REDACTED_FIELD]" messageText="[REDACTED_FIELD]"
+data.user.password=[REDACTED]
+{"error":"[REDACTED_FIELD]"}
+account.token="[REDACTED]"
+app.secret="[REDACTED]"
+client_api_key="[REDACTED]"
+r2-accessKey="[REDACTED]"
+contact.nama="[REDACTED_FIELD]"
+nomor_phone="[REDACTED_FIELD]"
+wa.msisdn=[REDACTED_FIELD]
+chat.body="[REDACTED_FIELD]"
+user.text="[REDACTED_FIELD]"
+user.prompt="[REDACTED_FIELD]"
+search.query="[REDACTED_FIELD]"
+reply.answer="[REDACTED_FIELD]"
+media_caption="[REDACTED_FIELD]"
+article.title="[REDACTED_FIELD]"
+documentContent="[REDACTED_FIELD]"
+chunkText="[REDACTED_FIELD]"
+sessionId="[REDACTED_FIELD]"
+EOF
+redact_diagnostics_stream "$ENV_FILE" 240 < "$COMPOUND_IN" > "$COMPOUND_OUT"
+diff -u "$COMPOUND_EXPECT" "$COMPOUND_OUT" || fail "compound key redaction probe mismatch"
+for leaked in 'dotted secret password' 'user@example.test' 'private dotted content' \
+  'json dotted password with spaces' 'dotted@example.test' 'json private content' \
+  'prefixed@example.test' 'Prefixed Name' 'prefixed message secret' \
+  'camel@example.test' 'Camel Name' 'camel message secret' 'deep secret value' \
+  'escaped dotted password' 'escaped_dotted@example.test' 'escaped private content' \
+  'compound token secret' 'compound app secret' 'compound api key secret' \
+  'compound access key secret' 'Nama Compound' '+628000000000' '628111111111' \
+  'compound body secret' 'compound text secret' 'compound prompt secret' \
+  'compound query secret' 'compound answer secret' 'compound caption secret' \
+  'compound title secret' 'compound document content' 'compound chunk text' \
+  'compound session id'; do
+  expect_not_contains "$COMPOUND_OUT" "$leaked"
+done
+echo "PASS: compound secret/PII key redaction probes match exact output"
+
 # Handler integration: diagnostics run before automatic rollback and rollback
 # proceeds when capture succeeds.
 CURRENT="$TMP/current.env"

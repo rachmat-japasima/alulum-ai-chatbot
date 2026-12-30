@@ -1638,20 +1638,38 @@ redact_diagnostics_stream() {
       }
       return out substr(s, scan)
     }
-    function key_kind(k,    low) {
-      low = tolower(k)
-      if (low ~ /^(authorization|x-api-key|x_api_key|api[_-]?key|apikey|password|passwd|pass|secret|secrets|token|private[_-]?key|credential|credentials|database[_-]?url|redis[_-]?url|waha[_-]?api[_-]?key|webhook[_-]?secret|webhook[_-]?url|access[_-]?key|key[_-]?id)$/ ||
-          low ~ /(^|[_-])(secret|password|passwd|token|api[_-]?key|apikey|private[_-]?key|credential|access[_-]?key|key[_-]?id)([_-]|$)/)
+    function key_norm(k,    i, n, c, p, nx, out) {
+      n = length(k)
+      out = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(k, i, 1)
+        p = (i > 1) ? substr(k, i - 1, 1) : ""
+        nx = (i < n) ? substr(k, i + 1, 1) : ""
+        if (c ~ /[A-Z]/ && (p ~ /[a-z0-9]/ || (p ~ /[A-Z]/ && nx ~ /[a-z]/))) out = out "_"
+        if (c ~ /[._-]/) out = out "_"
+        else out = out tolower(c)
+      }
+      return out
+    }
+    function key_kind(k,    n) {
+      n = key_norm(k)
+      if (n ~ /(^|_)(secret|secrets|password|passwords|passwd|pass|token|tokens|api_key|apikey|private_key|credential|credentials|access_key|accesskey|key_id|authorization|database_url|redis_url|waha_api_key|webhook_secret|webhook_url)(_|$)/)
         return 1
-      if (low ~ /^(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_?id|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name)$/)
+      if (n ~ /(^|_)(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_id|sessionid|jid|message_body|message|body|caption|prompt|query|answer|email|nama|name)(_|$)/)
         return 2
       return 0
     }
-    function nested_sensitive(raw,    low) {
-      low = tolower(raw)
-      if (low !~ /\\"/) return 0
-      if (low ~ /\\"(authorization|x-api-key|x_api_key|api[_-]?key|apikey|password|passwd|pass|secret|secrets|token|private[_-]?key|credential|credentials|database[_-]?url|redis[_-]?url|waha[_-]?api[_-]?key|webhook[_-]?secret|webhook[_-]?url|access[_-]?key|key[_-]?id)\\"[ \t]*:/) return 1
-      if (low ~ /\\"(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_?id|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name)\\"[ \t]*:/) return 1
+    function nested_sensitive(raw,    tmp, key) {
+      if (raw !~ /\\"/) return 0
+      tmp = raw
+      gsub(/\\"/, "\"", tmp)
+      while (match(tmp, /"[A-Za-z_][A-Za-z0-9_.-]*"[ \t]*:/)) {
+        key = substr(tmp, RSTART, RLENGTH)
+        sub(/[ \t]*:$/, "", key)
+        key = substr(key, 2, length(key) - 2)
+        if (key_kind(key) != 0) return 1
+        tmp = substr(tmp, RSTART + RLENGTH)
+      }
       return 0
     }
     function quoted_end(s, len, start, q,    i, c) {
