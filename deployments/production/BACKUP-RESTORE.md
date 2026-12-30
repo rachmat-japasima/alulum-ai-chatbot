@@ -77,26 +77,26 @@ provider, WAHA, email, DNS, or production changes.
 | PostgreSQL (`pgdata`) | `postgres.dump.enc` (custom-format logical dump) | Fresh volume, `pg_restore --single-transaction`; verify migration version/dirty, row counts, auth tables/trigger |
 | Redis (`redisdata`) | None (excluded; recreate-empty) | Empty target volume; `redis-cli ping` and API `/health/ready` after startup |
 | Agent/ADK files (`agentdata`) | `agentdata.tar.gz.enc` | Fresh volume; preserve ownership; SQLite/WAL/SHM integrity check on a copy |
-| WAHA session | Not in Compose backup scope | The retired Compose `wahasessiondata` volume is no longer archived; the canonical legacy host WAHA session bind mount (`/app/.sessions`) is an open gap (see below) and must be backed up by an owner-approved follow-up before Gate 6 close. |
+| Legacy host WAHA session | `waha_sessions.tar.gz.enc` from `BACKUP_WAHA_SESSION_DIR` (production bind source `/opt/waha/sessions`) | Fresh target directory via `--waha-target-dir`; refuse source/in-place/non-empty targets; restore root ownership/mode and verify safe inventory digest |
 | Caddy TLS/config (`caddy_data`, `caddy_config`) | `caddy_data.tar.gz.enc`, `caddy_config.tar.gz.enc` | Fresh volumes; preserve ownership; restore only on a clean target |
 | Knowledge files (`knowledgedata`) | `knowledgedata.tar.gz.enc` only for `fs`; **excluded for `r2`** | `fs`: fresh volume, preserve ownership, require all files `65532:65532`. `r2`: target must also use `r2` and no `knowledgedata` volume is created; knowledge objects live in private R2 and are not part of the backup archive. |
 | Metadata | `manifest.json.enc` + `manifest.json.enc.sha256` | Encrypted manifest records postgres/volumes/artifacts driver/Redis policy; checksum verified before decrypt |
 
 The legacy host WAHA container (`LEGACY_WAHA_CONTAINER`, default `waha`) is
-outside the production Compose project and is not part of this backup/restore
-scope. It is the canonical WhatsApp endpoint for the app after the legacy WAHA
-wiring cutover (`cutover-legacy-waha.sh`), with non-persistent edge
-(`--alias legacy-waha --ip 172.30.0.10`) and private backend (`--alias
-legacy-waha-internal`) attachments that are removed only on a failed cutover that this
-deploy created; its env, volumes, and paired session are never modified (only
-its session webhook is changed by the owner-approved `cutover-legacy-waha.sh`
-step). Backup and restore never touch the legacy container, its network attachments, or host
-nginx. **Gap:** the approved legacy session data lives in that container's
-`/app/.sessions` bind mount, outside this runbook's scope (the retired Compose
-`wahasessiondata` volume is no longer archived). Until WS2 extends
-backup/restore and the drill to cover the legacy bind mount, keep the existing
-owner snapshot/escrow and do not treat any older `wahasessiondata` archive as a
-backup of the legacy session.
+outside the production Compose project. It is the canonical WhatsApp endpoint
+for the app after the legacy WAHA wiring cutover (`cutover-legacy-waha.sh`),
+with non-persistent edge (`--alias legacy-waha --ip 172.30.0.10`) and private
+backend (`--alias legacy-waha-internal`) attachments that are removed only on
+a failed cutover that this deploy created; its env, volumes, and paired session
+are never modified (only its session webhook is changed by the owner-approved
+`cutover-legacy-waha.sh` step). Backup and restore never touch the legacy
+container, its network attachments, or host nginx. **WAHA session coverage:**
+the canonical host bind directory (`/app/.sessions` sourced from
+`/opt/waha/sessions`; configurable via `BACKUP_WAHA_SESSION_DIR`) is archived
+as encrypted `waha_sessions.tar.gz.enc` in every verified backup. Restore
+requires a separate clean `--waha-target-dir` and refuses source/in-place or
+non-empty targets; the retired Compose `wahasessiondata` volume is not treated
+as a backup of the legacy session.
 
 ## Encryption, upload, verification, and retention
 
@@ -164,7 +164,13 @@ production values:
    alert channel and monitoring integration. A missing/non-executable hook
    fails preflight. Hook exit non-zero is reported but backup remains
    failed/non-zero.
-5. **Production Compose input:** `BACKUP_COMPOSE_FILE`,
+5. **Legacy WAHA session host directory:** `BACKUP_WAHA_SESSION_DIR` is the
+   required absolute, existing, non-symlink host bind directory (production
+   `/opt/waha/sessions`, backing container `/app/.sessions`). It is archived
+   encrypted as `waha_sessions.tar.gz.enc` with safe inventory/ownership
+   metadata in every backup; restore requires `--waha-target-dir` for a clean
+   separate directory.
+6. **Production Compose input:** `BACKUP_COMPOSE_FILE`,
    `BACKUP_BASE_ENV_FILE`, `BACKUP_RELEASE_MANIFEST` (or optional
    `BACKUP_ENV_FILE` for direct tests), and optional immutable
    `BACKUP_TOOL_IMAGE`. The production deploy directory must already contain
@@ -172,7 +178,7 @@ production values:
    `scripts/deploy/production-common.sh` from the approved release/deploy
    process. Legacy `BACKUP_LOCAL_DIR`, `BACKUP_OFFSITE_TARGET`, and
    `BACKUP_OFFSITE_RSH` keys are rejected by config validation.
-6. **Schedule and monitoring:** owner installs a root systemd timer (or
+7. **Schedule and monitoring:** owner installs a root systemd timer (or
    approved scheduler) for the nightly backup and alerts on non-zero
    exit/failed hook. Example unit below; exact UTC time is owner-selected. No
    durable local archive is configured.
@@ -182,7 +188,7 @@ production values:
 Run from the repository/worktree root on the production host or operator
 workstation. Scripts use the existing `scripts/deploy/production-common.sh`
 helper and require `docker`, `jq`, `openssl`, `python3`, `sha256sum`, `flock`,
-`tar`, `stat`, `date`, `find`, and `du` (no rsync/AWS CLI dependency).
+`tar`, `stat`, `date`, `find`, `du`, and `realpath` (no rsync/AWS CLI dependency).
 
 ```bash
 # Owner-approved install only; choose the actual production deploy dir.
@@ -191,6 +197,7 @@ sudo install -d -m 700 /owner/production/dir/scripts/backup /owner/production/di
 sudo install -m 700 \
   scripts/backup/lib.sh scripts/backup/backup.sh scripts/backup/restore.sh \
   scripts/backup/drill.sh scripts/backup/r2-s3.py scripts/backup/fake-r2-server.py \
+  scripts/backup/tar-inventory.py \
   /owner/production/dir/scripts/backup/
 sudo install -m 600 deployments/production/backup.env.example /etc/alulum-backup/backup.env
 sudoedit /etc/alulum-backup/backup.env
@@ -199,11 +206,12 @@ sudoedit /etc/alulum-backup/backup.env
 Replace every `__OWNER_*__` placeholder. The production deploy directory must
 already contain `docker-compose.yml`, `docker-compose.r2.yml`,
 `releases/current.env`, and `scripts/deploy/production-common.sh` from the
-approved release/deploy process. The WS1 release workflow uploads
-`docker-compose.r2.yml` and `scripts/observability` (`backup-with-metrics.sh`,
-`backup-metrics-lib.sh`, `backup-failure-hook.sh`); copying `scripts/backup`
-above (or an approved follow-up workflow upload) is required before scheduled
-use. The mounted textfile directory `<deploy dir>/observability/textfile` must
+approved release/deploy process. The protected production-release workflow
+uploads `docker-compose.r2.yml`, `scripts/deploy`, `scripts/observability`
+(`backup-with-metrics.sh`, `backup-metrics-lib.sh`,
+`backup-failure-hook.sh`), and `scripts/backup` (including
+`tar-inventory.py`). The mounted textfile directory
+`<deploy dir>/observability/textfile` must
 be `0755` and not group/world-writable so node-exporter (uid/gid `65534`) can
 read `alulum_backup.prom` while only the root backup operator can write it.
 
@@ -303,18 +311,27 @@ sudo CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG=/etc/alulum-backup/backup.env 
   bash /owner/production/dir/scripts/backup/restore.sh \
   --from-r2 <VERIFIED_RUN_ID> \
   --compose-file /owner/production/dir/docker-compose.yml \
-  --env-file /owner/production/dir/releases/current.env
+  --env-file /owner/production/dir/releases/current.env \
+  --waha-target-dir /owner/restore-target/waha-sessions
 ```
 
 Restore config is read literally from `BACKUP_CONFIG`; do not shell-source it.
-Do not pass `--backup-dir` and `--from-r2` together. A target in `r2` mode
+Do not pass `--backup-dir` and `--from-r2` together. The backup env must include
+`BACKUP_WAHA_SESSION_DIR` for new backups; the `--waha-target-dir` parent
+directory must already exist, and the target itself must be absent or an empty
+non-symlink directory. A target in `r2` mode
 uses the Compose overlay automatically and must not have a `knowledgedata`
 volume; a target in `fs` mode restores `knowledgedata` and requires all files
-owned `65532:65532`.
+owned `65532:65532`. When the manifest includes `waha_sessions`, restore
+requires a separate absolute `--waha-target-dir`, refuses the source path,
+in-place target, symlink, and non-empty target, restores root ownership/mode,
+and verifies the safe inventory digest before reporting success. Legacy
+manifests without `waha_sessions` report `restore_waha_sessions=legacy-manifest-absent`.
 
 Required output: `restore_verified=1`,
 `restore_target_project=<fresh target>`, `restore_backup_run_id=<RUN_ID>`,
 `restore_knowledge_storage_driver=<fs|r2>`,
+`restore_waha_sessions=<verified|legacy-manifest-absent>`,
 `restore_redis_policy=recreate-empty-non-authoritative`. The script refuses
 in-place restore, verifies the manifest run id and SHA-256 of every encrypted
 artifact, and cleans downloaded temporary files.
@@ -327,8 +344,9 @@ Post-restore verification:
   session/run rows.
 - For `fs`, confirm `knowledgedata` restored files are `65532:65532`; for
   `r2`, confirm no `knowledgedata` volume exists and the target uses private R2
-  knowledge storage. In both modes confirm WAHA session files and Caddy TLS
-  files exist with their recorded ownership.
+  knowledge storage. In both modes confirm Caddy TLS files exist with their
+  recorded ownership, and for `waha_sessions` confirm the restored target
+  directory matches the manifest root ownership/mode and safe inventory digest.
 - Recreate Redis empty; require `redis-cli ping` and API `/health/ready` after
   startup. Never restore a Redis archive.
 
@@ -383,15 +401,19 @@ DRILL_STORAGE_MODE=fs bash scripts/backup/drill.sh
 ```
 
 The drill creates unique `alulum-backup-drill-src-*`/`-dst-*` projects,
-synthetic PostgreSQL app+auth state, ADK SQLite/WAL/SHM, WAHA session files,
-Caddy files, and a synthetic Redis marker (plus `knowledge` payload only in
-`fs`). It exercises conditional encrypted upload to the separate fake backup
-bucket, remote list/size/SHA-256 verification and manifest checksum, immutable
-key rejection, 30-day R2 retention pruning of an expired run prefix, bounded
-local staging cleanup (no local run directory), fail-closed missing-bucket
-failure + WS5 hook, restore via `--from-r2`, in-place refusal, clean-target
-restore, manifest driver/knowledge-volume policy, row-count/migration/auth
-checks, file checksum and `65532:65532` ownership checks, SQLite
+synthetic PostgreSQL app+auth state, ADK SQLite/WAL/SHM, legacy host WAHA
+session files (including a retired Compose `wahasessiondata` decoy volume that
+must not be archived), Caddy files, and a synthetic Redis marker (plus
+`knowledge` payload only in `fs`). It exercises conditional encrypted upload
+to the separate fake backup bucket, `waha_sessions.tar.gz.enc` manifest
+metadata/inventory/ownership, remote list/size/SHA-256 verification and
+manifest checksum, immutable key rejection, 30-day R2 retention pruning of an
+expired run prefix, bounded local staging cleanup (no local run directory),
+fail-closed missing-bucket and missing/relative `BACKUP_WAHA_SESSION_DIR`
+failures + WS5 hook, restore via `--from-r2`, in-place/source/non-empty WAHA
+target refusals, clean-target restore, manifest driver/knowledge-volume
+policy, row-count/migration/auth checks, file checksum and `65532:65532`
+ownership checks, WAHA host restore inventory/ownership checks, SQLite
 integrity/session check, Redis recreate-empty check, and cleanup proof of all
 disposable containers/networks/volumes/files plus fake server stop.
 

@@ -23,7 +23,7 @@ D3 and D9 context are accepted at `e5439`/`e5510`; this document does not author
 
 The rehearsal proves:
 
-1. **WS2 backup/restore:** encrypted backup of the v15 source → upload and checksum verification against the disposable loopback fake R2 backup endpoint (separate backup bucket/prefix) → clean-target restore via `restore.sh --from-r2` → target still version `15`, dirty `false`, with matching row counts and preserved-column checksums. It also includes synthetic named-volume archives; local backup staging is cleaned and no 30-day local archive remains.
+1. **WS2 backup/restore:** encrypted backup of the v15 source → upload and checksum verification against the disposable loopback fake R2 backup endpoint (separate backup bucket/prefix) → clean-target restore via `restore.sh --from-r2` → target still version `15`, dirty `false`, with matching row counts and preserved-column checksums. It also includes synthetic named-volume archives and the synthetic legacy WAHA host session directory via `BACKUP_WAHA_SESSION_DIR`/`--waha-target-dir`; local backup staging is cleaned and no 30-day local archive remains.
 2. **Lock/timeout probe:** with a disposable conflicting `AccessShareLock` on `conversations`, `SET LOCAL lock_timeout='500ms'` makes the first `ALTER TABLE conversations` fail with `canceling statement due to lock timeout`; the transaction rolls back and leaves schema version 15/dirty false with no probe column.
 3. **Actual migration using repository binary:** built from `services/api/cmd/migrate` in this worktree; runs `-direction up` on the restored target with only `postgres` running; verifies `16|f` and `-direction verify` output `version=16 dirty=false`.
 4. **Timing and locks:** wall duration plus PostgreSQL statement durations for every DDL/index/constraint/permission step (measured by replaying the exact repository migration up file through `psql` in a rolled-back transaction on a disposable v15 clone, because the migrate binary sends migration SQL as one query); records `lock_timeout` setting and zero observed lock waits with writers stopped.
@@ -89,7 +89,7 @@ Expected precondition: `15|f` (or the documented current version) and old stack 
 "${OLD_COMPOSE[@]}" ps --status running --services
 ```
 
-Expected running services: `postgres` and `redis` only (one-shot migrate/auth-migrate already exited). Confirm no API/worker/web/WAHA session writers are running before backup.
+Expected running services: `postgres` and `redis` only (one-shot migrate/auth-migrate already exited). Confirm no API/worker/web/WAHA session writers are running before backup. The root-only backup env must set `BACKUP_WAHA_SESSION_DIR=/opt/waha/sessions` so the backup includes and verifies `waha_sessions.tar.gz.enc`.
 
 ### 3. Take and verify the pre-migration WS2 backup (RPO=0 for stopped writers)
 
@@ -154,7 +154,7 @@ For auth readiness, confirm the `auth-migrate` one-shot completed and the auth t
 ## Rollback and failure handling
 
 1. **Backup failure before migration:** do not migrate. Keep writers stopped, fix backup, and retake a verified backup; or with owner approval restart the old stack on unchanged schema 15. Never substitute a local unverified artifact.
-2. **Migration fails or verify/dirty state is bad:** do not start new API/web/workers. Capture `SELECT version, dirty FROM schema_migrations` and the migration output. Use the guarded dirty repair policy below on a clone/owner-approved target. If markers are partial or repair cannot prove one exact state, restore the verified pre-migration backup into a fresh clean target (`restore.sh --from-r2 <RUN_ID>`) and follow owner cutover/rollback; do not blindly `force` or drop columns on live data.
+2. **Migration fails or verify/dirty state is bad:** do not start new API/web/workers. Capture `SELECT version, dirty FROM schema_migrations` and the migration output. Use the guarded dirty repair policy below on a clone/owner-approved target. If markers are partial or repair cannot prove one exact state, restore the verified pre-migration backup into a fresh clean target (`restore.sh --from-r2 <RUN_ID> --waha-target-dir <fresh-parent>/waha-sessions`, parent directory existing, target absent/empty and not the source path) and follow owner cutover/rollback; do not blindly `force` or drop columns on live data.
 3. **Post-start failure with schema 16:** stop new writers/proxy; preserve logs/evidence. If human takeover data exists, rollback is **forward-fix or verified pre-migration backup restore** only. Do not run `000016` down after takeover data exists.
 4. **Before-takeover down path (owner approval and clean disposable/approved target only):** first verify all of:
    - `whatsapp_inbound_jobs` has zero rows with `status IN ('skipped','cancelled')`;

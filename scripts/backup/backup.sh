@@ -89,14 +89,9 @@ for key in caddy_data caddy_config; do
     VOLUME_KEYS+=("$key")
   fi
 done
-# The retired Compose WAHA volume is absent from the production manifest (the
-# canonical legacy WAHA session is the host container's bind mount, an open
-# WS2 gap). Archive it only when a compose manifest still declares it (for
-# example the standalone backup/restore drill fixture).
-if [ -n "$(jq -r '.volumes.wahasessiondata.name // empty' <<<"$RENDERED_JSON")" ]; then
-  VOLUME_NAMES["wahasessiondata"]="$(compose_volume_name wahasessiondata)"
-  VOLUME_KEYS+=("wahasessiondata")
-fi
+# The canonical WAHA session is the legacy host container's bind directory,
+# archived separately below. The retired Compose wahasessiondata volume is
+# deliberately not treated as a legacy session backup.
 
 CURRENT_STEP="postgres_dump"
 "${COMPOSE[@]}" exec -T postgres sh -eu -c \
@@ -157,6 +152,58 @@ CURRENT_STEP="volume_verify_${key}"
     '. + [{file: $file, sha256: $sha, size: $size}]' <<<"$ARTIFACTS")"
 done
 
+CURRENT_STEP="waha_sessions_source"
+WAHA_SESSION_SOURCE="$(realpath -e -- "$BACKUP_WAHA_SESSION_DIR")" \
+  || fail "cannot resolve BACKUP_WAHA_SESSION_DIR"
+[[ -d "$WAHA_SESSION_SOURCE" && ! -L "$WAHA_SESSION_SOURCE" ]] \
+  || fail "BACKUP_WAHA_SESSION_DIR must be an existing non-symlink directory"
+WAHA_SESSION_OWNER="$(stat -c '%u:%g' "$WAHA_SESSION_SOURCE")" \
+  || fail "cannot read WAHA session source ownership"
+WAHA_SESSION_MODE="$(stat -c '%a' "$WAHA_SESSION_SOURCE")" \
+  || fail "cannot read WAHA session source mode"
+[[ "$WAHA_SESSION_OWNER" =~ ^[0-9]+:[0-9]+$ ]] || fail "invalid WAHA session source ownership"
+[[ "$WAHA_SESSION_MODE" =~ ^[0-7]{3,4}$ ]] || fail "invalid WAHA session source mode"
+
+CURRENT_STEP="waha_sessions_archive"
+WAHA_FILE="waha_sessions.tar.gz.enc"
+tar -czf - -C "$WAHA_SESSION_SOURCE" . | encrypt_stream "$STAGING_DIR/$WAHA_FILE"
+[ -s "$STAGING_DIR/$WAHA_FILE" ] || fail "WAHA session backup artifact is empty"
+check_staging_bound "$STAGING_DIR"
+
+CURRENT_STEP="waha_sessions_verify"
+WAHA_INVENTORY="$(decrypt_stream "$STAGING_DIR/$WAHA_FILE" \
+  | python3 "$SCRIPT_DIR/tar-inventory.py" --tar)" \
+  || fail "WAHA session encrypted archive validation failed"
+jq -e '
+  (.files | type == "number" and . >= 0) and
+  (.bytes | type == "number" and . >= 0) and
+  (.tree_sha256 | type == "string" and test("^[0-9a-f]{64}$"))
+' >/dev/null <<<"$WAHA_INVENTORY" || fail "WAHA session inventory metadata is invalid"
+WAHA_SHA="$(sha256_file "$STAGING_DIR/$WAHA_FILE")"
+WAHA_SIZE="$(stat -c '%s' "$STAGING_DIR/$WAHA_FILE")"
+WAHA_META="$(jq -n \
+  --arg file "$WAHA_FILE" \
+  --arg sha "$WAHA_SHA" \
+  --argjson size "$WAHA_SIZE" \
+  --arg source_path "$WAHA_SESSION_SOURCE" \
+  --arg owner "$WAHA_SESSION_OWNER" \
+  --arg root_mode "$WAHA_SESSION_MODE" \
+  --argjson inventory "$WAHA_INVENTORY" \
+  '{
+    included: true,
+    file: $file,
+    sha256: $sha,
+    size: $size,
+    source_path: $source_path,
+    owner: $owner,
+    root_mode: $root_mode,
+    files: $inventory.files,
+    bytes: $inventory.bytes,
+    tree_sha256: $inventory.tree_sha256
+  }')"
+ARTIFACTS="$(jq --arg file "$WAHA_FILE" --arg sha "$WAHA_SHA" --argjson size "$WAHA_SIZE" \
+  '. + [{file: $file, sha256: $sha, size: $size}]' <<<"$ARTIFACTS")"
+
 CURRENT_STEP="manifest"
 CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 jq -n \
@@ -169,6 +216,7 @@ jq -n \
   --argjson row_counts "$ROW_COUNTS_JSON" \
   --argjson volumes "$VOLUMES_META" \
   --argjson artifacts "$ARTIFACTS" \
+  --argjson waha_sessions "$WAHA_META" \
   '{
     format: 1,
     run_id: $run_id,
@@ -182,6 +230,7 @@ jq -n \
     },
     volumes: $volumes,
     artifacts: $artifacts,
+    waha_sessions: $waha_sessions,
     redis: {
       included: false,
       policy: "recreate-empty-non-authoritative",
@@ -206,7 +255,12 @@ check_staging_bound "$STAGING_DIR"
 CURRENT_STEP="manifest_verify"
 decrypt_stream "$STAGING_DIR/manifest.json.enc" \
   | jq -e --arg run_id "$RUN_ID" --arg project "$PROJECT" \
-    '.format == 1 and .run_id == $run_id and .source_project == $project and (.artifacts | length) >= 2' \
+    '.format == 1 and .run_id == $run_id and .source_project == $project and (.artifacts | length) >= 2 and
+     .waha_sessions.included == true and .waha_sessions.file == "waha_sessions.tar.gz.enc" and
+     (.waha_sessions.sha256 | test("^[0-9a-f]{64}$")) and
+     (.waha_sessions.tree_sha256 | test("^[0-9a-f]{64}$")) and
+     (.waha_sessions.owner | test("^[0-9]+:[0-9]+$")) and
+     (.waha_sessions.root_mode | test("^[0-7]{3,4}$"))' \
     >/dev/null \
   || fail "encrypted manifest validation failed"
 MANIFEST_SHA="$(sha256_file "$STAGING_DIR/manifest.json.enc")"
@@ -242,5 +296,6 @@ cleanup_staging_dir
 echo "backup_run_id=$RUN_ID"
 echo "backup_artifacts=$artifact_count"
 echo "backup_volumes=$volume_count"
+echo "backup_waha_sessions_files=$(jq -r '.files' <<<"$WAHA_INVENTORY")"
 echo "backup_migration_version=$MIGRATION_VERSION"
 echo "backup_verified=1 offsite_verified=1 r2_verified=1 retention_days=$BACKUP_RETENTION_DAYS local_staging_cleaned=1"

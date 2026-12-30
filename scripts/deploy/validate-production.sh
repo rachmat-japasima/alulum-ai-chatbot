@@ -66,6 +66,7 @@ assert_edge_network_contract() {
 for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP_ENV_EXAMPLE" "$RELEASE_WORKFLOW" \
   "$ROOT/scripts/backup/lib.sh" "$ROOT/scripts/backup/backup.sh" \
   "$ROOT/scripts/backup/restore.sh" "$ROOT/scripts/backup/drill.sh" \
+  "$ROOT/scripts/backup/tar-inventory.py" \
   "$ROOT/scripts/backup/r2-s3.py" "$ROOT/scripts/backup/fake-r2-server.py" \
   "$ROOT/scripts/backup/test-r2-s3-signature.py" \
   "$ROOT/deployments/production/email-relay/relay.py" \
@@ -274,13 +275,31 @@ grep -Fq 'legacy-waha' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
   || fail "BACKUP-RESTORE.md is missing the legacy WAHA cutover note"
 grep -Fq 'LEGACY_WAHA_CONTAINER' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
   || fail "BACKUP-RESTORE.md is missing the legacy WAHA container note"
+for required in 'BACKUP_WAHA_SESSION_DIR' 'waha_sessions.tar.gz.enc' '--waha-target-dir'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+    || fail "BACKUP-RESTORE.md is missing legacy WAHA backup contract phrase: $required"
+done
+for required in 'BACKUP_WAHA_SESSION_DIR' 'waha_sessions.tar.gz.enc' '--waha-target-dir'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/README.md" \
+    || fail "production README is missing legacy WAHA backup contract phrase: $required"
+done
+grep -Fq 'waha_sessions.tar.gz.enc' "$ROOT/deployments/production/RELEASE-ACCEPTANCE.md" \
+  || fail "RELEASE-ACCEPTANCE.md is missing legacy WAHA backup coverage"
+if grep -Eq 'open gap|backup gap|cannot back up the legacy|outside.*backup.*scope' \
+  "$ROOT/deployments/production/BACKUP-RESTORE.md" "$ROOT/deployments/production/README.md"; then
+  fail "legacy WAHA backup gap wording remains in production docs"
+fi
 for name in \
   BACKUP_STAGING_DIR BACKUP_STAGING_MAX_BYTES BACKUP_ENCRYPTION_KEY_FILE \
-  BACKUP_R2_ENDPOINT BACKUP_R2_BUCKET BACKUP_R2_PREFIX BACKUP_R2_REGION \
+  BACKUP_WAHA_SESSION_DIR BACKUP_R2_ENDPOINT BACKUP_R2_BUCKET BACKUP_R2_PREFIX BACKUP_R2_REGION \
   BACKUP_R2_ACCESS_KEY_ID BACKUP_R2_SECRET_ACCESS_KEY \
   BACKUP_RETENTION_DAYS BACKUP_FAILURE_HOOK BACKUP_COMPOSE_FILE \
   BACKUP_BASE_ENV_FILE BACKUP_RELEASE_MANIFEST; do
   grep -Eq "^${name}=" "$BACKUP_ENV_EXAMPLE" || fail "backup.env.example is missing $name"
+done
+for required in 'scripts/backup/lib.sh' 'scripts/backup/tar-inventory.py' 'scripts/backup/backup.sh'; do
+  grep -Fq -- "$required" "$RELEASE_WORKFLOW" \
+    || fail "production release workflow does not install backup script: $required"
 done
 if grep -Eq '^(BACKUP_LOCAL_DIR|BACKUP_OFFSITE_TARGET|BACKUP_OFFSITE_RSH)=' "$BACKUP_ENV_EXAMPLE"; then
   fail "backup.env.example still contains legacy local-archive/rsync keys"
@@ -1060,6 +1079,7 @@ done
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
  echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
+ echo "PASS: legacy WAHA host session backup contract validated (BACKUP_WAHA_SESSION_DIR, waha_sessions.tar.gz.enc, --waha-target-dir, workflow script install)"
  echo "PASS: backup scheduling contract validated (runbook unit schedules backup-with-metrics.sh with Compose-mounted OBSERVABILITY_TEXTFILE_DIR and WS5 failure hook; direct backup.sh ExecStart forbidden)"
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
