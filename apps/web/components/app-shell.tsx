@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Session } from "@/lib/auth/types";
 import { visibleNavigation, type NavItem } from "@/lib/navigation";
+import { focusableInDrawer, nextDrawerFocus } from "@/lib/ui/nav-focus";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_STORAGE_KEY = "alulum-sidebar-collapsed";
@@ -77,15 +78,29 @@ export function AppShell({
   useEffect(() => {
     if (!menuOpen) return;
     const previous = document.activeElement as HTMLElement | null;
-    const firstLink =
-      document
-        .getElementById("mobile-navigation")
-        ?.querySelector<HTMLElement>("a[href], button:not(:disabled)") ?? null;
-    firstLink?.focus();
+    const drawer = document.getElementById("mobile-navigation");
+    const focusables = drawer ? focusableInDrawer(drawer) : [];
+    focusables[0]?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(false);
         menuButtonRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const root = document.getElementById("mobile-navigation");
+      const currentFocusables = root ? focusableInDrawer(root) : [];
+      const activeIndex = currentFocusables.indexOf(
+        document.activeElement as HTMLElement,
+      );
+      const target = nextDrawerFocus(
+        currentFocusables.length,
+        activeIndex,
+        event.shiftKey,
+      );
+      if (target !== null) {
+        event.preventDefault();
+        currentFocusables[target]?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -105,6 +120,8 @@ export function AppShell({
       </a>
 
       <aside
+        aria-hidden={menuOpen ? true : undefined}
+        inert={menuOpen ? true : undefined}
         className={cn(
           "hidden shrink-0 transition-[width] duration-200 md:block",
           collapsed ? "md:w-20" : "md:w-64",
@@ -150,7 +167,11 @@ export function AppShell({
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        aria-hidden={menuOpen ? true : undefined}
+        inert={menuOpen ? true : undefined}
+        className="flex min-w-0 flex-1 flex-col"
+      >
         <header className="sticky top-0 z-30 flex h-16 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur sm:gap-3 sm:px-6">
           <Button
             ref={menuButtonRef}

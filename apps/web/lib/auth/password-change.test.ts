@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  passwordChangeSuccessMessage,
   validatePasswordChange,
 } from "./password-change.ts";
 
@@ -49,4 +50,13 @@ test("validatePasswordChange enforces required, length, difference, and confirma
     validatePasswordChange({ ...valid, confirmation: "Another-pass-2026!" }) ?? "",
     /tidak cocok/u,
   );
+});
+
+test("passwordChangeSuccessMessage only claims other sessions were revoked when requested", () => {
+  const revoked = passwordChangeSuccessMessage(true);
+  assert.match(revoked, /Sesi ini tetap aktif/u);
+  assert.match(revoked, /sesi lain telah dikeluarkan/u);
+  const kept = passwordChangeSuccessMessage(false);
+  assert.match(kept, /Sesi ini dan sesi lain tetap aktif/u);
+  assert.doesNotMatch(kept, /telah dikeluarkan/u);
 });

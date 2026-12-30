@@ -3,13 +3,19 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import QRCode from "qrcode";
+import {
+  INITIAL_QR_STATE,
+  qrFailed,
+  qrLoaded,
+  type QrViewState,
+} from "@/lib/ui/qr-state";
 
 /**
  * Local-only QR encoding of the enrollment URI. No network request or
  * third-party image service is involved; the URI stays in component state.
  */
 export function TotpQr({ totpURI, alt }: { totpURI: string; alt: string }) {
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [state, setState] = useState<QrViewState>(INITIAL_QR_STATE);
 
   useEffect(() => {
     let active = true;
@@ -20,17 +26,17 @@ export function TotpQr({ totpURI, alt }: { totpURI: string; alt: string }) {
       color: { dark: "#111827", light: "#ffffff" },
     })
       .then((url) => {
-        if (active) setDataUrl(url);
+        if (active) setState(qrLoaded(url));
       })
       .catch(() => {
-        if (active) setDataUrl(null);
+        if (active) setState(qrFailed());
       });
     return () => {
       active = false;
     };
   }, [totpURI]);
 
-  if (!dataUrl) {
+  if (state.status === "loading") {
     return (
       <div
         role="status"
@@ -41,9 +47,22 @@ export function TotpQr({ totpURI, alt }: { totpURI: string; alt: string }) {
     );
   }
 
+  if (state.status === "error") {
+    return (
+      <div
+        role="alert"
+        data-testid="totp-qr-error"
+        className="flex size-[220px] flex-col items-center justify-center gap-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-center text-xs text-destructive"
+      >
+        <span className="font-medium">Kode QR tidak dapat dibuat.</span>
+        <span>Gunakan kunci setup manual di samping.</span>
+      </div>
+    );
+  }
+
   return (
     <Image
-      src={dataUrl}
+      src={state.dataUrl}
       alt={alt}
       width={220}
       height={220}

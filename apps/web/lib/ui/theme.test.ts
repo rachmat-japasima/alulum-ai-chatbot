@@ -5,8 +5,10 @@ import {
   readStoredTheme,
   resolveTheme,
   storeThemeChoice,
+  THEME_CHOICES,
   THEME_INIT_SCRIPT,
   THEME_STORAGE_KEY,
+  themeToggleLabel,
 } from "./theme.ts";
 
 test("theme defaults to system until an explicit choice is stored", () => {
@@ -43,4 +45,16 @@ test("theme init script resolves system preference before paint", () => {
   assert.match(THEME_INIT_SCRIPT, /document\.documentElement\.dataset\.theme/u);
   assert.match(THEME_INIT_SCRIPT, /localStorage\.getItem/u);
   assert.equal(THEME_INIT_SCRIPT.includes("</script"), false);
+});
+
+test("theme picker always offers a path back to system and labels the resolved state", () => {
+  assert.deepEqual(
+    THEME_CHOICES.map((choice) => choice.value),
+    ["system", "light", "dark"],
+  );
+  assert.equal(themeToggleLabel("system", "dark", true), "Tema mengikuti sistem (gelap). Pilih tema");
+  assert.equal(themeToggleLabel("system", "light", true), "Tema mengikuti sistem (terang). Pilih tema");
+  assert.equal(themeToggleLabel("light", "light", true), "Tema aktif: tema terang. Pilih tema");
+  assert.equal(themeToggleLabel("dark", "dark", true), "Tema aktif: tema gelap. Pilih tema");
+  assert.equal(themeToggleLabel("dark", "dark", false), "Pilih tema tampilan");
 });

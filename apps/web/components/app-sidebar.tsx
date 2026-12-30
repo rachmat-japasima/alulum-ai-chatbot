@@ -84,8 +84,8 @@ export function AppSidebar({
                   aria-current={active ? "page" : undefined}
                   aria-describedby={collapsed ? tooltipId : undefined}
                   className={cn(
-                    "group relative flex items-center rounded-md py-2 text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60",
-                    collapsed ? "justify-center px-2" : "gap-3 px-3",
+                    "group relative flex items-center rounded-md text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60",
+                    collapsed ? "size-11 justify-center" : "gap-3 px-3 py-2",
                     active
                       ? "bg-sidebar-accent font-medium text-sidebar-foreground ring-1 ring-inset ring-white/20"
                       : "text-sidebar-foreground/80",
@@ -120,11 +120,6 @@ export function AppSidebar({
         <p className={cn("text-xs text-sidebar-muted", collapsed && "sr-only")}>
           MVP · Customer Service
         </p>
-        {collapsed ? (
-          <span aria-hidden className="text-xs font-semibold text-sidebar-muted">
-            AU
-          </span>
-        ) : null}
       </div>
     </div>
   );

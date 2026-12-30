@@ -3,6 +3,27 @@ export const THEME_STORAGE_KEY = "alulum-theme";
 export type ThemeChoice = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
+export const THEME_CHOICES: ReadonlyArray<{
+  value: ThemeChoice;
+  label: string;
+}> = [
+  { value: "system", label: "Tema sistem" },
+  { value: "light", label: "Tema terang" },
+  { value: "dark", label: "Tema gelap" },
+];
+
+export function themeToggleLabel(
+  choice: ThemeChoice,
+  resolved: ResolvedTheme,
+  mounted = true,
+): string {
+  if (!mounted) return "Pilih tema tampilan";
+  if (choice === "system") {
+    return `Tema mengikuti sistem (${resolved === "dark" ? "gelap" : "terang"}). Pilih tema`;
+  }
+  return `Tema aktif: ${choice === "dark" ? "tema gelap" : "tema terang"}. Pilih tema`;
+}
+
 export function parseThemeChoice(value: string | null | undefined): ThemeChoice {
   return value === "light" || value === "dark" ? value : "system";
 }

@@ -8,6 +8,14 @@ export type PasswordChangeInput = {
 };
 
 /** Client-side UX validation; Better Auth stays the security boundary. */
+export function passwordChangeSuccessMessage(
+  revokeOtherSessions: boolean,
+): string {
+  return revokeOtherSessions
+    ? "Kata sandi berhasil diperbarui. Sesi ini tetap aktif; sesi lain telah dikeluarkan."
+    : "Kata sandi berhasil diperbarui. Sesi ini dan sesi lain tetap aktif.";
+}
+
 export function validatePasswordChange(
   input: PasswordChangeInput,
 ): string | null {

@@ -7,6 +7,7 @@ import { AuthRequestError, postAuth } from "@/lib/auth/client";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  passwordChangeSuccessMessage,
   validatePasswordChange,
 } from "@/lib/auth/password-change";
 
@@ -47,17 +48,16 @@ export function ChangePasswordForm() {
       setError(validation);
       return;
     }
+    const revokeOtherSessions = formData.get("revokeOtherSessions") === "on";
     setPending(true);
     try {
       await postAuth("/api/auth/change-password", {
         currentPassword: input.currentPassword,
         newPassword: input.newPassword,
-        revokeOtherSessions: formData.get("revokeOtherSessions") === "on",
+        revokeOtherSessions,
       });
       form.reset();
-      setSuccess(
-        "Kata sandi berhasil diperbarui. Sesi ini tetap aktif; sesi lain yang dipilih telah dikeluarkan.",
-      );
+      setSuccess(passwordChangeSuccessMessage(revokeOtherSessions));
     } catch (caught) {
       setError(passwordErrorMessage(caught));
     } finally {

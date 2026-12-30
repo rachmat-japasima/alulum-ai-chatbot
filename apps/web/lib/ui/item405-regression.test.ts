@@ -52,8 +52,8 @@ test("brand assets include supplied and dark logo variants and app icon", async 
   assert.match(sidebar, /BrandLogo/u);
   assert.match(shell, /BrandLogo/u);
   assert.match(login, /BrandLogo/u);
-  assert.doesNotMatch(sidebar, />AU</u);
-  assert.doesNotMatch(login, />AU</u);
+  assert.equal(/\bAU\b/u.test(sidebar), false, "sidebar must not render the AU monogram");
+  assert.equal(/\bAU\b/u.test(login), false, "login must not render the AU monogram");
 });
 
 test("sidebar collapses with persisted state, tooltips on hover/focus, and accessible names", async () => {
@@ -68,6 +68,15 @@ test("sidebar collapses with persisted state, tooltips on hover/focus, and acces
   assert.match(shell, /aria-label=\{collapsed \? "Perluas sidebar" : "Perkecil sidebar"\}/u);
   assert.match(shell, /href="\/profile"/u);
   assert.match(shell, /ThemeToggle/u);
+  assert.match(sidebar, /collapsed \? "size-11 justify-center"/u);
+  assert.match(shell, /focusableInDrawer/u);
+  assert.match(shell, /nextDrawerFocus/u);
+  assert.match(shell, /inert=\{menuOpen \? true : undefined\}/u);
+  assert.match(shell, /aria-hidden=\{menuOpen \? true : undefined\}/u);
+  const themeToggle = await source("components/theme-toggle.tsx");
+  assert.match(themeToggle, /THEME_CHOICES/u);
+  assert.match(themeToggle, /themeToggleLabel/u);
+  assert.match(themeToggle, /mounted \? ICONS\[choice\] : SunMoon/u);
 });
 
 test("2FA enrollment renders a local QR and manual setup key without raw URI", async () => {
@@ -80,6 +89,9 @@ test("2FA enrollment renders a local QR and manual setup key without raw URI", a
   assert.match(qr, /QRCode\.toDataURL/u);
   assert.match(qr, /margin: 4/u);
   assert.match(qr, /alt=\{alt\}/u);
+  assert.match(qr, /qrFailed/u);
+  assert.match(qr, /data-testid="totp-qr-error"/u);
+  assert.match(qr, /Kode QR tidak dapat dibuat\./u);
   const network = qr.match(/fetch\(|https?:\/\//gu) ?? [];
   assert.deepEqual(network, []);
   assert.equal(mfa.includes("console."), false);
@@ -99,6 +111,7 @@ test("profile exposes identity, change-password via Better Auth, MFA status, and
   assert.match(form, /newPassword/u);
   assert.match(form, /revokeOtherSessions/u);
   assert.match(form, /validatePasswordChange/u);
+  assert.match(form, /passwordChangeSuccessMessage\(revokeOtherSessions\)/u);
   assert.match(form, /aria-describedby="new-password-hint"/u);
   assert.match(form, /role="status"/u);
   assert.match(form, /role="alert"/u);
@@ -115,7 +128,11 @@ test("Ringkasan uses real monitoring, conversations, and knowledge APIs with iso
   assert.match(page, /href="\/knowledge\/queue\?attention=1"/u);
   assert.match(page, /Endpoint pemakaian AI belum tersedia/u);
   assert.doesNotMatch(page, /Belum terhubung/u);
-  assert.equal((page.match(/try \{/gu) ?? []).length >= 3, true);
+  assert.match(page, /const outcomes = await loadDashboardSections\(/u);
+  assert.match(page, /outcomes\.monitoring\.status === "ok"/u);
+  assert.match(page, /outcomes\.conversations\.status === "ok"/u);
+  assert.match(page, /outcomes\.knowledge\.status === "ok"/u);
+  assert.equal((page.match(/getMonitoringSnapshot\(\)/gu) ?? []).length, 1);
   const server = await source("lib/api/server.ts");
   assert.match(server, /job_attention: "true"/u);
   assert.match(server, /parseDocumentPage/u);

@@ -38,6 +38,7 @@ import {
   listConversations,
 } from "@/lib/api/server";
 import type { MonitoringSnapshot } from "@/lib/api/admin";
+import { loadDashboardSections } from "@/lib/api/dashboard";
 import { can } from "@/lib/auth/permissions";
 import { requireApplicationSession } from "@/lib/auth/application-session";
 
@@ -88,15 +89,28 @@ export default async function OverviewPage() {
   const canReadConversations = can(session, "conversations.read");
   const canReadKnowledge = can(session, "knowledge.read");
 
+  const canReadAnyConversations = canReadAdminConversations || canReadConversations;
+  const outcomes = await loadDashboardSections({
+    monitoring: canReadMonitoring ? () => getMonitoringSnapshot() : undefined,
+    conversations: canReadAdminConversations
+      ? () => listAdminConversations({ limit: RECENT_LIMIT, offset: 0 })
+      : canReadConversations
+        ? () => listConversations({ limit: RECENT_LIMIT, offset: 0 })
+        : undefined,
+    knowledge: canReadKnowledge
+      ? () => listAttentionKnowledgeDocuments(RECENT_LIMIT)
+      : undefined,
+  });
+
   let snapshot: MonitoringSnapshot | null = null;
   let monitoringError: LoadError | null = null;
-  if (canReadMonitoring) {
-    try {
-      snapshot = await getMonitoringSnapshot();
-    } catch (error) {
+  if (canReadMonitoring && outcomes.monitoring) {
+    if (outcomes.monitoring.status === "ok") {
+      snapshot = outcomes.monitoring.value as MonitoringSnapshot;
+    } else {
       monitoringError = {
         message: sectionErrorMessage(
-          error,
+          outcomes.monitoring.error,
           "Layanan pemantauan sedang tidak tersedia. Coba lagi.",
           "Status layanan tidak dapat dimuat. Coba lagi.",
         ),
@@ -107,13 +121,11 @@ export default async function OverviewPage() {
   let recent: RecentItem[] = [];
   let recentTotal = 0;
   let conversationsError: LoadError | null = null;
-  const canReadAnyConversations = canReadAdminConversations || canReadConversations;
-  if (canReadAdminConversations) {
-    try {
-      const page = await listAdminConversations({
-        limit: RECENT_LIMIT,
-        offset: 0,
-      });
+  if (canReadAdminConversations && outcomes.conversations) {
+    if (outcomes.conversations.status === "ok") {
+      const page = outcomes.conversations.value as Awaited<
+        ReturnType<typeof listAdminConversations>
+      >;
       recent = page.items.map((conversation) => ({
         id: conversation.id,
         title: conversation.title,
@@ -121,21 +133,20 @@ export default async function OverviewPage() {
         href: `/admin/conversations/${conversation.id}`,
       }));
       recentTotal = page.pagination.total;
-    } catch (error) {
+    } else {
       conversationsError = {
         message: sectionErrorMessage(
-          error,
+          outcomes.conversations.error,
           "Layanan percakapan sedang tidak tersedia. Coba lagi.",
           "Percakapan terbaru tidak dapat dimuat. Coba lagi.",
         ),
       };
     }
-  } else if (canReadConversations) {
-    try {
-      const page = await listConversations({
-        limit: RECENT_LIMIT,
-        offset: 0,
-      });
+  } else if (canReadConversations && outcomes.conversations) {
+    if (outcomes.conversations.status === "ok") {
+      const page = outcomes.conversations.value as Awaited<
+        ReturnType<typeof listConversations>
+      >;
       recent = page.conversations.map((conversation: Conversation) => ({
         id: conversation.id,
         title: conversation.title,
@@ -143,10 +154,10 @@ export default async function OverviewPage() {
         href: `/conversations/${conversation.id}`,
       }));
       recentTotal = page.pagination.total;
-    } catch (error) {
+    } else {
       conversationsError = {
         message: sectionErrorMessage(
-          error,
+          outcomes.conversations.error,
           "Layanan percakapan sedang tidak tersedia. Coba lagi.",
           "Percakapan terbaru tidak dapat dimuat. Coba lagi.",
         ),
@@ -156,14 +167,16 @@ export default async function OverviewPage() {
 
   let attention: KnowledgeDocumentSummary[] = [];
   let attentionError: LoadError | null = null;
-  if (canReadKnowledge) {
-    try {
-      const page = await listAttentionKnowledgeDocuments(RECENT_LIMIT);
+  if (canReadKnowledge && outcomes.knowledge) {
+    if (outcomes.knowledge.status === "ok") {
+      const page = outcomes.knowledge.value as Awaited<
+        ReturnType<typeof listAttentionKnowledgeDocuments>
+      >;
       attention = page.documents.filter(documentNeedsAttention).slice(0, RECENT_LIMIT);
-    } catch (error) {
+    } else {
       attentionError = {
         message: sectionErrorMessage(
-          error,
+          outcomes.knowledge.error,
           "Layanan pengetahuan sedang tidak tersedia. Coba lagi.",
           "Daftar pengetahuan perlu perhatian tidak dapat dimuat. Coba lagi.",
         ),
