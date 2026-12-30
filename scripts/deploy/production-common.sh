@@ -1590,8 +1590,6 @@ redact_diagnostics_stream() {
     BEGIN {
       secret_count = 0
       secret_re = "(SECRET|SECRETS|PASSWORD|PASS|TOKEN|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL|REDIS_URL|WAHA_API_KEY|WEBHOOK_SECRET|WEBHOOK_URL|ACCESS_KEY|KEY_ID)"
-      split("content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_id|sessionId|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name", json_keys, "|")
-      json_key_count = 22
       while ((getline line < envfile) > 0) {
         sub(/\r$/, "", line)
         if (line ~ /^[[:space:]]*#/ || line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
@@ -1640,6 +1638,123 @@ redact_diagnostics_stream() {
       }
       return out substr(s, scan)
     }
+    function key_kind(k,    low) {
+      low = tolower(k)
+      if (low ~ /^(authorization|x-api-key|x_api_key|api[_-]?key|apikey|password|passwd|pass|secret|secrets|token|private[_-]?key|credential|credentials|database[_-]?url|redis[_-]?url|waha[_-]?api[_-]?key|webhook[_-]?secret|webhook[_-]?url|access[_-]?key|key[_-]?id)$/ ||
+          low ~ /(^|[_-])(secret|password|passwd|token|api[_-]?key|apikey|private[_-]?key|credential|access[_-]?key|key[_-]?id)([_-]|$)/)
+        return 1
+      if (low ~ /^(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_?id|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name)$/)
+        return 2
+      return 0
+    }
+    function nested_sensitive(raw,    low) {
+      low = tolower(raw)
+      if (low !~ /\\"/) return 0
+      if (low ~ /\\"(authorization|x-api-key|x_api_key|api[_-]?key|apikey|password|passwd|pass|secret|secrets|token|private[_-]?key|credential|credentials|database[_-]?url|redis[_-]?url|waha[_-]?api[_-]?key|webhook[_-]?secret|webhook[_-]?url|access[_-]?key|key[_-]?id)\\"[ \t]*:/) return 1
+      if (low ~ /\\"(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_?id|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name)\\"[ \t]*:/) return 1
+      return 0
+    }
+    function quoted_end(s, len, start, q,    i, c) {
+      i = start + 1
+      while (i <= len) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i += 2; continue }
+        if (c == q) return i
+        i++
+      }
+      return len
+    }
+    function unquoted_end(s, len, start,    i, j, c, tail) {
+      i = start
+      while (i <= len) {
+        c = substr(s, i, 1)
+        if (c == "}") return i - 1
+        if (c == "," || c == ";") {
+          tail = substr(s, i + 1)
+          if (match(tail, /^[ \t]*("?[A-Za-z_][A-Za-z0-9_.-]*"?[ \t]*[:=])/)) return i - 1
+        }
+        if (c == " " || c == "\t") {
+          j = i
+          while (j <= len && (substr(s, j, 1) == " " || substr(s, j, 1) == "\t")) j++
+          if (j > len) return len
+          tail = substr(s, j)
+          if (match(tail, /^("?[A-Za-z_][A-Za-z0-9_.-]*"?[ \t]*[:=])/)) return i - 1
+          if (substr(s, j, 1) == "}" || substr(s, j, 1) == ",") return i - 1
+          i = j
+          continue
+        }
+        i++
+      }
+      return len
+    }
+    function redact_fields(s,    len, out, pos, rest, mstart, mlen, kstart, token, keypart, key, vi, aftersep, q, qend, raw, kind, rep, vend) {
+      len = length(s)
+      out = ""
+      pos = 1
+      while (pos <= len) {
+        rest = substr(s, pos)
+        if (!match(rest, /("[A-Za-z_][A-Za-z0-9_.-]*"|[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*[:=]/)) {
+          out = out rest
+          break
+        }
+        mstart = RSTART
+        mlen = RLENGTH
+        kstart = pos + mstart - 1
+        token = substr(rest, mstart, mlen)
+        if (substr(token, 1, 1) == "\"") {
+          if (kstart > 1 && substr(s, kstart - 1, 1) == "\\") {
+            out = out substr(s, pos, kstart - pos + 1)
+            pos = kstart + 1
+            continue
+          }
+        } else if (kstart > 1 && substr(s, kstart - 1, 1) ~ /[A-Za-z0-9_.-]/) {
+          out = out substr(s, pos, kstart - pos + 1)
+          pos = kstart + 1
+          continue
+        }
+        keypart = token
+        sub(/[ \t]*[:=]$/, "", keypart)
+        key = keypart
+        if (key ~ /^".*"$/) key = substr(key, 2, length(key) - 2)
+        kind = key_kind(key)
+        aftersep = kstart + mlen
+        vi = aftersep
+        while (vi <= len && (substr(s, vi, 1) == " " || substr(s, vi, 1) == "\t")) vi++
+        if (kind == 0) {
+          if (vi <= len && (substr(s, vi, 1) == "\"" || substr(s, vi, 1) == "\047")) {
+            q = substr(s, vi, 1)
+            qend = quoted_end(s, len, vi, q)
+            raw = substr(s, vi + 1, qend - vi - 1)
+            if (qend > vi && nested_sensitive(raw)) {
+              out = out substr(s, pos, kstart - pos) token substr(s, aftersep, vi - aftersep) q "[REDACTED_FIELD]" q
+              pos = qend + 1
+              continue
+            }
+          }
+          out = out substr(s, pos, aftersep - pos)
+          pos = aftersep
+          continue
+        }
+        rep = (kind == 1) ? "[REDACTED]" : "[REDACTED_FIELD]"
+        if (vi <= len && (substr(s, vi, 1) == "\"" || substr(s, vi, 1) == "\047")) {
+          q = substr(s, vi, 1)
+          qend = quoted_end(s, len, vi, q)
+          out = out substr(s, pos, kstart - pos) token substr(s, aftersep, vi - aftersep) q rep q
+          pos = qend + 1
+          continue
+        }
+        if (vi <= len) vend = unquoted_end(s, len, vi)
+        else vend = vi - 1
+        if (vi <= len && vend >= vi) {
+          out = out substr(s, pos, kstart - pos) token substr(s, aftersep, vi - aftersep) rep
+          pos = vend + 1
+        } else {
+          out = out substr(s, pos, aftersep - pos)
+          pos = aftersep
+        }
+      }
+      return out
+    }
     {
       line = $0
       gsub(/\r/, "", line)
@@ -1648,17 +1763,7 @@ redact_diagnostics_stream() {
       gsub(/[Bb]earer[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
       gsub(/[Bb]asic[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
       gsub(/https?:\/\/[^\/[:space:]@]+@/, "https://[REDACTED]@", line)
-      for (j = 1; j <= json_key_count; j++) {
-        jk = json_keys[j]
-        jpat = "\"" jk "\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\""
-        jrep = "\"[REDACTED_FIELD]\""
-        gsub(jpat, jrep, line)
-        jpat = jk "[[:space:]]*=[[:space:]]*\"([^\"\\\\]|\\\\.)*\""
-        jrep = "\"[REDACTED_FIELD]\""
-        gsub(jpat, jrep, line)
-      }
-      gsub(/([Pp]assword|[Pp]asswd|[Aa]pi[_-]?[Kk]ey|[Ss]ecret|[Tt]oken|[Aa]uthorization|[Xx]-[Aa]pi-[Kk]ey)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED]", line)
-      gsub(/([Cc]ontent|[Tt]ext|[Ee]mbedding[s]?|[Cc]hunk|[Pp]hone|[Mm]sisdn|[Ss]ession_?[Ii]d|[Jj]id|[Bb]ody|[Mm]essage|[Cc]aption|[Pp]rompt|[Qq]uery|[Aa]nswer|[Ee]mail|[Nn]ama|[Nn]ame)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED_FIELD]", line)
+      line = redact_fields(line)
       if (length(line) > maxline) {
         line = substr(line, 1, maxline - 8) "...[cut]"
       }

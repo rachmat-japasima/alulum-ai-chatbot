@@ -85,7 +85,7 @@ cat > "$INSPECT_JSON" <<'JSON'
       "Status": "exited",
       "ExitCode": 1,
       "OOMKilled": true,
-      "Error": "startup failed local-key-secret-987654 content=pesan-rahasia-secret",
+      "Error": "startup failed local-key-secret-987654 content=pesan-rahasia-secret password=\"two word inspect password\" {\"message\":\"inspect nested note\",\"email\":\"inspect-nested@example.test\"}",
       "Health": {
         "Status": "unhealthy",
         "FailingStreak": 3,
@@ -121,7 +121,15 @@ LOGS_FILE="$TMP/logs.txt"
 2026-12-30T14:35:31Z ERROR webhook-secret-value-123456 email-secret-value-123456 r2-secret-value-123456 r2-access-key-id-123456 redispass-secret-123
 2026-12-30T14:35:31Z ERROR health password=health-secret-888888
 2026-12-30T14:35:31Z ERROR message=isi pesan nonjson email=pii@example.test name=nama-nonjson
+2026-12-30T14:35:31Z ERROR message="multi word secret equals"
+2026-12-30T14:35:31Z ERROR message: "multi word secret colon"
+2026-12-30T14:35:31Z ERROR body=two word unquoted equals
+2026-12-30T14:35:31Z ERROR body: two word unquoted colon
+2026-12-30T14:35:31Z ERROR password="two word quoted equals"
+2026-12-30T14:35:31Z ERROR password: "two word quoted colon"
 {"content":"hello \"quoted\" private text","message":"isi pesan rahasia","caption":"caption rahasia","prompt":"prompt rahasia","query":"query rahasia","answer":"jawaban rahasia","email":"pengguna@example.test","nama":"nama rahasia","name":"name rahasia"}
+{"password":"json password with spaces","api_key":"json api key with spaces"}
+{"error":"{\"message\":\"very private note\",\"email\":\"nested@example.test\"}"}
 EOF
 } > "$LOGS_FILE"
 export FAKE_LOGS_FILE="$LOGS_FILE"
@@ -141,7 +149,14 @@ for secret in local-key-secret-987654 webhook-secret-value-123456 email-secret-v
   abcdefghijklmnopqrstuvwxyz 'hello "quoted" private text' 'quoted\" private' isi-dokumen-rahasia \
   'isi pesan rahasia' 'caption rahasia' 'prompt rahasia' 'query rahasia' \
   'jawaban rahasia' 'pengguna@example.test' 'nama rahasia' 'name rahasia' 'isi pesan nonjson' \
-  pii@example.test nama-nonjson pesan-rahasia-secret; do
+  pii@example.test nama-nonjson pesan-rahasia-secret \
+  'multi word secret equals' 'multi word secret colon' 'word secret' \
+  'two word unquoted equals' 'two word unquoted colon' \
+  'two word quoted equals' 'two word quoted colon' 'two word inspect password' \
+  'json password with spaces' 'api key with spaces' 'with spaces' \
+  'very private note' 'private note' 'nested@example.test' \
+  'inspect nested note' 'inspect-nested@example.test' \
+  pesan nonjson multi two 'word secret' 'word unquoted' 'word quoted' 'word inspect'; do
   expect_not_contains "$OUT" "$secret"
 done
 if grep -Fq 'container=dummy-web-1' "$OUT"; then fail "healthy container was captured"; fi
@@ -196,6 +211,39 @@ printf 'value DACT end\n' | redact_diagnostics_stream "$SUB_ENV" 240 > "$OUT_SUB
 expect_contains "$OUT_SUB" "value [REDACTED] end"
 [ "$(wc -l < "$OUT_SUB")" -eq 1 ] || fail "substring redaction output line count unexpected"
 echo "PASS: secret substring of [REDACTED] terminates and redacts"
+
+# Multi-word values (quoted/unquoted, = and :), JSON secret fields with
+# spaces, and nested escaped JSON must be redacted completely.
+PROBE_IN="$TMP/redact-probes.txt"
+PROBE_EXPECT="$TMP/redact-probes.expected"
+PROBE_OUT="$TMP/redact-probes.out"
+cat > "$PROBE_IN" <<'EOF'
+message=isi pesan nonjson email=pii@example.test name=nama-nonjson
+message: "multi word secret"
+message="quoted equals multi word"
+message: unquoted colon multi word
+body=two word secret
+body: two word colon secret
+password: "two word password"
+password=two word unquoted password
+{"password":"json password with spaces","api_key":"json api key with spaces"}
+{"error":"{\"message\":\"very private note\",\"email\":\"nested@example.test\"}"}
+EOF
+cat > "$PROBE_EXPECT" <<'EOF'
+message=[REDACTED_FIELD] email=[REDACTED_FIELD] name=[REDACTED_FIELD]
+message: "[REDACTED_FIELD]"
+message="[REDACTED_FIELD]"
+message: [REDACTED_FIELD]
+body=[REDACTED_FIELD]
+body: [REDACTED_FIELD]
+password: "[REDACTED]"
+password=[REDACTED]
+{"password":"[REDACTED]","api_key":"[REDACTED]"}
+{"error":"[REDACTED_FIELD]"}
+EOF
+redact_diagnostics_stream "$ENV_FILE" 240 < "$PROBE_IN" > "$PROBE_OUT"
+diff -u "$PROBE_EXPECT" "$PROBE_OUT" || fail "multi-word/nested JSON redaction probe mismatch"
+echo "PASS: multi-word and nested JSON redaction probes match exact output"
 
 # Handler integration: diagnostics run before automatic rollback and rollback
 # proceeds when capture succeeds.
