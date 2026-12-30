@@ -27,6 +27,12 @@ const knowledgeEligibilityPredicates = `
 	AND (versions.valid_until IS NULL OR versions.valid_until >= ` + knowledgeAsOfDateSQL + `)
 	AND length(trim(chunks.content)) > 0`
 
+// knowledgeVectorCurrentHashPredicate is vector-only: embeddings exists only
+// in vector candidate queries. It rejects stale vectors after in-place chunk
+// edits until the embedding worker revalidates the content hash.
+const knowledgeVectorCurrentHashPredicate = `
+	AND embeddings.content_sha256 = encode(sha256(convert_to(chunks.content, 'UTF8')), 'hex')`
+
 const knowledgeScopePredicate = `
 	AND documents.education_unit_id IS NOT NULL
 	AND (?::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR documents.education_unit_id = ?::uuid)`
@@ -112,10 +118,10 @@ func (s *PostgresStore) SearchPublishedChunkVectors(ctx context.Context, unitID 
 			JOIN knowledge_documents AS documents ON documents.id = versions.document_id
 			CROSS JOIN vector_query
 			WHERE embeddings.embedding_config_id = '%s'::uuid
-			  AND %s%s
+			  AND %s%s%s
 			  AND (?::double precision IS NULL OR embeddings.embedding <=> vector_query.value <= ?::double precision)
 			ORDER BY embeddings.embedding <=> vector_query.value ASC
-			LIMIT ?`, profileLiteral, knowledgeEligibilityPredicates, kDuplicateScope)
+			LIMIT ?`, profileLiteral, knowledgeEligibilityPredicates, kDuplicateScope, knowledgeVectorCurrentHashPredicate)
 		return tx.Raw(query, literal, unit, unit, floor, floor, limit).Scan(&rows).Error
 	})
 	if err != nil {
@@ -183,10 +189,10 @@ func (s *PostgresStore) ExplainVectorQuery(ctx context.Context, unitID *uuid.UUI
 			JOIN knowledge_documents AS documents ON documents.id = versions.document_id
 			CROSS JOIN vector_query
 			WHERE embeddings.embedding_config_id = '%s'::uuid
-			  AND %s%s
+			  AND %s%s%s
 			  AND (?::double precision IS NULL OR embeddings.embedding <=> vector_query.value <= ?::double precision)
 			ORDER BY embeddings.embedding <=> vector_query.value ASC
-			LIMIT ?`, profileLiteral, knowledgeEligibilityPredicates, kDuplicateScope)
+			LIMIT ?`, profileLiteral, knowledgeEligibilityPredicates, kDuplicateScope, knowledgeVectorCurrentHashPredicate)
 		rows, err := tx.Raw(query, literal, unit, unit, floor, floor, limit).Rows()
 		if err != nil {
 			return err

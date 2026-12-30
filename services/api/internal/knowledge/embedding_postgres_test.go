@@ -969,8 +969,10 @@ func TestKnowledgeEmbeddingVectorSearchPostgres(t *testing.T) {
 	}
 	yesterday := time.Now().UTC().AddDate(0, 0, -1)
 	tomorrow := time.Now().UTC().AddDate(0, 0, 1)
+	contents := map[uuid.UUID]string{}
 	insert := func(spec embChunkSpec, sequence int) uuid.UUID {
 		_, _, chunkID := fixture.insertChunk(t, spec, sequence)
+		contents[chunkID] = spec.content
 		return chunkID
 	}
 	specFor := func(title, content string) embChunkSpec { return defaultEmbChunkSpec(title, content) }
@@ -1013,6 +1015,7 @@ func TestKnowledgeEmbeddingVectorSearchPostgres(t *testing.T) {
 		spec.unitless = true
 		return spec
 	}(), 11)
+	staleHash := insert(specFor("Stale hash", "pendaftaran informasi stale hash"), 12)
 
 	vectorFor := func(text string) []float32 { return testEvalVector(t, text) }
 	insertVector := func(chunkID, profileID uuid.UUID, vector []float32, hashText string) {
@@ -1038,14 +1041,22 @@ func TestKnowledgeEmbeddingVectorSearchPostgres(t *testing.T) {
 		if chunkID == eligibleB {
 			stored = negatedQuery
 		}
-		insertVector(chunkID, primaryID, stored, "pendaftaran informasi")
+		insertVector(chunkID, primaryID, stored, contents[chunkID])
 	}
+	// A vector whose stored content hash no longer matches the current chunk
+	// content must be excluded from scoped and all-unit vector candidates.
+	insertVector(staleHash, primaryID, query, "pendaftaran informasi old stale hash")
 	// Fallback-profile vectors must not leak into a primary search.
-	insertVector(eligibleA, fallbackID, query, "pendaftaran informasi")
-	insertVector(otherUnit, fallbackID, query, "pendaftaran informasi")
+	insertVector(eligibleA, fallbackID, query, contents[eligibleA])
+	insertVector(otherUnit, fallbackID, query, contents[otherUnit])
 	candidates, err := fixture.store.SearchPublishedChunkVectors(fixture.ctx, &fixture.unitID, primaryProfile, query, 20)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, candidate := range candidates {
+		if candidate.ChunkID == staleHash {
+			t.Fatalf("stale-hash vector leaked into scoped candidates: %+v", candidates)
+		}
 	}
 	if len(candidates) != 2 || candidates[0].ChunkID != eligibleA || candidates[1].ChunkID != eligibleB {
 		t.Fatalf("scoped vector candidates = %+v", candidates)
@@ -1066,9 +1077,9 @@ func TestKnowledgeEmbeddingVectorSearchPostgres(t *testing.T) {
 		if candidate.ChunkID == otherUnit {
 			foundOtherUnit = true
 		}
-		for _, forbidden := range []uuid.UUID{expired, future, draft, archived, superseded, blankTitle, emptyContent, unitless} {
+		for _, forbidden := range []uuid.UUID{expired, future, draft, archived, superseded, blankTitle, emptyContent, unitless, staleHash} {
 			if candidate.ChunkID == forbidden {
-				t.Fatalf("ineligible chunk %s leaked", forbidden)
+				t.Fatalf("ineligible or stale-hash chunk %s leaked", forbidden)
 			}
 		}
 	}
