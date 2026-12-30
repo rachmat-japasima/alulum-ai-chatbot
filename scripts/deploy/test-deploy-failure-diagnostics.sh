@@ -57,6 +57,7 @@ VOYAGE_API_KEY=local-key-secret-987654
 WAHA_WEBHOOK_SECRET=webhook-secret-value-123456
 AUTH_EMAIL_WEBHOOK_SECRET=email-secret-value-123456
 KNOWLEDGE_R2_SECRET_ACCESS_KEY=r2-secret-value-123456
+KNOWLEDGE_R2_ACCESS_KEY_ID=r2-access-key-id-123456
 DATABASE_URL=postgres://appuser:urlpass-secret-123@db:5432/app
 REDIS_URL=redis://:redispass-secret-123@redis:6379/0
 ALERT_SMTP_PASSWORD=health-secret-888888
@@ -112,13 +113,16 @@ export FAKE_INSPECT_JSON="$INSPECT_JSON"
 
 LOGS_FILE="$TMP/logs.txt"
 {
-  echo '2026-12-30T14:35:30Z INFO starting safe line'
-  echo "2026-12-30T14:35:31Z ERROR leaked local-key-secret-987654"
-  echo "2026-12-30T14:35:31Z ERROR Authorization: Bearer abcdefghijklmnopqrstuvwxyz"
-  echo "2026-12-30T14:35:31Z ERROR url postgres://appuser:urlpass-secret-123@db:5432/app"
-  echo '{"content":"isi dokumen rahasia","session_id":"abcdef1234567890","text":"teks rahasia"}'
-  echo "2026-12-30T14:35:32Z ERROR password=health-secret-888888"
   for i in $(seq 1 30); do echo "2026-12-30T14:35:33Z ERROR repeated safe diagnostic line $i"; done
+  cat <<'EOF'
+2026-12-30T14:35:31Z ERROR leaked local-key-secret-987654
+2026-12-30T14:35:31Z ERROR Authorization: Bearer abcdefghijklmnopqrstuvwxyz
+2026-12-30T14:35:31Z ERROR url postgres://appuser:urlpass-secret-123@db:5432/app
+2026-12-30T14:35:31Z ERROR webhook-secret-value-123456 email-secret-value-123456 r2-secret-value-123456 r2-access-key-id-123456 redispass-secret-123
+2026-12-30T14:35:31Z ERROR health password=health-secret-888888
+2026-12-30T14:35:31Z ERROR message=isi pesan nonjson email=pii@example.test name=nama-nonjson
+{"content":"hello \"quoted\" private text","message":"isi pesan rahasia","caption":"caption rahasia","prompt":"prompt rahasia","query":"query rahasia","answer":"jawaban rahasia","email":"pengguna@example.test","nama":"nama rahasia","name":"name rahasia"}
+EOF
 } > "$LOGS_FILE"
 export FAKE_LOGS_FILE="$LOGS_FILE"
 
@@ -127,15 +131,17 @@ capture_failed_release_diagnostics "$TMP" "$ENV_FILE" "$CANDIDATE_SHA" "$TMP" > 
 expect_contains "$OUT" "deploy_failure_diagnostics=available"
 expect_contains "$OUT" "deploy_failure_diagnostics_candidate_sha=$CANDIDATE_SHA"
 expect_contains "$OUT" "deploy_failure_diagnostics_selected=2"
-expect_contains "$OUT" "deploy_failure_container service=api name=dummy-api-1 state=exited exit_code=1 oom_killed=true restart_count=1 health=unhealthy failing_streak=3"
-expect_contains "$OUT" "deploy_failure_container service=migrate name=dummy-migrate-1 state=exited exit_code=2 oom_killed=false restart_count=0"
+expect_contains "$OUT" "deploy_failure_container service=api container=dummy-api-1 state=exited exit_code=1 oom_killed=true restart_count=1 health=unhealthy failing_streak=3"
+expect_contains "$OUT" "deploy_failure_container service=migrate container=dummy-migrate-1 state=exited exit_code=2 oom_killed=false restart_count=0"
 expect_contains "$OUT" "deploy_failure_logs_begin service=api"
 expect_contains "$OUT" "[REDACTED]"
 expect_contains "$OUT" "[REDACTED_FIELD]"
 for secret in local-key-secret-987654 webhook-secret-value-123456 email-secret-value-123456 \
-  r2-secret-value-123456 urlpass-secret-123 redispass-secret-123 health-secret-888888 \
-  abcdefghijklmnopqrstuvwxyz isi-dokumen-rahasia isi dokumen rahasia teks-rahasia teks rahasia \
-  pesan-rahasia-secret; do
+  r2-secret-value-123456 r2-access-key-id-123456 urlpass-secret-123 redispass-secret-123 health-secret-888888 \
+  abcdefghijklmnopqrstuvwxyz 'hello "quoted" private text' 'quoted\" private' isi-dokumen-rahasia \
+  'isi pesan rahasia' 'caption rahasia' 'prompt rahasia' 'query rahasia' \
+  'jawaban rahasia' 'pengguna@example.test' 'nama rahasia' 'name rahasia' 'isi pesan nonjson' \
+  pii@example.test nama-nonjson pesan-rahasia-secret; do
   expect_not_contains "$OUT" "$secret"
 done
 if grep -Fq 'container=dummy-web-1' "$OUT"; then fail "healthy container was captured"; fi
@@ -173,6 +179,23 @@ expect_contains "$OUT_HUGE" "[diagnostics truncated]"
 bytes=$(wc -c < "$OUT_HUGE")
 [ "$bytes" -le 16384 ] || fail "diagnostics total byte cap exceeded: $bytes"
 echo "PASS: failure diagnostics total output is byte-bounded"
+
+# Malformed inspect JSON is reported without blocking capture/rollback.
+BAD_INSPECT="$TMP/inspect-bad.json"
+printf 'not-json' > "$BAD_INSPECT"
+OUT_BAD_INSPECT="$TMP/bad-inspect.out"
+FAKE_INSPECT_JSON="$BAD_INSPECT" capture_failed_release_diagnostics "$TMP" "$ENV_FILE" "$CANDIDATE_SHA" "$TMP" > "$OUT_BAD_INSPECT" 2>&1
+expect_contains "$OUT_BAD_INSPECT" "deploy_failure_diagnostics=inspect_parse_unavailable"
+echo "PASS: malformed inspect JSON reports inspect_parse_unavailable"
+
+# A loaded secret that is a substring of the redaction token must terminate.
+SUB_ENV="$TMP/subsecret.env"
+printf 'TEST_TOKEN=DACT\n' > "$SUB_ENV"
+OUT_SUB="$TMP/subsecret.out"
+printf 'value DACT end\n' | redact_diagnostics_stream "$SUB_ENV" 240 > "$OUT_SUB"
+expect_contains "$OUT_SUB" "value [REDACTED] end"
+[ "$(wc -l < "$OUT_SUB")" -eq 1 ] || fail "substring redaction output line count unexpected"
+echo "PASS: secret substring of [REDACTED] terminates and redacts"
 
 # Handler integration: diagnostics run before automatic rollback and rollback
 # proceeds when capture succeeds.
@@ -222,5 +245,14 @@ expect_contains "$OUT_PS_FAIL" "automatic_rollback_succeeded_candidate_sha=bbbbb
 grep -Fq "apply_release $TMP/deploy $ENV_FILE $CURRENT $TMP/prior.env" "$ROLLBACK_LOG" \
   || fail "rollback did not proceed after diagnostics docker failure"
 echo "PASS: diagnostics docker failure does not block automatic rollback"
+
+# Absent current.env still reports original failure and does not call rollback.
+rm -f "$ROLLBACK_LOG"; : > "$ROLLBACK_LOG"
+OUT_NO_CURRENT="$TMP/no-current.out"
+handle_candidate_release_failure "$TMP/deploy" "$ENV_FILE" "$CANDIDATE_SHA" "$ENV_FILE" "$TMP" "$TMP/missing-current.env" "$TMP/prior.env" > "$OUT_NO_CURRENT" 2>&1
+expect_contains "$OUT_NO_CURRENT" "deploy_failed_candidate_sha=$CANDIDATE_SHA"
+expect_contains "$OUT_NO_CURRENT" "automatic_rollback_unavailable=no_previous_release"
+[ ! -s "$ROLLBACK_LOG" ] || fail "rollback ran without current.env"
+echo "PASS: absent current.env keeps failure and skips automatic rollback"
 
 echo "PASS: deploy failure diagnostics tests passed"

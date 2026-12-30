@@ -1589,7 +1589,9 @@ redact_diagnostics_stream() {
   awk -v envfile="$env_file" -v maxline="$max_line" '
     BEGIN {
       secret_count = 0
-      secret_re = "(SECRET|SECRETS|PASSWORD|PASS|TOKEN|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL|REDIS_URL|WAHA_API_KEY|WEBHOOK_SECRET|WEBHOOK_URL)"
+      secret_re = "(SECRET|SECRETS|PASSWORD|PASS|TOKEN|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL|REDIS_URL|WAHA_API_KEY|WEBHOOK_SECRET|WEBHOOK_URL|ACCESS_KEY|KEY_ID)"
+      split("content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_id|sessionId|jid|message_body|body|message|caption|prompt|query|answer|email|nama|name", json_keys, "|")
+      json_key_count = 22
       while ((getline line < envfile) > 0) {
         sub(/\r$/, "", line)
         if (line ~ /^[[:space:]]*#/ || line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
@@ -1601,44 +1603,62 @@ redact_diagnostics_stream() {
         if (key ~ secret_re) {
           secret_count++
           secrets[secret_count] = val
-          if ((key == "DATABASE_URL" || key == "REDIS_URL") && val ~ /\/\/[^:@\/]+:[^@]+@/) {
+          if ((key == "DATABASE_URL" || key == "REDIS_URL") && val ~ /\/\/[^@\/]*:[^@]+@/) {
             tmp = val
             sub(/^[^\/]*\/\//, "", tmp)
-            split(tmp, urlparts, "@")
-            if (length(urlparts) > 1) {
-              cred = urlparts[1]
-              sub(/^[^:]*:/, "", cred)
-              if (length(cred) >= 4) {
-                secret_count++
-                secrets[secret_count] = cred
-              }
+            sub(/@.*/, "", tmp)
+            cred = tmp
+            sub(/^[^:]*:/, "", cred)
+            if (length(cred) >= 4) {
+              secret_count++
+              secrets[secret_count] = cred
             }
           }
         }
       }
       close(envfile)
     }
-    function redact_literal(s, v, token, pos, len) {
-      len = length(v)
-      if (len == 0) return s
-      while ((pos = index(s, v)) > 0) {
-        s = substr(s, 1, pos - 1) token substr(s, pos + len)
+    function redact_secret_literals(s, token, i, pos, best, bestidx, tail, scan, out, vlen) {
+      scan = 1
+      out = ""
+      while (scan <= length(s)) {
+        tail = substr(s, scan)
+        best = 0
+        bestidx = 0
+        for (i = 1; i <= secret_count; i++) {
+          pos = index(tail, secrets[i])
+          if (pos > 0 && (best == 0 || pos < best || (pos == best && length(secrets[i]) > vlen))) {
+            best = pos
+            bestidx = i
+            vlen = length(secrets[i])
+          }
+        }
+        if (bestidx == 0) break
+        pos = scan + best - 1
+        out = out substr(s, scan, pos - scan) token
+        scan = pos + length(secrets[bestidx])
       }
-      return s
+      return out substr(s, scan)
     }
     {
       line = $0
       gsub(/\r/, "", line)
       gsub(/[\001-\010\013\014\016-\037\177]/, "", line)
-      for (i = 1; i <= secret_count; i++) {
-        line = redact_literal(line, secrets[i], "[REDACTED]")
-      }
+      line = redact_secret_literals(line, "[REDACTED]")
       gsub(/[Bb]earer[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
       gsub(/[Bb]asic[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
       gsub(/https?:\/\/[^\/[:space:]@]+@/, "https://[REDACTED]@", line)
-      gsub(/"(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_id|sessionId|jid|message_body|body)"[[:space:]]*:[[:space:]]*"[^"]*"/, "\"[REDACTED_FIELD]\"", line)
+      for (j = 1; j <= json_key_count; j++) {
+        jk = json_keys[j]
+        jpat = "\"" jk "\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\""
+        jrep = "\"[REDACTED_FIELD]\""
+        gsub(jpat, jrep, line)
+        jpat = jk "[[:space:]]*=[[:space:]]*\"([^\"\\\\]|\\\\.)*\""
+        jrep = "\"[REDACTED_FIELD]\""
+        gsub(jpat, jrep, line)
+      }
       gsub(/([Pp]assword|[Pp]asswd|[Aa]pi[_-]?[Kk]ey|[Ss]ecret|[Tt]oken|[Aa]uthorization|[Xx]-[Aa]pi-[Kk]ey)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED]", line)
-      gsub(/([Cc]ontent|[Tt]ext|[Ee]mbedding[s]?|[Cc]hunk|[Pp]hone|[Mm]sisdn|[Ss]ession_?[Ii]d|[Jj]id|[Bb]ody)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED_FIELD]", line)
+      gsub(/([Cc]ontent|[Tt]ext|[Ee]mbedding[s]?|[Cc]hunk|[Pp]hone|[Mm]sisdn|[Ss]ession_?[Ii]d|[Jj]id|[Bb]ody|[Mm]essage|[Cc]aption|[Pp]rompt|[Qq]uery|[Aa]nswer|[Ee]mail|[Nn]ama|[Nn]ame)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED_FIELD]", line)
       if (length(line) > maxline) {
         line = substr(line, 1, maxline - 8) "...[cut]"
       }
@@ -1778,7 +1798,7 @@ capture_failed_release_diagnostics() {
     echo "deploy_failure_diagnostics_selected=$count"
     if [ "$count" -gt 0 ]; then
       printf '%s' "$selected" | jq -r '.[] |
-        "deploy_failure_container service=\(.service) name=\(.name) state=\(.status) exit_code=\(.exit_code) oom_killed=\(.oom_killed) restart_count=\(.restart_count) health=\(.health) failing_streak=\(.failing_streak) error=\(.error | gsub("[\r\n\t]+";" ")) health_last_output=\(.health_output | gsub("[\r\n\t]+";" "))"'
+        "deploy_failure_container service=\(.service) container=\(.name) state=\(.status) exit_code=\(.exit_code) oom_killed=\(.oom_killed) restart_count=\(.restart_count) health=\(.health) failing_streak=\(.failing_streak) error=\(.error | gsub("[\r\n\t]+";" ")) health_last_output=\(.health_output | gsub("[\r\n\t]+";" "))"'
     fi
   } | redact_diagnostics_stream "$env_file" "$max_line" >> "$raw_out"
 

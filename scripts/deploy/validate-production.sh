@@ -527,10 +527,10 @@ fi
 # proxy failure restores nginx, success leaves Caddy owning 80/443, nginx is
 # never started while Caddy owns the ports). No host or Docker access needed.
 CUTOVER_TEST_OUT="$TMP/ingress-cutover-test.out"
- if ! bash "$ROOT/scripts/deploy/test-ingress-cutover.sh" >"$CUTOVER_TEST_OUT" 2>&1; then
-   printf '%s\n' "$CUTOVER_TEST_OUT" >&2
-   fail "ingress cutover tests failed"
- fi
+if ! bash "$ROOT/scripts/deploy/test-ingress-cutover.sh" >"$CUTOVER_TEST_OUT" 2>&1; then
+  printf '%s\n' "$CUTOVER_TEST_OUT" >&2
+  fail "ingress cutover tests failed"
+fi
 FAILURE_DIAG_TEST_OUT="$TMP/failure-diagnostics-test.out"
 if ! bash "$ROOT/scripts/deploy/test-deploy-failure-diagnostics.sh" >"$FAILURE_DIAG_TEST_OUT" 2>&1; then
   printf '%s\n' "$FAILURE_DIAG_TEST_OUT" >&2
