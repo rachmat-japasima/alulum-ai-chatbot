@@ -60,7 +60,11 @@ async function expectSanitizedResponse(
 }
 
 async function totpFor(text: string): Promise<string> {
-  const uri = new URL(text.trim());
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("otpauth://")) {
+    return generateTotp(trimmed.replace(/\s+/gu, ""), Date.now(), 30, 6);
+  }
+  const uri = new URL(trimmed);
   return generateTotp(
     uri.searchParams.get("secret") ?? "",
     Date.now(),
@@ -244,7 +248,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
       (await page.locator("code").nth(1).textContent())
         ?.split(/\s+/u)[0]
         ?.trim() ?? "";
-    expect(totpURI).toMatch(/^otpauth:\/\/totp\//u);
+    expect(totpURI).toMatch(/^[A-Z2-7= ]+$/u);
     expect(firstBackupCode.length).toBeGreaterThanOrEqual(8);
 
     await completeTotpChallenge(page, totpURI);

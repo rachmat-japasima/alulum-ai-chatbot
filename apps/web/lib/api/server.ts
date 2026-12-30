@@ -14,6 +14,10 @@ import {
 } from "./conversations.ts";
 import { fetchUpstreamJson } from "./upstream.ts";
 import {
+  parseDocumentPage,
+  type KnowledgeDocumentPage,
+} from "./knowledge.ts";
+import {
   parseAccessCatalogBody,
   parseAdminConversationDetailBody,
   parseAdminConversationPageBody,
@@ -181,4 +185,17 @@ export async function listAuditEvents(params: { limit: number; offset: number; u
 
 export async function getMonitoringSnapshot(): Promise<MonitoringSnapshot> {
   return parseMonitoringSnapshotBody(await upstreamGet("/admin/monitoring/snapshot"));
+}
+
+export async function listAttentionKnowledgeDocuments(
+  limit = 5,
+): Promise<KnowledgeDocumentPage> {
+  const search = new URLSearchParams({
+    limit: String(limit),
+    offset: "0",
+    job_attention: "true",
+  });
+  return parseDocumentPage(
+    await upstreamGet(`/knowledge/documents?${search.toString()}`),
+  );
 }

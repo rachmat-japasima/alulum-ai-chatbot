@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BookOpenCheck, ShieldCheck, Waypoints } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { LoginForm } from "@/features/auth/login-form";
 import { getApplicationSessionState } from "@/lib/auth/application-session";
 
@@ -48,13 +50,13 @@ export default async function LoginPage() {
     <div className="grid min-h-dvh lg:grid-cols-2">
       <aside className="hidden flex-col justify-between bg-sidebar p-10 text-sidebar-foreground lg:flex">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">
-            AU
-          </div>
-          <div>
-            <p className="font-semibold leading-tight">Al-Ulum</p>
-            <p className="text-xs text-sidebar-muted">Layanan Pendidikan</p>
-          </div>
+          <BrandLogo
+            variant="horizontal"
+            theme="dark"
+            alt="Al-Ulum Terpadu"
+            className="h-12 w-auto"
+            priority
+          />
         </div>
 
         <div className="max-w-md">
@@ -87,18 +89,16 @@ export default async function LoginPage() {
         </p>
       </aside>
 
-      <main className="flex items-center justify-center p-6 sm:p-10">
+      <main className="relative flex items-center justify-center p-6 sm:p-10">
+        <ThemeToggle className="absolute right-4 top-4" />
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground">
-              AU
-            </div>
-            <div>
-              <p className="font-semibold leading-tight">Al-Ulum</p>
-              <p className="text-xs text-muted-foreground">
-                Layanan Pendidikan
-              </p>
-            </div>
+            <BrandLogo
+              variant="horizontal"
+              alt="Al-Ulum Terpadu"
+              className="h-10 w-auto"
+              priority
+            />
           </div>
 
           <h1 className="text-2xl font-semibold tracking-tight">
@@ -118,7 +118,7 @@ export default async function LoginPage() {
             Lupa kata sandi
           </Link>
 
-          <p className="mt-6 rounded-lg border border-dashed bg-muted/40 p-3 text-xs text-muted-foreground">
+          <p className="mt-6 rounded-lg border border-dashed bg-background p-3 text-xs text-muted-foreground">
             Akun hanya dibuat melalui bootstrap atau undangan administrator.
           </p>
         </div>
