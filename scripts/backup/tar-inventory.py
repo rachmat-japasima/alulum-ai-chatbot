@@ -47,6 +47,7 @@ def inventory_tar() -> dict[str, object]:
     rows: list[tuple[object, ...]] = []
     files = 0
     total_bytes = 0
+    seen_files: dict[str, tuple[int, str]] = {}
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
         for member in archive:
             name = normalize_member_name(member.name)
@@ -65,9 +66,20 @@ def inventory_tar() -> dict[str, object]:
                 rows.append(
                     (name, "f", mode, member.uid, member.gid, member.size, digest.hexdigest())
                 )
+                seen_files[name] = (member.size, digest.hexdigest())
                 files += 1
                 total_bytes += member.size
-            elif member.issym() or member.islnk():
+            elif member.islnk():
+                target = normalize_member_name(member.linkname)
+                if target not in seen_files:
+                    fail()
+                target_size, target_digest = seen_files[target]
+                rows.append(
+                    (name, "f", mode, member.uid, member.gid, target_size, target_digest)
+                )
+                files += 1
+                total_bytes += target_size
+            elif member.issym():
                 rows.append((name, "l", mode, member.uid, member.gid, member.linkname))
             else:
                 rows.append((name, "o", mode, member.uid, member.gid))

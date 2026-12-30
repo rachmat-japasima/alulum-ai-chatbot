@@ -27,6 +27,8 @@ DRILL_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/alulum-ws3-rehearsal.XXXXXX")"
 chmod 700 "$DRILL_ROOT"
 SRC_DIR="$DRILL_ROOT/source"
 TGT_DIR="$DRILL_ROOT/target"
+WAHA_SESSION_SRC="$DRILL_ROOT/waha-sessions-src"
+WAHA_SESSION_TARGET="$DRILL_ROOT/waha-sessions-restored"
 BACKUP_STAGING="$DRILL_ROOT/backup-staging"
 FAKE_R2_ROOT="$DRILL_ROOT/fake-r2"
 FAKE_R2_PORT_FILE="$DRILL_ROOT/fake-r2.port"
@@ -58,7 +60,7 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
-for cmd in docker jq go openssl python3 sha256sum tar stat diff flock date sed awk grep find; do
+for cmd in docker jq go openssl python3 sha256sum tar stat diff flock date sed awk grep find realpath; do
   require_cmd "$cmd"
 done
 docker image inspect "$PG_IMAGE" >/dev/null 2>&1 || fail "local image not found: $PG_IMAGE"
@@ -75,7 +77,7 @@ compose_for() {
 
 remove_manual_volumes() {
   local project="$1" suffix volume
-  for suffix in pgdata redisdata agentdata knowledgedata wahasessiondata caddy-data caddy-config; do
+  for suffix in pgdata redisdata agentdata knowledgedata caddy-data caddy-config; do
     volume="$project-$suffix"
     if docker volume inspect "$volume" >/dev/null 2>&1; then
       docker volume rm "$volume" >/dev/null 2>&1 || true
@@ -144,7 +146,6 @@ services:
       - redisdata:/redisdata
       - agentdata:/agentdata
       - knowledgedata:/knowledge
-      - wahasessiondata:/waha
       - caddy_data:/caddy-data
       - caddy_config:/caddy-config
 volumes:
@@ -156,8 +157,6 @@ volumes:
     name: ${DRILL_PROJECT}-agentdata
   knowledgedata:
     name: ${DRILL_PROJECT}-knowledgedata
-  wahasessiondata:
-    name: ${DRILL_PROJECT}-wahasessiondata
   caddy_data:
     name: ${DRILL_PROJECT}-caddy-data
   caddy_config:
@@ -321,10 +320,12 @@ psql_stdin_db "$SRC_DIR" ws3 -f - < "$SEED_SQL" \
 # Create minimal synthetic persistent volumes so the WS2 backup path is real.
 populate_volume "$SOURCE_PROJECT-knowledgedata" "synthetic WS3 knowledge payload"
 populate_volume "$SOURCE_PROJECT-agentdata" "synthetic WS3 agentdata payload"
-populate_volume "$SOURCE_PROJECT-wahasessiondata" "synthetic WS3 WAHA session payload"
 populate_volume "$SOURCE_PROJECT-caddy-data" "synthetic WS3 caddy data payload"
 populate_volume "$SOURCE_PROJECT-caddy-config" "synthetic WS3 caddy config payload"
 populate_volume "$SOURCE_PROJECT-redisdata" "synthetic WS3 non-authoritative redis payload"
+install -d -m 750 "$WAHA_SESSION_SRC/default"
+printf '{"id":"ws3-session","state":"synthetic"}\n' > "$WAHA_SESSION_SRC/default/session.json"
+chmod 600 "$WAHA_SESSION_SRC/default/session.json"
 
 CURRENT_STEP="baseline_checksums"
 build_preserved_checksum_sql "$SRC_DIR" ws3 "$DRILL_ROOT/preserved-checksum.sql"
@@ -376,6 +377,7 @@ BACKUP_RETENTION_DAYS=30
 BACKUP_FAILURE_HOOK=$FAILURE_HOOK
 BACKUP_COMPOSE_FILE=$SRC_DIR/docker-compose.yml
 BACKUP_ENV_FILE=$SRC_DIR/.env
+BACKUP_WAHA_SESSION_DIR=$WAHA_SESSION_SRC
 BACKUP_TOOL_IMAGE=$TOOL_IMAGE
 BACKUP_DRILL_MODE=1
 EOF
@@ -401,6 +403,7 @@ CURRENT_STEP="ws2_restore"
 if ! CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$BACKUP_CONFIG" bash "$RESTORE_SH" \
   --from-r2 "$BACKUP_RUN_ID" \
   --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+  --waha-target-dir "$WAHA_SESSION_TARGET" \
   > "$RESTORE_OUT" 2>&1; then
   cat "$RESTORE_OUT" >&2
   fail "WS2 restore failed on disposable target"
@@ -408,6 +411,10 @@ fi
 grep -Fq 'restore_verified=1' "$RESTORE_OUT" || fail "WS2 restore success marker missing"
 grep -Fq "restore_target_project=$TARGET_PROJECT" "$RESTORE_OUT" \
   || fail "WS2 restore reported wrong target project"
+grep -Fq 'restore_waha_sessions=verified' "$RESTORE_OUT" \
+  || fail "WS2 restore did not verify the legacy WAHA session target"
+diff -ru "$WAHA_SESSION_SRC" "$WAHA_SESSION_TARGET" >/dev/null \
+  || fail "WS2 restored WAHA session files differ from source"
 RESTORED_STATE="$(psql_db "$TGT_DIR" ws3 -c 'SELECT version, dirty FROM schema_migrations')"
 [ "$RESTORED_STATE" = "15|f" ] || fail "restored target is not at migration 15 dirty=false"
 RESTORED_CHECKSUMS_JSON="$(run_preserved_checksums "$TGT_DIR" ws3)" \

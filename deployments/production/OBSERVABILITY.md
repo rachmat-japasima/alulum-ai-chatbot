@@ -586,8 +586,10 @@ redacted fields; `--limit` is 1-200 (default 50).
    select a checksum-verified run, use `restore.sh --from-r2 <RUN_ID>` to
    download into a private temporary directory and verify checksums,
    restore into a clean target with ownership preserved, verify schema/counts,
-   and only then perform an owner-approved cutover. Never restore over a live or
-   dirty database.
+   and for manifests containing `waha_sessions` pass a clean separate
+   `--waha-target-dir` (existing parent; target absent/empty, non-symlink, not
+   the source path), then verify its inventory/ownership, and only then perform
+   an owner-approved cutover. Never restore over a live or dirty database.
 
 ### Dirty migration policy
 

@@ -316,7 +316,10 @@ sudo CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG=/etc/alulum-backup/backup.env 
 ```
 
 Restore config is read literally from `BACKUP_CONFIG`; do not shell-source it.
-Do not pass `--backup-dir` and `--from-r2` together. A target in `r2` mode
+Do not pass `--backup-dir` and `--from-r2` together. The backup env must include
+`BACKUP_WAHA_SESSION_DIR` for new backups; the `--waha-target-dir` parent
+directory must already exist, and the target itself must be absent or an empty
+non-symlink directory. A target in `r2` mode
 uses the Compose overlay automatically and must not have a `knowledgedata`
 volume; a target in `fs` mode restores `knowledgedata` and requires all files
 owned `65532:65532`. When the manifest includes `waha_sessions`, restore

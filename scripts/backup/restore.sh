@@ -257,32 +257,33 @@ if [ "$WAHA_INCLUDED" = "true" ]; then
   CURRENT_STEP="restore_waha_sessions"
   WAHA_FILE="$(jq -r '.waha_sessions.file' <<<"$MANIFEST_JSON")"
   [ "$WAHA_FILE" = "waha_sessions.tar.gz.enc" ] || fail "invalid WAHA session archive filename"
-  if [ ! -e "$WAHA_TARGET_DIR" ]; then
-    install -d -m 700 -- "$WAHA_TARGET_DIR" || fail "failed to create WAHA restore target directory"
-  fi
+  WAHA_STAGE_DIR="$(mktemp -d "$(dirname "$WAHA_TARGET_DIR")/.waha-restore-stage.XXXXXX")" \
+    || fail "failed to create WAHA restore staging directory"
+  chmod 700 "$WAHA_STAGE_DIR"
+  TEMP_DIRS+=("$WAHA_STAGE_DIR")
   decrypt_stream "$BACKUP_DIR/$WAHA_FILE" \
-    | tar -xzf - --same-permissions -C "$WAHA_TARGET_DIR" \
+    | tar -xzf - --same-permissions -C "$WAHA_STAGE_DIR" \
     || fail "WAHA session restore failed"
   EXPECTED_WAHA_OWNER="$(jq -r '.waha_sessions.owner' <<<"$MANIFEST_JSON")"
   EXPECTED_WAHA_MODE="$(jq -r '.waha_sessions.root_mode' <<<"$MANIFEST_JSON")"
-  ACTUAL_WAHA_OWNER="$(stat -c '%u:%g' "$WAHA_TARGET_DIR")" \
+  ACTUAL_WAHA_OWNER="$(stat -c '%u:%g' "$WAHA_STAGE_DIR")" \
     || fail "cannot read restored WAHA root ownership"
   if [ "$ACTUAL_WAHA_OWNER" != "$EXPECTED_WAHA_OWNER" ]; then
-    chown "$EXPECTED_WAHA_OWNER" "$WAHA_TARGET_DIR" \
+    chown "$EXPECTED_WAHA_OWNER" "$WAHA_STAGE_DIR" \
       || fail "failed to restore WAHA root ownership"
   fi
-  ACTUAL_WAHA_MODE="$(stat -c '%a' "$WAHA_TARGET_DIR")" \
+  ACTUAL_WAHA_MODE="$(stat -c '%a' "$WAHA_STAGE_DIR")" \
     || fail "cannot read restored WAHA root mode"
   if [ "$ACTUAL_WAHA_MODE" != "$EXPECTED_WAHA_MODE" ]; then
-    chmod "0$EXPECTED_WAHA_MODE" "$WAHA_TARGET_DIR" \
+    chmod "0$EXPECTED_WAHA_MODE" "$WAHA_STAGE_DIR" \
       || fail "failed to restore WAHA root mode"
   fi
   CURRENT_STEP="verify_waha_sessions"
-  [ "$(stat -c '%u:%g' "$WAHA_TARGET_DIR")" = "$EXPECTED_WAHA_OWNER" ] \
+  [ "$(stat -c '%u:%g' "$WAHA_STAGE_DIR")" = "$EXPECTED_WAHA_OWNER" ] \
     || fail "restored WAHA root ownership mismatch"
-  [ "$(stat -c '%a' "$WAHA_TARGET_DIR")" = "$EXPECTED_WAHA_MODE" ] \
+  [ "$(stat -c '%a' "$WAHA_STAGE_DIR")" = "$EXPECTED_WAHA_MODE" ] \
     || fail "restored WAHA root mode mismatch"
-  WAHA_INVENTORY="$(python3 "$SCRIPT_DIR/tar-inventory.py" --dir "$WAHA_TARGET_DIR")" \
+  WAHA_INVENTORY="$(python3 "$SCRIPT_DIR/tar-inventory.py" --dir "$WAHA_STAGE_DIR")" \
     || fail "failed to inventory restored WAHA session files"
   jq -e --argjson inv "$WAHA_INVENTORY" '
     .waha_sessions.files == $inv.files and
@@ -290,6 +291,12 @@ if [ "$WAHA_INCLUDED" = "true" ]; then
     .waha_sessions.tree_sha256 == $inv.tree_sha256
   ' >/dev/null <<<"$MANIFEST_JSON" \
     || fail "restored WAHA session inventory differs from backup manifest"
+  if [ -e "$WAHA_TARGET_DIR" ]; then
+    rmdir "$WAHA_TARGET_DIR" \
+      || fail "WAHA restore target is no longer empty"
+  fi
+  mv "$WAHA_STAGE_DIR" "$WAHA_TARGET_DIR" \
+    || fail "failed to move verified WAHA restore into target directory"
   WAHA_RESULT="verified"
 fi
 
