@@ -262,6 +262,10 @@ bash scripts/deploy/validate-production.sh
  nginx and reports the error, success leaves Caddy owning `80/443` with the
  `legacy-waha` alias attached, nginx is never started while `80/443` are
  bound, no-host-nginx and rollback cases pass).
+ `scripts/deploy/test-deploy-failure-diagnostics.sh` runs fake-docker tests for
+ failure diagnostics: failed/restarting/unhealthy state, exit/OOM/restart/health,
+ redacted bounded logs, total size cap, timeout/log-failure best-effort, and
+ rollback continuing after diagnostics failure.
 
 Manual read-only preflight on the target (after owner activation approval
 only; never print env values):
@@ -293,7 +297,10 @@ review. Use "Run workflow" with:
 `@sha256` digests into a release manifest artifact, and only after environment
 approval uploads the deployment files and manifest to `PRODUCTION_DEPLOY_DIR`
 and runs `deploy-production.sh` over SSH. The workflow summary/artifact records
-the exact candidate SHA and manifest hash; it does not print secrets.
+the exact candidate SHA and manifest hash; on a failed apply it also records a
+bounded, redacted failure-diagnostics block (safe container state/health plus
+recent logs) before automatic rollback. It never prints env values, secrets,
+message/document content, or embeddings.
 
 Manual equivalent command shape on a host where the deploy files and release
 manifest are present (set owner paths; no secret value on the command line):
@@ -364,9 +371,14 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
    reconfigured;
 5. on success saves the release as `releases/current.env` and retains the
    prior `releases/previous.env`;
-6. on failure leaves `current.env` unchanged, attempts automatic rollback to
-   `releases/current.env` if it existed (the rollback applies the same two-phase
-   cutover and leaves the last active ingress path serving), and exits non-zero.
+6. on failure leaves `current.env` unchanged, prints bounded/redacted diagnostics
+   for failed, restarting, or unhealthy project containers (state/exit/OOM/
+   restart/health/error plus at most 12 recent redacted log lines per selected
+   container, hard-capped to 16 KiB) before rollback, then attempts automatic
+   rollback to `releases/current.env` if it existed (the rollback applies the
+   same two-phase cutover and leaves the last active ingress path serving), and
+   exits non-zero. Diagnostics are best-effort with a hard timeout (default 5s);
+   capture failure/timeout never blocks rollback or hides the original failure.
 
 Host ingress ownership notes:
 

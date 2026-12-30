@@ -2,6 +2,8 @@
 # Shared helpers for production release application and rollback.
 # Never prints environment values or secrets.
 
+PRODUCTION_COMMON_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/production-common.sh"
+
 fail() {
   echo "FAIL: $*" >&2
   exit 1
@@ -1576,6 +1578,290 @@ apply_release() {
     return 1
   fi
   return 0
+}
+
+# Best-effort bounded failure diagnostics. Reads only Docker metadata and the
+# recent logs of failed/restarting/unhealthy project containers; never prints
+# env files/values. Secrets loaded from the env file and common secret-shaped
+# patterns are redacted before output.
+redact_diagnostics_stream() {
+  local env_file="$1" max_line="${2:-240}"
+  awk -v envfile="$env_file" -v maxline="$max_line" '
+    BEGIN {
+      secret_count = 0
+      secret_re = "(SECRET|SECRETS|PASSWORD|PASS|TOKEN|API_KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL|REDIS_URL|WAHA_API_KEY|WEBHOOK_SECRET|WEBHOOK_URL)"
+      while ((getline line < envfile) > 0) {
+        sub(/\r$/, "", line)
+        if (line ~ /^[[:space:]]*#/ || line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
+        key = line
+        sub(/=.*/, "", key)
+        val = substr(line, length(key) + 2)
+        if ((val ~ /^".*"$/) || (val ~ /^'\''.*'\''$/)) val = substr(val, 2, length(val) - 2)
+        if (val == "" || val ~ /^__OWNER_/ || length(val) < 4) continue
+        if (key ~ secret_re) {
+          secret_count++
+          secrets[secret_count] = val
+          if ((key == "DATABASE_URL" || key == "REDIS_URL") && val ~ /\/\/[^:@\/]+:[^@]+@/) {
+            tmp = val
+            sub(/^[^\/]*\/\//, "", tmp)
+            split(tmp, urlparts, "@")
+            if (length(urlparts) > 1) {
+              cred = urlparts[1]
+              sub(/^[^:]*:/, "", cred)
+              if (length(cred) >= 4) {
+                secret_count++
+                secrets[secret_count] = cred
+              }
+            }
+          }
+        }
+      }
+      close(envfile)
+    }
+    function redact_literal(s, v, token, pos, len) {
+      len = length(v)
+      if (len == 0) return s
+      while ((pos = index(s, v)) > 0) {
+        s = substr(s, 1, pos - 1) token substr(s, pos + len)
+      }
+      return s
+    }
+    {
+      line = $0
+      gsub(/\r/, "", line)
+      gsub(/[\001-\010\013\014\016-\037\177]/, "", line)
+      for (i = 1; i <= secret_count; i++) {
+        line = redact_literal(line, secrets[i], "[REDACTED]")
+      }
+      gsub(/[Bb]earer[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
+      gsub(/[Bb]asic[[:space:]]+[A-Za-z0-9._~+\/-]+/, "[REDACTED_AUTH]", line)
+      gsub(/https?:\/\/[^\/[:space:]@]+@/, "https://[REDACTED]@", line)
+      gsub(/"(content|text|embedding|embeddings|chunk_text|document_content|title|phone|msisdn|session_id|sessionId|jid|message_body|body)"[[:space:]]*:[[:space:]]*"[^"]*"/, "\"[REDACTED_FIELD]\"", line)
+      gsub(/([Pp]assword|[Pp]asswd|[Aa]pi[_-]?[Kk]ey|[Ss]ecret|[Tt]oken|[Aa]uthorization|[Xx]-[Aa]pi-[Kk]ey)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED]", line)
+      gsub(/([Cc]ontent|[Tt]ext|[Ee]mbedding[s]?|[Cc]hunk|[Pp]hone|[Mm]sisdn|[Ss]ession_?[Ii]d|[Jj]id|[Bb]ody)[[:space:]"]*[:=][[:space:]"]*[^[:space:],}]+/, "[REDACTED_FIELD]", line)
+      if (length(line) > maxline) {
+        line = substr(line, 1, maxline - 8) "...[cut]"
+      }
+      print line
+    }
+  '
+}
+
+emit_bounded_diagnostics() {
+  local file="$1" max_bytes="${2:-16384}" marker=$'\n... [diagnostics truncated]\n'
+  local size limit
+  size="$(wc -c < "$file" 2>/dev/null || echo 0)"
+  if [ "$size" -le "$max_bytes" ]; then
+    cat "$file"
+  else
+    limit=$((max_bytes - ${#marker}))
+    [ "$limit" -gt 0 ] || limit=0
+    head -c "$limit" "$file"
+    printf '%s' "$marker"
+  fi
+}
+
+emit_redacted_bounded_diagnostics() {
+  local env_file="$1" raw_file="$2" scratch="$3" max_line="$4" max_bytes="$5" final
+  final="$(mktemp "${scratch%/}/deploy-diag-final.XXXXXX" 2>/dev/null)" || {
+    echo "deploy_failure_diagnostics=scratch_unavailable"
+    return 0
+  }
+  chmod 600 "$final"
+  redact_diagnostics_stream "$env_file" "$max_line" < "$raw_file" > "$final"
+  emit_bounded_diagnostics "$final" "$max_bytes"
+  rm -f "$final"
+}
+
+capture_failed_release_diagnostics() {
+  local deploy_dir="$1" env_file="$2" candidate_sha="$3" scratch="${4:-/tmp}"
+  local project ids inspect_json selected count
+  local max_containers=6 max_logs=12 max_line=240 max_bytes=16384
+  local raw_out log_raw log_red status cid svc name
+  : "$deploy_dir"
+
+  raw_out="$(mktemp "${scratch%/}/deploy-diag-raw.XXXXXX" 2>/dev/null)" || {
+    echo "deploy_failure_diagnostics=scratch_unavailable"
+    return 0
+  }
+  chmod 600 "$raw_out"
+  printf 'deploy_failure_diagnostics_begin=1\n' >> "$raw_out"
+  printf 'deploy_failure_diagnostics_candidate_sha=%s\n' "$candidate_sha" >> "$raw_out"
+
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "deploy_failure_diagnostics=docker_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out"
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "deploy_failure_diagnostics=jq_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out"
+    return 0
+  fi
+  project="$(env_value "$env_file" PRODUCTION_PROJECT 2>/dev/null || true)"
+  if [[ ! "$project" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+    echo "deploy_failure_diagnostics=project_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out"
+    return 0
+  fi
+
+  log_raw="$(mktemp "${scratch%/}/deploy-diag-log.XXXXXX" 2>/dev/null)" || {
+    echo "deploy_failure_diagnostics=scratch_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out"
+    return 0
+  }
+  log_red="$(mktemp "${scratch%/}/deploy-diag-logred.XXXXXX" 2>/dev/null)" || {
+    rm -f "$log_raw"
+    echo "deploy_failure_diagnostics=scratch_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out"
+    return 0
+  }
+  chmod 600 "$log_raw" "$log_red"
+
+  if ! ids="$(timeout 3s docker ps --all --quiet --filter "label=com.docker.compose.project=$project" 2>/dev/null)"; then
+    echo "deploy_failure_diagnostics=ps_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out" "$log_raw" "$log_red"
+    return 0
+  fi
+  ids="$(printf '%s\n' "$ids" | awk '/^[0-9a-f]{12,64}$/ { if (n < 64) print; n++ }')"
+  if [ -z "$ids" ]; then
+    echo "deploy_failure_diagnostics=no_containers project=$project" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out" "$log_raw" "$log_red"
+    return 0
+  fi
+
+  # shellcheck disable=SC2086
+  inspect_json="$(timeout 3s docker inspect $ids 2>/dev/null)" || inspect_json=""
+  if [ -z "$inspect_json" ]; then
+    echo "deploy_failure_diagnostics=inspect_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out" "$log_raw" "$log_red"
+    return 0
+  fi
+  selected="$(printf '%s' "$inspect_json" | jq -c --arg project "$project" --argjson max "$max_containers" '
+    [ .[] | select((.Config.Labels["com.docker.compose.project"] // "") == $project) |
+      {
+        id: (.Id // ""),
+        name: ((.Name // "") | ltrimstr("/")),
+        service: (.Config.Labels["com.docker.compose.service"] // "unknown"),
+        status: (.State.Status // "unknown"),
+        exit_code: (.State.ExitCode // 0),
+        oom_killed: (.State.OOMKilled // false),
+        restart_count: (.RestartCount // 0),
+        health: (.State.Health.Status // "none"),
+        failing_streak: (.State.Health.FailingStreak // 0),
+        error: (.State.Error // ""),
+        health_output: ((.State.Health.Log // []) | if length > 0 then (.[-1].Output // "") else "" end)
+      }
+      | select((.status == "restarting") or (.status == "dead") or
+               ((.status == "exited") and (.exit_code != 0)) or
+               (.health == "unhealthy") or (.oom_killed == true) or (.restart_count > 0))
+    ] | sort_by(.service, .name) | .[:$max]
+  ' 2>/dev/null)" || selected=""
+  if [ -z "$selected" ]; then
+    echo "deploy_failure_diagnostics=inspect_parse_unavailable" >> "$raw_out"
+    emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+    rm -f "$raw_out" "$log_raw" "$log_red"
+    return 0
+  fi
+
+  count="$(printf '%s' "$selected" | jq 'length' 2>/dev/null || echo 0)"
+  {
+    echo "deploy_failure_diagnostics=available"
+    echo "deploy_failure_diagnostics_selected=$count"
+    if [ "$count" -gt 0 ]; then
+      printf '%s' "$selected" | jq -r '.[] |
+        "deploy_failure_container service=\(.service) name=\(.name) state=\(.status) exit_code=\(.exit_code) oom_killed=\(.oom_killed) restart_count=\(.restart_count) health=\(.health) failing_streak=\(.failing_streak) error=\(.error | gsub("[\r\n\t]+";" ")) health_last_output=\(.health_output | gsub("[\r\n\t]+";" "))"'
+    fi
+  } | redact_diagnostics_stream "$env_file" "$max_line" >> "$raw_out"
+
+  if [ "$count" -gt 0 ]; then
+    while IFS=$'\t' read -r cid svc name; do
+      [ -n "$cid" ] || continue
+      printf 'deploy_failure_logs_begin service=%s container=%s lines_max=%s\n' "$svc" "$name" "$max_logs" >> "$raw_out"
+      if timeout 2s docker logs --timestamps --tail "$max_logs" "$cid" > "$log_raw" 2>&1; then
+        printf 'deploy_failure_logs_status=ok service=%s\n' "$svc" >> "$raw_out"
+      else
+        status=$?
+        printf 'deploy_failure_logs_status=unavailable_%s service=%s\n' "$status" "$svc" >> "$raw_out"
+      fi
+      redact_diagnostics_stream "$env_file" "$max_line" < "$log_raw" > "$log_red"
+      head -n "$max_logs" "$log_red" >> "$raw_out"
+      printf 'deploy_failure_logs_end service=%s\n' "$svc" >> "$raw_out"
+    done < <(printf '%s' "$selected" | jq -r '.[] | [.id, .service, .name] | @tsv')
+  fi
+
+  echo "deploy_failure_diagnostics_end=1" >> "$raw_out"
+  emit_redacted_bounded_diagnostics "$env_file" "$raw_out" "$scratch" "$max_line" "$max_bytes"
+  rm -f "$raw_out" "$log_raw" "$log_red"
+}
+
+# Run capture in a child with a hard timeout. Diagnostics are always
+# best-effort: failures/timeouts return success so automatic rollback proceeds.
+run_release_failure_diagnostics() {
+  local deploy_dir="$1" env_file="$2" candidate_sha="$3" scratch="$4"
+  local timeout_seconds="${RELEASE_FAILURE_DIAGNOSTICS_TIMEOUT_SECONDS:-5}" rc=0 out final
+  [[ "$timeout_seconds" =~ ^[0-9]+$ ]] && [ "$timeout_seconds" -ge 1 ] && [ "$timeout_seconds" -le 30 ] \
+    || timeout_seconds=5
+  command -v timeout >/dev/null 2>&1 || {
+    echo "deploy_failure_diagnostics=timeout_unavailable"
+    return 0
+  }
+  out="$(mktemp "${scratch%/}/deploy-diag-run.XXXXXX" 2>/dev/null)" || {
+    echo "deploy_failure_diagnostics=scratch_unavailable"
+    return 0
+  }
+  timeout --kill-after=1s "$timeout_seconds" bash -c '
+    set -u
+    source "$1"
+    shift
+    capture_failed_release_diagnostics "$@" || true
+  ' _ "$PRODUCTION_COMMON_FILE" "$deploy_dir" "$env_file" "$candidate_sha" "$scratch" >"$out" 2>&1 || rc=$?
+
+  if [ -s "$out" ] || [ "$rc" -ne 0 ]; then
+    final="$(mktemp "${scratch%/}/deploy-diag-report.XXXXXX" 2>/dev/null)" || final=""
+    if [ -n "$final" ]; then
+      {
+        [ "$rc" -eq 0 ] || echo "deploy_failure_diagnostics=timeout_or_failed rc=$rc"
+        [ ! -s "$out" ] || cat "$out"
+      } | redact_diagnostics_stream "$env_file" 240 > "$final"
+      emit_bounded_diagnostics "$final" 16384
+      rm -f "$final"
+    else
+      echo "deploy_failure_diagnostics=scratch_unavailable"
+    fi
+  else
+    echo "deploy_failure_diagnostics=empty"
+  fi
+  rm -f "$out"
+  return 0
+}
+
+# Preserve the original failure signal, capture diagnostics before rollback,
+# then attempt the existing automatic rollback to current.env.
+handle_candidate_release_failure() {
+  local deploy_dir="$1" base_env="$2" target_sha="$3" merged="$4" scratch="$5" current="$6" prior_merged="$7"
+  echo "deploy_failed_candidate_sha=$target_sha" >&2
+  run_release_failure_diagnostics "$deploy_dir" "$merged" "$target_sha" "$scratch" || true
+  if [ -f "$current" ]; then
+    echo "automatic_rollback_starting=current.env" >&2
+    local prior_sha
+    prior_sha="$(env_value "$current" RELEASE_CANDIDATE_SHA || true)"
+    if apply_release "$deploy_dir" "$base_env" "$current" "$prior_merged"; then
+      echo "automatic_rollback_succeeded_candidate_sha=$prior_sha" >&2
+    else
+      echo "automatic_rollback_failed_candidate_sha=$prior_sha" >&2
+    fi
+  else
+    echo "automatic_rollback_unavailable=no_previous_release" >&2
+  fi
 }
 
 prepare_deploy_paths() {

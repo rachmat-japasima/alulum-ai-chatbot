@@ -58,19 +58,11 @@ MERGED="$WORK/new.env"
 PRIOR_MERGED="$WORK/prior.env"
 
 # Apply the exact new manifest. Keep current/previous unchanged until success.
+# Capture bounded redacted diagnostics before automatic rollback replaces the
+# failed candidate containers; diagnostics failure must never block rollback.
 if ! apply_release "$DEPLOY_DIR" "$BASE_ENV" "$RELEASE_FILE" "$MERGED"; then
-  echo "deploy_failed_candidate_sha=$TARGET_SHA" >&2
-  if [[ -f "$CURRENT" ]]; then
-    echo "automatic_rollback_starting=current.env" >&2
-    PRIOR_SHA="$(env_value "$CURRENT" RELEASE_CANDIDATE_SHA || true)"
-    if apply_release "$DEPLOY_DIR" "$BASE_ENV" "$CURRENT" "$PRIOR_MERGED"; then
-      echo "automatic_rollback_succeeded_candidate_sha=$PRIOR_SHA" >&2
-    else
-      echo "automatic_rollback_failed_candidate_sha=$PRIOR_SHA" >&2
-    fi
-  else
-    echo "automatic_rollback_unavailable=no_previous_release" >&2
-  fi
+  handle_candidate_release_failure \
+    "$DEPLOY_DIR" "$BASE_ENV" "$TARGET_SHA" "$MERGED" "$WORK" "$CURRENT" "$PRIOR_MERGED"
   exit 1
 fi
 
