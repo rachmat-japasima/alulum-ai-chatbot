@@ -297,7 +297,7 @@ for name in \
   BACKUP_BASE_ENV_FILE BACKUP_RELEASE_MANIFEST; do
   grep -Eq "^${name}=" "$BACKUP_ENV_EXAMPLE" || fail "backup.env.example is missing $name"
 done
-if grep -Fq 'scripts/backup' "$RELEASE_WORKFLOW"; then
+if grep -Eq '^[[:space:]]*[^#[:space:]].*scripts/backup' "$RELEASE_WORKFLOW"; then
   fail "production release workflow must not install or upload root-owned scripts/backup"
 fi
 for required in 'scripts/deploy/production-common.sh' 'scripts/observability/.'; do
