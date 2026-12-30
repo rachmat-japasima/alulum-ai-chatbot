@@ -156,7 +156,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Enabled worker loop has no successful cycle
-          description: "Worker {{ $labels.worker }} is enabled but has not recorded a successful cycle for more than 10m. Embedding rules only fire when enabled; Gate 3A remains parked FTS-only."
+          description: "Worker {{ $labels.worker }} is enabled but has not recorded a successful cycle for more than 10m. Embedding rules only fire when KNOWLEDGE_EMBEDDING_ENABLED enables the worker; default false keeps retrieval FTS-only."
 
       - alert: AlulumWorkerErrorsIncreasing
         expr: rate(alulum_worker_errors_total[15m]) > 0 and on(worker) alulum_worker_enabled == 1
@@ -312,7 +312,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Knowledge items need attention
-          description: "{{ $value }} knowledge item(s) are in an attention state; inspect admin read surface. Gate 3A remains FTS-only."
+          description: "{{ $value }} knowledge item(s) are in an attention state; inspect admin read surface."
 
   - name: alulum-gate6-backup
     rules:
@@ -470,14 +470,3 @@ groups:
         annotations:
           summary: WAHA last observation is older than its stale threshold
           description: "Observed timestamp age exceeds alulum_waha_stale_after_seconds (default 120s) for 5m; verify monitoring/WAHA observation freshness."
-
-      - alert: AlulumEmbeddingConfiguredUnexpectedly
-        expr: alulum_embedding_enabled == 1
-        for: 5m
-        labels:
-          severity: warning
-          service: knowledge
-          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
-        annotations:
-          summary: Embedding enabled outside Gate 3A park
-          description: "alulum_embedding_enabled reports the configured KNOWLEDGE_EMBEDDING_ENABLED flag; 1 while Gate 3A is parked FTS-only (e5508) means the flag was accidentally enabled outside the parked production setting. Verify owner decision and provider/embedding flags immediately."

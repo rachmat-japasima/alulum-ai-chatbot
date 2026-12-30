@@ -18,8 +18,9 @@ owner inputs, and activation procedure.
 - Keep observability internal-only with no public monitor ports and keep
   non-authoritative dependencies (Redis) from blocking auth-first
   startup/readiness. `alertmanager` and `blackbox-exporter` get an explicit
-  outbound `egress` network, and `api`/`knowledge-worker` join `egress` for R2
-  knowledge object storage (see `deployments/production/README.md`).
+  outbound `egress` network; `api`/`knowledge-worker` join `egress` for R2
+  knowledge object storage and `knowledge-embedding-worker` joins it for
+  provider embedding calls when enabled (see `deployments/production/README.md`).
 - Support recovery from container/VPS restart, backup failure, dirty migration,
   and prior-image rollback with owner approval.
 
@@ -64,10 +65,11 @@ owner inputs, and activation procedure.
   `backend` stays `internal: true`. Alertmanager (outbound SMTP) and
   blackbox-exporter (host-gateway TLS probe route) join a dedicated
   non-internal `egress` bridge, as do `api` and `knowledge-worker` for R2
-  knowledge object storage; Postgres, Redis, `migrate`, `auth-migrate`,
-  `knowledge-embedding-worker`, `whatsapp-worker`, ADK, WAHA, and
-  node-exporter do not join `egress`, and blackbox does not join the public
-  `edge` network. Caddy denies public `/internal` and `/internal/*`.
+  knowledge object storage and `knowledge-embedding-worker` for provider
+  embedding calls; Postgres, Redis, `migrate`, `auth-migrate`,
+  `whatsapp-worker`, ADK, WAHA, and node-exporter do not join `egress`, and
+  blackbox does not join the public `edge` network. Caddy denies public
+  `/internal` and `/internal/*`.
 
 ## 3. Structured logging and redaction
 
@@ -103,9 +105,10 @@ sink or trace export is configured.
   counts/dead-letters/expired leases/oldest age, agent run counts/failures/
   timeouts/active age, knowledge attention count/age, and
   `alulum_embedding_enabled` (reports the configured
-  `KNOWLEDGE_EMBEDDING_ENABLED` flag; production keeps it `false` with empty
-  provider keys so parked retrieval remains FTS-only; an accidental `1` is an
-  unparked configuration that fires the guardrail and must be reverted).
+  `KNOWLEDGE_EMBEDDING_ENABLED` flag; default `false` keeps retrieval FTS-only,
+  while an owner-approved activation sets `true` with provider credentials
+  only on `api` and `knowledge-embedding-worker`; evaluation-live and verifier
+  remain disabled in production).
   The API monitoring contract is 37 series total: seven monitoring-health series
   (`alulum_monitoring_status{status=ok|degraded|partial}` and
   `alulum_component_up{component=queues_inbound|queues_outbox|agent_runs|knowledge_attention}`)
@@ -132,8 +135,9 @@ sink or trace export is configured.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
   private backend network only (never host-published); per-worker enabled,
   last success timestamp, cycles/errors counters, and last batch items for
-  knowledge, embedding (dark/parked), WhatsApp inbound, WhatsApp outbox, and
-  WhatsApp session status (`whatsapp-worker-status`).
+  knowledge, embedding (enabled by `KNOWLEDGE_EMBEDDING_ENABLED`; default
+  false), WhatsApp inbound, WhatsApp outbox, and WhatsApp session status
+  (`whatsapp-worker-status`).
 - **Infrastructure:** node-exporter host CPU/memory/disk/filesystem metrics plus
   textfile metrics from WS5 backup hook/wrapper (`alulum_backup_failed`,
   `alulum_backup_last_success_timestamp_seconds`,
@@ -239,13 +243,11 @@ Accepted threshold baseline:
   warning / <8% critical.
 - Public TLS probe failure (`probe_success{job="blackbox_tls_expiry"} == 0`)
   for 5m critical; certificate expiry <21 days warning / <7 days critical.
-- Embedding guardrail warning for `alulum_embedding_enabled=1` for 5m:
-  `alulum_embedding_enabled` reports the configured
-  `KNOWLEDGE_EMBEDDING_ENABLED` flag. Production keeps the flag `false` and
-  provider keys empty, so parked retrieval remains FTS-only under e5508 with no
-  authorized provider/evaluation calls. An accidental `1` must be treated as an
-  unparked configuration (API retrieval enters the hybrid path), fires the
-  warning, and must be reverted.
+- Embedding worker alerting follows the generic enabled-worker loop/error
+  rules (`alulum_worker_enabled == 1`); default `KNOWLEDGE_EMBEDDING_ENABLED=false`
+  keeps the worker idle and FTS-only. After an owner-approved activation, the
+  loop/error alerts apply and `alulum_embedding_enabled` reports `1`; the old
+  parked-state guardrail warning is removed.
 
 The full table and operator actions are in `OBSERVABILITY.md`; runbooks cover
 readiness/Redis degraded, backup failure/restore, worker loop/target down,
@@ -317,8 +319,8 @@ Track provider/model usage only from non-secret aggregate metrics/logs where the
 application exposes them; do not assume token/cost fields are always available
 and do not send prompts/message content to an external cost service. Mark any
 cost estimate as an estimate and record its pricing configuration. Provider
-calls and cost dashboards remain owner-controlled; Gate 3A embedding provider
-calls are parked under e5508.
+calls and cost dashboards remain owner-controlled; production embedding calls
+remain off by default and only become active after an owner-approved activation.
 
 Gate 3A iteration 3 (owner `e5879`) adds a dark/default-off verification-mode
 observability surface: metadata-only counters/logs for provider, model, prompt

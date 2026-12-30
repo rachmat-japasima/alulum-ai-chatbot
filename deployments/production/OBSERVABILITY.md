@@ -15,11 +15,11 @@ internal `backend` network, publish no host ports, use the shared
 `x-prod-logging` json-file rotation (`max-size: 10m`, `max-file: 5`), and have
 no `build:` context. A dedicated non-internal `egress` bridge is attached to
 `alertmanager` (outbound SMTP) and `blackbox-exporter` (host-gateway TLS probe
-path); `api` and `knowledge-worker` also join `egress` for R2 knowledge
-object storage (see `README.md`), and `backend` stays `internal: true`.
-Postgres, Redis, `migrate`, `auth-migrate`, `knowledge-embedding-worker`,
-`whatsapp-worker`, ADK/agent-runtime, WAHA, Prometheus, and node-exporter are
-not on `egress`:
+path); `api` and `knowledge-worker` join `egress` for R2 knowledge object
+storage, and `knowledge-embedding-worker` joins `egress` for provider
+embedding calls when enabled (see `README.md`); `backend` stays `internal:
+true`. Postgres, Redis, `migrate`, `auth-migrate`, `whatsapp-worker`,
+ADK/agent-runtime, WAHA, Prometheus, and node-exporter are not on `egress`:
 
 | Service | Image variable | Networks | Internal endpoint | Storage |
 |---|---|---|---|---|
@@ -236,10 +236,10 @@ API `/internal/metrics` (port 8080) exports the D5 + WS6 contract including:
 `alulum_agent_runs_timed_out_24h`/`alulum_agent_runs_oldest_active_age_seconds`,
 `alulum_knowledge_attention_count`/`alulum_knowledge_oldest_attention_age_seconds`,
 and `alulum_embedding_enabled` (reports the configured
-`KNOWLEDGE_EMBEDDING_ENABLED` flag: production keeps it `false` with empty
-provider keys so parked retrieval remains FTS-only; an accidental `1` is an
-unparked configuration that enters hybrid retrieval, fires the guardrail
-warning, and must be reverted; e5508).
+`KNOWLEDGE_EMBEDDING_ENABLED` flag: default `false` keeps FTS-only retrieval,
+while an owner-approved activation sets `true` with provider credentials only
+on `api` and `knowledge-embedding-worker`; evaluation-live and verifier remain
+disabled in production).
 
 The API monitoring contract is 37 series total: 30 WS6/WS5 series plus the
 seven monitoring-health series `alulum_monitoring_status{status=ok|degraded|partial}`
@@ -276,8 +276,8 @@ Worker `/internal/metrics` (port 9090 via `METRICS_ADDR: ":9090"`) exports
 `alulum_worker_enabled{worker}`, `alulum_worker_last_success_timestamp_seconds`,
 `alulum_worker_cycles_total`, `alulum_worker_errors_total`, and
 `alulum_worker_last_batch_items` for `knowledge-worker`,
-`knowledge-embedding-worker` (dark/parked), `whatsapp-worker-inbound`, and
-`whatsapp-worker-outbox`.
+`knowledge-embedding-worker` (enabled by `KNOWLEDGE_EMBEDDING_ENABLED`; default
+false), `whatsapp-worker-inbound`, and `whatsapp-worker-outbox`.
 
 Correlation uses structured logs with `request_id` and `trace_id` propagated
 from Caddy/Next/Go through queues/ADK/WhatsApp; no external trace exporter or
@@ -307,15 +307,14 @@ defaults unless stated. `for` durations reduce transient noise.
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
 | TLS probe / expiry | `AlulumTlsProbeFailed`, `AlulumTlsCertificateExpiryWarning`, `AlulumTlsCertificateExpiryCritical` | public TLS probe failed for `5m`; earliest cert expiry `<21d` for `30m`; `<7d` for `15m` | critical / warning / critical |
 | WAHA | `AlulumWahaUnavailable`, `AlulumWahaStale` | configured + `waha_ok ==0` for `5m`; configured + `waha_stale ==1` (120s default threshold) for `5m` | critical / warning |
-| Guardrail | `AlulumEmbeddingConfiguredUnexpectedly` | configured `KNOWLEDGE_EMBEDDING_ENABLED` reports `alulum_embedding_enabled == 1` for `5m` (parked production keeps `false`/`0` with empty provider keys; accidental `1` is unparked hybrid configuration and must be reverted) | warning |
 
-Note: the worker-stalled rule is gated by
+Note: the worker-stalled and worker-error rules are gated by
 `alulum_worker_enabled == 1`; `knowledge-embedding-worker` therefore does not
-alert while Gate 3A remains parked/disabled. Embeddings/hybrid evaluation are
-owner-parked under e5508: production keeps `KNOWLEDGE_EMBEDDING_ENABLED=false`
-and empty provider keys so retrieval remains FTS-only, and no provider/evaluation
-calls are authorized. An accidental `1` is an unparked configuration (hybrid
-retrieval), fires the guardrail, and must be reverted.
+alert while `KNOWLEDGE_EMBEDDING_ENABLED=false` (the production default,
+FTS-only). When an owner-approved activation sets the flag `true`, the worker
+reports enabled and its loop/error alerts apply. Provider credentials and base
+URLs are injected only into `api` and `knowledge-embedding-worker`; evaluation
+live mode and the verifier stay disabled in production.
 
 ## Log rotation, retention, and secret-free scan
 
@@ -403,12 +402,12 @@ metric wrapper/hook without changing backup/restore behavior:
 2. Verify PostgreSQL and `METRICS_ADDR`; for knowledge storage check the
    configured storage profile (`r2`: private bucket/prefix readiness via
    read-only HEAD and no local `knowledgedata` mount; `fs`: writable local root
-   with UID/GID `65532` volume access). Do not enable Gate 3A embedding/hybrid while
-   parked; embedding metrics are dark and `alulum_embedding_enabled` reports
-   the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag (production keeps
-   `false`/`0` with empty provider keys so parked retrieval is FTS-only). An
-   accidental `1` is an unparked configuration (hybrid retrieval), fires the
-   guardrail warning, and must be reverted.
+   with UID/GID `65532` volume access). `alulum_embedding_enabled` reports
+   the configured `KNOWLEDGE_EMBEDDING_ENABLED` flag; default `false` keeps
+   FTS-only retrieval and the embedding worker idle. When an owner-approved
+   activation sets it `true`, verify the embedding worker can reach its
+   providers through the non-internal `egress` network and that its loop/errors
+   recover; evaluation-live and verifier remain disabled in production.
 3. Restart only the affected worker through approved Compose operations after
    capturing safe evidence; verify cycles/last-success timestamp advances and
    queue ages return below thresholds. No bulk requeue.

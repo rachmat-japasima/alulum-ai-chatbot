@@ -218,14 +218,16 @@ services:
       WAHA_SESSION: ${WAHA_SESSION:?set WAHA_SESSION}
       MONITORING_QUEUE_AGE_WARN_SECONDS: ${MONITORING_QUEUE_AGE_WARN_SECONDS:-300}
       MONITORING_WAHA_STALE_SECONDS: ${MONITORING_WAHA_STALE_SECONDS:-120}
-      KNOWLEDGE_EMBEDDING_ENABLED: "false"
+      KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_EVAL_LIVE: "false"
       KNOWLEDGE_EMBEDDING_VECTOR_BUDGET: 2s
       KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: 10s
       KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: "3"
       KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: 200ms
-      VOYAGE_API_KEY: ""
-      NEURALWATT_API_KEY: ""
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      VOYAGE_API_BASE_URL: ${VOYAGE_API_BASE_URL:-}
+      NEURALWATT_API_KEY: ${NEURALWATT_API_KEY:-}
+      NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-}
       <<: *prod-knowledge-env
     volumes:
       - knowledgedata:/var/lib/alulum/knowledge
@@ -290,7 +292,7 @@ services:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      KNOWLEDGE_EMBEDDING_ENABLED: "false"
+      KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_EVAL_LIVE: "false"
       KNOWLEDGE_EMBEDDING_WORKER_OWNER: production-embedding-worker
       KNOWLEDGE_EMBEDDING_BATCH: "16"
@@ -302,8 +304,10 @@ services:
       KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: 10s
       KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: "3"
       KNOWLEDGE_EMBEDDING_PROVIDER_RETRY_BASE: 200ms
-      VOYAGE_API_KEY: ""
-      NEURALWATT_API_KEY: ""
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      VOYAGE_API_BASE_URL: ${VOYAGE_API_BASE_URL:-}
+      NEURALWATT_API_KEY: ${NEURALWATT_API_KEY:-}
+      NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-}
       METRICS_ADDR: ":9090"
     depends_on:
       postgres:
@@ -318,7 +322,9 @@ services:
       start_period: 10s
     stop_grace_period: 170s
     logging: *prod-logging
-    networks: [backend]
+    # backend serves postgres/migrate; egress is the non-internal route used
+    # by provider embedding calls when KNOWLEDGE_EMBEDDING_ENABLED=true.
+    networks: [backend, egress]
 
   whatsapp-worker:
     image: ${API_IMAGE:?set API_IMAGE}
@@ -658,8 +664,9 @@ networks:
     driver: bridge
     internal: true
   # Non-internal bridge for services that need outbound internet: alertmanager
-  # (Gmail SMTP), blackbox-exporter (public TLS probe via host-gateway), and
-  # api + knowledge-worker (R2 knowledge object storage). Membership is pinned
+  # (Gmail SMTP), blackbox-exporter (public TLS probe via host-gateway),
+  # api + knowledge-worker (R2 knowledge object storage), and
+  # knowledge-embedding-worker (embedding provider API calls). Membership is pinned
   # by validate-production.sh. Never add a published port to this network.
   egress:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-egress"

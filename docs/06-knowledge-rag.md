@@ -6,6 +6,11 @@ Knowledge base menjadi sumber resmi bagi jawaban AI. Dokumen tidak boleh langsun
 
 Dokumen ini mengikat intake v1 (DLV-04) dan retrieval saat ini. Owner event `e5508` memarkir Gate 3A/DLV-06 hybrid/evaluation; owner event `e5879` menyetujui implementasi gelap Option B (semantic evidence-sufficiency verifier dan bobot RRF) yang default-nya tetap mati. Retrieval aktif tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`, tanpa panggilan provider/evaluasi lanjutan, tanpa technical PASS, dan tanpa final 62-row test. Implementasi gelap tetap disabled; aktivasi produksi/cutover hybrid, panggilan live, dan final locked test tetap diparkir/Gate 6 closed.
 
+Wiring produksi saat ini:
+- `deployments/production/docker-compose.yml` memetakan `KNOWLEDGE_EMBEDDING_ENABLED` (default `false`), `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, dan `NEURALWATT_API_BASE_URL` hanya ke `api` dan `knowledge-embedding-worker`; layanan lain tidak menerima kredensial/base URL provider.
+- `knowledge-embedding-worker` bergabung dengan jaringan `backend` dan non-internal `egress` agar panggilan provider dapat keluar host saat flag diaktifkan; healthcheck, metrics, dan shutdown budget tetap.
+- `KNOWLEDGE_EMBEDDING_EVAL_LIVE` tetap `false` dan `KNOWLEDGE_VERIFIER_ENABLED` tidak diinjeksi di produksi. Aktivasi produksi (flag `true` + backfill/profile aktif) tetap keputusan owner terpisah; sampai itu default `false` menjaga retrieval FTS-only.
+
 ## 2. Format unggahan yang didukung (v1)
 
 Format unggahan v1 hanya:
@@ -127,6 +132,8 @@ Jangan membuat physical SQL table secara dinamis untuk setiap tabel yang diungga
 ## 9. Gate 3A dan embedding (FTS-only aktif; implementasi gelap verifier disetujui owner `e5879`)
 
 > Status: owner event `e5508` memarkir Gate 3A hybrid/evaluation. Owner event `e5879` menyetujui implementasi **gelap/default-off** Option B: semantic evidence-sufficiency verifier di retrieval Go dan bobot RRF yang dapat dikonfigurasi untuk kalibrasi dev-only. Retrieval aktif tetap FTS-only dengan `KNOWLEDGE_EMBEDDING_ENABLED=false`; tidak ada panggilan provider live, tidak ada technical PASS, dan tidak ada final 62-row/locked-test run. Migration `000015` tetap diterapkan tanpa syarat sebagai dark storage dengan profile hanya berstatus seed `candidate`; worker embedding dan retrieval hybrid di-gate oleh `KNOWLEDGE_EMBEDDING_ENABLED`, `evaluate-corpus` di-gate oleh `KNOWLEDGE_EMBEDDING_EVAL_LIVE=true` dan `APP_ENV` non-produksi, dan verifier di-gate oleh `KNOWLEDGE_VERIFIER_ENABLED=false` default (dilarang `true` saat `APP_ENV=production`). Aktivasi produksi/cutover tetap menjadi gate terpisah dan Gate 6 tetap closed.
+
+> Status wiring produksi: Compose telah menyediakan wiring env-driven untuk embedding/hybrid (flag default `false`, kredensial/base URL provider hanya ke `api` dan `knowledge-embedding-worker`, worker embedding di `backend`+`egress`, `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, verifier tidak diinjeksi). Aktivasi produksi tetap gate owner terpisah; selama flag `false`, retrieval tetap FTS-only dan worker idle.
 
 Profil embedding (fixed UUID, status seed `candidate`, 1024 dimensi):
 
