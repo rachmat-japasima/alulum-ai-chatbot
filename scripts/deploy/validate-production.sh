@@ -141,6 +141,10 @@ AGENT_LLM_MODEL=dummy-model
 WAHA_API_KEY=dummy-waha-api-key
 WAHA_WEBHOOK_SECRET=dummy-waha-webhook-secret-1234567890
 WAHA_SESSION=legacy-session-dummy
+VOYAGE_API_KEY=dummy-voyage-key
+VOYAGE_API_BASE_URL=https://voyage.dummy.invalid/v1
+NEURALWATT_API_KEY=dummy-neuralwatt-key
+NEURALWATT_API_BASE_URL=https://neuralwatt.dummy.invalid/v1
 KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
@@ -176,6 +180,63 @@ chmod 600 "$R2_ENV_FILE"
 
 validate_base_env "$ENV_FILE" >/dev/null
 validate_base_env "$R2_ENV_FILE" >/dev/null
+
+# Gate 3A embedding env contract: default false (blank provider values allowed),
+# explicit true requires both provider keys and base URLs; evaluation-live and
+# verifier toggles are refused in production.
+EMBEDDING_ENABLED_ENV="$TMP/embedding-enabled.env"
+grep -Ev '^KNOWLEDGE_EMBEDDING_ENABLED=' "$ENV_FILE" > "$EMBEDDING_ENABLED_ENV"
+printf 'KNOWLEDGE_EMBEDDING_ENABLED=true\n' >> "$EMBEDDING_ENABLED_ENV"
+chmod 600 "$EMBEDDING_ENABLED_ENV"
+( validate_base_env "$EMBEDDING_ENABLED_ENV" ) >/dev/null \
+  || fail "explicit embedding activation env was rejected"
+
+EMBEDDING_DEFAULT_ENV="$TMP/embedding-default.env"
+grep -Ev '^(KNOWLEDGE_EMBEDDING_ENABLED|VOYAGE_API_KEY|VOYAGE_API_BASE_URL|NEURALWATT_API_KEY|NEURALWATT_API_BASE_URL)=' "$ENV_FILE" > "$EMBEDDING_DEFAULT_ENV"
+chmod 600 "$EMBEDDING_DEFAULT_ENV"
+( validate_base_env "$EMBEDDING_DEFAULT_ENV" ) >/dev/null \
+  || fail "embedding default-disabled env with blank provider values was rejected"
+
+check_bad_embedding_env() {
+  local name="$1" key="$2" value="$3"
+  local bad_file="$TMP/bad-embedding-${name}.env" bad_out="$TMP/bad-embedding-${name}.out"
+  grep -Ev "^${key}=" "$ENV_FILE" > "$bad_file"
+  if [ -n "$value" ]; then
+    printf '%s=%s\n' "$key" "$value" >> "$bad_file"
+  fi
+  chmod 600 "$bad_file"
+  set +e
+  ( validate_embedding_env "$bad_file" ) >"$bad_out" 2>&1
+  local bad_status=$?
+  set -e
+  if [ "$bad_status" -eq 0 ]; then
+    fail "invalid embedding configuration accepted: $name"
+  fi
+  if grep -Eq 'dummy-voyage|dummy-neuralwatt|voyage\.dummy|neuralwatt\.dummy|secret' "$bad_out"; then
+    fail "embedding validation output leaked provider values: $name"
+  fi
+}
+check_bad_embedding_env invalid_flag KNOWLEDGE_EMBEDDING_ENABLED sometimes
+check_bad_embedding_env eval_live_true KNOWLEDGE_EMBEDDING_EVAL_LIVE true
+check_bad_embedding_env verifier_true KNOWLEDGE_VERIFIER_ENABLED true
+check_bad_embedding_env placeholder_key VOYAGE_API_KEY __OWNER_VOYAGE_API_KEY__
+check_bad_embedding_env whitespace_key NEURALWATT_API_KEY 'bad key'
+check_bad_embedding_env non_http_base VOYAGE_API_BASE_URL ftp://voyage.dummy.invalid/v1
+check_bad_embedding_env credentials_base NEURALWATT_API_BASE_URL https://user:pass@neuralwatt.dummy.invalid/v1
+check_bad_embedding_env query_base VOYAGE_API_BASE_URL https://voyage.dummy.invalid/v1?x=1
+EMBEDDING_MISSING_ENABLED="$TMP/embedding-missing-enabled.env"
+grep -Ev '^(VOYAGE_API_KEY|NEURALWATT_API_KEY)=' "$EMBEDDING_ENABLED_ENV" > "$EMBEDDING_MISSING_ENABLED"
+chmod 600 "$EMBEDDING_MISSING_ENABLED"
+if ( validate_embedding_env "$EMBEDDING_MISSING_ENABLED" ) >/dev/null 2>&1; then
+  fail "embedding activation without provider keys was accepted"
+fi
+EMBEDDING_MISSING_URL="$TMP/embedding-missing-url.env"
+grep -Ev '^(VOYAGE_API_BASE_URL|NEURALWATT_API_BASE_URL)=' "$EMBEDDING_ENABLED_ENV" > "$EMBEDDING_MISSING_URL"
+chmod 600 "$EMBEDDING_MISSING_URL"
+if ( validate_embedding_env "$EMBEDDING_MISSING_URL" ) >/dev/null 2>&1; then
+  fail "embedding activation without provider base URLs was accepted"
+fi
+rm -f "$EMBEDDING_MISSING_ENABLED" "$EMBEDDING_MISSING_URL"
 
 # Legacy WAHA preservation contract: required non-secret hostname distinct from
 # PRODUCTION_HOSTNAME, plus a non-secret container name with default `waha`.
@@ -251,7 +312,9 @@ required_names=(
   AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_SESSION
   KNOWLEDGE_STORAGE_DRIVER KNOWLEDGE_R2_ENDPOINT KNOWLEDGE_R2_BUCKET \
   KNOWLEDGE_R2_PREFIX KNOWLEDGE_R2_REGION KNOWLEDGE_R2_ACCESS_KEY_ID \
-  KNOWLEDGE_R2_SECRET_ACCESS_KEY
+  KNOWLEDGE_R2_SECRET_ACCESS_KEY \
+  KNOWLEDGE_EMBEDDING_ENABLED VOYAGE_API_KEY VOYAGE_API_BASE_URL \
+  NEURALWATT_API_KEY NEURALWATT_API_BASE_URL
 )
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
@@ -455,6 +518,45 @@ docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE
 docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --env-file "$R2_ENV_FILE" config --format json > "$RENDERED_R2"
 docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --profile bootstrap --profile recovery \
   --env-file "$R2_ENV_FILE" config --quiet >/dev/null
+RENDERED_EMBEDDING_ENABLED="$TMP/compose-embedding-enabled.json"
+docker compose -f "$COMPOSE_FILE" --env-file "$EMBEDDING_ENABLED_ENV" config --format json > "$RENDERED_EMBEDDING_ENABLED"
+RENDERED_EMBEDDING_DEFAULT="$TMP/compose-embedding-default.json"
+docker compose -f "$COMPOSE_FILE" --env-file "$EMBEDDING_DEFAULT_ENV" config --format json > "$RENDERED_EMBEDDING_DEFAULT"
+jq -e '
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "true") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "true") and
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
+  (.services.api.environment.VOYAGE_API_KEY == "dummy-voyage-key") and
+  (.services.api.environment.VOYAGE_API_BASE_URL == "https://voyage.dummy.invalid/v1") and
+  (.services.api.environment.NEURALWATT_API_KEY == "dummy-neuralwatt-key") and
+  (.services.api.environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "dummy-voyage-key") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_BASE_URL == "https://voyage.dummy.invalid/v1") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "dummy-neuralwatt-key") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
+  ([.services | to_entries[] |
+    select(((.value.environment // {}) | has("VOYAGE_API_KEY")) or
+           ((.value.environment // {}) | has("VOYAGE_API_BASE_URL")) or
+           ((.value.environment // {}) | has("NEURALWATT_API_KEY")) or
+           ((.value.environment // {}) | has("NEURALWATT_API_BASE_URL"))) | .key] | sort) ==
+    ["api","knowledge-embedding-worker"]
+' "$RENDERED_EMBEDDING_ENABLED" >/dev/null \
+  || fail "explicit embedding activation render did not map only to api and knowledge-embedding-worker"
+jq -e '
+  (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
+  (.services.api.environment.VOYAGE_API_KEY == "") and
+  (.services.api.environment.VOYAGE_API_BASE_URL == "") and
+  (.services.api.environment.NEURALWATT_API_KEY == "") and
+  (.services.api.environment.NEURALWATT_API_BASE_URL == "") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_BASE_URL == "") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_BASE_URL == "") and
+  (.services["knowledge-embedding-worker"].networks | keys | sort) == ["backend","egress"]
+' "$RENDERED_EMBEDDING_DEFAULT" >/dev/null \
+  || fail "default embedding render must stay false with empty provider values and worker egress"
 
 for edge_config in "$RENDERED" "$RENDERED_R2" "$RENDERED_ALL"; do
   if ! assert_edge_network_contract "$edge_config"; then
@@ -535,14 +637,16 @@ compose_shape_jq() {
   (.services.postgres.networks | keys) == ["backend"] and
   (.services.api.networks | keys | sort) == ["backend","egress"] and
   (.services["knowledge-worker"].networks | keys | sort) == ["backend","egress"] and
+  (.services["knowledge-embedding-worker"].networks | keys | sort) == ["backend","egress"] and
   (.services.api.networks.egress == null) and
   (.services["knowledge-worker"].networks.egress == null) and
+  (.services["knowledge-embedding-worker"].networks.egress == null) and
   ([.services | to_entries[] | select(((.value.networks // {}) | has("egress"))) | .key] | sort) ==
-    ["alertmanager","api","blackbox-exporter","knowledge-worker"] and
+    ["alertmanager","api","blackbox-exporter","knowledge-embedding-worker","knowledge-worker"] and
   ([.services | to_entries[] |
     select(((.value.networks // {}) | has("egress")) | not) |
     select(((.value.networks // {}) | has("edge")) | not) | .key] | sort) ==
-    ["auth-migrate","knowledge-embedding-worker","migrate","node-exporter","postgres","prometheus","redis","whatsapp-worker"] and
+    ["auth-migrate","migrate","node-exporter","postgres","prometheus","redis","whatsapp-worker"] and
   (all(.services[]; (.image | test("@sha256:[0-9a-f]{64}$")))) and
   (all(.services[]; (has("build") | not))) and
   ([.services | keys[]] | map(select(test("seed|harness"))) | length) == 0 and
@@ -560,8 +664,11 @@ compose_shape_jq() {
    (.services.api.stop_grace_period == "20s") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
-  (.services.api.environment.VOYAGE_API_KEY == "") and
-  (.services.api.environment.NEURALWATT_API_KEY == "") and
+  (.services.api.environment.VOYAGE_API_KEY == "dummy-voyage-key") and
+  (.services.api.environment.VOYAGE_API_BASE_URL == "https://voyage.dummy.invalid/v1") and
+  (.services.api.environment.NEURALWATT_API_KEY == "dummy-neuralwatt-key") and
+  (.services.api.environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
+  (.services.api.environment | has("KNOWLEDGE_VERIFIER_ENABLED") | not) and
   (.services.api.environment | has("WAHA_API_KEY") | not) and
   (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
   (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
@@ -582,8 +689,11 @@ compose_shape_jq() {
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED == "false") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE == "false") and
   (.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS == "3") and
-  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "") and
-  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_KEY == "dummy-voyage-key") and
+  (.services["knowledge-embedding-worker"].environment.VOYAGE_API_BASE_URL == "https://voyage.dummy.invalid/v1") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_KEY == "dummy-neuralwatt-key") and
+  (.services["knowledge-embedding-worker"].environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
+  (.services["knowledge-embedding-worker"].environment | has("KNOWLEDGE_VERIFIER_ENABLED") | not) and
    ((.services["knowledge-worker"].stop_grace_period == "60s") or (.services["knowledge-worker"].stop_grace_period == "1m0s")) and
    (.services["knowledge-worker"].healthcheck.test == ["CMD", "/app/knowledge-worker", "healthcheck"]) and
    (.services["knowledge-worker"].healthcheck.timeout == "10s") and
@@ -693,8 +803,14 @@ compose_shape_jq() {
    (.services["agent-runtime"].environment.AGENT_ENVIRONMENT == "production") and
    ((.services["agent-runtime"].healthcheck.test | tostring) | contains("/health/ready")) and
    ((.services["agent-runtime"].environment | has("AGENT_CONTRACTS_DIR")) | not) and
+  ([.services | to_entries[] |
+    select(((.value.environment // {}) | has("VOYAGE_API_KEY")) or
+           ((.value.environment // {}) | has("VOYAGE_API_BASE_URL")) or
+           ((.value.environment // {}) | has("NEURALWATT_API_KEY")) or
+           ((.value.environment // {}) | has("NEURALWATT_API_BASE_URL"))) | .key] | sort) ==
+    ["api","knowledge-embedding-worker"] and
   ([.services[] | (.environment // {}) | keys[]] |
-    map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|VOYAGE_API_BASE_URL$|NEURALWATT_API_BASE_URL$)"))) |
+    map(select(test("^(AUTH_E2E_|AUTH_EMAIL_TEST_CAPTURE_PATH$|AUTH_RECOVERY_TEST_TRACE_PATH$|LOCAL_SEED_|AUTH_DEV_BEARER_TOKEN$|AUTH_DEV_USER_ID$|KNOWLEDGE_A38$|WAHA_CONTROL_TOKEN$|KNOWLEDGE_VERIFIER_|KNOWLEDGE_EMBEDDING_EVAL_ADMIN_DATABASE_URL$)"))) |
     length) == 0
 ' "$rendered" >/dev/null
 }
@@ -725,11 +841,13 @@ check_bad_network_case() {
 }
 check_bad_network_case "api missing egress network" 'del(.services.api.networks.egress)'
 check_bad_network_case "knowledge-worker missing egress network" 'del(.services["knowledge-worker"].networks.egress)'
+check_bad_network_case "embedding-worker missing egress network" 'del(.services["knowledge-embedding-worker"].networks.egress)'
 check_bad_network_case "api missing backend network" 'del(.services.api.networks.backend)'
 check_bad_network_case "knowledge-worker missing backend network" 'del(.services["knowledge-worker"].networks.backend)'
+check_bad_network_case "embedding-worker missing backend network" 'del(.services["knowledge-embedding-worker"].networks.backend)'
 check_bad_network_case "api switched to edge" '.services.api.networks = {"backend": null, "edge": {"ipv4_address": "172.30.0.9"}}'
 check_bad_network_case "unexpected postgres egress membership" '.services.postgres.networks = {"backend": null, "egress": null}'
-check_bad_network_case "unexpected embedding-worker egress membership" '.services["knowledge-embedding-worker"].networks = {"backend": null, "egress": null}'
+check_bad_network_case "embedding-worker switched to edge" '.services["knowledge-embedding-worker"].networks = {"backend": null, "edge": null}'
 check_bad_network_case "unexpected web egress membership" '.services.web.networks = {"edge": {"ipv4_address": "172.30.0.6"}, "backend": null, "egress": null}'
 check_bad_network_case "egress network made internal" '.networks.egress.internal = true'
 
@@ -740,10 +858,18 @@ check_bad_compose_case() {
   local name="$1" filter="$2"
   jq "$filter" "$RENDERED" > "$COMPOSE_NEG"
   if compose_shape_jq "$COMPOSE_NEG" fs "$FS_VOLUMES"; then
-    fail "compose shape contract accepted negative legacy WAHA case: $name"
+    fail "compose shape contract accepted negative case: $name"
   fi
-  echo "PASS: compose shape contract rejected negative legacy WAHA case: $name"
+  echo "PASS: compose shape contract rejected negative case: $name"
 }
+check_bad_compose_case "api embedding flag default changed" '.services.api.environment.KNOWLEDGE_EMBEDDING_ENABLED = "true"'
+check_bad_compose_case "worker embedding flag default changed" '.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_ENABLED = "true"'
+check_bad_compose_case "api evaluation live enabled" '.services.api.environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE = "true"'
+check_bad_compose_case "worker evaluation live enabled" '.services["knowledge-embedding-worker"].environment.KNOWLEDGE_EMBEDDING_EVAL_LIVE = "true"'
+check_bad_compose_case "provider key leaked into web" '.services.web.environment.VOYAGE_API_KEY = "leaked"'
+check_bad_compose_case "provider URL leaked into knowledge-worker" '.services["knowledge-worker"].environment.NEURALWATT_API_BASE_URL = "https://leak.invalid/v1"'
+check_bad_compose_case "provider key leaked into whatsapp-worker" '.services["whatsapp-worker"].environment.NEURALWATT_API_KEY = "leaked"'
+check_bad_compose_case "verifier flag added to api" '.services.api.environment.KNOWLEDGE_VERIFIER_ENABLED = "true"'
 check_bad_compose_case "proxy missing legacy WAHA hostname" 'del(.services.proxy.environment.WAHA_LEGACY_HOSTNAME)'
 check_bad_compose_case "legacy hostname leaked into web env" '.services.web.environment.WAHA_LEGACY_HOSTNAME = "waha.dummy.invalid"'
 check_bad_compose_case "legacy container name leaked into proxy env" '.services.proxy.environment.LEGACY_WAHA_CONTAINER = "waha"'
@@ -772,9 +898,10 @@ jq -e '
   (.networks.egress != null) and
   ((.networks.egress.internal // false) == false) and
   ([.services | to_entries[] | select(((.value.networks // {}) | has("egress"))) | .key] | sort) ==
-    ["alertmanager","api","blackbox-exporter","knowledge-worker"] and
+    ["alertmanager","api","blackbox-exporter","knowledge-embedding-worker","knowledge-worker"] and
   (.services.api.networks | keys | sort) == ["backend","egress"] and
   (.services["knowledge-worker"].networks | keys | sort) == ["backend","egress"] and
+  (.services["knowledge-embedding-worker"].networks | keys | sort) == ["backend","egress"] and
   ([.services | to_entries[] | select(.key != "proxy") |
     select(((.value.networks // {}) | has("edge")))] | any) and
   ([.services | to_entries[] | select(.key != "proxy") |
@@ -1084,7 +1211,7 @@ done
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
  echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail STARTTLS, sender/auth checks, rate/send bounds, unit tests)"
- echo "PASS: api and knowledge-worker join backend+egress for R2; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-worker; negative network cases rejected"
+ echo "PASS: api, knowledge-worker, and knowledge-embedding-worker join backend+egress; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-embedding-worker/knowledge-worker; negative network cases rejected"
   echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 50 fake-docker/curl/trap/rollback/no-nginx/detach-failure/reserved-IP/legacy-WAHA-wiring/cutover cases)"
  echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"
  echo "PASS: legacy WAHA app wiring validated (worker URL http://legacy-waha-internal:3000 on internal backend, WAHA_SESSION required, API-only webhook secret, session/key/HMAC preflight, cutover snapshot/apply/rollback, unpaired Compose WAHA retired)"

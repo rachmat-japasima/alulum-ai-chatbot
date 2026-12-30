@@ -80,10 +80,11 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    API, workers, migrations, bootstrap, recovery, and the backend side of
    web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached
    to `alertmanager` (outbound email SMTP), `blackbox-exporter` (host-gateway
-   path for the public TLS probe), and `api` + `knowledge-worker` (R2
-   knowledge object-storage probe/egress); it does not carry PostgreSQL,
-   Redis, `migrate`, `auth-migrate`, `knowledge-embedding-worker`,
-   `whatsapp-worker`, WAHA, Prometheus, or node-exporter. All observability
+   path for the public TLS probe), `api` + `knowledge-worker` (R2
+   knowledge object-storage probe/egress), and `knowledge-embedding-worker`
+   (provider embedding calls when enabled); it does not carry PostgreSQL,
+   Redis, `migrate`, `auth-migrate`, `whatsapp-worker`, WAHA, Prometheus, or
+   node-exporter. All observability
    services still publish no host ports, and no service on `backend` publishes
    a port.
  - **Trusted proxies and ingress identity:** Caddy trusts only the
@@ -118,9 +119,14 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    logs/responses contain no secrets, addresses, subjects, or bodies.
 - **No test-only production path:** the manifest has no local seed service, no
   `waha-harness`/`embedding-harness`, no `AUTH_E2E_*`, no email test capture
-  path, no `WAHA_CONTROL_TOKEN`, and no embedding provider activation. Gate 3A
-  remains dark (`KNOWLEDGE_EMBEDDING_ENABLED=false`,
-  `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, blank provider keys). `bootstrap` and
+  path, no `WAHA_CONTROL_TOKEN`, and no embedding evaluation/verifier toggles.
+  Embedding + hybrid retrieval wiring is env-driven with production default
+  `KNOWLEDGE_EMBEDDING_ENABLED=false` (FTS-only) and
+  `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`; provider credentials/base URLs
+  (`VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`,
+  `NEURALWATT_API_BASE_URL`) are injected only into `api` and
+  `knowledge-embedding-worker`. `KNOWLEDGE_VERIFIER_ENABLED` is absent.
+  Activation is a separate owner-approved operation. `bootstrap` and
   `recovery` are one-shot profiles that run the production Better Auth scripts
   only when explicitly invoked.
 - **Secrets:** owner copies `.env.example` to a root-owned runtime file outside
@@ -144,6 +150,7 @@ in GitHub repository/environment configuration:
 | Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); `AUTH_EMAIL_WEBHOOK_URL=https://<PRODUCTION_HOSTNAME>/_email/send`; `AUTH_EMAIL_WEBHOOK_SECRET` shared with the relay bearer check; `AUTH_EMAIL_FROM` must match the configured relay sender and the Gmail account; `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
+| Embedding/hybrid | `KNOWLEDGE_EMBEDDING_ENABLED`, `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, `NEURALWATT_API_BASE_URL` | Default `false` (FTS-only); set `true` only for the owner-approved activation. Provider credentials/base URLs are server-only and injected only into `api` and `knowledge-embedding-worker`, which uses `backend`+`egress` for provider calls. `KNOWLEDGE_EMBEDDING_EVAL_LIVE` remains `false`; `KNOWLEDGE_VERIFIER_ENABLED` is absent. Never commit or print provider values. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Required and placeholder-refused. `WAHA_API_KEY` must be the preserved legacy host WAHA container's API key; `WAHA_SESSION` must be its WORKING session name (no `default` fallback; for this deployment `Al-Ulum-Bot`); `WAHA_WEBHOOK_SECRET` (>=32 chars) is also written as the legacy session webhook HMAC key by `cutover-legacy-waha.sh`. No live pairing or provider call occurs until owner approval. |
 | Legacy WAHA app wiring | `WAHA_SESSION`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` | `whatsapp-worker` sends over `http://legacy-waha-internal:3000` (internal backend alias, distinct from the edge `legacy-waha` alias, no published port); `api` receives HMAC-signed `message`, `message.ack`, `session.status` webhooks at `http://api:8080/webhooks/whatsapp`. Deploy/rollback preflight fails closed unless the legacy session is `WORKING`, the key authenticates, the session's only webhook is that app endpoint with the matching HMAC (verified by hash, never printed), and both internal probes pass. `scripts/deploy/cutover-legacy-waha.sh` snapshots and rewrites the obsolete n8n webhook targets. |
 | Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). Root-only credential is injected only into `api` and `knowledge-worker`; runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. Only `api` and `knowledge-worker` receive these keys; no other service gets R2 config. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
@@ -230,8 +237,11 @@ bash scripts/deploy/validate-production.sh
  every rendered image is an immutable `@sha256:<64 hex>` reference, rejects
  build contexts and test/harness services or environment keys, checks only
  `proxy` publishes `80/443`, checks the bootstrap/recovery opt-in profiles,
- ensures `KNOWLEDGE_R2_*` values reach only `api` and `knowledge-worker`, and
- asserts `knowledgedata` is absent in `r2` config. It also runs the email-relay
+ ensures `KNOWLEDGE_R2_*` values reach only `api` and `knowledge-worker`, asserts
+ the embedding flag/provider env maps only to `api` and
+ `knowledge-embedding-worker` (default `false`, explicit `true` render,
+ `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, verifier absent, provider validation
+ fail-closed), and asserts `knowledgedata` is absent in `r2` config. It also runs the email-relay
  deterministic unit tests (auth/method/body/sender/recipient/rate/SMTP failure;
  no network) and asserts the `/_email/send` Caddy route, relay hardening, and
  no public relay port. Negative knowledge R2 config
@@ -242,8 +252,9 @@ bash scripts/deploy/validate-production.sh
  contact any production endpoint and prints no rendered secrets. The Caddy
  validator image defaults to `caddy:2-alpine` and can be overridden with
  `CADDY_VALIDATOR_IMAGE` in CI. Network membership is pinned with negative
- cases (`api`/`knowledge-worker` must be `backend`+`egress`; no other service
- may gain `egress`), the legacy WAHA env is pinned proxy-only, and
+ cases (`api`, `knowledge-worker`, and `knowledge-embedding-worker` must be
+ `backend`+`egress`; no service may gain unlisted `egress`/`edge` membership),
+ the legacy WAHA env is pinned proxy-only, and
  `scripts/deploy/test-ingress-cutover.sh` runs fake-docker/fake-systemd cutover
  tests (phase-1 failure leaves nginx serving, legacy WAHA upstream failure,
  stopped-container, or attach failure leaves nginx serving and detaches, proxy
@@ -382,7 +393,8 @@ Host ingress ownership notes:
   Retiring the legacy host WAHA and its temporary attachment is a separate
   owner-approved cutover.
 - `api` and `knowledge-worker` join the non-internal `egress` network for R2
-  object storage (they stay on `backend` for internal dependencies);
+  object storage, and `knowledge-embedding-worker` joins it for provider
+  embedding calls when enabled (all stay on `backend` for internal dependencies);
   `alertmanager` (SMTP) and `blackbox-exporter` (public TLS probe via
   host-gateway) are the only other egress members. `validate-production.sh`
   pins that membership.

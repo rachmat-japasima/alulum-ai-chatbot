@@ -294,6 +294,53 @@ validate_legacy_waha_wiring_env() {
     || fail "WAHA_WEBHOOK_SECRET must not contain whitespace"
 }
 
+validate_embedding_base_url() {
+  local name="$1" value="$2"
+  [ -z "$value" ] && return 0
+  [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
+  [[ "$value" =~ ^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$ ]] \
+    || fail "$name must be an absolute http or https URL without query, fragment, or credentials"
+}
+
+validate_embedding_secret() {
+  local name="$1" value="$2"
+  [ -z "$value" ] && return 0
+  [[ "$value" != __OWNER_* ]] || fail "$name placeholder value is refused"
+  [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
+  [[ "$value" != *$'\r'* && "$value" != *$'\n'* ]] || fail "$name must be single-line"
+}
+
+validate_embedding_env() {
+  local file="$1" enabled eval_live verifier voyage_key voyage_url nw_key nw_url
+  enabled="$(env_value "$file" KNOWLEDGE_EMBEDDING_ENABLED)"
+  [ -n "$enabled" ] || enabled=false
+  case "$enabled" in
+    true|false) ;;
+    *) fail "KNOWLEDGE_EMBEDDING_ENABLED must be true or false" ;;
+  esac
+  eval_live="$(env_value "$file" KNOWLEDGE_EMBEDDING_EVAL_LIVE)"
+  [ -z "$eval_live" ] || [ "$eval_live" = "false" ] \
+    || fail "KNOWLEDGE_EMBEDDING_EVAL_LIVE must remain false in production"
+  verifier="$(env_value "$file" KNOWLEDGE_VERIFIER_ENABLED)"
+  [ -z "$verifier" ] || [ "$verifier" = "false" ] \
+    || fail "KNOWLEDGE_VERIFIER_ENABLED must remain absent or false in production"
+
+  voyage_key="$(env_value "$file" VOYAGE_API_KEY)"
+  voyage_url="$(env_value "$file" VOYAGE_API_BASE_URL)"
+  nw_key="$(env_value "$file" NEURALWATT_API_KEY)"
+  nw_url="$(env_value "$file" NEURALWATT_API_BASE_URL)"
+  validate_embedding_secret VOYAGE_API_KEY "$voyage_key"
+  validate_embedding_base_url VOYAGE_API_BASE_URL "$voyage_url"
+  validate_embedding_secret NEURALWATT_API_KEY "$nw_key"
+  validate_embedding_base_url NEURALWATT_API_BASE_URL "$nw_url"
+  if [ "$enabled" = "true" ]; then
+    [ -n "$voyage_key" ] || fail "VOYAGE_API_KEY must be configured when KNOWLEDGE_EMBEDDING_ENABLED=true"
+    [ -n "$voyage_url" ] || fail "VOYAGE_API_BASE_URL must be configured when KNOWLEDGE_EMBEDDING_ENABLED=true"
+    [ -n "$nw_key" ] || fail "NEURALWATT_API_KEY must be configured when KNOWLEDGE_EMBEDDING_ENABLED=true"
+    [ -n "$nw_url" ] || fail "NEURALWATT_API_BASE_URL must be configured when KNOWLEDGE_EMBEDDING_ENABLED=true"
+  fi
+}
+
 validate_base_env() {
   local file="$1"
   [[ -f "$file" && -r "$file" ]] || fail "production base env file is not readable"
@@ -308,6 +355,7 @@ validate_base_env() {
   validate_legacy_waha_env "$file"
   validate_legacy_waha_wiring_env "$file"
   validate_knowledge_storage_env "$file"
+  validate_embedding_env "$file"
 }
 
 render_merged_env() {
