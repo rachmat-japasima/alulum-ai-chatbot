@@ -297,10 +297,23 @@ for name in \
   BACKUP_BASE_ENV_FILE BACKUP_RELEASE_MANIFEST; do
   grep -Eq "^${name}=" "$BACKUP_ENV_EXAMPLE" || fail "backup.env.example is missing $name"
 done
-for required in 'scripts/backup/lib.sh' 'scripts/backup/tar-inventory.py' 'scripts/backup/backup.sh'; do
+if grep -Fq 'scripts/backup' "$RELEASE_WORKFLOW"; then
+  fail "production release workflow must not install or upload root-owned scripts/backup"
+fi
+for required in 'scripts/deploy/production-common.sh' 'scripts/observability/.'; do
   grep -Fq -- "$required" "$RELEASE_WORKFLOW" \
-    || fail "production release workflow does not install backup script: $required"
+    || fail "production release workflow is missing expected upload: $required"
 done
+for doc in README.md BACKUP-RESTORE.md; do
+  grep -Fq -- 'root operator installs/updates' "$ROOT/deployments/production/$doc" \
+    || fail "$doc is missing root-owned scripts/backup manual install contract"
+  grep -Fq -- 'production-release workflow does not' "$ROOT/deployments/production/$doc" \
+    || fail "$doc is missing release workflow does-not-manage scripts/backup contract"
+done
+grep -Fq -- 'sudo install -m 700' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  || fail "BACKUP-RESTORE.md is missing root-owned scripts/backup install command"
+grep -Fq -- 'scripts/backup/test-r2-s3-signature.py' "$ROOT/deployments/production/BACKUP-RESTORE.md" \
+  || fail "BACKUP-RESTORE.md is missing root-owned test-r2-s3-signature.py install contract"
 if grep -Eq '^(BACKUP_LOCAL_DIR|BACKUP_OFFSITE_TARGET|BACKUP_OFFSITE_RSH)=' "$BACKUP_ENV_EXAMPLE"; then
   fail "backup.env.example still contains legacy local-archive/rsync keys"
 fi
@@ -1079,7 +1092,7 @@ done
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
  echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"
- echo "PASS: legacy WAHA host session backup contract validated (BACKUP_WAHA_SESSION_DIR, waha_sessions.tar.gz.enc, --waha-target-dir, workflow script install)"
+ echo "PASS: legacy WAHA host session backup contract validated (BACKUP_WAHA_SESSION_DIR, waha_sessions.tar.gz.enc, --waha-target-dir, root-owned manual install; release workflow does not manage scripts/backup)"
  echo "PASS: backup scheduling contract validated (runbook unit schedules backup-with-metrics.sh with Compose-mounted OBSERVABILITY_TEXTFILE_DIR and WS5 failure hook; direct backup.sh ExecStart forbidden)"
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
