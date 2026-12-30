@@ -197,7 +197,7 @@ sudo install -d -m 700 /owner/production/dir/scripts/backup /owner/production/di
 sudo install -m 700 \
   scripts/backup/lib.sh scripts/backup/backup.sh scripts/backup/restore.sh \
   scripts/backup/drill.sh scripts/backup/r2-s3.py scripts/backup/fake-r2-server.py \
-  scripts/backup/tar-inventory.py \
+  scripts/backup/tar-inventory.py scripts/backup/test-r2-s3-signature.py \
   /owner/production/dir/scripts/backup/
 sudo install -m 600 deployments/production/backup.env.example /etc/alulum-backup/backup.env
 sudoedit /etc/alulum-backup/backup.env
@@ -207,10 +207,13 @@ Replace every `__OWNER_*__` placeholder. The production deploy directory must
 already contain `docker-compose.yml`, `docker-compose.r2.yml`,
 `releases/current.env`, and `scripts/deploy/production-common.sh` from the
 approved release/deploy process. The protected production-release workflow
-uploads `docker-compose.r2.yml`, `scripts/deploy`, `scripts/observability`
+uploads `docker-compose.r2.yml`, `scripts/deploy`, and `scripts/observability`
 (`backup-with-metrics.sh`, `backup-metrics-lib.sh`,
-`backup-failure-hook.sh`), and `scripts/backup` (including
-`tar-inventory.py`). The mounted textfile directory
+`backup-failure-hook.sh`). The protected production-release workflow does not
+install or update root-owned `scripts/backup`;
+the root operator installs/updates those scripts with the `sudo install`
+commands above, including `tar-inventory.py` and `test-r2-s3-signature.py`.
+The mounted textfile directory
 `<deploy dir>/observability/textfile` must
 be `0755` and not group/world-writable so node-exporter (uid/gid `65534`) can
 read `alulum_backup.prom` while only the root backup operator can write it.

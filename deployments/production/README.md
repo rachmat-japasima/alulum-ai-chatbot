@@ -486,10 +486,11 @@ retired; `whatsapp-worker` resolves `http://legacy-waha-internal:3000` over the 
   container's `/app/.sessions` bind mount (`/opt/waha/sessions` on the host);
   `scripts/backup` archives it as encrypted `waha_sessions.tar.gz.enc` when
   `BACKUP_WAHA_SESSION_DIR` is configured in the root-only backup env. The
-  protected production-release workflow installs `scripts/backup` into the
-  deploy directory; clean-target restore requires a separate
-  `--waha-target-dir`. The retired Compose `wahasessiondata` volume is not a
-  backup of the legacy session and is not archived.
+  root operator installs/updates root-owned `scripts/backup` separately (the
+  protected production-release workflow does not install or modify it);
+  clean-target restore requires a separate `--waha-target-dir`. The retired
+  Compose `wahasessiondata` volume is not a backup of the legacy session and is
+  not archived.
 
 **WAHA pairing and live smoke:** first WAHA session/QR pairing, provider/LLM
 calls, email delivery, and admin browser/a11y live evidence are separate
