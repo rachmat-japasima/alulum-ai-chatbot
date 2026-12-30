@@ -81,7 +81,8 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/observability/scan-logs.sh" \
   "$ROOT/scripts/observability/test-alert.sh" \
   "$ROOT/scripts/deploy/cutover-legacy-waha.sh" \
-  "$ROOT/scripts/deploy/test-ingress-cutover.sh"; do
+  "$ROOT/scripts/deploy/test-ingress-cutover.sh" \
+  "$ROOT/scripts/deploy/test-deploy-failure-diagnostics.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"
 done
 
@@ -529,6 +530,11 @@ CUTOVER_TEST_OUT="$TMP/ingress-cutover-test.out"
 if ! bash "$ROOT/scripts/deploy/test-ingress-cutover.sh" >"$CUTOVER_TEST_OUT" 2>&1; then
   printf '%s\n' "$CUTOVER_TEST_OUT" >&2
   fail "ingress cutover tests failed"
+fi
+FAILURE_DIAG_TEST_OUT="$TMP/failure-diagnostics-test.out"
+if ! bash "$ROOT/scripts/deploy/test-deploy-failure-diagnostics.sh" >"$FAILURE_DIAG_TEST_OUT" 2>&1; then
+  printf '%s\n' "$FAILURE_DIAG_TEST_OUT" >&2
+  fail "deploy failure diagnostics tests failed"
 fi
 
 # Compose syntax and rendered shape. Never print the rendered environment.
