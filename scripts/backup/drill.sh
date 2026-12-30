@@ -29,6 +29,9 @@ BACKUP_STAGING="$DRILL_ROOT/backup-staging"
 FAIL_ARCHIVE_DIR="$DRILL_ROOT/backup-staging-fail"
 FAIL_TMP="$DRILL_ROOT/tmp-fail"
 RESTORE_TMP="$DRILL_ROOT/tmp-restore"
+WAHA_SESSION_SRC="$DRILL_ROOT/waha-sessions-src"
+WAHA_SESSION_TARGET="$DRILL_ROOT/waha-sessions-restored"
+WAHA_NONEMPTY_TARGET="$DRILL_ROOT/waha-sessions-nonempty"
 FAKE_R2_ROOT="$DRILL_ROOT/fake-r2"
 FAKE_R2_PORT_FILE="$DRILL_ROOT/fake-r2.port"
 FAKE_R2_REQUEST_LOG="$DRILL_ROOT/fake-r2.requests.log"
@@ -307,6 +310,10 @@ fi
 install -d -m 700 "$PAYLOAD/knowledge/docs/unit-1" "$PAYLOAD/agentdata" \
   "$PAYLOAD/wahasessiondata/default" "$PAYLOAD/caddy_data/certificates" \
   "$PAYLOAD/caddy_config"
+install -d -m 750 "$WAHA_SESSION_SRC/default"
+printf '{"id":"session-one","state":"paired-synthetic"}\n' > "$WAHA_SESSION_SRC/default/session.json"
+printf 'DRILL_PLAINTEXT_SENTINEL waha host state\n' > "$WAHA_SESSION_SRC/default/state.json"
+chmod 600 "$WAHA_SESSION_SRC/default/session.json" "$WAHA_SESSION_SRC/default/state.json"
 printf 'DRILL_PLAINTEXT_SENTINEL knowledge unit-1\n' > "$PAYLOAD/knowledge/docs/unit-1/a.md"
 printf '# unit index\n' > "$PAYLOAD/knowledge/docs/unit-1/index.md"
 sqlite3 "$PAYLOAD/agentdata/adk_sessions.db" <<'SQL'
@@ -404,6 +411,7 @@ BACKUP_RETENTION_DAYS=30
 BACKUP_FAILURE_HOOK=$FAILURE_HOOK
 BACKUP_COMPOSE_FILE=$SRC_DIR/docker-compose.yml
 BACKUP_ENV_FILE=$SRC_DIR/.env
+BACKUP_WAHA_SESSION_DIR=$WAHA_SESSION_SRC
 BACKUP_TOOL_IMAGE=$DRILL_TOOL_IMAGE
 BACKUP_DRILL_MODE=1
 EOF
@@ -435,6 +443,8 @@ fi
 [ -f "$R2_RUN_DIR/manifest.json.enc" ] || fail "manifest missing from R2 backup run"
 [ -f "$R2_RUN_DIR/manifest.json.enc.sha256" ] || fail "manifest checksum missing from R2 backup run"
 [ ! -e "$R2_RUN_DIR/redisdata.tar.gz.enc" ] || fail "Redis was archived despite recreate-empty policy"
+[ -f "$R2_RUN_DIR/waha_sessions.tar.gz.enc" ] || fail "WAHA session host archive missing from R2 backup run"
+[ ! -e "$R2_RUN_DIR/wahasessiondata.tar.gz.enc" ] || fail "retired Compose wahasessiondata volume was archived"
 [ "$(awk '{print $1}' "$R2_RUN_DIR/manifest.json.enc.sha256")" = \
   "$(sha256sum "$R2_RUN_DIR/manifest.json.enc" | awk '{print $1}')" ] \
   || fail "R2 manifest checksum file does not match uploaded manifest"
@@ -446,7 +456,11 @@ while IFS= read -r f; do
 done < <(find "$R2_RUN_DIR" -maxdepth 1 -type f -printf '%f\n')
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$DRILL_ROOT/backup.key" \
   -in "$R2_RUN_DIR/manifest.json.enc" > "$DRILL_ROOT/decrypted-manifest.json"
-jq -e --arg mode "$DRILL_STORAGE_MODE" '
+WAHA_SRC_OWNER="$(stat -c '%u:%g' "$WAHA_SESSION_SRC")"
+WAHA_SRC_MODE="$(stat -c '%a' "$WAHA_SESSION_SRC")"
+WAHA_SRC_BYTES="$(find "$WAHA_SESSION_SRC" -type f -exec stat -c '%s' {} + | awk '{s+=$1} END{print s+0}')"
+jq -e --arg mode "$DRILL_STORAGE_MODE" --arg owner "$WAHA_SRC_OWNER" \
+  --arg modebits "$WAHA_SRC_MODE" --argjson waha_bytes "$WAHA_SRC_BYTES" '
     .redis.included == false and
     .redis.policy == "recreate-empty-non-authoritative" and
     .knowledge_storage.driver == $mode and
@@ -458,11 +472,20 @@ jq -e --arg mode "$DRILL_STORAGE_MODE" '
     (.volumes | has("redisdata") | not) and
     ((.volumes | has("knowledgedata")) == ($mode == "fs")) and
     (.volumes | has("agentdata")) and
-    (.volumes | has("wahasessiondata")) and
+    (.volumes | has("wahasessiondata") | not) and
     (.volumes | has("caddy_data")) and
     (.volumes | has("caddy_config")) and
     .postgres.migration_version == 16 and
-    .postgres.migration_dirty == false
+    .postgres.migration_dirty == false and
+    .waha_sessions.included == true and
+    .waha_sessions.file == "waha_sessions.tar.gz.enc" and
+    .waha_sessions.owner == $owner and
+    .waha_sessions.root_mode == $modebits and
+    .waha_sessions.files == 2 and
+    .waha_sessions.bytes == $waha_bytes and
+    (.waha_sessions.tree_sha256 | test("^[0-9a-f]{64}$")) and
+    (.artifacts | map(.file) | index("waha_sessions.tar.gz.enc") != null) and
+    (.artifacts | map(.file) | index("wahasessiondata.tar.gz.enc") == null)
   ' "$DRILL_ROOT/decrypted-manifest.json" >/dev/null \
   || fail "manifest policy/volume metadata assertions failed"
 while IFS=$'\t' read -r file sha size; do
@@ -473,6 +496,30 @@ while IFS=$'\t' read -r file sha size; do
   [ "$(sha256sum "$R2_RUN_DIR/$file" | awk '{print $1}')" = "$sha" ] \
     || fail "R2 artifact checksum differs from manifest: $file"
 done < <(jq -r '.artifacts[] | [.file, .sha256, .size] | @tsv' "$DRILL_ROOT/decrypted-manifest.json")
+
+# WAHA session host configuration is mandatory and absolute; a missing or
+# relative setting must fail preflight, invoke the failure hook, and emit no
+# success marker.
+grep -v '^BACKUP_WAHA_SESSION_DIR=' "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/no-waha.env"
+chmod 600 "$DRILL_ROOT/no-waha.env"
+if BACKUP_CONFIG="$DRILL_ROOT/no-waha.env" bash "$BACKUP_SH" > "$DRILL_ROOT/no-waha.out" 2>&1; then
+  fail "backup succeeded without BACKUP_WAHA_SESSION_DIR"
+fi
+grep -Fq 'BACKUP_WAHA_SESSION_DIR is required for backup' "$DRILL_ROOT/no-waha.out" \
+  || fail "missing WAHA session directory did not fail preflight validation"
+grep -Fq 'BACKUP_FAILED operation=backup' "$DRILL_ROOT/no-waha.out" \
+  || fail "missing WAHA session directory failure did not emit BACKUP_FAILED"
+sed 's|^BACKUP_WAHA_SESSION_DIR=.*|BACKUP_WAHA_SESSION_DIR=relative/waha|' \
+  "$DRILL_ROOT/backup.env" > "$DRILL_ROOT/relative-waha.env"
+chmod 600 "$DRILL_ROOT/relative-waha.env"
+if BACKUP_CONFIG="$DRILL_ROOT/relative-waha.env" bash "$BACKUP_SH" > "$DRILL_ROOT/relative-waha.out" 2>&1; then
+  fail "backup accepted a relative BACKUP_WAHA_SESSION_DIR"
+fi
+grep -Fq 'BACKUP_WAHA_SESSION_DIR must be an absolute non-root path' "$DRILL_ROOT/relative-waha.out" \
+  || fail "relative WAHA session directory did not fail preflight validation"
+if grep -Fq 'backup_verified=1' "$DRILL_ROOT/no-waha.out" "$DRILL_ROOT/relative-waha.out"; then
+  fail "invalid WAHA session configuration emitted a success marker"
+fi
 
 # Partial backup R2 configuration (missing secret) must fail preflight before
 # contacting the fake endpoint and invoke the WS5 failure hook.
@@ -582,9 +629,49 @@ grep -Fq 'refusing in-place restore' "$DRILL_ROOT/in-place-refusal.out" \
 [ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
   || fail "refused R2 restore left downloaded temporary files behind"
 
+if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
+  TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
+  --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+  > "$DRILL_ROOT/missing-waha-target.out" 2>&1; then
+  fail "restore succeeded without --waha-target-dir for a WAHA backup"
+fi
+grep -Fq 'WAHA restore target directory is required' "$DRILL_ROOT/missing-waha-target.out" \
+  || fail "missing WAHA restore target refusal message missing"
+[ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+  || fail "refused missing-WAHA-target restore left temporary files behind"
+
+if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
+  TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
+  --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+  --waha-target-dir "$WAHA_SESSION_SRC" \
+  > "$DRILL_ROOT/waha-source-refusal.out" 2>&1; then
+  fail "restore accepted the WAHA source path as the restore target"
+fi
+grep -Fq 'refusing in-place WAHA restore target' "$DRILL_ROOT/waha-source-refusal.out" \
+  || fail "WAHA source-path restore refusal message missing"
+[ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+  || fail "refused WAHA source-path restore left temporary files behind"
+
+install -d -m 700 "$WAHA_NONEMPTY_TARGET"
+printf 'sentinel-do-not-overwrite\n' > "$WAHA_NONEMPTY_TARGET/marker"
+if CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
+  TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
+  --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+  --waha-target-dir "$WAHA_NONEMPTY_TARGET" \
+  > "$DRILL_ROOT/waha-nonempty-refusal.out" 2>&1; then
+  fail "restore accepted a non-empty WAHA restore target"
+fi
+grep -Fq 'refusing non-empty WAHA restore target' "$DRILL_ROOT/waha-nonempty-refusal.out" \
+  || fail "non-empty WAHA restore target refusal message missing"
+[ "$(cat "$WAHA_NONEMPTY_TARGET/marker")" = "sentinel-do-not-overwrite" ] \
+  || fail "non-empty WAHA target was modified before refusal"
+[ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
+  || fail "refused non-empty WAHA target restore left temporary files behind"
+
 if ! CONFIRM_RESTORE_CLEAN_TARGET=1 BACKUP_CONFIG="$DRILL_ROOT/backup.env" \
   TMPDIR="$RESTORE_TMP" bash "$RESTORE_SH" --from-r2 "$RUN_ID" \
     --compose-file "$TGT_DIR/docker-compose.yml" --env-file "$TGT_DIR/.env" \
+    --waha-target-dir "$WAHA_SESSION_TARGET" \
     > "$RESTORE_OUT" 2>&1; then
   cat "$RESTORE_OUT" >&2
   fail "restore.sh failed"
@@ -594,8 +681,16 @@ grep -Fq "restore_target_project=$TARGET_PROJECT" "$RESTORE_OUT" \
   || fail "restore reported wrong target project"
 grep -Fq "restore_knowledge_storage_driver=$DRILL_STORAGE_MODE" "$RESTORE_OUT" \
   || fail "restore reported wrong knowledge storage driver"
+grep -Fq 'restore_waha_sessions=verified' "$RESTORE_OUT" \
+  || fail "restore reported WAHA sessions not verified"
 [ -z "$(find "$RESTORE_TMP" -mindepth 1 -print -quit)" ] \
   || fail "R2 restore left downloaded temporary files behind"
+[ "$(stat -c '%u:%g' "$WAHA_SESSION_TARGET")" = "$(stat -c '%u:%g' "$WAHA_SESSION_SRC")" ] \
+  || fail "restored WAHA session root ownership differs from source"
+[ "$(stat -c '%a' "$WAHA_SESSION_TARGET")" = "$(stat -c '%a' "$WAHA_SESSION_SRC")" ] \
+  || fail "restored WAHA session root mode differs from source"
+diff -ru "$WAHA_SESSION_SRC" "$WAHA_SESSION_TARGET" >/dev/null \
+  || fail "restored WAHA session files differ from synthetic source"
 TARGET_COUNTS="$(row_counts_for "$TGT_DIR")"
 [ "$TARGET_COUNTS" = "$SOURCE_COUNTS" ] || fail "restored row counts differ from source"
 jq -e '.["public.app_items"] == 3 and .["auth.user"] == 2 and .["auth.twoFactor"] == 1' \
@@ -611,7 +706,6 @@ VERIFY_DIR="$DRILL_ROOT/restored-files"
 install -d -m 700 "$VERIFY_DIR"
 RESTORE_PAIRS=(
   "agentdata:agentdata:$TARGET_PROJECT-agentdata"
-  "wahasessiondata:wahasessiondata:$TARGET_PROJECT-wahasessiondata"
   "caddy_data:caddy_data:$TARGET_PROJECT-caddy-data"
   "caddy_config:caddy_config:$TARGET_PROJECT-caddy-config"
 )
@@ -621,6 +715,11 @@ else
   if docker volume inspect "$TARGET_PROJECT-knowledgedata" >/dev/null 2>&1; then
     fail "R2 restore target unexpectedly has a knowledgedata volume"
   fi
+fi
+if docker volume inspect "$TARGET_PROJECT-wahasessiondata" >/dev/null 2>&1; then
+  docker run --rm --network none --user 0:0 -v "$TARGET_PROJECT-wahasessiondata:/target:ro" \
+    --entrypoint sh "$DRILL_TOOL_IMAGE" -c 'test -z "$(ls -A /target)"' \
+    || fail "retired wahasessiondata volume was restored from backup unexpectedly"
 fi
 for pair in "${RESTORE_PAIRS[@]}"; do
   key="${pair%%:*}"
@@ -679,6 +778,7 @@ if [ "$DRILL_STORAGE_MODE" = "r2" ]; then
   echo "PASS: same knowledge/backup bucket failed closed before any R2 request (backup hook delivered; restore also refused)"
 fi
 echo "PASS: restore.sh downloaded from R2, refused in-place restore, and restored a clean target"
+echo "PASS: legacy WAHA host session dir backed up encrypted; restore refused source/non-empty targets and verified inventory/ownership"
 echo "PASS: PostgreSQL migration/version/row counts and auth schema kept"
 if [ "$DRILL_STORAGE_MODE" = "fs" ]; then
   echo "PASS: fs knowledge, ADK SQLite/WAL/SHM, WAHA, Caddy files/ownership kept"

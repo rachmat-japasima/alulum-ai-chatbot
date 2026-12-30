@@ -18,6 +18,7 @@ TARGET_COMPOSE_FILE=""
 TARGET_ENV_FILE=""
 TARGET_BASE_ENV=""
 TARGET_RELEASE=""
+WAHA_TARGET_DIR=""
 CONFIG_PATH="${BACKUP_CONFIG:-}"
 
 on_exit() {
@@ -39,6 +40,7 @@ while [ "$#" -gt 0 ]; do
     --env-file) TARGET_ENV_FILE="${2:-}"; shift 2 ;;
     --base-env-file) TARGET_BASE_ENV="${2:-}"; shift 2 ;;
     --release-manifest) TARGET_RELEASE="${2:-}"; shift 2 ;;
+    --waha-target-dir) WAHA_TARGET_DIR="${2:-}"; shift 2 ;;
     --config) CONFIG_PATH="${2:-}"; shift 2 ;;
     *) fail "unknown restore argument: $1" ;;
   esac
@@ -87,6 +89,23 @@ CURRENT_STEP="backup_manifest"
 MANIFEST_JSON="$(decrypt_stream "$BACKUP_DIR/manifest.json.enc")" || fail "backup manifest decryption failed"
 jq -e '.format == 1 and .run_id != "" and .source_project != "" and .postgres != null and .volumes != null and .artifacts != null' \
   >/dev/null <<<"$MANIFEST_JSON" || fail "backup manifest schema is invalid"
+WAHA_INCLUDED=false
+if jq -e 'has("waha_sessions")' >/dev/null <<<"$MANIFEST_JSON"; then
+  jq -e '
+    .waha_sessions.included == true and
+    .waha_sessions.file == "waha_sessions.tar.gz.enc" and
+    (.waha_sessions.sha256 | test("^[0-9a-f]{64}$")) and
+    (.waha_sessions.size | type == "number" and . >= 0) and
+    (.waha_sessions.source_path | type == "string" and startswith("/") and . != "/") and
+    (.waha_sessions.owner | test("^[0-9]+:[0-9]+$")) and
+    (.waha_sessions.root_mode | test("^[0-7]{3,4}$")) and
+    (.waha_sessions.files | type == "number" and . >= 0) and
+    (.waha_sessions.bytes | type == "number" and . >= 0) and
+    (.waha_sessions.tree_sha256 | test("^[0-9a-f]{64}$")) and
+    (.artifacts | any(.file == "waha_sessions.tar.gz.enc"))
+  ' >/dev/null <<<"$MANIFEST_JSON" || fail "backup manifest waha_sessions metadata is invalid"
+  WAHA_INCLUDED=true
+fi
 MANIFEST_RUN_ID="$(jq -r '.run_id' <<<"$MANIFEST_JSON")"
 [ "$MANIFEST_RUN_ID" = "$RUN_ID" ] \
   || fail "backup run id does not match manifest run_id"
@@ -120,6 +139,36 @@ case "$SOURCE_DRIVER" in fs|r2) ;; *) fail "backup manifest knowledge storage dr
   || fail "restore target knowledge storage driver does not match backup manifest"
 [[ "${CONFIRM_RESTORE_CLEAN_TARGET:-}" == "1" ]] \
   || fail "refusing restore: set CONFIRM_RESTORE_CLEAN_TARGET=1 only for a fresh clean target"
+
+if [ "$WAHA_INCLUDED" = "true" ]; then
+  [[ -n "$WAHA_TARGET_DIR" ]] \
+    || fail "WAHA restore target directory is required (--waha-target-dir)"
+  [[ "$WAHA_TARGET_DIR" == /* && "$WAHA_TARGET_DIR" != "/" ]] \
+    || fail "WAHA restore target directory must be an absolute non-root path"
+  [ ! -L "$WAHA_TARGET_DIR" ] \
+    || fail "WAHA restore target directory must not be a symlink"
+  [ -d "$(dirname "$WAHA_TARGET_DIR")" ] \
+    || fail "WAHA restore target parent directory is missing"
+  WAHA_SOURCE_PATH="$(jq -r '.waha_sessions.source_path' <<<"$MANIFEST_JSON")"
+  WAHA_SOURCE_REAL="$(realpath -m -- "$WAHA_SOURCE_PATH")" \
+    || fail "cannot resolve WAHA source path from manifest"
+  WAHA_TARGET_REAL="$(realpath -m -- "$WAHA_TARGET_DIR")" \
+    || fail "cannot resolve WAHA restore target directory"
+  [ "$WAHA_TARGET_REAL" != "$WAHA_SOURCE_REAL" ] \
+    || fail "refusing in-place WAHA restore target: target matches source path"
+  if [[ "$WAHA_TARGET_REAL" == "$WAHA_SOURCE_REAL"/* ]]; then
+    fail "refusing WAHA restore target inside source directory"
+  fi
+  if [ -e "$WAHA_TARGET_DIR" ]; then
+    [ -d "$WAHA_TARGET_DIR" ] \
+      || fail "WAHA restore target must be a directory"
+    [ -z "$(find "$WAHA_TARGET_DIR" -mindepth 1 -print -quit)" ] \
+      || fail "refusing non-empty WAHA restore target"
+  fi
+else
+  [ -z "$WAHA_TARGET_DIR" ] \
+    || fail "backup manifest does not include WAHA sessions; refusing --waha-target-dir"
+fi
 
 declare -A TARGET_VOLUME_NAMES=()
 PGDATA_VOLUME="$(compose_volume_name pgdata)" || fail "target compose must define pgdata volume"
@@ -203,8 +252,50 @@ while IFS= read -r key; do
   fi
 done <<<"$VOLUME_KEYS_TSV"
 
+WAHA_RESULT="legacy-manifest-absent"
+if [ "$WAHA_INCLUDED" = "true" ]; then
+  CURRENT_STEP="restore_waha_sessions"
+  WAHA_FILE="$(jq -r '.waha_sessions.file' <<<"$MANIFEST_JSON")"
+  [ "$WAHA_FILE" = "waha_sessions.tar.gz.enc" ] || fail "invalid WAHA session archive filename"
+  if [ ! -e "$WAHA_TARGET_DIR" ]; then
+    install -d -m 700 -- "$WAHA_TARGET_DIR" || fail "failed to create WAHA restore target directory"
+  fi
+  decrypt_stream "$BACKUP_DIR/$WAHA_FILE" \
+    | tar -xzf - --same-permissions -C "$WAHA_TARGET_DIR" \
+    || fail "WAHA session restore failed"
+  EXPECTED_WAHA_OWNER="$(jq -r '.waha_sessions.owner' <<<"$MANIFEST_JSON")"
+  EXPECTED_WAHA_MODE="$(jq -r '.waha_sessions.root_mode' <<<"$MANIFEST_JSON")"
+  ACTUAL_WAHA_OWNER="$(stat -c '%u:%g' "$WAHA_TARGET_DIR")" \
+    || fail "cannot read restored WAHA root ownership"
+  if [ "$ACTUAL_WAHA_OWNER" != "$EXPECTED_WAHA_OWNER" ]; then
+    chown "$EXPECTED_WAHA_OWNER" "$WAHA_TARGET_DIR" \
+      || fail "failed to restore WAHA root ownership"
+  fi
+  ACTUAL_WAHA_MODE="$(stat -c '%a' "$WAHA_TARGET_DIR")" \
+    || fail "cannot read restored WAHA root mode"
+  if [ "$ACTUAL_WAHA_MODE" != "$EXPECTED_WAHA_MODE" ]; then
+    chmod "0$EXPECTED_WAHA_MODE" "$WAHA_TARGET_DIR" \
+      || fail "failed to restore WAHA root mode"
+  fi
+  CURRENT_STEP="verify_waha_sessions"
+  [ "$(stat -c '%u:%g' "$WAHA_TARGET_DIR")" = "$EXPECTED_WAHA_OWNER" ] \
+    || fail "restored WAHA root ownership mismatch"
+  [ "$(stat -c '%a' "$WAHA_TARGET_DIR")" = "$EXPECTED_WAHA_MODE" ] \
+    || fail "restored WAHA root mode mismatch"
+  WAHA_INVENTORY="$(python3 "$SCRIPT_DIR/tar-inventory.py" --dir "$WAHA_TARGET_DIR")" \
+    || fail "failed to inventory restored WAHA session files"
+  jq -e --argjson inv "$WAHA_INVENTORY" '
+    .waha_sessions.files == $inv.files and
+    .waha_sessions.bytes == $inv.bytes and
+    .waha_sessions.tree_sha256 == $inv.tree_sha256
+  ' >/dev/null <<<"$MANIFEST_JSON" \
+    || fail "restored WAHA session inventory differs from backup manifest"
+  WAHA_RESULT="verified"
+fi
+
 echo "restore_verified=1"
 echo "restore_target_project=$PROJECT"
 echo "restore_backup_run_id=$RUN_ID"
 echo "restore_knowledge_storage_driver=$SOURCE_DRIVER"
+echo "restore_waha_sessions=$WAHA_RESULT"
 echo "restore_redis_policy=recreate-empty-non-authoritative"

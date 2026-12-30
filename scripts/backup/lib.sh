@@ -47,7 +47,8 @@ load_backup_config() {
       BACKUP_R2_ACCESS_KEY_ID|BACKUP_R2_SECRET_ACCESS_KEY|\
       BACKUP_RETENTION_DAYS|BACKUP_FAILURE_HOOK|\
       BACKUP_COMPOSE_FILE|BACKUP_ENV_FILE|BACKUP_BASE_ENV_FILE|\
-      BACKUP_RELEASE_MANIFEST|BACKUP_TOOL_IMAGE|BACKUP_DRILL_MODE)
+      BACKUP_RELEASE_MANIFEST|BACKUP_TOOL_IMAGE|BACKUP_DRILL_MODE|\
+      BACKUP_WAHA_SESSION_DIR)
         ;;
       *) fail "backup config contains an unexpected key: $key" ;;
     esac
@@ -79,8 +80,13 @@ validate_common_config() {
   require_cmd find
   require_cmd tar
   require_cmd du
+  require_cmd realpath
   [[ -n "${BACKUP_STAGING_DIR:-}" && "$BACKUP_STAGING_DIR" == /* && "$BACKUP_STAGING_DIR" != "/" ]] \
     || fail "BACKUP_STAGING_DIR must be an absolute non-root path"
+  if [ -n "${BACKUP_WAHA_SESSION_DIR:-}" ]; then
+    [[ "$BACKUP_WAHA_SESSION_DIR" == /* && "$BACKUP_WAHA_SESSION_DIR" != "/" ]] \
+      || fail "BACKUP_WAHA_SESSION_DIR must be an absolute non-root path"
+  fi
   BACKUP_STAGING_MAX_BYTES="${BACKUP_STAGING_MAX_BYTES:-2147483648}"
   [[ "$BACKUP_STAGING_MAX_BYTES" =~ ^[0-9]+$ ]] && [ "$BACKUP_STAGING_MAX_BYTES" -ge 1048576 ] \
     || fail "BACKUP_STAGING_MAX_BYTES must be an integer of at least 1 MiB"
@@ -100,8 +106,20 @@ validate_common_config() {
   validate_backup_r2_config
 }
 
+validate_waha_session_source_dir() {
+  [[ -n "${BACKUP_WAHA_SESSION_DIR:-}" ]] \
+    || fail "BACKUP_WAHA_SESSION_DIR is required for backup"
+  [[ "$BACKUP_WAHA_SESSION_DIR" == /* && "$BACKUP_WAHA_SESSION_DIR" != "/" ]] \
+    || fail "BACKUP_WAHA_SESSION_DIR must be an absolute non-root path"
+  [[ -d "$BACKUP_WAHA_SESSION_DIR" && ! -L "$BACKUP_WAHA_SESSION_DIR" ]] \
+    || fail "BACKUP_WAHA_SESSION_DIR must be an existing non-symlink directory"
+  realpath -e -- "$BACKUP_WAHA_SESSION_DIR" >/dev/null 2>&1 \
+    || fail "BACKUP_WAHA_SESSION_DIR cannot be resolved"
+}
+
 validate_backup_config() {
   validate_common_config
+  validate_waha_session_source_dir
   install -d -m 700 "$BACKUP_STAGING_DIR"
   [[ -n "${BACKUP_COMPOSE_FILE:-}" ]] || fail "BACKUP_COMPOSE_FILE is required"
 }

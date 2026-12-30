@@ -180,9 +180,13 @@ in GitHub repository/environment configuration:
    scripts, Redis policy, R2 immutable-key/checksum/no-versioning contract,
    owner inputs, and local fake-R2 drill. `pgdata` and `agentdata` are always
    backed up; `knowledgedata` is included only in `fs` mode and absent in `r2`
-   mode. The retired Compose `wahasessiondata` volume is no longer part of the
-   backup scope; the legacy host WAHA session bind mount is an open gap (see
-   the legacy WAHA wiring section and `BACKUP-RESTORE.md`).
+   mode. The legacy host WAHA session bind directory
+   (`BACKUP_WAHA_SESSION_DIR`, production `/opt/waha/sessions`) is always
+   archived as encrypted `waha_sessions.tar.gz.enc` with safe manifest
+   inventory/ownership metadata; clean-target restore uses a separate
+   `--waha-target-dir` and refuses source/in-place/non-empty targets. The
+   retired Compose `wahasessiondata` volume is not treated as legacy WAHA
+   session backup.
 
    **R2 free-tier envelope (owner constraint):** 10 GB-month total storage
    across buckets, 1M Class A operations/month, 10M Class B operations/month,
@@ -466,12 +470,14 @@ retired; `whatsapp-worker` resolves `http://legacy-waha-internal:3000` over the 
    app events, no duplicate reply from n8n targets, and the retired Compose
    WAHA container is absent. Do not delete the host legacy WAHA session bind
    mount or the retired `wahasessiondata` volume.
-- **Backup gap (must be resolved before Gate 6 close):** the legacy WAHA
-  session lives in the host container's `/app/.sessions` bind mount, which is
-  not in the `scripts/backup` scope (backup no longer archives the retired
-  Compose `wahasessiondata` volume either). Keep the existing owner
-  snapshot/escrow until the WS2 backup contract covers the legacy bind mount
-  and the restore drill is re-run; do not delete either volume.
+- **Legacy WAHA backup coverage:** the legacy WAHA session lives in the host
+  container's `/app/.sessions` bind mount (`/opt/waha/sessions` on the host);
+  `scripts/backup` archives it as encrypted `waha_sessions.tar.gz.enc` when
+  `BACKUP_WAHA_SESSION_DIR` is configured in the root-only backup env. The
+  protected production-release workflow installs `scripts/backup` into the
+  deploy directory; clean-target restore requires a separate
+  `--waha-target-dir`. The retired Compose `wahasessiondata` volume is not a
+  backup of the legacy session and is not archived.
 
 **WAHA pairing and live smoke:** first WAHA session/QR pairing, provider/LLM
 calls, email delivery, and admin browser/a11y live evidence are separate
