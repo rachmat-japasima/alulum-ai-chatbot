@@ -205,11 +205,20 @@ export function AppShell({
               className="flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
               aria-label="Al-Ulum, ke Ringkasan"
             >
-              <BrandLogo
-                variant="horizontal"
-                className="h-8 w-auto"
-                priority
-              />
+              <span className="sm:hidden">
+                <BrandLogo
+                  variant="emblem"
+                  className="size-8"
+                  priority
+                />
+              </span>
+              <span className="hidden sm:block">
+                <BrandLogo
+                  variant="horizontal"
+                  className="h-8 w-auto"
+                  priority
+                />
+              </span>
             </Link>
             {session.dev ? (
               <Badge variant="warning">Mode pengembangan</Badge>
@@ -223,7 +232,7 @@ export function AppShell({
               className="flex items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-3"
             >
               <span className="sr-only">Buka profil</span>
-              <span className="hidden text-right sm:block">
+              <span className="hidden text-right lg:block">
                 <span className="block text-sm font-medium leading-tight">
                   {session.user.name}
                 </span>
@@ -246,7 +255,7 @@ export function AppShell({
                 aria-label="Keluar"
               >
                 <LogOut aria-hidden />
-                <span className="hidden sm:inline">Keluar</span>
+                <span className="hidden lg:inline">Keluar</span>
               </Button>
             </form>
           </div>

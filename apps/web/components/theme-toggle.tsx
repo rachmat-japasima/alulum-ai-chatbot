@@ -66,7 +66,6 @@ export function ThemeToggle({ className }: { className?: string }) {
     setResolved(nextResolved);
   }
 
-  const Icon = mounted ? ICONS[choice] : SunMoon;
   const label = themeToggleLabel(choice, resolved, mounted);
 
   return (
@@ -74,18 +73,12 @@ export function ThemeToggle({ className }: { className?: string }) {
       role="group"
       aria-label="Pilihan tema tampilan"
       className={cn(
-        "inline-flex h-11 items-center rounded-md border bg-background/60 p-0.5",
+        "inline-flex h-12 shrink-0 items-center rounded-md border bg-background/60 p-0.5",
         className,
       )}
     >
       <span className="sr-only" aria-live="polite">
         {label}
-      </span>
-      <span
-        aria-hidden
-        className="flex size-9 items-center justify-center text-muted-foreground"
-      >
-        <Icon className="size-4" />
       </span>
       {THEME_CHOICES.map((item) => {
         const CheckIcon = ICONS[item.value];
@@ -99,7 +92,7 @@ export function ThemeToggle({ className }: { className?: string }) {
             title={item.label}
             onClick={() => choose(item.value)}
             className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex size-11 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",

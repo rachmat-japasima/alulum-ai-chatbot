@@ -76,7 +76,16 @@ test("sidebar collapses with persisted state, tooltips on hover/focus, and acces
   const themeToggle = await source("components/theme-toggle.tsx");
   assert.match(themeToggle, /THEME_CHOICES/u);
   assert.match(themeToggle, /themeToggleLabel/u);
-  assert.match(themeToggle, /mounted \? ICONS\[choice\] : SunMoon/u);
+  assert.match(themeToggle, /inline-flex h-12 shrink-0 items-center/u);
+  assert.match(themeToggle, /flex size-11 items-center justify-center rounded-sm/u);
+  assert.equal(themeToggle.includes("<Icon"), false, "no duplicate leading theme icon");
+  assert.equal(themeToggle.includes("size-9 items-center justify-center"), false);
+  // F8/F9/F10 responsive header budget: compact logo below sm, profile/logout text only at lg+.
+  assert.match(shell, /hidden text-right lg:block/u);
+  assert.match(shell, /hidden lg:inline">Keluar/u);
+  assert.match(shell, /<span className="sm:hidden">/u);
+  assert.match(shell, /<span className="hidden sm:block">/u);
+  assert.match(shell, /variant="emblem"/u);
 });
 
 test("2FA enrollment renders a local QR and manual setup key without raw URI", async () => {
