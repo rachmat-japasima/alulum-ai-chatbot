@@ -226,6 +226,11 @@ body=two word secret
 body: two word colon secret
 password: "two word password"
 password=two word unquoted password
+message=please note: private tail
+message: visit https://example.test/private, then call me
+body=Hello, note: private detail
+body=hello } private tail
+password=prefix note: secret part
 {"password":"json password with spaces","api_key":"json api key with spaces"}
 {"error":"{\"message\":\"very private note\",\"email\":\"nested@example.test\"}"}
 EOF
@@ -238,11 +243,20 @@ body=[REDACTED_FIELD]
 body: [REDACTED_FIELD]
 password: "[REDACTED]"
 password=[REDACTED]
+message=[REDACTED_FIELD]
+message: [REDACTED_FIELD]
+body=[REDACTED_FIELD]
+body=[REDACTED_FIELD]
+password=[REDACTED]
 {"password":"[REDACTED]","api_key":"[REDACTED]"}
 {"error":"[REDACTED_FIELD]"}
 EOF
 redact_diagnostics_stream "$ENV_FILE" 240 < "$PROBE_IN" > "$PROBE_OUT"
 diff -u "$PROBE_EXPECT" "$PROBE_OUT" || fail "multi-word/nested JSON redaction probe mismatch"
+for leaked in 'private tail' 'private detail' 'secret part' 'https://example.test/private' \
+  'then call me' 'note:' '} private tail'; do
+  expect_not_contains "$PROBE_OUT" "$leaked"
+done
 echo "PASS: multi-word and nested JSON redaction probes match exact output"
 
 # Handler integration: diagnostics run before automatic rollback and rollback

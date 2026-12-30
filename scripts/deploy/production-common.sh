@@ -1664,22 +1664,21 @@ redact_diagnostics_stream() {
       }
       return len
     }
-    function unquoted_end(s, len, start,    i, j, c, tail) {
+    function unquoted_end(s, len, start,    i, j, c, tail, k) {
       i = start
       while (i <= len) {
         c = substr(s, i, 1)
-        if (c == "}") return i - 1
-        if (c == "," || c == ";") {
-          tail = substr(s, i + 1)
-          if (match(tail, /^[ \t]*("?[A-Za-z_][A-Za-z0-9_.-]*"?[ \t]*[:=])/)) return i - 1
-        }
-        if (c == " " || c == "\t") {
-          j = i
-          while (j <= len && (substr(s, j, 1) == " " || substr(s, j, 1) == "\t")) j++
+        if (c == " " || c == "\t" || c == "," || c == ";") {
+          j = i + 1
+          while (j <= len && (substr(s, j, 1) == " " || substr(s, j, 1) == "\t" || substr(s, j, 1) == "," || substr(s, j, 1) == ";")) j++
           if (j > len) return len
           tail = substr(s, j)
-          if (match(tail, /^("?[A-Za-z_][A-Za-z0-9_.-]*"?[ \t]*[:=])/)) return i - 1
-          if (substr(s, j, 1) == "}" || substr(s, j, 1) == ",") return i - 1
+          if (match(tail, /^("?[A-Za-z_][A-Za-z0-9_.-]*"?[ \t]*[:=])/)) {
+            k = substr(tail, RSTART, RLENGTH)
+            sub(/[ \t]*[:=]$/, "", k)
+            if (k ~ /^".*"$/) k = substr(k, 2, length(k) - 2)
+            if (key_kind(k) != 0) return i - 1
+          }
           i = j
           continue
         }
