@@ -130,6 +130,16 @@ sink or trace export is configured.
   `components.queues.outbox.counts.dead_lettered`,
   `components.queues.inbound.oldest_dead_letter_age_seconds`, and
   `components.queues.outbox.oldest_dead_letter_age_seconds` (`null` when none).
+  Agent-run `alulum_agent_runs_failed_24h`/`alulum_agent_runs_timed_out_24h`
+  and snapshot `components.agent_runs.last_24h.failed`/`timed_out` count only
+  unresolved terminal failures completed within the last 24 hours: a failed or
+  timed-out run is excluded when a later completed run exists in the same
+  conversation for the same non-null/non-zero `trigger_message_id`, or when a
+  later completed run references it via `retry_of_run_id`. Superseded failures
+  no longer keep `agent_runs` degraded or fire `AlulumAgentRunsFailed24h`;
+  unresolved failures/timeouts still do. Completed, cancelled, queued, running,
+  and oldest-active semantics and all metric/snapshot names and shapes remain
+  unchanged; no run history is deleted or mutated.
 - **ADK `/internal/metrics` (port 8081; Bearer `AGENT_INTERNAL_TOKEN`):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,

@@ -268,6 +268,18 @@ WS6 dead-letter gauges (additive):
   age, and 24h-window count are all `0` and the component can return non-degraded
   (assuming no other queue breach).
 
+Agent-run `alulum_agent_runs_failed_24h` and `alulum_agent_runs_timed_out_24h`
+(and snapshot `components.agent_runs.last_24h.failed`/`timed_out`) count only
+unresolved terminal failures completed within the last 24 hours. A failed or
+timed-out run is excluded when a later completed run exists in the same
+conversation for the same non-null/non-zero `trigger_message_id`, or when a
+later completed run references it via `retry_of_run_id`. Superseded failures no
+longer keep `agent_runs` degraded or fire `AlulumAgentRunsFailed24h`; unresolved
+failures/timeouts still do. Completed, cancelled, queued, running, and
+oldest-active semantics and all metric/snapshot names and shapes are unchanged.
+No agent-run history is deleted or mutated; the aggregate resolves supersession
+at snapshot time.
+
 ADK `/internal/metrics` (port 8081) exports
 `alulum_agent_runtime_ready`, `alulum_agent_runtime_config_ready`, and
 `alulum_agent_runtime_engine_ready`.
@@ -302,7 +314,7 @@ defaults unless stated. `for` durations reduce transient noise.
 | Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m` | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
 | Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (primary; does not expire after 24h); 24h-window unresolved dead-letter count (rows updated within last 24h) `>0` for `5m` (secondary warning; requeue removes row immediately); oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
-| Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
+| Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | unresolved failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
 | Disk / RAM | `AlulumRootDiskSpaceLow`, `AlulumRootDiskSpaceCritical`, `AlulumMemoryAvailableLow`, `AlulumMemoryAvailableCritical` | root avail `<15%`/`<5%`; memory avail `<15%`/`<8%` | warning/critical pairs |
 | TLS probe / expiry | `AlulumTlsProbeFailed`, `AlulumTlsCertificateExpiryWarning`, `AlulumTlsCertificateExpiryCritical` | public TLS probe failed for `5m`; earliest cert expiry `<21d` for `30m`; `<7d` for `15m` | critical / warning / critical |

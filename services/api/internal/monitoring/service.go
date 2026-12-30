@@ -348,15 +348,39 @@ func (s *Service) probeAgentRuns(ctx context.Context, now time.Time) AgentRunsCo
 	}
 	err := withQueryTimeout(ctx, s.db, func(tx *gorm.DB) error {
 		return tx.Raw(`
+			WITH runs AS (
+				SELECT
+					agent_runs.*,
+					CASE
+						WHEN agent_runs.status NOT IN ('failed', 'timed_out') THEN false
+						ELSE EXISTS (
+							SELECT 1
+							FROM agent_runs recovery
+							WHERE recovery.status = 'completed'
+								AND recovery.completed_at IS NOT NULL
+								AND recovery.completed_at > agent_runs.completed_at
+								AND (
+									recovery.retry_of_run_id = agent_runs.id
+									OR (
+										agent_runs.trigger_message_id IS NOT NULL
+										AND agent_runs.trigger_message_id <> '00000000-0000-0000-0000-000000000000'::uuid
+										AND recovery.conversation_id = agent_runs.conversation_id
+										AND recovery.trigger_message_id = agent_runs.trigger_message_id
+									)
+								)
+						)
+					END AS superseded
+				FROM agent_runs
+			)
 			SELECT
 				count(*) FILTER (WHERE status = 'queued') AS queued,
 				count(*) FILTER (WHERE status = 'running') AS running,
 				count(*) FILTER (WHERE status = 'completed' AND completed_at >= now() - interval '24 hours') AS completed,
-				count(*) FILTER (WHERE status = 'failed' AND completed_at >= now() - interval '24 hours') AS failed,
+				count(*) FILTER (WHERE status = 'failed' AND NOT superseded AND completed_at >= now() - interval '24 hours') AS failed,
 				count(*) FILTER (WHERE status = 'cancelled' AND completed_at >= now() - interval '24 hours') AS cancelled,
-				count(*) FILTER (WHERE status = 'timed_out' AND completed_at >= now() - interval '24 hours') AS timed_out,
+				count(*) FILTER (WHERE status = 'timed_out' AND NOT superseded AND completed_at >= now() - interval '24 hours') AS timed_out,
 				EXTRACT(EPOCH FROM (now() - min(created_at) FILTER (WHERE status IN ('queued', 'running'))))::float8 AS oldest_active
-			FROM agent_runs`).Scan(&row).Error
+			FROM runs`).Scan(&row).Error
 	})
 	if err != nil {
 		return component

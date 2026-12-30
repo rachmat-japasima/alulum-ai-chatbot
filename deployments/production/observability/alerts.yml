@@ -300,8 +300,8 @@ groups:
           service: agents
           runbook: deployments/production/OBSERVABILITY.md#readiness-and-redis-degraded
         annotations:
-          summary: Agent runs failed or timed out in the last 24h
-          description: "Failed={{ $value }}; inspect safe structured error codes (never prompts/message content)."
+          summary: Unresolved agent runs failed or timed out in the last 24h
+          description: "Unresolved failed/timeout count={{ $value }}; failures already recovered by a later completed run for the same trigger message or via retry_of_run_id are excluded. Inspect safe structured error codes (never prompts/message content)."
 
       - alert: AlulumKnowledgeAttentionItems
         expr: alulum_knowledge_attention_count > 0
