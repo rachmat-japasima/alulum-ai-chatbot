@@ -108,12 +108,25 @@ type ObjectStoreHealthChecker interface {
 	Check(ctx context.Context) error
 }
 
-// DefaultObjectStoreCheckTimeout bounds read-only storage health checks.
+// DefaultObjectStoreCheckTimeout bounds each read-only storage health-check
+// attempt.
 const DefaultObjectStoreCheckTimeout = 3 * time.Second
 
+// DefaultObjectStoreStartupTimeout bounds the total startup probe budget,
+// including retries and backoff.
+const DefaultObjectStoreStartupTimeout = 10 * time.Second
+
+const (
+	objectStoreStartupAttempts       = 3
+	objectStoreStartupInitialBackoff = 250 * time.Millisecond
+)
+
 // CheckObjectStoreStartup runs a bounded read-only storage probe and fails
-// closed when the store cannot prove availability. Raw causes stay wrapped
-// behind the stable storage error vocabulary.
+// closed when the store cannot prove availability. Transient failures are
+// retried up to objectStoreStartupAttempts within timeout, with bounded
+// exponential backoff and a per-attempt deadline; a persistent failure still
+// returns the stable storage error vocabulary. Raw causes stay wrapped and are
+// never exposed in the returned error message.
 func CheckObjectStoreStartup(ctx context.Context, store ObjectStore, timeout time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return storageUnavailable(err)
@@ -123,17 +136,58 @@ func CheckObjectStoreStartup(ctx context.Context, store ObjectStore, timeout tim
 		return storageUnavailable(errors.New("object store health check is unavailable"))
 	}
 	if timeout <= 0 {
-		timeout = DefaultObjectStoreCheckTimeout
+		timeout = DefaultObjectStoreStartupTimeout
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	budgetCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := checker.Check(checkCtx); err != nil {
-		if _, ok := ErrorCodeOf(err); ok {
-			return err
+
+	var lastErr error
+	backoff := objectStoreStartupInitialBackoff
+	for attempt := 0; attempt < objectStoreStartupAttempts; attempt++ {
+		if attempt > 0 {
+			if err := waitObjectStoreRetry(budgetCtx, backoff); err != nil {
+				lastErr = err
+				break
+			}
+			backoff *= 2
 		}
-		return storageUnavailable(err)
+		checkCtx, cancelCheck := context.WithTimeout(budgetCtx, DefaultObjectStoreCheckTimeout)
+		err := checker.Check(checkCtx)
+		checkDone := checkCtx.Err()
+		cancelCheck()
+		if err == nil && checkDone == nil {
+			return nil
+		}
+		if err == nil {
+			err = checkDone
+		}
+		lastErr = err
+		if budgetCtx.Err() != nil {
+			break
+		}
 	}
-	return nil
+	if lastErr == nil {
+		if err := budgetCtx.Err(); err != nil {
+			lastErr = err
+		} else {
+			lastErr = errors.New("object store health check failed")
+		}
+	}
+	if _, ok := ErrorCodeOf(lastErr); ok {
+		return lastErr
+	}
+	return storageUnavailable(lastErr)
+}
+
+func waitObjectStoreRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // IntakePolicy contains the exact v1 limits shared by validation and later

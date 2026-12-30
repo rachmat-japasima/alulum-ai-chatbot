@@ -99,4 +99,63 @@ func TestCheckObjectStoreStartupFailsClosed(t *testing.T) {
 			t.Fatalf("expected bounded successful check, err=%v deadline=%v", err, deadline)
 		}
 	})
+
+	t.Run("transient failure retries then succeeds within budget", func(t *testing.T) {
+		calls := 0
+		start := time.Now()
+		err := CheckObjectStoreStartup(context.Background(), startupCheckStore{check: func(ctx context.Context) error {
+			calls++
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if calls < 2 {
+				return errors.New("transient cold-start failure")
+			}
+			return nil
+		}}, 2*time.Second)
+		if err != nil {
+			t.Fatalf("transient failure did not recover: %v", err)
+		}
+		if calls != 2 {
+			t.Fatalf("check calls = %d want 2", calls)
+		}
+		if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+			t.Fatalf("transient recovery exceeded bounded budget: %s", elapsed)
+		}
+	})
+
+	t.Run("persistent failure retries boundedly and fails closed redacted", func(t *testing.T) {
+		calls := 0
+		start := time.Now()
+		err := CheckObjectStoreStartup(context.Background(), startupCheckStore{check: func(context.Context) error {
+			calls++
+			return errors.New("endpoint=https://secret.r2.example bucket=secret-bucket access-key=secret-key")
+		}}, 2*time.Second)
+		assertErrorCode(t, err, CodeStorageUnavailable)
+		assertRedacted(t, err, "secret.r2.example", "secret-bucket", "secret-key")
+		if calls != objectStoreStartupAttempts {
+			t.Fatalf("persistent failure calls = %d want %d", calls, objectStoreStartupAttempts)
+		}
+		if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+			t.Fatalf("persistent failure exceeded bounded budget: %s", elapsed)
+		}
+	})
+
+	t.Run("cancellation stops retries promptly", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		start := time.Now()
+		err := CheckObjectStoreStartup(ctx, startupCheckStore{check: func(context.Context) error {
+			calls++
+			cancel()
+			return errors.New("transient failure")
+		}}, 5*time.Second)
+		assertErrorCode(t, err, CodeStorageUnavailable)
+		if calls != 1 {
+			t.Fatalf("check calls after cancellation = %d want 1", calls)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("cancellation was not prompt: %s", elapsed)
+		}
+	})
 }

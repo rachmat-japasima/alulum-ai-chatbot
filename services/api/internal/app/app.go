@@ -220,7 +220,7 @@ func prepareObjectStore(ctx context.Context, cfg config.Config) (knowledge.Objec
 		return nil, err
 	}
 	if cfg.KnowledgeStorageDriver == "r2" {
-		if err := knowledge.CheckObjectStoreStartup(ctx, store, knowledge.DefaultObjectStoreCheckTimeout); err != nil {
+		if err := knowledge.CheckObjectStoreStartup(ctx, store, knowledge.DefaultObjectStoreStartupTimeout); err != nil {
 			return nil, err
 		}
 	}
