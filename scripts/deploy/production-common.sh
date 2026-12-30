@@ -295,17 +295,45 @@ validate_legacy_waha_wiring_env() {
 }
 
 validate_embedding_base_url() {
-  local name="$1" value="$2"
+  local name="$1" value="$2" scheme rest authority host port path
   [ -z "$value" ] && return 0
   [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
-  [[ "$value" =~ ^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$ ]] \
-    || fail "$name must be an absolute http or https URL without query, fragment, or credentials"
+  [[ "$value" != *\"* && "$value" != *"'"* ]] || fail "$name must not contain quote characters"
+  [[ "$value" != *\\* ]] || fail "$name must not contain backslashes"
+  case "$value" in
+    https://*) scheme=https; rest="${value#https://}" ;;
+    http://*) scheme=http; rest="${value#http://}" ;;
+    *) fail "$name must be an absolute https URL (loopback http only for local tests)" ;;
+  esac
+  [[ "$rest" != *\?* && "$rest" != *\#* && "$rest" != *@* ]] \
+    || fail "$name must not contain query, fragment, or credentials"
+  authority="${rest%%/*}"
+  path="${rest#"$authority"}"
+  [ -n "$authority" ] || fail "$name host is invalid"
+  if [[ "$authority" == *:* ]]; then
+    host="${authority%:*}"
+    port="${authority##*:}"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
+      || fail "$name port is invalid"
+  else
+    host="$authority"
+  fi
+  [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$host" != *..* ]] \
+    || fail "$name host is invalid"
+  [[ -z "$path" || "$path" =~ ^/[A-Za-z0-9._~/-]*$ ]] \
+    || fail "$name path is invalid"
+  if [ "$scheme" = "http" ]; then
+    if [ "$host" != "localhost" ] && ! [[ "$host" =~ ^127\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      fail "$name must use https"
+    fi
+  fi
 }
 
 validate_embedding_secret() {
   local name="$1" value="$2"
   [ -z "$value" ] && return 0
   [[ "$value" != __OWNER_* ]] || fail "$name placeholder value is refused"
+  [[ "$value" != *\"* && "$value" != *"'"* ]] || fail "$name must not contain quote characters"
   [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
   [[ "$value" != *$'\r'* && "$value" != *$'\n'* ]] || fail "$name must be single-line"
 }

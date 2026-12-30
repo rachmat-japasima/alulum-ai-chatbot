@@ -312,7 +312,7 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
         annotations:
           summary: Knowledge items need attention
-          description: "{{ $value }} knowledge item(s) are in an attention state; inspect admin read surface. Gate 3A remains FTS-only."
+          description: "{{ $value }} knowledge item(s) are in an attention state; inspect admin read surface."
 
   - name: alulum-gate6-backup
     rules:

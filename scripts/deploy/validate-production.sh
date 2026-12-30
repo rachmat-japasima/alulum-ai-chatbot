@@ -220,23 +220,43 @@ check_bad_embedding_env invalid_flag KNOWLEDGE_EMBEDDING_ENABLED sometimes
 check_bad_embedding_env eval_live_true KNOWLEDGE_EMBEDDING_EVAL_LIVE true
 check_bad_embedding_env verifier_true KNOWLEDGE_VERIFIER_ENABLED true
 check_bad_embedding_env placeholder_key VOYAGE_API_KEY __OWNER_VOYAGE_API_KEY__
+check_bad_embedding_env quoted_placeholder_key VOYAGE_API_KEY '"__OWNER_VOYAGE_API_KEY__"'
 check_bad_embedding_env whitespace_key NEURALWATT_API_KEY 'bad key'
 check_bad_embedding_env non_http_base VOYAGE_API_BASE_URL ftp://voyage.dummy.invalid/v1
+check_bad_embedding_env http_base VOYAGE_API_BASE_URL http://voyage.dummy.invalid/v1
+check_bad_embedding_env bad_port VOYAGE_API_BASE_URL https://voyage.dummy.invalid:99999/v1
+check_bad_embedding_env bad_host VOYAGE_API_BASE_URL 'https://evil\host/v1'
 check_bad_embedding_env credentials_base NEURALWATT_API_BASE_URL https://user:pass@neuralwatt.dummy.invalid/v1
 check_bad_embedding_env query_base VOYAGE_API_BASE_URL https://voyage.dummy.invalid/v1?x=1
-EMBEDDING_MISSING_ENABLED="$TMP/embedding-missing-enabled.env"
-grep -Ev '^(VOYAGE_API_KEY|NEURALWATT_API_KEY)=' "$EMBEDDING_ENABLED_ENV" > "$EMBEDDING_MISSING_ENABLED"
-chmod 600 "$EMBEDDING_MISSING_ENABLED"
-if ( validate_embedding_env "$EMBEDDING_MISSING_ENABLED" ) >/dev/null 2>&1; then
-  fail "embedding activation without provider keys was accepted"
+check_bad_embedding_env quoted_base_url VOYAGE_API_BASE_URL '"https://voyage.dummy.invalid/v1"'
+EMBEDDING_BLANK_ENV="$TMP/embedding-blank.env"
+cp "$EMBEDDING_DEFAULT_ENV" "$EMBEDDING_BLANK_ENV"
+cat >> "$EMBEDDING_BLANK_ENV" <<'EOF'
+VOYAGE_API_KEY=
+VOYAGE_API_BASE_URL=
+NEURALWATT_API_KEY=
+NEURALWATT_API_BASE_URL=
+EOF
+chmod 600 "$EMBEDDING_BLANK_ENV"
+( validate_base_env "$EMBEDDING_BLANK_ENV" ) >/dev/null \
+  || fail "embedding-disabled explicit blank provider values were rejected"
+for missing in VOYAGE_API_KEY NEURALWATT_API_KEY VOYAGE_API_BASE_URL NEURALWATT_API_BASE_URL; do
+  missing_file="$TMP/embedding-missing-${missing}.env"
+  grep -Ev "^${missing}=" "$EMBEDDING_ENABLED_ENV" > "$missing_file"
+  chmod 600 "$missing_file"
+  if ( validate_embedding_env "$missing_file" ) >/dev/null 2>&1; then
+    fail "embedding activation without $missing was accepted"
+  fi
+  rm -f "$missing_file"
+done
+EMBEDDING_BLANK_ENABLED="$TMP/embedding-enabled-blank-url.env"
+grep -Ev '^VOYAGE_API_BASE_URL=' "$EMBEDDING_ENABLED_ENV" > "$EMBEDDING_BLANK_ENABLED"
+printf 'VOYAGE_API_BASE_URL=\n' >> "$EMBEDDING_BLANK_ENABLED"
+chmod 600 "$EMBEDDING_BLANK_ENABLED"
+if ( validate_embedding_env "$EMBEDDING_BLANK_ENABLED" ) >/dev/null 2>&1; then
+  fail "embedding activation with blank VOYAGE_API_BASE_URL was accepted"
 fi
-EMBEDDING_MISSING_URL="$TMP/embedding-missing-url.env"
-grep -Ev '^(VOYAGE_API_BASE_URL|NEURALWATT_API_BASE_URL)=' "$EMBEDDING_ENABLED_ENV" > "$EMBEDDING_MISSING_URL"
-chmod 600 "$EMBEDDING_MISSING_URL"
-if ( validate_embedding_env "$EMBEDDING_MISSING_URL" ) >/dev/null 2>&1; then
-  fail "embedding activation without provider base URLs was accepted"
-fi
-rm -f "$EMBEDDING_MISSING_ENABLED" "$EMBEDDING_MISSING_URL"
+rm -f "$EMBEDDING_BLANK_ENABLED"
 
 # Legacy WAHA preservation contract: required non-secret hostname distinct from
 # PRODUCTION_HOSTNAME, plus a non-secret container name with default `waha`.

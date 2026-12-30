@@ -86,7 +86,7 @@ rollback owner. No live call may be made until every field is filled and Gate
 | Allowlisted WhatsApp test number | `[owner supplies, stored outside repo]` |
 | Allowlisted email test recipient / sender | `[owner supplies, stored outside repo]` |
 | LLM provider cost cap | `[currency + maximum, enforced by budget/window]` |
-| No bulk sends rule | Single allowlisted recipient only. No broadcast, no list import, no mass seed, no auto-requeue, no Gate 3A embedding provider calls. |
+| No bulk sends rule | Single allowlisted recipient only. No broadcast, no list import, no mass seed, no auto-requeue; the default-off live-smoke sheet makes no Gate 3A embedding provider calls (provider activation is a separate owner-approved gate). |
 | Named observer(s) | `[owner fills]` |
 | Named rollback/stop owner | `[owner fills]` |
 | Stop triggers | Any smoke check FAIL; unexpected recipient or send volume; cost cap reached; window exceeded; secret/message content appears in evidence; API/web/ADK readiness regression; auth/MFA regression; dead-letter growth; alert flood |
