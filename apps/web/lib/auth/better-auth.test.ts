@@ -101,8 +101,8 @@ test("versioned Better Auth secrets preserve the current first key for rotation"
   );
 });
 
-test("Better Auth session uses an 8-hour absolute lifetime with no refresh and 30-minute idle", async () => {
-  assert.equal(SESSION_IDLE_SECONDS, 30 * 60);
+test("Better Auth session uses an 8-hour absolute lifetime with no refresh, 60-minute idle, and native disable disabled", async () => {
+  assert.equal(SESSION_IDLE_SECONDS, 60 * 60);
   assert.equal(SESSION_ABSOLUTE_SECONDS, 8 * 60 * 60);
   const config = readAppAuthConfig(validEnvironment);
   const { auth, pool } = createAppAuth(config);
@@ -116,4 +116,8 @@ test("Better Auth session uses an 8-hour absolute lifetime with no refresh and 3
   } finally {
     await pool.end();
   }
+  const source = await import("node:fs/promises").then((fs) =>
+    fs.readFile(new URL("./better-auth.ts", import.meta.url), "utf8"),
+  );
+  assert.match(source, /"\/two-factor\/disable"/u);
 });

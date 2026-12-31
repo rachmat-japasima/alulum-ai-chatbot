@@ -77,7 +77,7 @@ export async function requireApplicationSession(): Promise<Session> {
     case "mfa_required":
       redirect("/login/mfa-setup");
     case "onboarding_required":
-      redirect("/login/access-denied?reason=onboarding");
+      redirect("/login/mfa-setup?onboarding=1");
     case "forbidden":
       redirect("/login/access-denied?reason=forbidden");
     case "unavailable":

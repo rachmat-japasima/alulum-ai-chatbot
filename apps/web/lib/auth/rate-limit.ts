@@ -16,6 +16,7 @@ const LIMITS: Record<string, Limit> = {
   mfa_recovery: { windowSeconds: 60 * 60, maximum: 5 },
   onboarding: { windowSeconds: 60, maximum: 10 },
   staff_status: { windowSeconds: 60 * 60, maximum: 20 },
+  mfa_disable: { windowSeconds: 15 * 60, maximum: 5 },
 };
 
 export class RateLimitExceededError extends Error {
