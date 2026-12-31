@@ -13,7 +13,12 @@ import {
 } from "@/components/ui/card";
 import { ChangePasswordForm } from "@/features/auth/change-password-form";
 import { MfaForm } from "@/features/auth/mfa-form";
+import { ProfileMfaSection } from "@/features/auth/profile-mfa-section";
 import { requireApplicationSession } from "@/lib/auth/application-session";
+import {
+  canManageOptionalMfa,
+  rolesRequireMfa,
+} from "@/lib/auth/mfa-policy";
 import { getRequestSession } from "@/lib/auth/server-auth";
 import { formatDateTime } from "@/lib/api/conversations";
 
@@ -24,6 +29,8 @@ export default async function ProfilePage() {
   const session = await requireApplicationSession();
   const authSession = await getRequestSession();
   const mfaEnabled = authSession?.user.twoFactorEnabled === true;
+  const mfaRequired = rolesRequireMfa(session.roles);
+  const optionalMfaAllowed = canManageOptionalMfa(session.roles);
 
   return (
     <div className="space-y-6">
@@ -126,22 +133,13 @@ export default async function ProfilePage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-medium">Autentikasi dua faktor (MFA)</h3>
-              <Badge variant={mfaEnabled ? "success" : "warning"}>
-                {mfaEnabled ? "Aktif" : "Belum aktif"}
-              </Badge>
-            </div>
-            {mfaEnabled ? (
-              <p className="text-sm text-muted-foreground">
-                Akun ini dilindungi kode TOTP. Kode pemulihan hanya ditampilkan
-                saat pendaftaran dan tidak dapat dilihat ulang di halaman ini.
-              </p>
-            ) : (
-              <MfaForm mode="enroll" redirectTo="/profile" />
-            )}
-          </div>
+          <ProfileMfaSection
+            mfaEnabled={mfaEnabled}
+            mfaRequired={mfaRequired}
+            canManageOptionalMfa={optionalMfaAllowed}
+          >
+            <MfaForm mode="enroll" redirectTo="/profile" roleHint={mfaRequired ? "required" : "optional"} />
+          </ProfileMfaSection>
 
           <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
