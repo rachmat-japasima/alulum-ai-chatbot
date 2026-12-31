@@ -87,6 +87,33 @@ try {
     );
   }
 
+  const activityUsers = [
+    { key: "none", permissions: ["conversations.read"] },
+    { key: "monitoring", permissions: ["monitoring.read"] },
+    { key: "knowledge", permissions: ["knowledge.read"] },
+    { key: "admin", permissions: ["conversations.admin_read"] },
+    {
+      key: "monitoring-knowledge",
+      permissions: ["monitoring.read", "knowledge.read"],
+    },
+    {
+      key: "knowledge-admin",
+      permissions: ["knowledge.read", "conversations.admin_read"],
+    },
+    {
+      key: "monitoring-admin",
+      permissions: ["monitoring.read", "conversations.admin_read"],
+    },
+    {
+      key: "all",
+      permissions: [
+        "monitoring.read",
+        "knowledge.read",
+        "conversations.admin_read",
+      ],
+    },
+  ] as const;
+
   const role = await client.query<{ id: string }>(
     `INSERT INTO roles (key, name, description, is_system)
      VALUES ('e2e_staff', 'E2E Staff', 'Isolated browser-test staff role', false)
@@ -133,6 +160,90 @@ try {
        VALUES ($1, $2)
        ON CONFLICT DO NOTHING`,
       [assignmentId, member.unit],
+    );
+  }
+
+  for (const [index, member] of activityUsers.entries()) {
+    const email = `activity-${member.key}@alulum.test`;
+    const name = `Activity ${member.key}`;
+    const userId = `20000000-0000-4000-8000-${String(101 + index).padStart(12, "0")}`;
+    const assignmentId = `22000000-0000-4000-8000-${String(201 + index).padStart(12, "0")}`;
+    const roleKey = `e2e_activity_${member.key.replace(/-/gu, "_")}`;
+
+    const existing = await client.query<{ id: string }>(
+      'SELECT id FROM auth."user" WHERE lower(email) = lower($1)',
+      [email],
+    );
+    let authUserId = existing.rows[0]?.id;
+    if (!authUserId) {
+      const created = await auth.api.createUser({
+        body: {
+          email,
+          password,
+          name,
+          role: "user",
+          data: { emailVerified: true },
+        },
+      });
+      authUserId = created.user.id;
+    }
+
+    await client.query(
+      `INSERT INTO users (
+         id, email, display_name, organization_id, auth_user_id,
+         auth_onboarding_completed_at
+       ) VALUES ($1, $2, $3, $4, $5, now())
+       ON CONFLICT (id) DO UPDATE SET
+         email = EXCLUDED.email,
+         display_name = EXCLUDED.display_name,
+         auth_user_id = EXCLUDED.auth_user_id,
+         auth_onboarding_completed_at = now(),
+         status = 'active',
+         deleted_at = NULL,
+         updated_at = now()`,
+      [userId, email, name, organizationId, authUserId],
+    );
+
+    const activityRole = await client.query<{ id: string }>(
+      `INSERT INTO roles (key, name, description, is_system)
+       VALUES ($1, $2, 'Isolated activity-center browser-test role', false)
+       ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name
+       RETURNING id`,
+      [roleKey, `E2E Activity ${member.key}`],
+    );
+    const activityRoleId = activityRole.rows[0]?.id;
+    if (!activityRoleId) throw new Error(`${roleKey} role is missing`);
+
+    await client.query("DELETE FROM role_permissions WHERE role_id = $1", [
+      activityRoleId,
+    ]);
+    await client.query(
+      `INSERT INTO role_permissions (role_id, permission_id)
+       SELECT $1::uuid, id
+       FROM permissions
+       WHERE key = ANY($2::text[])
+       ON CONFLICT DO NOTHING`,
+      [activityRoleId, member.permissions],
+    );
+
+    await client.query(
+      `INSERT INTO user_role_assignments (
+         id, user_id, role_id, scope_type, status, organization_id
+       ) VALUES ($1, $2, $3, 'unit', 'active', $4)
+       ON CONFLICT (id) DO UPDATE SET
+         user_id = EXCLUDED.user_id,
+         role_id = EXCLUDED.role_id,
+         scope_type = EXCLUDED.scope_type,
+         status = 'active',
+         organization_id = EXCLUDED.organization_id,
+         updated_at = now()`,
+      [assignmentId, userId, activityRoleId, organizationId],
+    );
+    await client.query(
+      `INSERT INTO user_role_assignment_scopes (assignment_id, education_unit_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [assignmentId, staff[0].unit],
     );
   }
 
