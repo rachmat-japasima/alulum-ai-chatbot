@@ -111,7 +111,9 @@ sink or trace export is configured.
   `KNOWLEDGE_EMBEDDING_ENABLED` flag; default `false` keeps retrieval FTS-only,
   while an owner-approved activation sets `true` with provider credentials
   only on `api` and `knowledge-embedding-worker`; evaluation-live and verifier
-  remain disabled in production).
+  remain disabled in production), and `alulum_knowledge_ocr_enabled` (gauge
+  `0`/`1` from `KNOWLEDGE_OCR_ENABLED`, no labels; always emitted even when the
+  monitoring snapshot is unavailable, mirroring `alulum_embedding_enabled`).
   The API monitoring contract is 37 series total: seven monitoring-health series
   (`alulum_monitoring_status{status=ok|degraded|partial}` and
   `alulum_component_up{component=queues_inbound|queues_outbox|agent_runs|knowledge_attention}`)
@@ -154,6 +156,9 @@ sink or trace export is configured.
   `alulum_knowledge_ocr_queue_age_seconds`, and
   `alulum_knowledge_ocr_queue_depth`; no content/document/user labels.
   Scraped by `knowledge_ocr_worker_metrics`; absent while the profile is off.
+  The API `alulum_knowledge_ocr_enabled` guardrail gates
+  `AlulumKnowledgeOcrWorkerTargetDown` so an enabled but unscrapable worker
+  alerts while disabled OCR stays silent.
 
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
   private backend network only (never host-published); per-worker enabled,
@@ -239,7 +244,9 @@ Accepted threshold baseline:
 - API/web/ADK canonical readiness failure: 2m, critical.
 - Worker loop no successful cycle while enabled: >600s for 5m, critical;
   worker scrape target down: 5m, warning.
-- Knowledge OCR metadata-only alerts: enabled OCR worker last success >300s
+- Knowledge OCR metadata-only alerts: enabled OCR scrape target down for 5m
+  (warning, gated by API `alulum_knowledge_ocr_enabled == 1` via
+  `AlulumKnowledgeOcrWorkerTargetDown`), enabled OCR worker last success >300s
   for 5m (critical), OCR queue age >600s for 5m (warning),
   `AlulumKnowledgeOcrJobFailures` on failed jobs in 15m, and
   `AlulumKnowledgeOcrProviderErrors` on timeout/rate-limit/auth/upstream/
@@ -304,7 +311,10 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
 - Worker loop stalled/target down.
 - Knowledge OCR queue/provider errors: inspect `alulum_knowledge_ocr_queue_age_seconds`,
   `alulum_knowledge_ocr_queue_depth`, safe failure codes, and provider result
-  counters only; never log document bytes or extracted text.
+  counters only; for `AlulumKnowledgeOcrWorkerTargetDown`, check the API
+  `alulum_knowledge_ocr_enabled` guardrail, `up{job="knowledge_ocr_worker_metrics"}`,
+  and worker container health before restart; never log document bytes or
+  extracted text.
 - Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
   (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
   `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->

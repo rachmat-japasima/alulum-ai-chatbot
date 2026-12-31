@@ -171,6 +171,18 @@ groups:
 
   - name: alulum-gate6-knowledge-ocr
     rules:
+      - alert: AlulumKnowledgeOcrWorkerTargetDown
+        expr: up{job="knowledge_ocr_worker_metrics"} == 0 and on() alulum_knowledge_ocr_enabled == 1
+        for: 5m
+        labels:
+          severity: warning
+          service: knowledge
+          inhibit_group: scrape_target
+          runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+        annotations:
+          summary: Enabled OCR worker metrics target unavailable
+          description: "KNOWLEDGE_OCR_ENABLED is true (API guardrail alulum_knowledge_ocr_enabled=1) and the knowledge_ocr_worker_metrics scrape target has been down for 5m. The worker container may be stopped, unhealthy, or unreachable; disabled OCR profiles stay silent."
+
       - alert: AlulumKnowledgeOcrWorkerLoopStalled
         expr: (time() - alulum_worker_last_success_timestamp_seconds{worker="knowledge-ocr-worker"} > 300) and on(worker) alulum_worker_enabled{worker="knowledge-ocr-worker"} == 1
         for: 5m
