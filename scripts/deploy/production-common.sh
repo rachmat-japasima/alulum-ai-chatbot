@@ -226,9 +226,9 @@ validate_alert_contract() {
   [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] \
     || fail "ALERT_SMTP_PORT must be a configured TCP port between 1 and 65535"
   [ "$host" = "smtp.gmail.com" ] \
-    || fail "ALERT_SMTP_HOST must be smtp.gmail.com (shared with the permanent Gmail email relay)"
+    || fail "ALERT_SMTP_HOST must be smtp.gmail.com for Alertmanager email delivery"
   [ "$port" = "587" ] \
-    || fail "ALERT_SMTP_PORT must be 587 (STARTTLS; shared with the permanent Gmail email relay)"
+    || fail "ALERT_SMTP_PORT must be 587 (STARTTLS) for Alertmanager email delivery"
   [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
     || fail "ALERT_SMTP_FROM must be a configured bare email address"
   [[ "$to" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$to" != __OWNER_* ]] \
@@ -240,10 +240,14 @@ validate_alert_contract() {
 }
 
 validate_email_webhook_env() {
-  local file="$1" url secret from
+  local file="$1" url secret from account client_id client_secret refresh_token
   url="$(env_value "$file" AUTH_EMAIL_WEBHOOK_URL)"
   secret="$(env_value "$file" AUTH_EMAIL_WEBHOOK_SECRET)"
   from="$(env_value "$file" AUTH_EMAIL_FROM)"
+  account="$(env_value "$file" GMAIL_API_ACCOUNT)"
+  client_id="$(env_value "$file" GMAIL_API_CLIENT_ID)"
+  client_secret="$(env_value "$file" GMAIL_API_CLIENT_SECRET)"
+  refresh_token="$(env_value "$file" GMAIL_API_REFRESH_TOKEN)"
   [[ -n "$url" && "$url" != __OWNER_* ]] || fail "AUTH_EMAIL_WEBHOOK_URL must be configured"
   [[ "$url" =~ ^https://[^[:space:]/?#]+(/[^[:space:]?#]*)?$ ]] \
     || fail "AUTH_EMAIL_WEBHOOK_URL must be an absolute https URL without query or fragment"
@@ -252,6 +256,15 @@ validate_email_webhook_env() {
   [[ "$secret" != *[[:space:]]* ]] || fail "AUTH_EMAIL_WEBHOOK_SECRET must not contain whitespace"
   [[ "$from" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$from" != __OWNER_* ]] \
     || fail "AUTH_EMAIL_FROM must be a configured bare email address"
+  [[ "$account" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ && "$account" != __OWNER_* ]] \
+    || fail "GMAIL_API_ACCOUNT must be a configured bare email address"
+  [ "${from,,}" = "${account,,}" ] \
+    || fail "GMAIL_API_ACCOUNT must match AUTH_EMAIL_FROM"
+  validate_alert_token GMAIL_API_CLIENT_ID "$client_id"
+  [[ "$client_id" == *.apps.googleusercontent.com ]] \
+    || fail "GMAIL_API_CLIENT_ID must be a Google OAuth client ID ending .apps.googleusercontent.com"
+  validate_alert_token GMAIL_API_CLIENT_SECRET "$client_secret"
+  validate_alert_token GMAIL_API_REFRESH_TOKEN "$refresh_token"
 }
 
 # Legacy host WAHA preservation contract. WAHA_LEGACY_HOSTNAME is required and

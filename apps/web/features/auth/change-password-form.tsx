@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -28,7 +30,8 @@ function passwordErrorMessage(error: unknown): string {
 }
 
 export function ChangePasswordForm() {
-  const [pending, setPending] = useState(false);
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -49,19 +52,22 @@ export function ChangePasswordForm() {
       return;
     }
     const revokeOtherSessions = formData.get("revokeOtherSessions") === "on";
-    setPending(true);
     try {
-      await postAuth("/api/auth/change-password", {
-        currentPassword: input.currentPassword,
-        newPassword: input.newPassword,
-        revokeOtherSessions,
-      });
+      await run(() =>
+        postAuth("/api/auth/change-password", {
+          currentPassword: input.currentPassword,
+          newPassword: input.newPassword,
+          revokeOtherSessions,
+        }),
+      );
       form.reset();
-      setSuccess(passwordChangeSuccessMessage(revokeOtherSessions));
+      const message = passwordChangeSuccessMessage(revokeOtherSessions);
+      setSuccess(message);
+      toast.success(message);
     } catch (caught) {
-      setError(passwordErrorMessage(caught));
-    } finally {
-      setPending(false);
+      const message = passwordErrorMessage(caught);
+      setError(message);
+      toast.error(message);
     }
   }
 
@@ -141,8 +147,15 @@ export function ChangePasswordForm() {
           {success}
         </p>
       ) : null}
-      <Button type="submit" className="h-11 w-full sm:w-auto" disabled={pending}>
-        {pending ? "Menyimpan..." : "Ubah kata sandi"}
+      <Button
+        type="submit"
+        className="h-11 w-full sm:w-auto"
+        loading={pending}
+        success={phase === "success"}
+        loadingText="Menyimpan..."
+        successText="Tersimpan"
+      >
+        Ubah kata sandi
       </Button>
     </form>
   );

@@ -66,8 +66,13 @@ test("sidebar collapses with persisted state, tooltips on hover/focus, and acces
   assert.match(shell, /alulum-sidebar-collapsed/u);
   assert.match(shell, /aria-expanded=\{!collapsed\}/u);
   assert.match(shell, /aria-label=\{collapsed \? "Perluas sidebar" : "Perkecil sidebar"\}/u);
-  assert.match(shell, /href="\/profile"/u);
   assert.match(shell, /ThemeToggle/u);
+  assert.doesNotMatch(shell, /href="\/profile"/u);
+  assert.doesNotMatch(shell, /action=\{logout\}/u);
+  assert.match(sidebar, /href="\/profile"/u);
+  assert.match(sidebar, /action=\{logout\}/u);
+  assert.match(sidebar, /aria-label="Keluar"/u);
+  assert.match(sidebar, /role="tooltip"/u);
   assert.match(sidebar, /collapsed \? "size-11 justify-center"/u);
   assert.match(shell, /focusableInDrawer/u);
   assert.match(shell, /nextDrawerFocus/u);
@@ -80,12 +85,13 @@ test("sidebar collapses with persisted state, tooltips on hover/focus, and acces
   assert.match(themeToggle, /flex size-11 items-center justify-center rounded-sm/u);
   assert.equal(themeToggle.includes("<Icon"), false, "no duplicate leading theme icon");
   assert.equal(themeToggle.includes("size-9 items-center justify-center"), false);
-  // F8/F9/F10 responsive header budget: compact logo below sm, profile/logout text only at lg+.
-  assert.match(shell, /hidden text-right lg:block/u);
-  assert.match(shell, /hidden lg:inline">Keluar/u);
+  // Compact logo below sm and theme-only header; account/logout live in sidebar.
   assert.match(shell, /<span className="sm:hidden">/u);
   assert.match(shell, /<span className="hidden sm:block">/u);
   assert.match(shell, /variant="emblem"/u);
+  assert.match(sidebar, /hidden text-right|truncate text-sm font-medium leading-tight/u);
+  assert.match(sidebar, /user\.name/u);
+  assert.match(sidebar, /user\.email/u);
 });
 
 test("2FA enrollment renders a local QR and manual setup key without raw URI", async () => {

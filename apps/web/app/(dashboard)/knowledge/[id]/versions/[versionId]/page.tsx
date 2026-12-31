@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { PermissionGate } from "@/components/permission-gate";
 import { VersionWorkspace } from "@/features/knowledge/version-workspace";
 import { knowledgePageContext } from "../../../context";
+import { SkeletonDetailPage } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "Ekstraksi Versi" };
 
@@ -21,7 +22,7 @@ export default async function KnowledgeVersionPage({
   return (
     <PermissionGate permission="knowledge.read">
       <Suspense
-        fallback={<div className="h-96 animate-pulse rounded-xl border bg-card" />}
+        fallback={<SkeletonDetailPage label="Memuat ekstraksi versi…" />}
       >
         <WorkspaceContent documentId={id} versionId={versionId} />
       </Suspense>

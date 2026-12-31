@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { SkeletonCard } from "@/components/ui/skeleton";
 import {
   adminErrorMessage,
   getAccessCatalog,
@@ -180,7 +181,7 @@ export function UsersAccess({ canManage }: { canManage: boolean }) {
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">Memuat katalog...</p>
+              <div aria-busy="true" role="status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3"><span className="sr-only">Memuat katalog…</span>{Array.from({ length: 3 }).map((_, index) => <SkeletonCard key={index} lines={2} />)}</div>
             )}
           </CardContent>
         </Card>

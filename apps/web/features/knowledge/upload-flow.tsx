@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { ApiError } from "../../lib/api/client.ts";
+import { toast } from "@/lib/ui/toast";
 import {
   canRetryUpload,
   classifyUploadFailure,
@@ -396,6 +397,7 @@ export function UploadFlow({
 
   function cancelUpload() {
     uploadAbortRef.current?.abort();
+    toast.info("Unggahan dibatalkan.");
   }
 
   function uploadFingerprint(selected: File): string {
@@ -525,13 +527,16 @@ export function UploadFlow({
       } else {
         setStep("success");
       }
+      toast.success("Berkas berhasil diunggah dan sedang diproses.");
     } catch (error) {
       const failure = classifyUploadFailure(error);
       if (failure.kind === "fatal") {
+        const message = knowledgeErrorCopy(failure.error);
         setFailedError(failure.error);
         setFailedCode(
           failure.error instanceof ApiError ? failure.error.code : null,
         );
+        toast.error(message);
         setStep("failed");
         logicalUploadRef.current = null;
         setLogicalKey(null);
@@ -589,6 +594,7 @@ export function UploadFlow({
           return next;
         });
         setStep("success");
+        toast.success("Pemrosesan unggahan selesai.");
         return;
       }
       if (lookup.found && lookup.state === "in_progress") {
@@ -612,7 +618,9 @@ export function UploadFlow({
         recoveryRef.current = next;
         return next;
       });
-      setLookupError(knowledgeErrorCopy(error));
+      const message = knowledgeErrorCopy(error);
+      setLookupError(message);
+      toast.error(message);
     } finally {
       if (lookupAbortRef.current === controller) {
         lookupAbortRef.current = null;
@@ -1205,7 +1213,8 @@ export function UploadFlow({
                 variant="outline"
                 className="h-11 min-w-11"
                 onClick={() => void checkQueue()}
-                disabled={lookupBusy}
+                loading={lookupBusy}
+                loadingText="Memeriksa..."
               >
                 Periksa antrean
               </Button>

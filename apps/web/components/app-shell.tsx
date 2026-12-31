@@ -4,8 +4,7 @@ import type * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { logout } from "@/app/login/actions";
+import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { AppSidebar } from "@/components/app-sidebar";
 import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -27,15 +26,6 @@ function activeHrefFor(pathname: string, items: NavItem[]): string {
         : best,
     "",
   );
-}
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
 }
 
 export function AppShell({
@@ -138,6 +128,7 @@ export function AppShell({
             items={items}
             activeHref={activeHref}
             collapsed={collapsed}
+            user={session.user}
           />
         </div>
       </aside>
@@ -162,6 +153,7 @@ export function AppShell({
               items={items}
               activeHref={activeHref}
               onNavigate={() => setMenuOpen(false)}
+              user={session.user}
             />
           </div>
         </div>
@@ -225,39 +217,9 @@ export function AppShell({
             ) : null}
           </div>
 
+          {/* Right slot reserved for the future navbar status widget; account and logout live in the sidebar. */}
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
             <ThemeToggle />
-            <Link
-              href="/profile"
-              className="flex items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-3"
-            >
-              <span className="sr-only">Buka profil</span>
-              <span className="hidden text-right lg:block">
-                <span className="block text-sm font-medium leading-tight">
-                  {session.user.name}
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {session.user.email}
-                </span>
-              </span>
-              <span
-                className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
-                aria-hidden
-              >
-                {initials(session.user.name)}
-              </span>
-            </Link>
-            <form action={logout}>
-              <Button
-                type="submit"
-                variant="ghost"
-                className="h-11"
-                aria-label="Keluar"
-              >
-                <LogOut aria-hidden />
-                <span className="hidden lg:inline">Keluar</span>
-              </Button>
-            </form>
           </div>
         </header>
 

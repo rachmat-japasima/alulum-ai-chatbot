@@ -50,6 +50,7 @@ import {
 } from "@/lib/chat/transport";
 import type { AlulumMessage } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
+import { toast } from "@/lib/ui/toast";
 
 type Part = AlulumMessage["parts"][number];
 type RetryMode = "same" | "new" | null;
@@ -368,9 +369,10 @@ export function Chat({
 
       if (event.isDisconnect || event.finishReason === "interrupted") {
         tracker.markNetworkError();
-        setActionError(
-          "Koneksi terputus. Coba lagi; pesan yang sama tidak akan dibuat ganda.",
-        );
+        const message =
+          "Koneksi terputus. Coba lagi; pesan yang sama tidak akan dibuat ganda.";
+        setActionError(message);
+        toast.error(message);
         setRetryMode("same");
         return;
       }
@@ -385,6 +387,9 @@ export function Chat({
     onError: (error) => {
       sendingRef.current = false;
       setActivity(null);
+      if (!(error instanceof ActiveExecutionError)) {
+        toast.error(safeChatErrorMessage(error));
+      }
 
       if (error instanceof ActiveExecutionError) {
         // X-Idempotency-Replay marks an existing run. Recovery only polls and

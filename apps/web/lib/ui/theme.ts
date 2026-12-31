@@ -4,10 +4,9 @@ export type ThemeChoice = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_CHOICES: ReadonlyArray<{
-  value: ThemeChoice;
+  value: Exclude<ThemeChoice, "system">;
   label: string;
 }> = [
-  { value: "system", label: "Tema sistem" },
   { value: "light", label: "Tema terang" },
   { value: "dark", label: "Tema gelap" },
 ];

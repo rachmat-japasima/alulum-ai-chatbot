@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { PermissionGate } from "@/components/permission-gate";
 import { DocumentDetail } from "@/features/knowledge/document-detail";
 import { knowledgePageContext } from "../context";
+import { SkeletonDetailPage } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "Detail Dokumen" };
 
@@ -21,7 +22,7 @@ export default async function KnowledgeDocumentPage({
   return (
     <PermissionGate permission="knowledge.read">
       <Suspense
-        fallback={<div className="h-96 animate-pulse rounded-xl border bg-card" />}
+        fallback={<SkeletonDetailPage label="Memuat detail dokumen…" />}
       >
         <DetailContent documentId={id} />
       </Suspense>

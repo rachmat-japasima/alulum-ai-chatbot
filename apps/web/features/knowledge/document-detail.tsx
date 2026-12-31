@@ -72,7 +72,9 @@ export function DocumentDetail({
   );
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"reprocess" | "archive" | null>(null);
+  const [doneAction, setDoneAction] = useState<"reprocess" | "archive" | null>(null);
+  const busy = busyAction !== null;
   const [toast, setToast] = useState<{
     message: string;
     tone: "success" | "warning" | "danger";
@@ -149,7 +151,7 @@ export function DocumentDetail({
   }
 
   async function reprocess() {
-    setBusy(true);
+    setBusyAction("reprocess");
     setToast(null);
     try {
       const result = await reprocessVersion(documentId, latest.id, latest.revision);
@@ -160,11 +162,13 @@ export function DocumentDetail({
         tone: "success",
       });
       reload();
+      setDoneAction("reprocess");
+      window.setTimeout(() => setDoneAction(null), 900);
     } catch (error) {
       setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
       reload();
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -176,7 +180,7 @@ export function DocumentDetail({
       });
       return;
     }
-    setBusy(true);
+    setBusyAction("archive");
     setToast(null);
     try {
       await archiveDocument(documentId, {
@@ -190,11 +194,13 @@ export function DocumentDetail({
         tone: "success",
       });
       reload();
+      setDoneAction("archive");
+      window.setTimeout(() => setDoneAction(null), 900);
     } catch (error) {
       setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
       reload();
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -366,6 +372,10 @@ export function DocumentDetail({
                 className="h-11 min-w-11"
                 onClick={() => void reprocess()}
                 disabled={busy}
+                loading={busyAction === "reprocess"}
+                success={doneAction === "reprocess"}
+                loadingText="Memproses..."
+                successText="Diterima"
               >
                 <RefreshCw aria-hidden />
                 Proses ulang
@@ -486,7 +496,11 @@ export function DocumentDetail({
               variant="destructive"
               className="h-11 min-w-11"
               onClick={() => void archive()}
-              disabled={busy || archiveReason.trim().length < 3}
+              disabled={archiveReason.trim().length < 3}
+              loading={busyAction === "archive"}
+              success={doneAction === "archive"}
+              loadingText="Mengarsipkan..."
+              successText="Diarsipkan"
             >
               Arsipkan
             </Button>

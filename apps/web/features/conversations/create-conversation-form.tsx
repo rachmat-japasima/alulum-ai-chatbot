@@ -19,6 +19,8 @@ import {
   type EducationUnit,
 } from "@/lib/api/conversations";
 import { cn } from "@/lib/utils";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function CreateConversationForm({
   units,
@@ -30,7 +32,8 @@ export function CreateConversationForm({
   const router = useRouter();
   const [unitId, setUnitId] = useState(units[0]?.id ?? "");
   const [title, setTitle] = useState("");
-  const [pending, setPending] = useState(false);
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [ambiguous, setAmbiguous] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,27 +45,29 @@ export function CreateConversationForm({
     event.preventDefault();
     if (disabled || !selectedUnitId) return;
 
-    setPending(true);
     setError(null);
     try {
-      const conversation = await createConversation({
-        education_unit_id: selectedUnitId,
-        ...(title.trim() ? { title: title.trim() } : {}),
-      });
+      const conversation = await run(() =>
+        createConversation({
+          education_unit_id: selectedUnitId,
+          ...(title.trim() ? { title: title.trim() } : {}),
+        }),
+      );
+      toast.success("Percakapan berhasil dibuat.");
       router.push(`/conversations/${conversation.id}`);
       router.refresh();
     } catch (caught) {
+      let message: string;
       if (isAmbiguousCreateError(caught)) {
         // Create has no idempotency key: never auto-retry a maybe-committed request.
         setAmbiguous(true);
-        setError(
-          "Permintaan mungkin sudah diproses. Muat ulang daftar untuk memeriksa sebelum mengirim lagi.",
-        );
+        message =
+          "Permintaan mungkin sudah diproses. Muat ulang daftar untuk memeriksa sebelum mengirim lagi.";
       } else {
-        setError(conversationCreateErrorMessage(caught));
+        message = conversationCreateErrorMessage(caught);
       }
-    } finally {
-      setPending(false);
+      setError(message);
+      toast.error(message);
     }
   }
 
@@ -124,9 +129,13 @@ export function CreateConversationForm({
           <Button
             type="submit"
             disabled={disabled}
+            loading={pending}
+            success={phase === "success"}
+            loadingText="Membuat..."
+            successText="Dibuat"
             className="h-11 min-w-11 sm:w-auto"
           >
-            {pending ? "Membuat..." : "Buat percakapan"}
+            Buat percakapan
           </Button>
         </form>
 
