@@ -16,9 +16,9 @@
 - Semua endpoint privat memerlukan identity yang tervalidasi.
 - Authorization memeriksa permission dan scope.
 - Perubahan role/scope memerlukan audit.
-- Session/token expiration dan revocation policy mengikuti ADR-008 R1 dan konfigurasi deployment. Kebijakan sesi browser final (owner event `e5510`): idle 30 menit dan absolute 8 jam, tanpa refresh; commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` sudah di-merge melalui PR #39 (merge `931aac3`; sync head `07f0698`).
+- Session/token expiration dan revocation policy mengikuti ADR-008 R2 dan konfigurasi deployment. Kebijakan sesi browser (Revision R2): idle 60 menit dan absolute 8 jam, tanpa refresh; JWT Go maksimal 60 detik. Kebijakan lama (owner event `e5510`, 2026-12-26: idle 30 menit; commit `51cee0b1bf21d32a040bdd57aa06d98badf456d0` via PR #39, merge `931aac3`, sync head `07f0698`) tetap tercatat sebagai riwayat R1.
 
-Arsitektur yang diterima (ADR-008 Revision R1, owner event `e5463`, 2026-12-26): Better Auth berjalan di dalam Next.js sebagai pemilik sesi browser dan BFF same-origin; BFF menerbitkan JWT jangka pendek server-side; Go memverifikasi JWT melalui JWKS dan tetap menjadi satu-satunya otoritas authorization/RBAC berdasarkan data PostgreSQL. MFA TOTP wajib untuk akun staff yang berhak. Lihat [ADR-008](adr/ADR-008-authentication-strategy.md) dan [usulan R1](adr/ADR-008-PRODUCTION-AUTHENTICATION-PROPOSAL.md).
+Arsitektur yang diterima (ADR-008 Revision R2, owner decision 2026-12-31; R1 owner event `e5463`, 2026-12-26): Better Auth berjalan di dalam Next.js sebagai pemilik sesi browser dan BFF same-origin; BFF menerbitkan JWT jangka pendek server-side; Go memverifikasi JWT melalui JWKS dan tetap menjadi satu-satunya otoritas authorization/RBAC berdasarkan data PostgreSQL. MFA TOTP wajib untuk `super_admin`/`administrator` aktif dan opsional untuk `authorized_staff`; Go menegakkan kebijakan role-aware yang sama pada pending onboarding. Lihat [ADR-008](adr/ADR-008-authentication-strategy.md) dan [usulan R1](adr/ADR-008-PRODUCTION-AUTHENTICATION-PROPOSAL.md).
 
 Prasyarat deployment produksi tetap eksplisit dan belum terverifikasi live: TLS/ingress, injeksi dan rotasi secret, verifikasi serta pengiriman email produksi, backup/pemulihan, retensi audit, dan kepemilikan operasional/alert. Implementasi yang sudah di-merge bukan bukti deployment produksi siap.
 

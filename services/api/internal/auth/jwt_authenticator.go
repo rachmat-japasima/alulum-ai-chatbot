@@ -166,7 +166,7 @@ func (a *JWTAuthenticator) AuthenticatePendingOnboarding(ctx context.Context, be
 	if err != nil {
 		return access.Principal{}, "", err
 	}
-	if !identity.MFAEnrolled {
+	if !identity.MFAEnrolled && principalRequiresMFA(principal) {
 		return access.Principal{}, identity.AuthSubject, ErrMFARequired
 	}
 	return principal, identity.AuthSubject, nil
