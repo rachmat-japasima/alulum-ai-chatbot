@@ -3,7 +3,7 @@ import { endpoints } from "./endpoints.ts";
 import type { Permission } from "../auth/types.ts";
 
 /**
- * Typed browser client for the 15 accepted K6 knowledge operations. Called
+ * Typed browser client for the 16 accepted K6/K7 knowledge operations. Called
  * only from the browser; the K7 BFF forwards to Go. Page parsers require the
  * exact `{ data, meta.pagination }` envelope instead of trusting shapes.
  */
@@ -38,13 +38,34 @@ export type KnowledgeReviewDecision =
   | "changes_requested"
   | "rejected";
 
-export type KnowledgeFailureCode =
+export type KnownFailureCode =
   | "UNSUPPORTED_TYPE"
   | "EXTRACT_CORRUPT"
   | "EXTRACT_EMPTY"
   | "EXTRACT_TOO_LARGE"
   | "SOURCE_UNAVAILABLE"
-  | "INTERNAL";
+  | "INTERNAL"
+  | "PDF_ENCRYPTED"
+  | "PDF_CORRUPT"
+  | "PDF_PAGE_LIMIT"
+  | "PDF_TOOL_FAILED"
+  | "PDF_RENDER_FAILED"
+  | "IMAGE_PIXEL_LIMIT"
+  | "IMAGE_DECODE_ERROR"
+  | "OCR_DISABLED"
+  | "OCR_TIMEOUT"
+  | "OCR_RATE_LIMITED"
+  | "OCR_UPSTREAM_UNAVAILABLE"
+  | "OCR_AUTH_FAILED"
+  | "OCR_CONTENT_BLOCKED"
+  | "OCR_REQUEST_REJECTED"
+  | "OCR_RESPONSE_INVALID"
+  | "OCR_RESPONSE_TOO_LARGE"
+  | "OCR_TEXT_TRUNCATED"
+  | "OCR_JOB_TIMEOUT";
+
+/** `UNKNOWN` is consumer-local and never sent on the wire. */
+export type KnowledgeFailureCode = KnownFailureCode | "UNKNOWN";
 
 export type KnowledgeJobState =
   | "queued"
@@ -53,9 +74,11 @@ export type KnowledgeJobState =
   | "failed"
   | "cancelled";
 
+export type KnowledgeJobKind = "extract" | "ocr";
+
 export type KnowledgeIngestionJobSummary = {
   id: string;
-  kind: "extract";
+  kind: KnowledgeJobKind;
   state: KnowledgeJobState;
   attempts: number;
   max_attempts: number;
@@ -126,8 +149,41 @@ export type KnowledgeExtractionWarning = {
   message: string;
 };
 
+export type KnowledgeExtractor =
+  | "txt-v1"
+  | "md-v1"
+  | "csv-v1"
+  | "docx-v1"
+  | "manual-v1"
+  | "legacy"
+  | "png-v1"
+  | "jpg-v1"
+  | "webp-v1"
+  | "pdf-v1"
+  | "unknown";
+
+export type KnowledgeExtractionMedia = {
+  kind: "image" | "pdf";
+  format: "png" | "jpg" | "webp" | "pdf";
+  page_count: number;
+  width: number | null;
+  height: number | null;
+  embedded_text_pages: number;
+  ocr_pages: number;
+  ocr_empty_pages: number;
+};
+
+export type KnowledgeExtractionOCR = {
+  provider: "deepseek";
+  purpose: "text_recognition";
+  attempts: number;
+  succeeded_pages: number;
+  input_tokens: number;
+  output_tokens: number;
+};
+
 export type KnowledgeExtractionMetadata = {
-  extractor: "txt-v1" | "md-v1" | "csv-v1" | "docx-v1" | "manual-v1" | "legacy";
+  extractor: KnowledgeExtractor;
   extractor_version: string;
   content_sha256: string;
   extraction_char_count: number;
@@ -137,6 +193,8 @@ export type KnowledgeExtractionMetadata = {
   manual_edited_at: string | null;
   latest_extraction_transition_reason: string | null;
   discarded_manual_edit: boolean;
+  media?: KnowledgeExtractionMedia | null;
+  ocr?: KnowledgeExtractionOCR | null;
 };
 
 export type KnowledgeReviewSummary = {
@@ -173,8 +231,19 @@ export type KnowledgeExtractionPreview = {
   next_offset: number | null;
 };
 
+export type KnowledgeFormat =
+  | "txt"
+  | "md"
+  | "csv"
+  | "docx"
+  | "png"
+  | "jpg"
+  | "jpeg"
+  | "webp"
+  | "pdf";
+
 export type KnowledgeIntakePolicy = {
-  supported_formats: Array<"txt" | "md" | "csv" | "docx">;
+  supported_formats: KnowledgeFormat[];
   max_file_bytes: number;
   max_multipart_request_bytes: number;
   max_extraction_bytes: number;
@@ -184,6 +253,38 @@ export type KnowledgeIntakePolicy = {
   extraction_max_limit: number;
   body_read_timeout_ms: number;
   max_upload_attempts: number;
+  // Required on the wire and enforced by parseIntakePolicy; optional in this
+  // type only so the legacy Slice-owned fallback literal in upload-flow keeps
+  // compiling until that fallback is updated in the UI slice.
+  ocr_enabled?: boolean;
+  max_image_pixels?: number;
+  max_image_side_px?: number;
+  max_pdf_pages?: number;
+  max_ocr_pages_per_version?: number;
+  ocr_page_timeout_ms?: number;
+  ocr_job_timeout_ms?: number;
+  max_ocr_response_bytes?: number;
+};
+
+export const FALLBACK_KNOWLEDGE_INTAKE_POLICY: KnowledgeIntakePolicy = {
+  supported_formats: ["txt", "md", "csv", "docx"],
+  max_file_bytes: 25_000_000,
+  max_multipart_request_bytes: 27_000_000,
+  max_extraction_bytes: 5_242_880,
+  max_extraction_runes: 1_200_000,
+  max_extraction_json_bytes: 12_582_912,
+  extraction_default_limit: 50_000,
+  extraction_max_limit: 1_000_000,
+  body_read_timeout_ms: 120_000,
+  max_upload_attempts: 3,
+  ocr_enabled: false,
+  max_image_pixels: 40_000_000,
+  max_image_side_px: 8_192,
+  max_pdf_pages: 50,
+  max_ocr_pages_per_version: 50,
+  ocr_page_timeout_ms: 30_000,
+  ocr_job_timeout_ms: 600_000,
+  max_ocr_response_bytes: 8_388_608,
 };
 
 export type KnowledgeIntakeLookup = {
@@ -311,13 +412,59 @@ const REVIEW_DECISIONS: readonly KnowledgeReviewDecision[] = [
   "rejected",
 ];
 
-const FAILURE_CODES: readonly KnowledgeFailureCode[] = [
+const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set<KnownFailureCode>([
   "UNSUPPORTED_TYPE",
   "EXTRACT_CORRUPT",
   "EXTRACT_EMPTY",
   "EXTRACT_TOO_LARGE",
   "SOURCE_UNAVAILABLE",
   "INTERNAL",
+  "PDF_ENCRYPTED",
+  "PDF_CORRUPT",
+  "PDF_PAGE_LIMIT",
+  "PDF_TOOL_FAILED",
+  "PDF_RENDER_FAILED",
+  "IMAGE_PIXEL_LIMIT",
+  "IMAGE_DECODE_ERROR",
+  "OCR_DISABLED",
+  "OCR_TIMEOUT",
+  "OCR_RATE_LIMITED",
+  "OCR_UPSTREAM_UNAVAILABLE",
+  "OCR_AUTH_FAILED",
+  "OCR_CONTENT_BLOCKED",
+  "OCR_REQUEST_REJECTED",
+  "OCR_RESPONSE_INVALID",
+  "OCR_RESPONSE_TOO_LARGE",
+  "OCR_TEXT_TRUNCATED",
+  "OCR_JOB_TIMEOUT",
+]);
+const FAILURE_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,79}$/u;
+const MEDIA_FORMATS: readonly KnowledgeFormat[] = ["png", "jpg", "jpeg", "webp", "pdf"];
+const KNOWLEDGE_FORMATS: readonly KnowledgeFormat[] = [
+  "txt",
+  "md",
+  "csv",
+  "docx",
+  ...MEDIA_FORMATS,
+];
+const KNOWN_EXTRACTORS: ReadonlySet<string> = new Set<KnowledgeExtractor>([
+  "txt-v1",
+  "md-v1",
+  "csv-v1",
+  "docx-v1",
+  "manual-v1",
+  "legacy",
+  "png-v1",
+  "jpg-v1",
+  "webp-v1",
+  "pdf-v1",
+]);
+const MEDIA_KINDS: readonly KnowledgeExtractionMedia["kind"][] = ["image", "pdf"];
+const MEDIA_FORMAT_VALUES: readonly KnowledgeExtractionMedia["format"][] = [
+  "png",
+  "jpg",
+  "webp",
+  "pdf",
 ];
 
 const JOB_STATES: readonly KnowledgeJobState[] = [
@@ -396,8 +543,16 @@ function isReviewDecision(value: unknown): value is KnowledgeReviewDecision {
   return REVIEW_DECISIONS.includes(value as KnowledgeReviewDecision);
 }
 
-function isFailureCode(value: unknown): value is KnowledgeFailureCode {
-  return FAILURE_CODES.includes(value as KnowledgeFailureCode);
+export function parseFailureCode(
+  value: unknown,
+): KnowledgeFailureCode | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !FAILURE_CODE_PATTERN.test(value)) {
+    throw invalidResponse();
+  }
+  return KNOWN_FAILURE_CODES.has(value)
+    ? (value as KnownFailureCode)
+    : "UNKNOWN";
 }
 
 function isJobState(value: unknown): value is KnowledgeJobState {
@@ -409,7 +564,7 @@ function parseJob(value: unknown): KnowledgeIngestionJobSummary | null {
   if (
     !isRecord(value) ||
     !hasString(value, "id") ||
-    value.kind !== "extract" ||
+    (value.kind !== "extract" && value.kind !== "ocr") ||
     !isJobState(value.state) ||
     !isNonNegativeInteger(value.attempts) ||
     !isPositiveInteger(value.max_attempts) ||
@@ -446,7 +601,6 @@ export function parseVersionSummary(value: unknown): KnowledgeVersionSummary {
     !nullableString(value, "academic_year") ||
     !nullableString(value, "valid_from") ||
     !nullableString(value, "valid_until") ||
-    !(value.failure_code === null || isFailureCode(value.failure_code)) ||
     !nullableString(value, "extracted_at") ||
     !nullableString(value, "approved_at") ||
     !nullableString(value, "published_at") ||
@@ -461,8 +615,13 @@ export function parseVersionSummary(value: unknown): KnowledgeVersionSummary {
   ) {
     throw invalidResponse();
   }
+  const failureCode = parseFailureCode(value.failure_code);
   const latestJob = parseJob(value.latest_job);
-  return { ...(value as KnowledgeVersionSummary), latest_job: latestJob };
+  return {
+    ...(value as KnowledgeVersionSummary),
+    failure_code: failureCode,
+    latest_job: latestJob,
+  };
 }
 
 export function parseDocumentSummary(value: unknown): KnowledgeDocumentSummary {
@@ -498,6 +657,66 @@ export function parseDocumentSummary(value: unknown): KnowledgeDocumentSummary {
   };
 }
 
+function parseExtractionMedia(value: unknown): KnowledgeExtractionMedia | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !isRecord(value) ||
+    !MEDIA_KINDS.includes(value.kind as KnowledgeExtractionMedia["kind"]) ||
+    !MEDIA_FORMAT_VALUES.includes(
+      value.format as KnowledgeExtractionMedia["format"],
+    ) ||
+    !isPositiveInteger(value.page_count) ||
+    !(
+      value.width === undefined ||
+      value.width === null ||
+      isPositiveInteger(value.width)
+    ) ||
+    !(
+      value.height === undefined ||
+      value.height === null ||
+      isPositiveInteger(value.height)
+    ) ||
+    !isNonNegativeInteger(value.embedded_text_pages) ||
+    !isNonNegativeInteger(value.ocr_pages) ||
+    !isNonNegativeInteger(value.ocr_empty_pages)
+  ) {
+    throw invalidResponse();
+  }
+  return {
+    kind: value.kind as KnowledgeExtractionMedia["kind"],
+    format: value.format as KnowledgeExtractionMedia["format"],
+    page_count: value.page_count,
+    width: typeof value.width === "number" ? value.width : null,
+    height: typeof value.height === "number" ? value.height : null,
+    embedded_text_pages: value.embedded_text_pages,
+    ocr_pages: value.ocr_pages,
+    ocr_empty_pages: value.ocr_empty_pages,
+  };
+}
+
+function parseExtractionOCR(value: unknown): KnowledgeExtractionOCR | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !isRecord(value) ||
+    value.provider !== "deepseek" ||
+    value.purpose !== "text_recognition" ||
+    !isPositiveInteger(value.attempts) ||
+    !isPositiveInteger(value.succeeded_pages) ||
+    !isNonNegativeInteger(value.input_tokens) ||
+    !isNonNegativeInteger(value.output_tokens)
+  ) {
+    throw invalidResponse();
+  }
+  return {
+    provider: "deepseek",
+    purpose: "text_recognition",
+    attempts: value.attempts,
+    succeeded_pages: value.succeeded_pages,
+    input_tokens: value.input_tokens,
+    output_tokens: value.output_tokens,
+  };
+}
+
 function parseExtractionMetadata(value: unknown): KnowledgeExtractionMetadata {
   if (
     !isRecord(value) ||
@@ -527,9 +746,15 @@ function parseExtractionMetadata(value: unknown): KnowledgeExtractionMetadata {
       message: warning.message as string,
     };
   });
+  const extractor = KNOWN_EXTRACTORS.has(value.extractor)
+    ? (value.extractor as KnowledgeExtractor)
+    : "unknown";
   return {
     ...(value as KnowledgeExtractionMetadata),
+    extractor,
     warnings,
+    media: parseExtractionMedia(value.media),
+    ocr: parseExtractionOCR(value.ocr),
   };
 }
 
@@ -662,6 +887,13 @@ export function parseIntakePolicy(body: unknown): KnowledgeIntakePolicy {
   const data = resource(body);
   if (
     !Array.isArray(data.supported_formats) ||
+    data.supported_formats.length === 0 ||
+    data.supported_formats.some(
+      (format) =>
+        typeof format !== "string" ||
+        !KNOWLEDGE_FORMATS.includes(format as KnowledgeFormat),
+    ) ||
+    new Set(data.supported_formats).size !== data.supported_formats.length ||
     !isPositiveInteger(data.max_file_bytes) ||
     !isPositiveInteger(data.max_multipart_request_bytes) ||
     !isPositiveInteger(data.max_extraction_bytes) ||
@@ -670,11 +902,45 @@ export function parseIntakePolicy(body: unknown): KnowledgeIntakePolicy {
     !isPositiveInteger(data.extraction_default_limit) ||
     !isPositiveInteger(data.extraction_max_limit) ||
     !isPositiveInteger(data.body_read_timeout_ms) ||
-    !isPositiveInteger(data.max_upload_attempts)
+    !isPositiveInteger(data.max_upload_attempts) ||
+    typeof data.ocr_enabled !== "boolean" ||
+    !isPositiveInteger(data.max_image_pixels) ||
+    !isPositiveInteger(data.max_image_side_px) ||
+    !isPositiveInteger(data.max_pdf_pages) ||
+    !isPositiveInteger(data.max_ocr_pages_per_version) ||
+    !isPositiveInteger(data.ocr_page_timeout_ms) ||
+    !isPositiveInteger(data.ocr_job_timeout_ms) ||
+    !isPositiveInteger(data.max_ocr_response_bytes)
   ) {
     throw invalidResponse();
   }
-  return data as KnowledgeIntakePolicy;
+  const supportedFormats = data.supported_formats as KnowledgeFormat[];
+  if (
+    data.ocr_enabled !== true &&
+    supportedFormats.some((format) => MEDIA_FORMATS.includes(format))
+  ) {
+    throw invalidResponse();
+  }
+  return {
+    supported_formats: supportedFormats,
+    max_file_bytes: data.max_file_bytes,
+    max_multipart_request_bytes: data.max_multipart_request_bytes,
+    max_extraction_bytes: data.max_extraction_bytes,
+    max_extraction_runes: data.max_extraction_runes,
+    max_extraction_json_bytes: data.max_extraction_json_bytes,
+    extraction_default_limit: data.extraction_default_limit,
+    extraction_max_limit: data.extraction_max_limit,
+    body_read_timeout_ms: data.body_read_timeout_ms,
+    max_upload_attempts: data.max_upload_attempts,
+    ocr_enabled: data.ocr_enabled,
+    max_image_pixels: data.max_image_pixels,
+    max_image_side_px: data.max_image_side_px,
+    max_pdf_pages: data.max_pdf_pages,
+    max_ocr_pages_per_version: data.max_ocr_pages_per_version,
+    ocr_page_timeout_ms: data.ocr_page_timeout_ms,
+    ocr_job_timeout_ms: data.ocr_job_timeout_ms,
+    max_ocr_response_bytes: data.max_ocr_response_bytes,
+  };
 }
 
 export function parseIntakeLookup(body: unknown): KnowledgeIntakeLookup {

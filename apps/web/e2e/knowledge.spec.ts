@@ -263,6 +263,14 @@ async function installMocks(page: Page, options: MockOptions = {}) {
           extraction_max_limit: 1_000_000,
           body_read_timeout_ms: 120_000,
           max_upload_attempts: 3,
+          ocr_enabled: false,
+          max_image_pixels: 40_000_000,
+          max_image_side_px: 8_192,
+          max_pdf_pages: 50,
+          max_ocr_pages_per_version: 50,
+          ocr_page_timeout_ms: 30_000,
+          ocr_job_timeout_ms: 600_000,
+          max_ocr_response_bytes: 8_388_608,
         }),
       );
       return;
