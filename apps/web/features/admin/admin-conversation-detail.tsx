@@ -23,7 +23,9 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { SkeletonRow } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/lib/ui/toast";
 import {
   ADMIN_MESSAGE_MAX_PAGES,
   ADMIN_MESSAGE_PAGE_SIZE,
@@ -208,6 +210,7 @@ export function AdminConversationDetailView({
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState<PendingAction>(null);
+  const [successAction, setSuccessAction] = useState<PendingAction>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -335,13 +338,19 @@ export function AdminConversationDetailView({
     setNotice(null);
     try {
       const message = await action();
+      setSuccessAction(kind);
+      const successMessage = message ?? "Aksi berhasil.";
+      toast.success(successMessage);
+      setReload((value) => value + 1);
+      if (message) setNotice(message);
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
+      setSuccessAction(null);
       setReassignOpen(false);
       setReturnOpen(false);
       setUnitOpen(false);
-      setReload((value) => value + 1);
-      if (message) setNotice(message);
     } catch (caught) {
       const message = adminErrorMessage(caught);
+      toast.error(message);
       if (onError) onError(message);
       else setActionError(message);
     } finally {
@@ -496,6 +505,13 @@ export function AdminConversationDetailView({
       );
       setReplyText("");
       setReplyKeyState(null);
+      setSuccessAction("reply");
+      toast.success(
+        result.replayed
+          ? "Balasan sebelumnya sudah tersimpan."
+          : "Balasan staf berhasil dikirim.",
+      );
+      window.setTimeout(() => setSuccessAction(null), 900);
       setNotice(
         result.replayed
           ? "Balasan sebelumnya sudah tersimpan (idempotency replay)."
@@ -505,7 +521,9 @@ export function AdminConversationDetailView({
       );
       setReload((value) => value + 1);
     } catch (caught) {
-      setReplyError(adminErrorMessage(caught));
+      const message = adminErrorMessage(caught);
+      setReplyError(message);
+      toast.error(message);
     } finally {
       setPending(null);
     }
@@ -576,7 +594,7 @@ export function AdminConversationDetailView({
             </span>
             <div className="ml-auto flex flex-wrap gap-2">
               {canTakeoverNow ? (
-                <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null}>
+                <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null} loading={pending === "takeover"} success={successAction === "takeover"} loadingText="Mengambil alih..." successText="Berhasil">
                   <UserCheck aria-hidden />
                   Ambil alih
                 </Button>
@@ -697,10 +715,14 @@ export function AdminConversationDetailView({
                     <Button
                       type="submit"
                       className="h-11"
-                      disabled={!replyText.trim() || pending !== null}
+                      disabled={!replyText.trim()}
+                      loading={pending === "reply"}
+                      success={successAction === "reply"}
+                      loadingText="Mengirim..."
+                      successText="Terkirim"
                     >
                       <Send aria-hidden />
-                      {pending === "reply" ? "Mengirim..." : "Kirim balasan"}
+                      Kirim balasan
                     </Button>
                   </div>
                   {replyError ? (
@@ -714,6 +736,8 @@ export function AdminConversationDetailView({
                             className="h-11"
                             onClick={() => void onSendReply()}
                             disabled={pending !== null}
+                            loading={pending === "reply"}
+                            loadingText="Mengirim..."
                           >
                             Kirim ulang
                           </Button>
@@ -738,7 +762,7 @@ export function AdminConversationDetailView({
                   </p>
                 </div>
                 {canTakeover ? (
-                  <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null}>
+                  <Button className="h-11" onClick={() => void onTakeover()} disabled={pending !== null} loading={pending === "takeover"} success={successAction === "takeover"} loadingText="Mengambil alih..." successText="Berhasil">
                     <UserCheck aria-hidden />
                     Ambil alih
                   </Button>
@@ -781,6 +805,7 @@ export function AdminConversationDetailView({
         description="Pilih staf aktif yang memiliki cakupan unit dan izin membalas. Assignee bukan kunci eksklusif balasan."
         confirmLabel="Reassign"
         pending={pending === "reassign"}
+        success={successAction === "reassign"}
         confirmDisabled={
           reassignLoading ||
           Boolean(reassignError) ||
@@ -796,9 +821,7 @@ export function AdminConversationDetailView({
         }}
       >
         {reassignLoading ? (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            Memuat staf eligible...
-          </p>
+          <div role="status" aria-busy="true" className="space-y-2"><span className="sr-only">Memuat staf eligible…</span><SkeletonRow compact /><SkeletonRow compact /></div>
         ) : reassignError ? (
           <Callout
             tone="danger"
@@ -876,6 +899,7 @@ export function AdminConversationDetailView({
         description="Mode manusia berakhir dan assignee dikosongkan. Pesan lama tidak dijawab otomatis; hanya pesan baru setelah mode AI yang diproses AI."
         confirmLabel="Kembalikan ke AI"
         pending={pending === "return"}
+        success={successAction === "return"}
         onConfirm={() => void onReturnToAi()}
         onClose={() => {
           if (pending !== "return") {
@@ -893,6 +917,7 @@ export function AdminConversationDetailView({
         description="Hanya untuk percakapan yang unitnya belum terdeteksi. Setelah ditetapkan, staf unit tersebut dapat melihat dan menangani percakapan."
         confirmLabel="Tetapkan unit"
         pending={pending === "unit"}
+        success={successAction === "unit"}
         confirmDisabled={unitsLoading || Boolean(unitsError) || units.length === 0 || !UUID_PATTERN.test(unitId)}
         onConfirm={() => void onAssignUnit()}
         onClose={() => {
@@ -903,7 +928,7 @@ export function AdminConversationDetailView({
         }}
       >
         {unitsLoading ? (
-          <p className="text-sm text-muted-foreground">Memuat unit...</p>
+          <div role="status" aria-busy="true" className="space-y-2"><span className="sr-only">Memuat unit…</span><SkeletonRow compact /><SkeletonRow compact /></div>
         ) : unitsError ? (
           <Callout tone="danger">{unitsError}</Callout>
         ) : (

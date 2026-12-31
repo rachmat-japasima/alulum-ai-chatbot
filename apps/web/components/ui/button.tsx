@@ -1,5 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
+import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
@@ -27,18 +28,54 @@ export const buttonVariants = cva(
   },
 );
 
+export type ButtonProps = React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    /** Spinner while a request is in flight; disables double-submit. */
+    loading?: boolean;
+    /** Success tick shown only after the server action succeeded. */
+    success?: boolean;
+    loadingText?: React.ReactNode;
+    successText?: React.ReactNode;
+  };
+
 export function Button({
   className,
   variant,
   size,
   type = "button",
+  loading = false,
+  success = false,
+  loadingText,
+  successText,
+  children,
+  disabled,
   ...props
-}: React.ComponentProps<"button"> & VariantProps<typeof buttonVariants>) {
+}: ButtonProps) {
+  const state = loading ? "pending" : success ? "success" : "idle";
   return (
     <button
       type={type}
+      disabled={disabled || loading || success}
+      aria-busy={loading || undefined}
+      data-action-state={state === "idle" ? undefined : state}
       className={cn(buttonVariants({ variant, size }), className)}
       {...props}
-    />
+    >
+      {loading ? (
+        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />
+      ) : success ? (
+        <Check className="action-tick" aria-hidden />
+      ) : null}
+      {loading && loadingText !== undefined
+        ? loadingText
+        : success && successText !== undefined
+          ? successText
+          : children}
+      {state !== "idle" ? (
+        <span role="status" aria-live="polite" className="sr-only">
+          {loading ? "Memproses..." : "Berhasil"}
+        </span>
+      ) : null}
+    </button>
   );
 }

@@ -67,6 +67,7 @@ export function DocumentDetail({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
   const [toast, setToast] = useState<{
     message: string;
     tone: "success" | "warning" | "danger";
@@ -154,6 +155,8 @@ export function DocumentDetail({
         tone: "success",
       });
       reload();
+      setDone(true);
+      window.setTimeout(() => setDone(false), 900);
     } catch (error) {
       setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
       reload();
@@ -184,6 +187,8 @@ export function DocumentDetail({
         tone: "success",
       });
       reload();
+      setDone(true);
+      window.setTimeout(() => setDone(false), 900);
     } catch (error) {
       setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
       reload();
@@ -360,6 +365,10 @@ export function DocumentDetail({
                 className="h-11 min-w-11"
                 onClick={() => void reprocess()}
                 disabled={busy}
+                loading={busy}
+                success={done}
+                loadingText="Memproses..."
+                successText="Diterima"
               >
                 <RefreshCw aria-hidden />
                 Proses ulang
@@ -469,7 +478,11 @@ export function DocumentDetail({
               variant="destructive"
               className="h-11 min-w-11"
               onClick={() => void archive()}
-              disabled={busy || archiveReason.trim().length < 3}
+              disabled={archiveReason.trim().length < 3}
+              loading={busy}
+              success={done}
+              loadingText="Mengarsipkan..."
+              successText="Diarsipkan"
             >
               Arsipkan
             </Button>

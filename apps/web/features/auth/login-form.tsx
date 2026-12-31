@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 type ApplicationAccessError = {
   error?: { code?: string; message?: string };
@@ -13,12 +15,12 @@ type ApplicationAccessError = {
 export function LoginForm() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const { phase, run } = useActionPhase();
 
-  function submit(formData: FormData) {
+  async function submit(formData: FormData) {
     setError(null);
-    startTransition(async () => {
-      try {
+    try {
+      const destination = await run(async () => {
         const result = await postAuth<{
           twoFactorRedirect?: boolean;
           user?: { twoFactorEnabled?: boolean };
@@ -28,44 +30,43 @@ export function LoginForm() {
             .toLowerCase(),
           password: String(formData.get("password") ?? ""),
         });
-        if (result.twoFactorRedirect) {
-          router.push("/login/two-factor");
-        } else {
-          const access = await fetch("/api/v1/auth/me", {
-            credentials: "same-origin",
-            cache: "no-store",
-          });
-          if (access.ok) {
-            router.push("/dashboard");
-          } else {
-            const body = (await access
-              .json()
-              .catch(() => ({}))) as ApplicationAccessError;
-            if (body.error?.code === "MFA_REQUIRED") {
-              router.push("/login/mfa-setup");
-            } else if (body.error?.code === "ONBOARDING_REQUIRED") {
-              router.push("/login/mfa-setup?onboarding=1");
-            } else if (access.status === 401) {
-              setError("Sesi tidak valid. Silakan masuk kembali.");
-            } else if (access.status === 403) {
-              setError("Akun ini belum diotorisasi untuk mengakses aplikasi.");
-            } else {
-              setError(
-                "Layanan autentikasi aplikasi tidak tersedia. Coba lagi.",
-              );
-            }
-          }
+        if (result.twoFactorRedirect) return "/login/two-factor";
+        const access = await fetch("/api/v1/auth/me", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (access.ok) return "/dashboard";
+        const body = (await access.json().catch(() => ({}))) as ApplicationAccessError;
+        if (body.error?.code === "MFA_REQUIRED") return "/login/mfa-setup";
+        if (body.error?.code === "ONBOARDING_REQUIRED") {
+          return "/login/mfa-setup?onboarding=1";
         }
-        router.refresh();
-      } catch (requestError) {
-        setError(
-          requestError instanceof AuthRequestError &&
-            requestError.status === 401
-            ? "Email atau kata sandi tidak valid."
-            : "Autentikasi tidak dapat diselesaikan. Coba lagi.",
-        );
+        if (access.status === 401) {
+          throw new Error("Sesi tidak valid. Silakan masuk kembali.");
+        }
+        if (access.status === 403) {
+          throw new Error("Akun ini belum diotorisasi untuk mengakses aplikasi.");
+        }
+        throw new Error("Layanan autentikasi aplikasi tidak tersedia. Coba lagi.");
+      });
+      if (destination === "/login/two-factor") {
+        toast.info("Masukkan kode MFA untuk melanjutkan.");
+      } else {
+        toast.success("Masuk berhasil.");
       }
-    });
+      router.push(destination);
+      router.refresh();
+    } catch (requestError) {
+      const message =
+        requestError instanceof AuthRequestError && requestError.status === 401
+          ? "Email atau kata sandi tidak valid."
+          : requestError instanceof Error &&
+              !(requestError instanceof AuthRequestError)
+            ? requestError.message
+            : "Autentikasi tidak dapat diselesaikan. Coba lagi.";
+      setError(message);
+      toast.error(message, { key: "login-error" });
+    }
   }
 
   return (
@@ -104,8 +105,15 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? "Memproses..." : "Masuk"}
+      <Button
+        type="submit"
+        className="w-full"
+        loading={phase === "pending"}
+        success={phase === "success"}
+        loadingText="Memproses..."
+        successText="Berhasil"
+      >
+        Masuk
       </Button>
     </form>
   );

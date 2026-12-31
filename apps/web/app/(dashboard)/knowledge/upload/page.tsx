@@ -5,6 +5,7 @@ import { PermissionGate } from "@/components/permission-gate";
 import { UploadFlow } from "@/features/knowledge/upload-flow";
 import { creatableKnowledgeUnits } from "@/lib/api/knowledge";
 import { knowledgePageContext } from "../context";
+import { SkeletonDetailPage } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "Unggah Dokumen" };
 
@@ -22,7 +23,7 @@ export default async function KnowledgeUploadPage({
   return (
     <PermissionGate permission="knowledge.create">
       <Suspense
-        fallback={<div className="h-96 animate-pulse rounded-xl border bg-card" />}
+        fallback={<SkeletonDetailPage label="Memuat formulir unggah…" />}
       >
         <UploadContent documentId={document} />
       </Suspense>

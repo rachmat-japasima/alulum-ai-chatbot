@@ -1,52 +1,66 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function StaffInviteForm() {
-  const [pending, startTransition] = useTransition();
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [message, setMessage] = useState<string | null>(null);
 
-  function submit(formData: FormData) {
+  async function submit(formData: FormData) {
     setMessage(null);
-    startTransition(async () => {
-      const scope = String(formData.get("scope_type") ?? "unit");
-      const unitIDs =
-        scope === "all_units"
-          ? []
-          : String(formData.get("education_unit_ids") ?? "")
-              .split(",")
-              .map((value) => value.trim())
-              .filter(Boolean);
-      const response = await fetch("/api/auth/staff/invitations", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          email: String(formData.get("email") ?? ""),
-          display_name: String(formData.get("display_name") ?? ""),
-          role_key: String(formData.get("role_key") ?? "authorized_staff"),
-          scope_type: scope,
-          education_unit_ids: unitIDs,
-        }),
-      }).catch(() => null);
-      if (response?.status === 201) {
-        setMessage(
-          "Undangan dibuat dan dikirim. Token tidak ditampilkan di browser.",
-        );
+    try {
+      const outcome = await run(async () => {
+        const scope = String(formData.get("scope_type") ?? "unit");
+        const unitIDs =
+          scope === "all_units"
+            ? []
+            : String(formData.get("education_unit_ids") ?? "")
+                .split(",")
+                .map((value) => value.trim())
+                .filter(Boolean);
+        const response = await fetch("/api/auth/staff/invitations", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            email: String(formData.get("email") ?? ""),
+            display_name: String(formData.get("display_name") ?? ""),
+            role_key: String(formData.get("role_key") ?? "authorized_staff"),
+            scope_type: scope,
+            education_unit_ids: unitIDs,
+          }),
+        });
+        if (response.status === 201) return { ok: true as const };
+        const body = (await response.json().catch(() => null)) as {
+          error?: { code?: string };
+        } | null;
+        return {
+          ok: false as const,
+          message:
+            body?.error?.code === "INVITATION_ALREADY_PENDING"
+              ? "Undangan aktif untuk email tersebut sudah ada."
+              : "Undangan tidak dapat dibuat.",
+        };
+      });
+      if (!outcome.ok) {
+        setMessage(outcome.message);
+        toast.error(outcome.message);
         return;
       }
-      const body = (await response?.json().catch(() => null)) as {
-        error?: { code?: string };
-      } | null;
-      setMessage(
-        body?.error?.code === "INVITATION_ALREADY_PENDING"
-          ? "Undangan aktif untuk email tersebut sudah ada."
-          : "Undangan tidak dapat dibuat.",
-      );
-    });
+      const text = "Undangan dibuat dan dikirim. Token tidak ditampilkan di browser.";
+      setMessage(text);
+      toast.success(text);
+    } catch {
+      const text = "Undangan tidak dapat dibuat.";
+      setMessage(text);
+      toast.error(text);
+    }
   }
 
   return (
@@ -88,8 +102,14 @@ export function StaffInviteForm() {
         <span>ID unit, pisahkan dengan koma</span>
         <Input name="education_unit_ids" placeholder="UUID unit" />
       </label>
-      <Button type="submit" disabled={pending}>
-        {pending ? "Mengirim..." : "Kirim undangan"}
+      <Button
+        type="submit"
+        loading={pending}
+        success={phase === "success"}
+        loadingText="Mengirim..."
+        successText="Terkirim"
+      >
+        Kirim undangan
       </Button>
       {message ? (
         <p role="status" className="text-sm text-muted-foreground">

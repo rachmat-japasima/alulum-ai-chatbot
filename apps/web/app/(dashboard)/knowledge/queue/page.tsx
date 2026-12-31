@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { PermissionGate } from "@/components/permission-gate";
 import { QueueView } from "@/features/knowledge/queue-view";
 import { knowledgePageContext } from "../context";
+import { SkeletonDetailPage } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "Antrean Pemrosesan" };
 
@@ -10,7 +11,7 @@ export default function KnowledgeQueuePage() {
   return (
     <PermissionGate permission="knowledge.read">
       <Suspense
-        fallback={<div className="h-96 animate-pulse rounded-xl border bg-card" />}
+        fallback={<SkeletonDetailPage label="Memuat antrean…" />}
       >
         <QueueContent />
       </Suspense>

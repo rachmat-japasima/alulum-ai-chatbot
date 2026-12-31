@@ -1,31 +1,42 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function StaffStatusForm() {
-  const [pending, startTransition] = useTransition();
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [message, setMessage] = useState<string | null>(null);
 
-  function submit(formData: FormData) {
+  async function submit(formData: FormData) {
     setMessage(null);
-    startTransition(async () => {
-      const response = await fetch("/api/auth/staff/status", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          target_user_id: String(formData.get("target_user_id") ?? ""),
-          status: String(formData.get("status") ?? "inactive"),
-          current_password: String(formData.get("current_password") ?? ""),
-        }),
-      }).catch(() => null);
-      setMessage(
-        response?.ok
-          ? "Status akun diperbarui dan diaudit."
-          : "Perubahan status akun tidak dapat diselesaikan.",
-      );
-    });
+    try {
+      const ok = await run(async () => {
+        const response = await fetch("/api/auth/staff/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            target_user_id: String(formData.get("target_user_id") ?? ""),
+            status: String(formData.get("status") ?? "inactive"),
+            current_password: String(formData.get("current_password") ?? ""),
+          }),
+        });
+        return response.ok;
+      });
+      const text = ok
+        ? "Status akun diperbarui dan diaudit."
+        : "Perubahan status akun tidak dapat diselesaikan.";
+      setMessage(text);
+      if (ok) toast.success(text);
+      else toast.error(text);
+    } catch {
+      const text = "Perubahan status akun tidak dapat diselesaikan.";
+      setMessage(text);
+      toast.error(text);
+    }
   }
 
   return (
@@ -55,8 +66,15 @@ export function StaffStatusForm() {
           required
         />
       </label>
-      <Button type="submit" variant="outline" disabled={pending}>
-        {pending ? "Memproses..." : "Ubah status"}
+      <Button
+        type="submit"
+        variant="outline"
+        loading={pending}
+        success={phase === "success"}
+        loadingText="Memproses..."
+        successText="Tersimpan"
+      >
+        Ubah status
       </Button>
       {message ? (
         <p role="status" className="text-sm text-muted-foreground">

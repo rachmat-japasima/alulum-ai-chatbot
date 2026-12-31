@@ -1,31 +1,42 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function MfaRecoveryForm() {
-  const [pending, startTransition] = useTransition();
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [message, setMessage] = useState<string | null>(null);
 
-  function submit(formData: FormData) {
+  async function submit(formData: FormData) {
     setMessage(null);
-    startTransition(async () => {
-      const response = await fetch("/api/auth/recovery/mfa", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          target_user_id: String(formData.get("target_user_id") ?? ""),
-          current_password: String(formData.get("current_password") ?? ""),
-          reason: String(formData.get("reason") ?? ""),
-        }),
-      }).catch(() => null);
-      setMessage(
-        response?.ok
-          ? "MFA target telah direset, semua sesinya dicabut, dan email pemulihan kata sandi dikirim."
-          : "Pemulihan tidak dijalankan. Periksa otoritas, kata sandi, target, dan status pemulihan.",
-      );
-    });
+    try {
+      const ok = await run(async () => {
+        const response = await fetch("/api/auth/recovery/mfa", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            target_user_id: String(formData.get("target_user_id") ?? ""),
+            current_password: String(formData.get("current_password") ?? ""),
+            reason: String(formData.get("reason") ?? ""),
+          }),
+        });
+        return response.ok;
+      });
+      const text = ok
+        ? "MFA target telah direset, semua sesinya dicabut, dan email pemulihan kata sandi dikirim."
+        : "Pemulihan tidak dijalankan. Periksa otoritas, kata sandi, target, dan status pemulihan.";
+      setMessage(text);
+      if (ok) toast.success(text);
+      else toast.error(text);
+    } catch {
+      const text = "Pemulihan tidak dijalankan. Coba lagi.";
+      setMessage(text);
+      toast.error(text);
+    }
   }
 
   return (
@@ -57,8 +68,15 @@ export function MfaRecoveryForm() {
         <span>Alasan dan bukti verifikasi</span>
         <Input name="reason" minLength={10} maxLength={500} required />
       </label>
-      <Button type="submit" variant="outline" disabled={pending}>
-        {pending ? "Memproses..." : "Reset MFA target"}
+      <Button
+        type="submit"
+        variant="outline"
+        loading={pending}
+        success={phase === "success"}
+        loadingText="Memproses..."
+        successText="Selesai"
+      >
+        Reset MFA target
       </Button>
       {message ? (
         <p role="status" className="text-sm text-muted-foreground">

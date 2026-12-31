@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Moon, Sun, SunMoon } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import {
   parseThemeChoice,
   readStoredTheme,
@@ -15,8 +15,7 @@ import {
 } from "@/lib/ui/theme";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<ThemeChoice, typeof Sun> = {
-  system: SunMoon,
+const ICONS: Record<"light" | "dark", typeof Sun> = {
   light: Sun,
   dark: Moon,
 };
@@ -82,7 +81,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       </span>
       {THEME_CHOICES.map((item) => {
         const CheckIcon = ICONS[item.value];
-        const active = mounted && choice === item.value;
+        const active = mounted && resolved === item.value;
         return (
           <button
             key={item.value}

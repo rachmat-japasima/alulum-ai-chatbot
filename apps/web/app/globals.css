@@ -212,6 +212,35 @@ img.brand-logo-dark {
   display: block;
 }
 
+@keyframes action-tick {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.2;
+  }
+  60% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    transform: translateY(0.5rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.action-tick {
+  animation: action-tick 280ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

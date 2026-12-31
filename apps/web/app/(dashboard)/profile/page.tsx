@@ -3,7 +3,7 @@ import { LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { SubmitButton } from "@/components/ui/submit-button";
 import {
   Card,
   CardContent,
@@ -152,10 +152,10 @@ export default async function ProfilePage() {
               </p>
             </div>
             <form action={logout}>
-              <Button type="submit" variant="outline" className="h-11">
+              <SubmitButton variant="outline" className="h-11">
                 <LogOut aria-hidden />
                 Keluar dari perangkat ini
-              </Button>
+              </SubmitButton>
             </form>
           </div>
         </CardContent>

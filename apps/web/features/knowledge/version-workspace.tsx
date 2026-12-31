@@ -106,6 +106,7 @@ export function VersionWorkspace({
   const [publishChecked, setPublishChecked] = useState(false);
   const [publishedVersion, setPublishedVersion] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
   const [toast, setToast] = useState<{
     message: string;
     tone: "success" | "warning" | "danger";
@@ -232,6 +233,7 @@ export function VersionWorkspace({
           "Koreksi tersimpan. Revisi baru dibuat pada satu ekstraksi aktif; audit menyimpan hash sebelum dan sesudah.",
         tone: "success",
       });
+      setDone(true); window.setTimeout(() => setDone(false), 900);
       reload();
     } catch (error) {
       mutationError(error);
@@ -267,6 +269,7 @@ export function VersionWorkspace({
             : "Permintaan koreksi dikirim. Status kembali ke pengunggah.",
         tone: "success",
       });
+      setDone(true); window.setTimeout(() => setDone(false), 900);
       reload();
     } catch (error) {
       setDecision(null);
@@ -290,6 +293,7 @@ export function VersionWorkspace({
         message: `Versi ${result.version.version_number} telah dipublikasikan.`,
         tone: "success",
       });
+      setDone(true); window.setTimeout(() => setDone(false), 900);
       reload();
     } catch (error) {
       setPublishOpen(false);
@@ -313,6 +317,7 @@ export function VersionWorkspace({
           : "Proses ulang diterima. Versi kembali Diproses.",
         tone: "success",
       });
+      setDone(true); window.setTimeout(() => setDone(false), 900);
       reload();
     } catch (error) {
       mutationError(error);
@@ -385,6 +390,10 @@ export function VersionWorkspace({
                 className="h-11 min-w-11"
                 onClick={() => void reprocess()}
                 disabled={busy}
+                loading={busy}
+                success={done}
+                loadingText="Memproses..."
+                successText="Diterima"
               >
                 <RefreshCw aria-hidden />
                 Proses ulang
@@ -537,7 +546,9 @@ export function VersionWorkspace({
               size="sm"
               className="h-11 min-w-11"
               onClick={() => void enterEdit()}
-              disabled={busy || (version.extraction_char_count ?? 0) === 0}
+              disabled={(version.extraction_char_count ?? 0) === 0}
+              loading={busy}
+              loadingText="Memuat..."
             >
               <Pencil aria-hidden />
               Edit koreksi
@@ -651,6 +662,10 @@ export function VersionWorkspace({
                       className="h-11 min-w-11"
                       onClick={() => void saveCorrection()}
                       disabled={busy}
+                      loading={busy}
+                      success={done}
+                      loadingText="Menyimpan..."
+                      successText="Tersimpan"
                     >
                       <Check aria-hidden />
                       Simpan koreksi
@@ -876,7 +891,11 @@ export function VersionWorkspace({
             <Button
               className="h-11 min-w-11"
               onClick={() => void submitReview("approve")}
-              disabled={busy || !checkedSource || !checkedMetadata}
+              disabled={!checkedSource || !checkedMetadata}
+              loading={busy}
+              success={done}
+              loadingText="Menyimpan..."
+              successText="Disetujui"
             >
               Setujui v{version.version_number}
             </Button>
@@ -950,7 +969,11 @@ export function VersionWorkspace({
             <Button
               className="h-11 min-w-11"
               onClick={() => void submitReview("changes")}
-              disabled={busy || reviewNotes.trim().length < 3}
+              disabled={reviewNotes.trim().length < 3}
+              loading={busy}
+              success={done}
+              loadingText="Mengirim..."
+              successText="Terkirim"
             >
               Kirim permintaan
             </Button>
@@ -999,7 +1022,11 @@ export function VersionWorkspace({
             <Button
               className="h-11 min-w-11"
               onClick={() => void publish()}
-              disabled={busy || !publishChecked}
+              disabled={!publishChecked}
+              loading={busy}
+              success={done}
+              loadingText="Mempublikasikan..."
+              successText="Dipublikasikan"
             >
               Publikasikan
             </Button>

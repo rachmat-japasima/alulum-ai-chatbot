@@ -65,6 +65,7 @@ export function QueueView({
     tone: "success" | "warning" | "danger";
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [doneId, setDoneId] = useState<string | null>(null);
 
   const attention = searchParams.get("attention") === "1";
   const statusParam = searchParams.get("status");
@@ -148,6 +149,8 @@ export function QueueView({
           : "Proses ulang diterima. Versi kembali Diproses.",
         tone: "success",
       });
+      setDoneId(doc.id);
+      window.setTimeout(() => setDoneId(null), 900);
       reload();
     } catch (error) {
       setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
@@ -347,6 +350,7 @@ export function QueueView({
                     )
                   }
                   busy={busyId === doc.id}
+                  success={doneId === doc.id}
                   onReprocess={() => void reprocess(doc)}
                 />
               </li>
@@ -412,6 +416,7 @@ function QueueRow({
   canReprocess,
   canReview,
   busy,
+  success,
   onReprocess,
 }: {
   doc: KnowledgeDocumentSummary;
@@ -419,6 +424,7 @@ function QueueRow({
   canReprocess: boolean;
   canReview: boolean;
   busy: boolean;
+  success?: boolean;
   onReprocess: () => void;
 }) {
   return (
@@ -490,6 +496,10 @@ function QueueRow({
               className="h-11 min-w-11"
               onClick={onReprocess}
               disabled={busy}
+              loading={busy}
+              success={success}
+              loadingText="Memproses..."
+              successText="Diterima"
             >
               <RefreshCw aria-hidden />
               Proses ulang
@@ -507,6 +517,7 @@ function QueueCard({
   canReprocess,
   canReview,
   busy,
+  success,
   onReprocess,
 }: {
   doc: KnowledgeDocumentSummary;
@@ -514,6 +525,7 @@ function QueueCard({
   canReprocess: boolean;
   canReview: boolean;
   busy: boolean;
+  success?: boolean;
   onReprocess: () => void;
 }) {
   return (
@@ -574,6 +586,10 @@ function QueueCard({
             className="h-11 min-w-11"
             onClick={onReprocess}
             disabled={busy}
+            loading={busy}
+            success={success}
+            loadingText="Memproses..."
+            successText="Diterima"
           >
             <RefreshCw aria-hidden />
             Proses ulang

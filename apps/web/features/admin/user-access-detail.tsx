@@ -8,6 +8,7 @@ import {
   SkeletonRows,
   UserStatusBadge,
 } from "@/components/admin-status";
+import { toast } from "@/lib/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -270,6 +271,7 @@ function AssignmentForm({
   const [status, setStatus] = useState<"active" | "inactive">(assignment?.status ?? "active");
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function resetKey() {
@@ -320,6 +322,7 @@ function AssignmentForm({
           key,
         );
         setNoticeParent("Assignment diperbarui dan dicatat di audit.");
+        toast.success("Assignment diperbarui dan dicatat di audit.");
       } else {
         await createAssignment(
           userId,
@@ -327,11 +330,16 @@ function AssignmentForm({
           key,
         );
         setNoticeParent("Assignment dibuat dan dicatat di audit.");
+        toast.success("Assignment dibuat dan dicatat di audit.");
       }
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 900);
       setIdempotencyKey(null);
       onSaved();
     } catch (caught) {
-      setError(adminErrorMessage(caught));
+      const message = adminErrorMessage(caught);
+      setError(message);
+      toast.error(message);
     } finally {
       setPending(false);
     }
@@ -432,9 +440,17 @@ function AssignmentForm({
 
       {error ? <Callout tone="danger">{error}</Callout> : null}
 
-      <Button type="submit" className="h-11" disabled={pending || (!assignment && !roleKey)}>
+      <Button
+        type="submit"
+        className="h-11"
+        disabled={!assignment && !roleKey}
+        loading={pending}
+        success={saved}
+        loadingText="Menyimpan..."
+        successText="Tersimpan"
+      >
         <Check aria-hidden />
-        {pending ? "Menyimpan..." : assignment ? "Simpan assignment" : "Tambah assignment"}
+        {assignment ? "Simpan assignment" : "Tambah assignment"}
       </Button>
     </form>
   );
@@ -452,6 +468,7 @@ function AccountStatusForm({
   const [status, setStatus] = useState<"active" | "inactive">(user.status);
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -479,20 +496,26 @@ function AccountStatusForm({
         | null;
       if (!response.ok) {
         const code = body?.error?.code;
-        setError(
+        const message =
           code === "CURRENT_PASSWORD_INVALID"
             ? "Kata sandi Super Admin saat ini salah."
             : code === "LAST_SUPER_ADMIN"
               ? "Super Admin aktif terakhir tidak dapat dinonaktifkan."
-              : "Status akun tidak dapat diubah.",
-        );
+              : "Status akun tidak dapat diubah.";
+        setError(message);
+        toast.error(message);
         return;
       }
       setPassword("");
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 900);
       setNotice("Status akun diperbarui dan dicatat di audit.");
+      toast.success("Status akun diperbarui dan dicatat di audit.");
       onSaved();
     } catch {
-      setError("Status akun tidak dapat diubah.");
+      const message = "Status akun tidak dapat diubah.";
+      setError(message);
+      toast.error(message);
     } finally {
       setPending(false);
     }
@@ -531,9 +554,16 @@ function AccountStatusForm({
       </label>
       {error ? <Callout tone="danger">{error}</Callout> : null}
       {notice ? <Callout tone="success">{notice}</Callout> : null}
-      <Button type="submit" className="h-11" disabled={pending}>
+      <Button
+        type="submit"
+        className="h-11"
+        loading={pending}
+        success={saved}
+        loadingText="Menyimpan..."
+        successText="Tersimpan"
+      >
         <Pencil aria-hidden />
-        {pending ? "Menyimpan..." : "Ubah status akun"}
+        Ubah status akun
       </Button>
     </form>
   );

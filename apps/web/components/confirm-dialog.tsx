@@ -13,6 +13,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   pending = false,
+  success = false,
   confirmDisabled = false,
   tone = "default",
   onConfirm,
@@ -24,6 +25,7 @@ export function ConfirmDialog({
   description?: ReactNode;
   confirmLabel: string;
   pending?: boolean;
+  success?: boolean;
   confirmDisabled?: boolean;
   tone?: "default" | "destructive";
   onConfirm: () => void;
@@ -102,9 +104,13 @@ export function ConfirmDialog({
           <Button
             variant={tone === "destructive" ? "destructive" : "default"}
             onClick={onConfirm}
-            disabled={pending || confirmDisabled}
+            disabled={confirmDisabled}
+            loading={pending}
+            success={success}
+            loadingText="Memproses..."
+            successText="Berhasil"
           >
-            {pending ? "Memproses..." : confirmLabel}
+            {confirmLabel}
           </Button>
         </div>
       </div>

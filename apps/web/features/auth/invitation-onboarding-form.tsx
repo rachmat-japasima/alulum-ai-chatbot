@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function InvitationOnboardingForm({
   mode,
@@ -11,40 +13,49 @@ export function InvitationOnboardingForm({
   mode: "password" | "complete";
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const { phase, run } = useActionPhase();
 
-  function submit(formData: FormData) {
+  async function submit(formData: FormData) {
     setError(null);
-    startTransition(async () => {
-      const path =
+    try {
+      await run(async () => {
+        const path =
+          mode === "password"
+            ? "/api/auth/onboarding/password"
+            : "/api/auth/onboarding/complete";
+        const body =
+          mode === "password"
+            ? { new_password: String(formData.get("password") ?? "") }
+            : {};
+        const response = await fetch(path, {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) {
+          throw new Error(
+            "Onboarding tidak dapat diselesaikan. Periksa sesi dan coba lagi.",
+          );
+        }
+      });
+      toast.success(
         mode === "password"
-          ? "/api/auth/onboarding/password"
-          : "/api/auth/onboarding/complete";
-      const body =
-        mode === "password"
-          ? { new_password: String(formData.get("password") ?? "") }
-          : {};
-      const response = await fetch(path, {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }).catch(() => null);
-      if (!response?.ok) {
-        setError(
-          "Onboarding tidak dapat diselesaikan. Periksa sesi dan coba lagi.",
-        );
-        return;
-      }
-      if (mode === "password") {
-        router.push("/login/mfa-setup?onboarding=1");
-      } else {
-        router.push("/dashboard");
-      }
+          ? "Kata sandi tersimpan. Lanjutkan pendaftaran MFA."
+          : "Aktivasi selesai. Selamat datang di dashboard.",
+      );
+      router.push(mode === "password" ? "/login/mfa-setup?onboarding=1" : "/dashboard");
       router.refresh();
-    });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Onboarding tidak dapat diselesaikan.";
+      setError(message);
+      toast.error(message);
+    }
   }
 
   return (
@@ -69,12 +80,15 @@ export function InvitationOnboardingForm({
           dimulai.
         </p>
       )}
-      <Button type="submit" className="w-full" disabled={pending}>
-        {pending
-          ? "Memproses..."
-          : mode === "password"
-            ? "Simpan kata sandi"
-            : "Aktifkan akses"}
+      <Button
+        type="submit"
+        className="w-full"
+        loading={phase === "pending"}
+        success={phase === "success"}
+        loadingText="Memproses..."
+        successText="Berhasil"
+      >
+        {mode === "password" ? "Simpan kata sandi" : "Aktifkan akses"}
       </Button>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
