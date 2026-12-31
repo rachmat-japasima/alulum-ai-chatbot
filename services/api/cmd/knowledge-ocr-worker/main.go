@@ -67,8 +67,8 @@ func run() error {
 		return fmt.Errorf("configuration_error")
 	}
 	logger := newLogger(cfg)
-	metrics := observability.NewWorkerMetrics()
-	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metrics.Samples, logger)
+	metrics, ocrMetrics, tracker := newOCRWorkerMetrics(cfg)
+	metricsServer, err := observability.StartMetricsServer(cfg.MetricsAddr, metricsGather(metrics, ocrMetrics), logger)
 	if err != nil {
 		logger.Error("metrics_server_start_failed")
 		return fmt.Errorf("metrics_server_start_failed")
@@ -123,7 +123,7 @@ func run() error {
 	worker, err := knowledge.NewOCRWorker(knowledge.NewJobCoordinator(service), store, provider, tools, policy, knowledge.OCRWorkerOptions{
 		Owner: owner, Lease: cfg.WorkerLease, HeartbeatInterval: cfg.WorkerHeartbeat,
 		Interval: cfg.WorkerInterval, ShutdownTimeout: cfg.WorkerShutdownTimeout,
-		Concurrency: cfg.OCRConcurrency,
+		Concurrency: cfg.OCRConcurrency, Metrics: tracker, OCRMetrics: ocrMetrics,
 	}, logger)
 	if err != nil {
 		logger.Error("knowledge_ocr_worker_startup_failed")
@@ -134,6 +134,19 @@ func run() error {
 		return fmt.Errorf("knowledge_ocr_worker_stopped_with_error")
 	}
 	return nil
+}
+
+func newOCRWorkerMetrics(cfg config.KnowledgeOCRWorkerConfig) (*observability.WorkerMetrics, *observability.OCRMetrics, *observability.WorkerTracker) {
+	metrics := observability.NewWorkerMetrics()
+	tracker := metrics.Tracker("knowledge-ocr-worker", cfg.OCREnabled)
+	return metrics, observability.NewOCRMetrics(), tracker
+}
+
+func metricsGather(metrics *observability.WorkerMetrics, ocrMetrics *observability.OCRMetrics) func() []observability.Sample {
+	return func() []observability.Sample {
+		samples := metrics.Samples()
+		return append(samples, ocrMetrics.Samples()...)
+	}
 }
 
 func newObjectStore(cfg config.KnowledgeOCRWorkerConfig) (knowledge.ObjectStore, error) {

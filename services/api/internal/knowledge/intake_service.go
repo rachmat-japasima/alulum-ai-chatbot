@@ -556,6 +556,14 @@ func (s *IntakeService) ReleaseExtraction(ctx context.Context, input ExtractRele
 	return s.store.ReleaseExtraction(ctx, ReleaseExtractionParams{JobID: input.JobID, LeaseOwner: input.LeaseOwner, FencingGeneration: input.FencingGeneration, Request: input.Request})
 }
 
+func (s *IntakeService) SampleOCRQueue(ctx context.Context, now time.Time) (OCRQueueState, error) {
+	sampler, ok := s.store.(OCRQueueSampler)
+	if !ok {
+		return OCRQueueState{}, nil
+	}
+	return sampler.SampleOCRQueue(ctx, now)
+}
+
 func (s *IntakeService) ClaimJobs(ctx context.Context, input ClaimJobsInput) ([]JobLease, error) {
 	if input.LeaseOwner == "" || input.Limit < 1 || input.Limit > 100 || input.LeaseFor <= 0 {
 		return nil, domainError("INVALID_REQUEST", "The request is invalid.", nil, nil)

@@ -176,6 +176,12 @@ func TestKnowledgeMediaOCRJobsMetadataLeasesReprocessAndArchive(t *testing.T) {
 		t.Fatalf("text create job = %+v", text.Version.LatestJob)
 	}
 
+	// Queue sampling counts only queued OCR jobs and reports their age.
+	queuedBeforeClaim, err := f.service.SampleOCRQueue(f.ctx, time.Now().UTC())
+	if err != nil || queuedBeforeClaim.Depth != 1 || queuedBeforeClaim.MaxAge < 0 {
+		t.Fatalf("ocr queue before claim = %+v err=%v", queuedBeforeClaim, err)
+	}
+
 	// Claim isolation: extract worker never sees OCR jobs and vice versa.
 	extractLeases, err := f.service.ClaimJobs(f.ctx, ClaimJobsInput{LeaseOwner: "text-worker", Kind: JobKindExtract, Limit: 10, LeaseFor: time.Minute, Now: time.Now().UTC()})
 	if err != nil || len(extractLeases) != 1 || extractLeases[0].Kind != JobKindExtract || extractLeases[0].VersionID != text.Version.ID {
@@ -186,6 +192,10 @@ func TestKnowledgeMediaOCRJobsMetadataLeasesReprocessAndArchive(t *testing.T) {
 		t.Fatalf("ocr claims = %+v err=%v", ocrLeases, err)
 	}
 	lease := ocrLeases[0]
+	queuedAfterClaim, err := f.service.SampleOCRQueue(f.ctx, time.Now().UTC())
+	if err != nil || queuedAfterClaim.Depth != 0 {
+		t.Fatalf("ocr queue after claim = %+v err=%v", queuedAfterClaim, err)
+	}
 
 	// Lease renewal succeeds only for the current owner/generation.
 	expires, err := f.service.RenewLease(f.ctx, RenewLeaseInput{JobID: lease.JobID, LeaseOwner: "ocr-worker-1", FencingGeneration: lease.FencingGeneration, LeaseFor: 2 * time.Minute})
