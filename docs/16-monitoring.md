@@ -170,29 +170,31 @@ without owner review.
 
 Rules and runbook links are in
 [`deployments/production/observability/alerts.yml`](../deployments/production/observability/alerts.yml).
-Alertmanager delivers native Email SMTP notifications through the owner relay
+Alertmanager delivers native Email SMTP notifications through Gmail SMTP
 (`email_configs`, receiver `owner-email-<ALERT_ONCALL_NAME>`, owner on-call
 Rachmat) with `send_resolved: true`, grouping by alertname/service/severity,
 repeat intervals `4h` (`1h` critical), and critical→warning inhibition for
 paired rules carrying matching `inhibit_group` and `instance` labels. The
 receiver has no public port and uses the dedicated `egress` bridge for outbound
-SMTP to the relay; the `backend` network remains internal.
+SMTP to Gmail; the `backend` network remains internal. The separate auth email
+relay uses Gmail API over HTTPS 443 (see `deployments/production/README.md`) and
+does not share `ALERT_SMTP_*` credentials.
 
 Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
 in `.env.example`; never commit, print, or log them):
 
 - `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
-- `ALERT_SMTP_HOST`: must be `smtp.gmail.com`; Alertmanager and the permanent
-  email relay share the root-only Gmail credentials, and validation rejects
-  other hosts.
-- `ALERT_SMTP_PORT`: must be `587` (STARTTLS), shared with the permanent email
-  relay; validation rejects other ports; implicit-TLS/SMTPS (for example port
-  `465`) is not supported.
+- `ALERT_SMTP_HOST`: must be `smtp.gmail.com` for Alertmanager native SMTP;
+  validation rejects other hosts. The permanent auth email relay uses Gmail API
+  OAuth separately (see `deployments/production/README.md`).
+- `ALERT_SMTP_PORT`: must be `587` (STARTTLS) for Alertmanager; validation
+  rejects other ports; implicit-TLS/SMTPS (for example port `465`) is not
+  supported.
 - `ALERT_SMTP_FROM`: bare sender email address.
 - `ALERT_SMTP_TO`: bare recipient email address for Rachmat/on-call inbox.
-- `ALERT_SMTP_USERNAME`: relay auth username (root-only runtime env; no
-  whitespace, double quote, backslash, or dollar sign).
-- `ALERT_SMTP_PASSWORD`: relay auth password/app secret (root-only runtime env;
+- `ALERT_SMTP_USERNAME`: Alertmanager SMTP auth username (root-only runtime env;
+  no whitespace, double quote, backslash, or dollar sign).
+- `ALERT_SMTP_PASSWORD`: Alertmanager SMTP auth password/app secret (root-only runtime env;
   no whitespace, double quote, backslash, or dollar sign; never
   print/commit/log). Dollar signs are rejected because Compose env
   interpolation can expand or truncate them.
