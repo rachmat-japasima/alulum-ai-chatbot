@@ -535,6 +535,12 @@ test("image preview 415 shows PREVIEW_NOT_SUPPORTED copy", async ({
     ignoreHTTPSErrors: true,
   });
   const page = await context.newPage();
+  let previewRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/preview")) {
+      previewRequests += 1;
+    }
+  });
   await login(page);
   const imageVersion = version({
     original_filename: "foto.png",
@@ -568,6 +574,15 @@ test("image preview 415 shows PREVIEW_NOT_SUPPORTED copy", async ({
       "Pratinjau gambar tidak tersedia untuk format ini. Unduh berkas sumber untuk membukanya.",
     ),
   ).toBeVisible();
+  await page.waitForTimeout(200);
+  const beforeTab = previewRequests;
+  expect(beforeTab).toBeGreaterThan(0);
+  await page.getByRole("tab", { name: "Berkas sumber" }).click();
+  await expect(page.getByText("Ukuran & tipe")).toBeVisible();
+  expect(
+    previewRequests,
+    "source tab must not fetch the preview again",
+  ).toBe(beforeTab);
   await context.close();
 });
 
@@ -605,6 +620,65 @@ test("upload 422 IMAGE_PIXEL_LIMIT maps to failed state with actionable copy", a
   ).toBeVisible();
   await expect(page.getByText("Kode: IMAGE_PIXEL_LIMIT")).toBeVisible();
   await expect(page.getByRole("button", { name: "Ganti berkas" })).toBeVisible();
+  await context.close();
+});
+
+test("image without local preview shows a static placeholder, not a permanent loader", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(URL, "createObjectURL", {
+      value: undefined,
+      configurable: true,
+    });
+  });
+  await page.goto("/knowledge/upload");
+  await page
+    .getByLabel("Pilih berkas sumber")
+    .setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: PNG_1X1 });
+  await expect(page.getByText("foto.png").first()).toBeVisible();
+  await expect(
+    page.getByText("Pratinjau lokal — belum diunggah."),
+  ).toHaveCount(0);
+  await expect(page.locator('[aria-label="Memeriksa gambar"]')).toHaveCount(0);
+  await expect(page.getByAltText("Pratinjau foto.png")).toHaveCount(0);
+  await context.close();
+});
+
+test("upload 422 non-failure code uses neutral upload-failure title", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    uploadStatus: 422,
+    uploadBody: () => errorBody("UNSUPPORTED_FILE_TYPE", 422),
+  });
+  await page.goto("/knowledge/upload");
+  await page
+    .getByLabel("Pilih berkas sumber")
+    .setInputFiles({ name: "foto.png", mimeType: "image/png", buffer: PNG_1X1 });
+  await fillMetadata(page);
+  await page.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(
+    page.getByText(
+      "Format berkas tidak didukung. Gunakan salah satu format yang tertera pada halaman unggah.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("Kode: UNSUPPORTED_FILE_TYPE")).toBeVisible();
+  await expect(page.getByText("Unggah gagal")).toHaveCount(2);
+  await expect(page.getByText("Pemrosesan gagal")).toHaveCount(0);
   await context.close();
 });
 

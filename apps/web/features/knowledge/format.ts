@@ -70,6 +70,41 @@ export function jobStateLabel(state: KnowledgeJobState): string {
   }
 }
 
+const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set<KnowledgeFailureCode>([
+  "UNSUPPORTED_TYPE",
+  "EXTRACT_CORRUPT",
+  "EXTRACT_EMPTY",
+  "EXTRACT_TOO_LARGE",
+  "SOURCE_UNAVAILABLE",
+  "INTERNAL",
+  "PDF_ENCRYPTED",
+  "PDF_CORRUPT",
+  "PDF_PAGE_LIMIT",
+  "PDF_TOOL_FAILED",
+  "PDF_RENDER_FAILED",
+  "IMAGE_PIXEL_LIMIT",
+  "IMAGE_DECODE_ERROR",
+  "OCR_DISABLED",
+  "OCR_TIMEOUT",
+  "OCR_RATE_LIMITED",
+  "OCR_UPSTREAM_UNAVAILABLE",
+  "OCR_AUTH_FAILED",
+  "OCR_CONTENT_BLOCKED",
+  "OCR_REQUEST_REJECTED",
+  "OCR_RESPONSE_INVALID",
+  "OCR_RESPONSE_TOO_LARGE",
+  "OCR_TEXT_TRUNCATED",
+  "OCR_JOB_TIMEOUT",
+]);
+
+/** Returns failure copy only for the 24-code vocabulary; null otherwise. */
+export function knownFailureCopy(
+  code: string | null | undefined,
+): { title: string; action: string } | null {
+  if (!code || !KNOWN_FAILURE_CODES.has(code)) return null;
+  return failureCopy(code as KnowledgeFailureCode);
+}
+
 export function failureCopy(code: KnowledgeFailureCode | null): {
   title: string;
   action: string;
