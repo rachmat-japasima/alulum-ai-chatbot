@@ -26,8 +26,10 @@ export default async function AcceptInvitationPage() {
         />
         <h1 className="text-2xl font-semibold">Aktivasi akun staf</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Email Anda sudah terverifikasi. Selesaikan kata sandi dan MFA sebelum
-          mengakses data sekolah.
+          Email Anda sudah terverifikasi. Atur kata sandi, lalu selesaikan
+          langkah keamanan akun sesuai peran Anda. MFA wajib untuk Super Admin
+          dan Administrator; staf terotorisasi dapat mengaktifkan atau melewati
+          MFA saat onboarding.
         </p>
         <div className="mt-6">
           <InvitationOnboardingForm

@@ -345,6 +345,12 @@ export async function runWithSecurityAudit(
   request: Request,
   intent: SecurityAuditIntent,
   operation: () => Promise<Response>,
+  options?: {
+    completionMetadata?: (response: {
+      status: number;
+      body: unknown;
+    }) => Record<string, unknown>;
+  },
 ): Promise<Response> {
   let audit: SecurityAuditOperation;
   try {
@@ -381,7 +387,8 @@ export async function runWithSecurityAudit(
   }
 
   const inspected = response.clone();
-  const body = (await inspected.json().catch(() => null)) as {
+  const rawBody: unknown = await inspected.json().catch(() => null);
+  const body = (rawBody ?? null) as {
     user?: { id?: string };
     session?: { id?: string };
     error?: { code?: string };
@@ -404,7 +411,13 @@ export async function runWithSecurityAudit(
     sessionID,
     actorResolution,
     failureCode: body?.error?.code?.slice(0, 80) ?? null,
-    metadata: { http_status: response.status },
+    metadata: {
+      http_status: response.status,
+      ...(options?.completionMetadata?.({
+        status: response.status,
+        body: rawBody,
+      }) ?? {}),
+    },
   });
   return withAuditStatus(response, audit, auditStatus);
 }

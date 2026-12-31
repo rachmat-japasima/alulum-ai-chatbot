@@ -307,7 +307,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
 
     await db.query(
       `UPDATE auth.session
-       SET "lastActivityAt" = now() - interval '31 minutes'
+       SET "lastActivityAt" = now() - interval '61 minutes'
        WHERE "userId" = $1`,
       [authUserID],
     );
@@ -829,7 +829,7 @@ test("real browser Better Auth, MFA, sessions, BFF, isolation, and SSE @restart-
 
     await db.query(
       `UPDATE auth.session
-       SET "lastActivityAt" = now() - interval '31 minutes'
+       SET "lastActivityAt" = now() - interval '61 minutes'
        WHERE "userId" = $1`,
       [authUserId],
     );
