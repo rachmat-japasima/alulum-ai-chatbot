@@ -1,73 +1,25 @@
 import { apiDownload } from "../../lib/api/client.ts";
-import type {
-  KnowledgeExtractionMetadata,
-  KnowledgeFailureCode,
-  KnowledgeIntakePolicy,
-  KnowledgeVersionSummary,
+import { endpoints } from "../../lib/api/endpoints.ts";
+import {
+  FALLBACK_KNOWLEDGE_INTAKE_POLICY,
+  type KnowledgeExtractionMetadata,
+  type KnowledgeExtractionMedia,
+  type KnowledgeExtractionOCR,
+  type KnowledgeFormat,
+  type KnowledgeIntakePolicy,
+  type KnowledgeVersionSummary,
 } from "../../lib/api/knowledge.ts";
 
 /**
- * Local contract fixtures for the Gate 3A/3 media/OCR additions.
- *
- * ponytail: Forge owns lib/api/knowledge.ts and lib/api/endpoints.ts and will
- * export these types/parsers/preview helper. Until that lands, the UI reads
- * the additive server fields through the helpers below. Remove the matching
- * local declarations once Forge's exports exist (see evidence report).
+ * Local UI-only helpers on top of Forge's contract exports in
+ * lib/api/knowledge.ts. The contract types/parser/fallback now come from
+ * Forge; only the preview fetch helper remains local until Forge exports a
+ * previewImage helper (endpoints.knowledge.preview is already exported).
  */
 
-export type KnowledgeFormat =
-  | "txt"
-  | "md"
-  | "csv"
-  | "docx"
-  | "png"
-  | "jpg"
-  | "jpeg"
-  | "webp"
-  | "pdf";
+export type { KnowledgeExtractionMedia, KnowledgeExtractionOCR };
 
-export type MediaFormat = "png" | "jpg" | "jpeg" | "webp" | "pdf";
-
-export const TEXT_FORMATS: readonly KnowledgeFormat[] = [
-  "txt",
-  "md",
-  "csv",
-  "docx",
-];
-
-export const MEDIA_FORMATS: readonly MediaFormat[] = [
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "pdf",
-];
-
-export type LocalKnowledgeFailureCode =
-  | KnowledgeFailureCode
-  | "PDF_ENCRYPTED"
-  | "PDF_CORRUPT"
-  | "PDF_PAGE_LIMIT"
-  | "PDF_TOOL_FAILED"
-  | "PDF_RENDER_FAILED"
-  | "IMAGE_PIXEL_LIMIT"
-  | "IMAGE_DECODE_ERROR"
-  | "OCR_DISABLED"
-  | "OCR_TIMEOUT"
-  | "OCR_RATE_LIMITED"
-  | "OCR_UPSTREAM_UNAVAILABLE"
-  | "OCR_AUTH_FAILED"
-  | "OCR_CONTENT_BLOCKED"
-  | "OCR_REQUEST_REJECTED"
-  | "OCR_RESPONSE_INVALID"
-  | "OCR_RESPONSE_TOO_LARGE"
-  | "OCR_TEXT_TRUNCATED"
-  | "OCR_JOB_TIMEOUT";
-
-export type LocalKnowledgeIntakePolicy = Omit<
-  KnowledgeIntakePolicy,
-  "supported_formats"
-> & {
+export type ResolvedKnowledgeIntakePolicy = KnowledgeIntakePolicy & {
   supported_formats: KnowledgeFormat[];
   ocr_enabled: boolean;
   max_image_pixels: number;
@@ -79,20 +31,12 @@ export type LocalKnowledgeIntakePolicy = Omit<
   max_ocr_response_bytes: number;
 };
 
-export const FALLBACK_POLICY: LocalKnowledgeIntakePolicy = {
+export const FALLBACK_POLICY: ResolvedKnowledgeIntakePolicy = {
+  ...FALLBACK_KNOWLEDGE_INTAKE_POLICY,
   supported_formats: ["txt", "md", "csv", "docx"],
-  max_file_bytes: 25_000_000,
-  max_multipart_request_bytes: 27_000_000,
-  max_extraction_bytes: 5_242_880,
-  max_extraction_runes: 1_200_000,
-  max_extraction_json_bytes: 12_582_912,
-  extraction_default_limit: 50_000,
-  extraction_max_limit: 1_000_000,
-  body_read_timeout_ms: 120_000,
-  max_upload_attempts: 3,
   ocr_enabled: false,
   max_image_pixels: 40_000_000,
-  max_image_side_px: 8192,
+  max_image_side_px: 8_192,
   max_pdf_pages: 50,
   max_ocr_pages_per_version: 50,
   ocr_page_timeout_ms: 30_000,
@@ -100,17 +44,7 @@ export const FALLBACK_POLICY: LocalKnowledgeIntakePolicy = {
   max_ocr_response_bytes: 8_388_608,
 };
 
-const KNOWN_FORMATS = new Set<string>([
-  "txt",
-  "md",
-  "csv",
-  "docx",
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "pdf",
-]);
+export const FALLBACK_POLICY_TEXT_ONLY = FALLBACK_POLICY;
 
 function positiveInt(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1
@@ -119,156 +53,78 @@ function positiveInt(value: unknown, fallback: number): number {
 }
 
 /**
- * Reads the additive policy fields the current parser preserves at runtime.
- * Missing fields fall back to the safe text-only policy.
+ * Narrows the additive policy fields Forge keeps optional in TS until all
+ * callers migrate. Values come from the server or Forge's full fallback.
  */
 export function normalizeIntakePolicy(
   policy: KnowledgeIntakePolicy | null | undefined,
-): LocalKnowledgeIntakePolicy | null {
+): ResolvedKnowledgeIntakePolicy | null {
   if (!policy) return null;
-  const raw = policy as Partial<LocalKnowledgeIntakePolicy>;
-  const formats = Array.isArray(raw.supported_formats)
-    ? raw.supported_formats.filter(
-        (format): format is KnowledgeFormat =>
-          typeof format === "string" && KNOWN_FORMATS.has(format),
-      )
-    : [];
-  const ocrEnabled = raw.ocr_enabled === true;
+  const formats = Array.isArray(policy.supported_formats)
+    ? policy.supported_formats
+    : FALLBACK_POLICY.supported_formats;
+  const ocrEnabled = policy.ocr_enabled === true;
   const supported = ocrEnabled
     ? formats
-    : formats.filter((format) => TEXT_FORMATS.includes(format));
+    : formats.filter((format) => ["txt", "md", "csv", "docx"].includes(format));
   return {
-    ...FALLBACK_POLICY,
     ...policy,
     supported_formats: supported,
     ocr_enabled: ocrEnabled,
     max_image_pixels: positiveInt(
-      raw.max_image_pixels,
+      policy.max_image_pixels,
       FALLBACK_POLICY.max_image_pixels,
     ),
     max_image_side_px: positiveInt(
-      raw.max_image_side_px,
+      policy.max_image_side_px,
       FALLBACK_POLICY.max_image_side_px,
     ),
     max_pdf_pages: positiveInt(
-      raw.max_pdf_pages,
+      policy.max_pdf_pages,
       FALLBACK_POLICY.max_pdf_pages,
     ),
     max_ocr_pages_per_version: positiveInt(
-      raw.max_ocr_pages_per_version,
+      policy.max_ocr_pages_per_version,
       FALLBACK_POLICY.max_ocr_pages_per_version,
     ),
     ocr_page_timeout_ms: positiveInt(
-      raw.ocr_page_timeout_ms,
+      policy.ocr_page_timeout_ms,
       FALLBACK_POLICY.ocr_page_timeout_ms,
     ),
     ocr_job_timeout_ms: positiveInt(
-      raw.ocr_job_timeout_ms,
+      policy.ocr_job_timeout_ms,
       FALLBACK_POLICY.ocr_job_timeout_ms,
     ),
     max_ocr_response_bytes: positiveInt(
-      raw.max_ocr_response_bytes,
+      policy.max_ocr_response_bytes,
       FALLBACK_POLICY.max_ocr_response_bytes,
     ),
   };
 }
-
-export type KnowledgeExtractor =
-  | "txt-v1"
-  | "md-v1"
-  | "csv-v1"
-  | "docx-v1"
-  | "manual-v1"
-  | "legacy"
-  | "png-v1"
-  | "jpg-v1"
-  | "webp-v1"
-  | "pdf-v1"
-  | "unknown";
-
-export type KnowledgeExtractionMedia = {
-  kind: "image" | "pdf";
-  format: "png" | "jpg" | "webp" | "pdf";
-  page_count: number;
-  width: number | null;
-  height: number | null;
-  embedded_text_pages: number;
-  ocr_pages: number;
-  ocr_empty_pages: number;
-};
-
-export type KnowledgeExtractionOCR = {
-  provider: "deepseek";
-  purpose: "text_recognition";
-  attempts: number;
-  succeeded_pages: number;
-  input_tokens: number;
-  output_tokens: number;
-};
-
-export type LocalKnowledgeExtractionMetadata = KnowledgeExtractionMetadata & {
-  extractor: KnowledgeExtractor;
-  media?: KnowledgeExtractionMedia | null;
-  ocr?: KnowledgeExtractionOCR | null;
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
 export function extractionMedia(
-  meta:
-    | KnowledgeExtractionMetadata
-    | LocalKnowledgeExtractionMetadata
-    | null
-    | undefined,
+  meta: KnowledgeExtractionMetadata | null | undefined,
 ): KnowledgeExtractionMedia | null {
-  const media = (meta as LocalKnowledgeExtractionMetadata | null | undefined)
-    ?.media;
-  if (!isRecord(media)) return null;
+  if (!meta || !isRecord(meta.media)) return null;
+  const media = meta.media;
   if (media.kind !== "image" && media.kind !== "pdf") return null;
   if (!["png", "jpg", "webp", "pdf"].includes(String(media.format))) return null;
-  const numberOrNull = (value: unknown) =>
-    typeof value === "number" ? value : null;
-  return {
-    kind: media.kind,
-    format: media.format as KnowledgeExtractionMedia["format"],
-    page_count: typeof media.page_count === "number" ? media.page_count : 1,
-    width: numberOrNull(media.width),
-    height: numberOrNull(media.height),
-    embedded_text_pages:
-      typeof media.embedded_text_pages === "number"
-        ? media.embedded_text_pages
-        : 0,
-    ocr_pages: typeof media.ocr_pages === "number" ? media.ocr_pages : 0,
-    ocr_empty_pages:
-      typeof media.ocr_empty_pages === "number" ? media.ocr_empty_pages : 0,
-  };
+  return media as KnowledgeExtractionMedia;
 }
 
 export function extractionOcr(
-  meta:
-    | KnowledgeExtractionMetadata
-    | LocalKnowledgeExtractionMetadata
-    | null
-    | undefined,
+  meta: KnowledgeExtractionMetadata | null | undefined,
 ): KnowledgeExtractionOCR | null {
-  const ocr = (meta as LocalKnowledgeExtractionMetadata | null | undefined)
-    ?.ocr;
-  if (!isRecord(ocr)) return null;
+  if (!meta || !isRecord(meta.ocr)) return null;
+  const ocr = meta.ocr;
   if (ocr.provider !== "deepseek" || ocr.purpose !== "text_recognition") {
     return null;
   }
-  return {
-    provider: "deepseek",
-    purpose: "text_recognition",
-    attempts: typeof ocr.attempts === "number" ? ocr.attempts : 0,
-    succeeded_pages:
-      typeof ocr.succeeded_pages === "number" ? ocr.succeeded_pages : 0,
-    input_tokens: typeof ocr.input_tokens === "number" ? ocr.input_tokens : 0,
-    output_tokens:
-      typeof ocr.output_tokens === "number" ? ocr.output_tokens : 0,
-  };
+  return ocr as KnowledgeExtractionOCR;
 }
 
 export function isImageMime(mimeType: string): boolean {
@@ -317,18 +173,21 @@ export function versionExtractorLabel(version: VersionMediaInput): string {
   return "Ekstraksi";
 }
 
-/** Local stand-in for Forge's endpoints.knowledge.preview(id, versionId). */
+/** Uses Forge's endpoints.knowledge.preview path. */
 export function previewPath(documentId: string, versionId: string): string {
-  return `/knowledge/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}/preview`;
+  return endpoints.knowledge.preview(documentId, versionId);
 }
 
-/** Local stand-in for Forge's previewImage helper. */
+/**
+ * Forge does not export a previewImage/previewSource helper yet; this wraps
+ * endpoints.knowledge.preview with the existing apiDownload client helper.
+ */
 export async function fetchPreview(
   documentId: string,
   versionId: string,
   signal?: AbortSignal,
 ) {
-  return apiDownload(previewPath(documentId, versionId), {
+  return apiDownload(endpoints.knowledge.preview(documentId, versionId), {
     headers: { Accept: "image/png, image/jpeg, image/webp" },
     signal,
   });

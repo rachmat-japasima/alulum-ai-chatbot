@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Download, FileText, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,12 +15,12 @@ import {
   failureCopy,
   fileFormatFromName,
   fileSizeLabel,
+  formatBytes,
   formatDimensions,
   formatMegapixels,
   imageDimensionError,
   IMAGE_DECODE_ERROR_COPY,
   isImageFileFormat,
-  isMediaFileFormat,
   knowledgeErrorCopy,
   shortHash,
   supportedLabels,
@@ -131,6 +131,7 @@ export function FileSummary({
               aria-label="Memeriksa gambar"
             />
           ) : (
+            // eslint-disable-next-line @next/next/no-img-element -- local object URL preview
             <img
               src={previewUrl}
               alt={`Pratinjau ${file.name}`}
@@ -166,14 +167,10 @@ export function FileSummary({
         ) : (
           <p className="text-xs text-muted-foreground">{metaLine}</p>
         )}
-        {image && !validating ? (
+        {image && !validating && dimensions ? (
           <p className="text-xs text-muted-foreground">
-            {dimensions
-              ? `${formatDimensions(dimensions.width, dimensions.height)} · ${formatMegapixels(
-                  dimensions.width,
-                  dimensions.height,
-                )}`
-              : IMAGE_PREVIEW_CAPTION}
+            {formatDimensions(dimensions.width, dimensions.height)} ·{" "}
+            {formatMegapixels(dimensions.width, dimensions.height)}
           </p>
         ) : null}
         {image && !validating ? (
@@ -380,7 +377,6 @@ export function SourcePreviewCard({
     let active = true;
     let objectUrl: string | null = null;
     const controller = new AbortController();
-    setPreview({ status: "loading" });
     void fetchPreview(documentId, versionId, controller.signal).then(
       (result) => {
         if (!active) return;
@@ -459,6 +455,7 @@ export function SourcePreviewCard({
           className="block overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           aria-label={`Unduh berkas sumber ${version.original_filename}`}
         >
+          {/* eslint-disable-next-line @next/next/no-img-element -- authenticated blob preview */}
           <img
             src={preview.url}
             alt={`Berkas sumber ${version.original_filename}`}
@@ -504,8 +501,7 @@ export function SourcePreviewCard({
 }
 
 function fileSizeLabelBytes(size: number | null): string {
-  if (size === null) return "—";
-  return fileSizeLabel({ size } as File);
+  return formatBytes(size);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -563,22 +559,26 @@ export function ExtractionProvenance({
 
 export function FailureRecovery({
   code,
+  title,
+  message,
   onRetry,
   onReplace,
   retryable = false,
   children,
 }: {
   code: string | null;
+  title?: string;
+  message?: string;
   onRetry?: () => void;
   onReplace?: () => void;
   retryable?: boolean;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   const copy = failureCopy(code as Parameters<typeof failureCopy>[0]);
   return (
     <div className="space-y-3">
-      <AlertBox tone="danger" title={copy.title}>
-        {copy.action}
+      <AlertBox tone="danger" title={title ?? copy.title}>
+        {message ?? copy.action}
         {children}
         {code ? (
           <span className="mt-1 block font-mono text-xs text-muted-foreground">
@@ -648,26 +648,7 @@ export function MediaMetadataSummary({
   );
 }
 
-/** Exposed for upload flow: media formats accepted by the policy. */
-export function policyHasMedia(formats: readonly string[]): boolean {
-  return formats.some((format) => isMediaFileFormat(format));
-}
-
 /** Ref helper: revoke an object URL safely. */
 export function revokeUrl(url: string | null | undefined) {
   if (url) URL.revokeObjectURL(url);
-}
-
-export function useRevocableUrl() {
-  const urlRef = useRef<string | null>(null);
-  useEffect(() => () => revokeUrl(urlRef.current), []);
-  return {
-    replace(url: string | null) {
-      revokeUrl(urlRef.current);
-      urlRef.current = url;
-    },
-    current() {
-      return urlRef.current;
-    },
-  };
 }

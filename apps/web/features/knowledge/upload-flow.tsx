@@ -4,13 +4,7 @@ import type * as React from "react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  CheckCircle2,
-  FileText,
-  LoaderCircle,
-  ShieldCheck,
-  Upload,
-} from "lucide-react";
+import { CheckCircle2, LoaderCircle, Upload } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,6 +36,7 @@ import {
   codePointLength,
   failureCopy,
   fileFormatFromName,
+  fileSizeLabel,
   formatBytes,
   isImageFileFormat,
   knowledgeErrorCopy,
@@ -65,7 +60,7 @@ import {
 import {
   FALLBACK_POLICY,
   normalizeIntakePolicy,
-  type LocalKnowledgeIntakePolicy,
+  type ResolvedKnowledgeIntakePolicy,
 } from "./media-types.ts";
 import {
   AlertBox,
@@ -118,7 +113,7 @@ export function UploadFlow({
   const router = useRouter();
   const versionMode = Boolean(documentId);
   const { state: policyState } = useAsync("intake-policy", getIntakePolicy);
-  const policy: LocalKnowledgeIntakePolicy =
+  const policy: ResolvedKnowledgeIntakePolicy =
     policyState.status === "ready"
       ? normalizeIntakePolicy(policyState.data) ?? FALLBACK_POLICY
       : FALLBACK_POLICY;
@@ -155,7 +150,7 @@ export function UploadFlow({
     initialUploadRecovery(maxAttempts),
   );
   const recoveryRef = useRef(recovery);
-  recoveryRef.current = recovery;
+  const [logicalKey, setLogicalKey] = useState<string | null>(null);
   const logicalUploadRef = useRef<LogicalUpload | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -174,22 +169,18 @@ export function UploadFlow({
   const [replayed, setReplayed] = useState(false);
 
   const timeoutSeconds = uploadTimeoutSeconds(policy);
+  const selectedFormat = file ? fileFormatFromName(file.name) : "";
+  const isMediaSelection =
+    isImageFileFormat(selectedFormat) || selectedFormat === "pdf";
+
+  useEffect(() => {
+    recoveryRef.current = recovery;
+  }, [recovery]);
 
   useEffect(() => {
     if (step !== "success") return;
     successHeadingRef.current?.focus();
   }, [step]);
-
-  useEffect(() => {
-    return () => {
-      invalidateLookup();
-      uploadAbortRef.current?.abort();
-      stopProcessing();
-      revokeUrl(previewUrlRef.current);
-      previewUrlRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     if (fileError) fileErrorRef.current?.focus();
@@ -277,6 +268,25 @@ export function UploadFlow({
       pollTimerRef.current = null;
     }
   }
+
+  useEffect(() => {
+    return () => {
+      lookupGenerationRef.current += 1;
+      lookupAbortRef.current?.abort();
+      uploadAbortRef.current?.abort();
+      processingGenerationRef.current += 1;
+      if (processingTimerRef.current !== null) {
+        window.clearTimeout(processingTimerRef.current);
+        processingTimerRef.current = null;
+      }
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      revokeUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
+    };
+  }, []);
 
   function scheduleLookup(delay = 2500) {
     if (pollTimerRef.current !== null) {
@@ -413,6 +423,7 @@ export function UploadFlow({
     ) {
       invalidateLookup();
       logicalUploadRef.current = null;
+      setLogicalKey(null);
       const reset = initialUploadRecovery(maxAttempts);
       recoveryRef.current = reset;
       setRecovery(reset);
@@ -436,12 +447,14 @@ export function UploadFlow({
     }
 
     if (!logicalUploadRef.current) {
+      const key = globalThis.crypto.randomUUID();
       logicalUploadRef.current = {
-        key: globalThis.crypto.randomUUID(),
+        key,
         operation: versionMode ? "create_version" : "create_document",
         documentId,
         fingerprint,
       };
+      setLogicalKey(key);
     }
     const logical = logicalUploadRef.current;
 
@@ -521,6 +534,7 @@ export function UploadFlow({
         );
         setStep("failed");
         logicalUploadRef.current = null;
+        setLogicalKey(null);
         setRecovery(initialUploadRecovery(maxAttempts));
         return;
       }
@@ -609,7 +623,10 @@ export function UploadFlow({
 
   function resetForNewLogicalUpload() {
     invalidateLookup();
+    stopProcessing();
+    acceptGenerationRef.current += 1;
     logicalUploadRef.current = null;
+    setLogicalKey(null);
     setRecovery(initialUploadRecovery(maxAttempts));
     setResult(null);
     setReplayed(false);
@@ -617,6 +634,12 @@ export function UploadFlow({
     setLookupError(null);
     setFile(null);
     setFileError(null);
+    setPreviewFileUrl(null);
+    setImageDimensions(null);
+    setValidatingImage(false);
+    setFailedError(null);
+    setFailedCode(null);
+    setProcessing(null);
     setStep("file");
   }
 
@@ -642,7 +665,7 @@ export function UploadFlow({
         description={
           versionMode
             ? "Berkas sumber baru menjadi versi kerja. Konten yang sudah dipublikasikan tetap aktif sampai publikasi baru dikonfirmasi."
-            : "Format v1: TXT, MD, CSV, DOCX. PDF ditunda ke perubahan terpisah."
+            : supportedFormatsDescription(policy.supported_formats)
         }
         actions={
           <Link
@@ -671,10 +694,17 @@ export function UploadFlow({
             "metadata",
             "uploading",
             "checking",
+            "processing",
+            "failed",
             "success",
           ];
           const current = order.indexOf(
-            step === "checking" || step === "success" ? "uploading" : step,
+            step === "checking" ||
+              step === "processing" ||
+              step === "failed" ||
+              step === "success"
+              ? "uploading"
+              : step,
           );
           const active = index === current;
           const done = index < current;
@@ -731,11 +761,13 @@ export function UploadFlow({
             >
               <Upload className="size-8 text-muted-foreground" aria-hidden />
               <p className="text-base font-semibold">
-                Tarik berkas ke sini atau pilih dari perangkat
+                Tarik berkas ke sini atau pilih dari komputer
               </p>
-              <p className="text-sm text-muted-foreground">
-                Diperiksa sebelum diunggah: tipe berkas, ukuran, dan struktur
-                dasar.
+              <p
+                id="knowledge-upload-format-help"
+                className="text-sm text-muted-foreground"
+              >
+                {uploadFormatHelper(policy)}
               </p>
               <label
                 className={cn(
@@ -748,51 +780,43 @@ export function UploadFlow({
                   type="file"
                   className="sr-only"
                   aria-label="Pilih berkas sumber"
-                  accept=".txt,.md,.csv,.docx,.pdf"
-                  onChange={(event) =>
-                    acceptFile(event.target.files?.[0] ?? null)
-                  }
+                  aria-describedby="knowledge-upload-format-help"
+                  accept={acceptForFormats(policy.supported_formats)}
+                  onChange={(event) => {
+                    acceptFile(event.target.files?.[0] ?? null);
+                    event.target.value = "";
+                  }}
                 />
               </label>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>TXT · MD · CSV · DOCX</span>
-              <span>Maks. {formatBytes(policy.max_file_bytes)} per berkas</span>
+              <FormatChips
+                formats={policy.supported_formats}
+                maxFileBytes={policy.max_file_bytes}
+              />
             </div>
 
             {fileError ? (
-              <AlertBox tone="danger" title="Berkas belum dapat dipakai">
-                {fileError === PDF_REJECTION_COPY
-                  ? PDF_REJECTION_COPY
-                  : fileError}
-              </AlertBox>
+              <div ref={fileErrorRef} tabIndex={-1} className="outline-none">
+                <AlertBox tone="danger" title="Berkas belum dapat dipakai">
+                  {fileError}
+                </AlertBox>
+              </div>
             ) : null}
 
             {file ? (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
-                <FileText className="size-5 text-muted-foreground" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{file.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {fileSizeLabel(file)} · siap diunggah
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="size-4" aria-hidden />
-                  Valid
-                </span>
-                <Button
-                  variant="ghost"
-                  className="h-11 min-w-11"
-                  onClick={() => {
-                    setFile(null);
-                    setStep("file");
-                  }}
-                >
-                  Ganti
-                </Button>
-              </div>
+              <FileSummary
+                file={file}
+                previewUrl={previewUrl}
+                dimensions={imageDimensions}
+                validating={validatingImage}
+                onRemove={() => {
+                  acceptGenerationRef.current += 1;
+                  setValidatingImage(false);
+                  setFile(null);
+                  setPreviewFileUrl(null);
+                  setImageDimensions(null);
+                  setStep("file");
+                }}
+              />
             ) : null}
 
             <p className="text-xs text-muted-foreground">
@@ -823,22 +847,19 @@ export function UploadFlow({
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               {file ? (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 p-3 sm:col-span-2">
-                  <FileText className="size-5 text-muted-foreground" aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{file.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {fileSizeLabel(file)}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    className="h-11 min-w-11"
-                    onClick={() => setStep("file")}
-                  >
-                    Ganti
-                  </Button>
-                </div>
+                <FileSummary
+                  className="sm:col-span-2"
+                  file={file}
+                  previewUrl={previewUrl}
+                  dimensions={imageDimensions}
+                  validating={validatingImage}
+                  onRemove={() => setStep("file")}
+                />
+              ) : null}
+              {versionMode && isMediaSelection ? (
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  {METADATA_MEDIA_NOTE}
+                </p>
               ) : null}
 
               {!versionMode ? (
@@ -862,6 +883,11 @@ export function UploadFlow({
                       required
                     />
                   </Field>
+                  {isMediaSelection ? (
+                    <p className="text-xs text-muted-foreground sm:col-span-2">
+                      {METADATA_MEDIA_NOTE}
+                    </p>
+                  ) : null}
                   <Field
                     label="Unit pendidikan"
                     required
@@ -1112,7 +1138,7 @@ export function UploadFlow({
           <CardContent className="space-y-4">
             <AlertBox tone="warning" title="Cegah unggahan ganda">
               Periksa antrean terlebih dahulu. Jika job{" "}
-              {logicalUploadRef.current?.key.slice(0, 8) ?? "unggahan"} sudah
+              {logicalKey ? logicalKey.slice(0, 8) : "unggahan"} sudah
               ada, gunakan job itu. Coba lagi hanya bila tidak ditemukan.
             </AlertBox>
             <p className="text-sm text-muted-foreground" role="status">
@@ -1133,7 +1159,7 @@ export function UploadFlow({
               <div className="min-w-0">
                 <dt className="text-xs text-muted-foreground">ID percobaan</dt>
                 <dd className="truncate font-mono text-xs">
-                  {logicalUploadRef.current?.key ?? "—"}
+                  {logicalKey ?? "—"}
                 </dd>
               </div>
             </dl>
@@ -1228,6 +1254,42 @@ export function UploadFlow({
         </Card>
       ) : null}
 
+      {step === "processing" && processing ? (
+        <ProcessingState
+          phase={processing.phase}
+          ocrPageTimeoutSeconds={Math.round(policy.ocr_page_timeout_ms / 1000)}
+        />
+      ) : null}
+
+      {step === "failed" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Unggah gagal</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {failedError ? (
+              <FailureRecovery
+                code={failedCode}
+                title={
+                  failedCode
+                    ? failureCopy(
+                        failedCode as Parameters<typeof failureCopy>[0],
+                      ).title
+                    : undefined
+                }
+                message={knowledgeErrorCopy(failedError)}
+                onReplace={resetForNewLogicalUpload}
+              />
+            ) : (
+              <FailureRecovery
+                code={failedCode}
+                onReplace={resetForNewLogicalUpload}
+              />
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       {step === "success" && result ? (
         <Card>
           <CardContent className="space-y-4 pt-5">
@@ -1240,7 +1302,8 @@ export function UploadFlow({
               Unggah selesai
             </h2>
             <AlertBox tone="success" title="Berkas diterima dengan aman">
-              Berkas dan metadata sudah diterima; workflow sudah masuk Diproses.
+              Berkas diterima. Versi {result.version.version_number} sedang
+              diproses. Anda akan meninjau teksnya sebelum publikasi.
               {replayed
                 ? " Permintaan ini adalah pemutaran ulang respons tersimpan."
                 : ""}
@@ -1270,7 +1333,7 @@ export function UploadFlow({
               <div>
                 <dt className="text-xs text-muted-foreground">ID unggahan</dt>
                 <dd className="truncate font-mono text-xs">
-                  {logicalUploadRef.current?.key ?? result.document.id}
+                  {logicalKey ?? result.document.id}
                 </dd>
               </div>
             </dl>
@@ -1278,10 +1341,26 @@ export function UploadFlow({
               Anda dapat menutup halaman ini. Pemrosesan berjalan di server.
             </p>
             <div className="flex flex-wrap gap-2">
+              {result.version.status === "pending_review" ? (
+                <Link
+                  href={`/knowledge/${result.document.id}/versions/${result.version.id}`}
+                  className={cn(
+                    buttonVariants({ variant: "default" }),
+                    "h-11 min-w-11",
+                  )}
+                >
+                  Tinjau versi
+                </Link>
+              ) : null}
               <Link
                 href={`/knowledge/${result.document.id}`}
                 className={cn(
-                  buttonVariants({ variant: "default" }),
+                  buttonVariants({
+                    variant:
+                      result.version.status === "pending_review"
+                        ? "outline"
+                        : "default",
+                  }),
                   "h-11 min-w-11",
                 )}
               >

@@ -2,16 +2,14 @@ import { ApiError } from "../../lib/api/client.ts";
 import type {
   KnowledgeDocumentStatus,
   KnowledgeExtractionWarning,
+  KnowledgeFailureCode,
+  KnowledgeFormat,
   KnowledgeIntakePolicy,
   KnowledgeJobState,
   KnowledgeReviewDecision,
   KnowledgeVersionStatus,
 } from "../../lib/api/knowledge.ts";
-import type {
-  KnowledgeFormat,
-  LocalKnowledgeFailureCode,
-  LocalKnowledgeIntakePolicy,
-} from "./media-types.ts";
+import type { ResolvedKnowledgeIntakePolicy } from "./media-types.ts";
 
 /** UI copy and formatting. Labels follow the approved Gate 2 Indonesian copy. */
 
@@ -72,7 +70,7 @@ export function jobStateLabel(state: KnowledgeJobState): string {
   }
 }
 
-export function failureCopy(code: LocalKnowledgeFailureCode | null): {
+export function failureCopy(code: KnowledgeFailureCode | null): {
   title: string;
   action: string;
 } {
@@ -377,7 +375,10 @@ export function uploadLimitLabel(bytes: number): string {
 }
 
 export function uploadFormatHelper(
-  policy: Pick<LocalKnowledgeIntakePolicy, "supported_formats" | "max_file_bytes">,
+  policy: Pick<
+    ResolvedKnowledgeIntakePolicy,
+    "supported_formats" | "max_file_bytes"
+  >,
 ): string {
   return `${supportedLabels(policy.supported_formats).join(", ")} · maks ${uploadLimitLabel(policy.max_file_bytes)}`;
 }
@@ -402,7 +403,10 @@ export function isImageFileFormat(format: string): boolean {
 export function validateUploadFile(
   file: File,
   policy:
-    | Pick<LocalKnowledgeIntakePolicy, "supported_formats" | "max_file_bytes">
+    | Pick<
+        ResolvedKnowledgeIntakePolicy,
+        "supported_formats" | "max_file_bytes"
+      >
     | null,
 ): string | null {
   if (!policy) return null;
