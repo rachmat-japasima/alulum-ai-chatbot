@@ -18,13 +18,21 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 		name          string
 		monitoring    *monitoring.Service
 		wantEmbedding string
+		wantOCR       string
 	}{
-		{name: "unconfigured monitoring", monitoring: nil, wantEmbedding: "0"},
-		{name: "unavailable snapshot", monitoring: monitoring.NewService(nil, nil, monitoring.Config{}), wantEmbedding: "0"},
+		{name: "unconfigured monitoring", monitoring: nil, wantEmbedding: "0", wantOCR: "0"},
+		{name: "unavailable snapshot", monitoring: monitoring.NewService(nil, nil, monitoring.Config{}), wantEmbedding: "0", wantOCR: "0"},
 		{
 			name:          "unavailable snapshot with configured embedding flag",
 			monitoring:    monitoring.NewService(nil, nil, monitoring.Config{EmbeddingEnabled: true}),
 			wantEmbedding: "1",
+			wantOCR:       "0",
+		},
+		{
+			name:          "unavailable snapshot with configured OCR flag",
+			monitoring:    monitoring.NewService(nil, nil, monitoring.Config{OCREnabled: true}),
+			wantEmbedding: "0",
+			wantOCR:       "1",
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -79,6 +87,7 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 				"alulum_knowledge_attention_count 0",
 				"alulum_knowledge_oldest_attention_age_seconds 0",
 				"alulum_embedding_enabled " + testCase.wantEmbedding,
+				"alulum_knowledge_ocr_enabled " + testCase.wantOCR,
 				"alulum_knowledge_verifier_enabled 0",
 				"alulum_knowledge_verifier_calls 0",
 				`alulum_knowledge_verifier_verdicts{verdict="sufficient"} 0`,
@@ -94,8 +103,8 @@ func TestMetricsEndpointReturnsUnavailableExposition(t *testing.T) {
 					t.Fatalf("missing %q in exposition:\n%s", line, body)
 				}
 			}
-			if strings.Count(body, "\n") != 47 {
-				t.Fatalf("expected 47 series, got %d:\n%s", strings.Count(body, "\n"), body)
+			if strings.Count(body, "\n") != 48 {
+				t.Fatalf("expected 48 series, got %d:\n%s", strings.Count(body, "\n"), body)
 			}
 			for _, forbidden := range []string{"request_id", "password", "secret", "error", "AUTH_", `"error"`} {
 				if strings.Contains(body, forbidden) {

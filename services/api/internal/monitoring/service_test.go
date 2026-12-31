@@ -147,3 +147,16 @@ func TestEmbeddingConfiguredReportsStartupFlag(t *testing.T) {
 		t.Fatal("enabled config must report embedding configured")
 	}
 }
+
+func TestOCRConfiguredReportsStartupFlag(t *testing.T) {
+	var nilService *Service
+	if nilService.OCRConfigured() {
+		t.Fatal("nil service must report OCR unconfigured")
+	}
+	if NewService(nil, nil, Config{}).OCRConfigured() {
+		t.Fatal("default config must report OCR unconfigured")
+	}
+	if !NewService(nil, nil, Config{OCREnabled: true}).OCRConfigured() {
+		t.Fatal("enabled config must report OCR configured")
+	}
+}

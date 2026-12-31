@@ -263,7 +263,7 @@ func (r *PostgresIntakeRepository) SampleOCRQueue(ctx context.Context, now time.
 		Oldest *time.Time
 	}
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT COUNT(*) AS depth, MAX(jobs.created_at) AS oldest
+		SELECT COUNT(*) AS depth, MIN(jobs.created_at) AS oldest
 		FROM knowledge_ingestion_jobs AS jobs
 		JOIN knowledge_document_versions AS versions ON versions.id = jobs.version_id
 		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
