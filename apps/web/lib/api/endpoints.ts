@@ -57,6 +57,8 @@ export const endpoints = {
       `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/reprocess`,
     source: (id: string, versionId: string) =>
       `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/source`,
+    preview: (id: string, versionId: string) =>
+      `/knowledge/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/preview`,
     archive: (id: string) => `/knowledge/documents/${encodeURIComponent(id)}/archive`,
   },
 } as const;

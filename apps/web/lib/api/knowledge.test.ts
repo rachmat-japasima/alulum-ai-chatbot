@@ -32,7 +32,9 @@ import {
   lookupIntake,
   parseDocumentDetail,
   parseDocumentPage,
+  parseFailureCode,
   parseIntakeLookup,
+  parseIntakePolicy,
   parseVersionDetail,
   parseVersionPage,
   publishVersion,
@@ -44,7 +46,10 @@ import {
   uploadProgressFromEvent,
   uploadRecoveryNext,
   uploadVersion,
+  FALLBACK_KNOWLEDGE_INTAKE_POLICY,
   type KnowledgeDocumentSummary,
+  type KnowledgeFailureCode,
+  type KnowledgeIntakePolicy,
   type KnowledgeVersionSummary,
   type UploadProgress,
 } from "./knowledge.ts";
@@ -125,6 +130,29 @@ const pageMeta = {
   trace_id: "0123456789abcdef0123456789abcdef",
   pagination: { limit: 50, offset: 0, total: 1 },
 };
+
+
+const fullPolicy = (overrides: Partial<KnowledgeIntakePolicy> = {}) => ({
+  supported_formats: ["txt", "md", "csv", "docx"],
+  max_file_bytes: 25_000_000,
+  max_multipart_request_bytes: 27_000_000,
+  max_extraction_bytes: 5_242_880,
+  max_extraction_runes: 1_200_000,
+  max_extraction_json_bytes: 12_582_912,
+  extraction_default_limit: 50_000,
+  extraction_max_limit: 1_000_000,
+  body_read_timeout_ms: 120_000,
+  max_upload_attempts: 3,
+  ocr_enabled: false,
+  max_image_pixels: 40_000_000,
+  max_image_side_px: 8_192,
+  max_pdf_pages: 50,
+  max_ocr_pages_per_version: 50,
+  ocr_page_timeout_ms: 30_000,
+  ocr_job_timeout_ms: 600_000,
+  max_ocr_response_bytes: 8_388_608,
+  ...overrides,
+});
 
 const originalFetch = globalThis.fetch;
 
@@ -233,6 +261,14 @@ test("endpoints expose every knowledge path with lower-case placeholders", () =>
   assert.equal(
     knowledge.reprocess("d", "v"),
     "/knowledge/documents/d/versions/v/reprocess",
+  );
+  assert.equal(
+    knowledge.source("d", "v"),
+    "/knowledge/documents/d/versions/v/source",
+  );
+  assert.equal(
+    knowledge.preview("d", "v"),
+    "/knowledge/documents/d/versions/v/preview",
   );
   assert.equal(
     knowledge.source("d", "v"),
@@ -508,18 +544,7 @@ test("intake policy uses the approved limits", async (t) => {
   stubFetch(
     new Response(
       JSON.stringify({
-        data: {
-          supported_formats: ["txt", "md", "csv", "docx"],
-          max_file_bytes: 25_000_000,
-          max_multipart_request_bytes: 27_000_000,
-          max_extraction_bytes: 5_242_880,
-          max_extraction_runes: 1_200_000,
-          max_extraction_json_bytes: 12_582_912,
-          extraction_default_limit: 50_000,
-          extraction_max_limit: 1_000_000,
-          body_read_timeout_ms: 120_000,
-          max_upload_attempts: 3,
-        },
+        data: fullPolicy(),
         meta: { request_id: "r", trace_id: "t" },
       }),
       { status: 200, headers: { "content-type": "application/json" } },
@@ -1167,18 +1192,7 @@ test("all 15 helpers use the exact K6 method, path, and envelope", async (t) => 
     review_count: 0,
     previous_extraction_sha256: null,
   };
-  const policyBody = {
-    supported_formats: ["txt", "md", "csv", "docx"],
-    max_file_bytes: 25_000_000,
-    max_multipart_request_bytes: 27_000_000,
-    max_extraction_bytes: 5_242_880,
-    max_extraction_runes: 1_200_000,
-    max_extraction_json_bytes: 12_582_912,
-    extraction_default_limit: 50_000,
-    extraction_max_limit: 1_000_000,
-    body_read_timeout_ms: 120_000,
-    max_upload_attempts: 3,
-  };
+  const policyBody = fullPolicy();
 
   const calls: Array<{ method: string; path: string }> = [];
   globalThis.fetch = async (input, init) => {
@@ -1394,4 +1408,187 @@ test("all 15 helpers use the exact K6 method, path, and envelope", async (t) => 
     `POST /api/v1/knowledge/documents/${DOC_ID}/versions`,
   ];
   for (const entry of expected) assert.ok(called.includes(entry), entry);
+});
+
+
+test("fallback intake policy is complete text-only and parser validates full policy", () => {
+  assert.deepEqual(FALLBACK_KNOWLEDGE_INTAKE_POLICY.supported_formats, ["txt", "md", "csv", "docx"]);
+  assert.equal(FALLBACK_KNOWLEDGE_INTAKE_POLICY.ocr_enabled, false);
+  assert.equal(FALLBACK_KNOWLEDGE_INTAKE_POLICY.max_image_pixels, 40_000_000);
+  assert.equal(FALLBACK_KNOWLEDGE_INTAKE_POLICY.max_ocr_response_bytes, 8_388_608);
+
+  const disabled = parseIntakePolicy({ data: fullPolicy() });
+  assert.equal(disabled.ocr_enabled, false);
+  const enabled = parseIntakePolicy({
+    data: fullPolicy({
+      ocr_enabled: true,
+      supported_formats: ["txt", "png", "jpg", "jpeg", "webp", "pdf"],
+    }),
+  });
+  assert.equal(enabled.ocr_enabled, true);
+  assert.ok(enabled.supported_formats.includes("jpeg"));
+
+  for (const invalid of [
+    fullPolicy({ supported_formats: ["exe" as never] }),
+    fullPolicy({ supported_formats: [] }),
+    fullPolicy({ supported_formats: ["txt", "txt"] }),
+    fullPolicy({ ocr_enabled: "yes" as never }),
+    fullPolicy({ ocr_enabled: false, supported_formats: ["txt", "pdf"] }),
+    fullPolicy({ max_image_pixels: 0 }),
+    fullPolicy({ max_ocr_response_bytes: -1 }),
+    fullPolicy({ supported_formats: ["txt"], max_pdf_pages: 1.5 }),
+  ]) {
+    assert.throws(() => parseIntakePolicy({ data: invalid }), /Respons pengetahuan tidak valid/u);
+  }
+});
+
+test("failure codes accept all 24 known codes and normalize unknown tokens", () => {
+  const known: KnowledgeFailureCode[] = [
+    "UNSUPPORTED_TYPE", "EXTRACT_CORRUPT", "EXTRACT_EMPTY", "EXTRACT_TOO_LARGE",
+    "SOURCE_UNAVAILABLE", "INTERNAL",
+    "PDF_ENCRYPTED", "PDF_CORRUPT", "PDF_PAGE_LIMIT", "PDF_TOOL_FAILED",
+    "PDF_RENDER_FAILED", "IMAGE_PIXEL_LIMIT", "IMAGE_DECODE_ERROR",
+    "OCR_DISABLED", "OCR_TIMEOUT", "OCR_RATE_LIMITED", "OCR_UPSTREAM_UNAVAILABLE",
+    "OCR_AUTH_FAILED", "OCR_CONTENT_BLOCKED", "OCR_REQUEST_REJECTED",
+    "OCR_RESPONSE_INVALID", "OCR_RESPONSE_TOO_LARGE", "OCR_TEXT_TRUNCATED",
+    "OCR_JOB_TIMEOUT",
+  ];
+  assert.equal(known.length, 24);
+  for (const code of known) {
+    assert.equal(parseFailureCode(code), code);
+    const parsed = parseVersionPage({
+      data: [{ ...version, failure_code: code }],
+      meta: pageMeta,
+    });
+    assert.equal(parsed.versions[0].failure_code, code);
+  }
+  assert.equal(parseFailureCode(null), null);
+  assert.equal(parseFailureCode("FUTURE_FAILURE_CODE"), "UNKNOWN");
+  for (const invalid of ["", "lower_case", "BAD CODE", 42, "A".repeat(81)]) {
+    assert.throws(() => parseFailureCode(invalid), /Respons pengetahuan tidak valid/u);
+  }
+  assert.throws(
+    () => parseVersionPage({ data: [{ ...version, failure_code: "bad" }], meta: pageMeta }),
+    /Respons pengetahuan tidak valid/u,
+  );
+});
+
+test("job kind accepts extract and ocr and rejects invalid kinds", () => {
+  for (const kind of ["extract", "ocr"] as const) {
+    const parsed = parseVersionPage({
+      data: [{ ...version, latest_job: { ...version.latest_job!, kind } }],
+      meta: pageMeta,
+    });
+    assert.equal(parsed.versions[0].latest_job?.kind, kind);
+  }
+  for (const invalid of ["embed", "", 7]) {
+    assert.throws(
+      () =>
+        parseVersionPage({
+          data: [{ ...version, latest_job: { ...version.latest_job!, kind: invalid as never } }],
+          meta: pageMeta,
+        }),
+      /Respons pengetahuan tidak valid/u,
+    );
+  }
+});
+
+test("extraction metadata parses media/OCR and normalizes unknown extractor", () => {
+  const legacyMetadata = {
+    extractor: "docx-v1",
+    extractor_version: "1",
+    content_sha256: "a".repeat(64),
+    extraction_char_count: 10,
+    extraction_byte_count: 10,
+    warnings: [],
+    manual_edited_by: null,
+    manual_edited_at: null,
+    latest_extraction_transition_reason: null,
+    discarded_manual_edit: false,
+  };
+  const detail = parseVersionDetail({
+    ...version,
+    extraction_metadata: {
+      ...legacyMetadata,
+      extractor: "png-v1",
+      media: {
+        kind: "image",
+        format: "png",
+        page_count: 1,
+        width: 1200,
+        height: 1600,
+        embedded_text_pages: 0,
+        ocr_pages: 1,
+        ocr_empty_pages: 0,
+      },
+      ocr: {
+        provider: "deepseek",
+        purpose: "text_recognition",
+        attempts: 1,
+        succeeded_pages: 1,
+        input_tokens: 1536,
+        output_tokens: 412,
+      },
+    },
+    last_review: null,
+    reviews: [],
+    review_count: 0,
+    previous_extraction_sha256: null,
+  });
+  assert.equal(detail.extraction_metadata.extractor, "png-v1");
+  assert.equal(detail.extraction_metadata.media?.format, "png");
+  assert.equal(detail.extraction_metadata.ocr?.succeeded_pages, 1);
+
+  const oldRow = parseVersionDetail({
+    ...version,
+    extraction_metadata: { ...legacyMetadata, extractor: "legacy", future_field: true },
+    last_review: null,
+    reviews: [],
+    review_count: 0,
+    previous_extraction_sha256: null,
+  });
+  assert.equal(oldRow.extraction_metadata.extractor, "legacy");
+  assert.equal(oldRow.extraction_metadata.media, null);
+  assert.equal(oldRow.extraction_metadata.ocr, null);
+
+  const unknownExtractor = parseVersionDetail({
+    ...version,
+    extraction_metadata: { ...legacyMetadata, extractor: "future-v1" },
+    last_review: null,
+    reviews: [],
+    review_count: 0,
+    previous_extraction_sha256: null,
+  });
+  assert.equal(unknownExtractor.extraction_metadata.extractor, "unknown");
+
+  for (const badMedia of [
+    { kind: "image", format: "gif", page_count: 1, width: null, height: null, embedded_text_pages: 0, ocr_pages: 0, ocr_empty_pages: 0 },
+    { kind: "image", format: "png", page_count: 0, width: null, height: null, embedded_text_pages: 0, ocr_pages: 0, ocr_empty_pages: 0 },
+    { kind: "pdf", format: "pdf", page_count: 1, width: 0, height: null, embedded_text_pages: 0, ocr_pages: 0, ocr_empty_pages: 0 },
+  ]) {
+    assert.throws(
+      () =>
+        parseVersionDetail({
+          ...version,
+          extraction_metadata: { ...legacyMetadata, media: badMedia },
+          last_review: null,
+          reviews: [],
+          review_count: 0,
+          previous_extraction_sha256: null,
+        }),
+      /Respons pengetahuan tidak valid/u,
+    );
+  }
+  assert.throws(
+    () =>
+      parseVersionDetail({
+        ...version,
+        extraction_metadata: { ...legacyMetadata, ocr: { provider: "other", purpose: "text_recognition", attempts: 1, succeeded_pages: 1, input_tokens: 0, output_tokens: 0 } },
+        last_review: null,
+        reviews: [],
+        review_count: 0,
+        previous_extraction_sha256: null,
+      }),
+    /Respons pengetahuan tidak valid/u,
+  );
 });
