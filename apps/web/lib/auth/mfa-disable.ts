@@ -3,8 +3,11 @@ import "server-only";
 import { getServerAuth, getServerPool, getSessionFromHeaders } from "./server-auth";
 import { sendSecurityEmail } from "./email";
 import { canManageOptionalMfa } from "./mfa-policy";
+import { recordSecurityEvent } from "./audit";
 import { UPSTREAM_TIMEOUT_MS } from "../api/timeout.ts";
 import { disableTwoFactorRecordsWithPool } from "./mfa-disable-store";
+import { activeRolesFromGoResponse } from "./mfa-disable-roles";
+import { dispatchSecurityAlert } from "./security-alerts";
 
 import {
   MfaDisableError,
@@ -69,30 +72,8 @@ async function activeRolesFromGo(
       "MFA disable is unavailable.",
     );
   }
-  const body = (await response.json().catch(() => null)) as {
-    data?: { roles?: unknown };
-  } | null;
-  if (!response.ok || !body?.data || !Array.isArray(body.data.roles)) {
-    throw new MfaDisableError(
-      "MFA_DISABLE_UNAVAILABLE",
-      503,
-      "MFA disable is unavailable.",
-    );
-  }
-  const roles = body.data.roles.filter(
-    (role): role is { role_key: string } =>
-      Boolean(role) &&
-      typeof role === "object" &&
-      typeof (role as { role_key?: unknown }).role_key === "string",
-  );
-  if (roles.length !== body.data.roles.length) {
-    throw new MfaDisableError(
-      "MFA_DISABLE_UNAVAILABLE",
-      503,
-      "MFA disable is unavailable.",
-    );
-  }
-  return roles;
+  const body: unknown = await response.json().catch(() => null);
+  return activeRolesFromGoResponse(response.status, body);
 }
 
 export async function disableOwnMfa(
@@ -154,12 +135,18 @@ export async function disableOwnMfa(
       category: "mfa_disabled",
     });
   } catch (error) {
-    console.error(
-      JSON.stringify({
+    await dispatchSecurityAlert(
+      {
         event: "mfa_disable_email_failed",
-        error_code:
-          error instanceof Error ? error.message.slice(0, 80) : "EMAIL_FAILED",
-      }),
+        errorCode:
+          error instanceof Error
+            ? error.message.slice(0, 80)
+            : "EMAIL_FAILED",
+        actorAuthSubject: session.user.id,
+        sessionID: session.session.id,
+        metadata: { method: input.method },
+      },
+      { sink: (event) => recordSecurityEvent(event) },
     );
   }
   return { revoked_other_sessions: revokedOtherSessions };
