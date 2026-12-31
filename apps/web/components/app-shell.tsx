@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ActivityCenter } from "@/components/activity-center/activity-center";
 import { AppSidebar } from "@/components/app-sidebar";
 import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -217,8 +218,9 @@ export function AppShell({
             ) : null}
           </div>
 
-          {/* Right slot reserved for the future navbar status widget; account and logout live in the sidebar. */}
+          {/* Right slot reserved for Pusat Aktivitas; account and logout live in the sidebar. */}
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
+            <ActivityCenter permissions={session.permissions} />
             <ThemeToggle />
           </div>
         </header>
