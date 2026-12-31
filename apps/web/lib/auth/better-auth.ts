@@ -5,7 +5,7 @@ import { PostgresDialect } from "kysely";
 import { Pool } from "pg";
 import { sendSecurityEmail, validateEmailConfiguration } from "./email.ts";
 
-export const SESSION_IDLE_SECONDS = 30 * 60;
+export const SESSION_IDLE_SECONDS = 60 * 60;
 export const SESSION_ABSOLUTE_SECONDS = 8 * 60 * 60;
 export const JWT_MAX_LIFETIME_SECONDS = 60;
 export const YAYASAN_AL_ULUM_ORGANIZATION_ID =
@@ -335,6 +335,7 @@ export function createAppAuth(config: AppAuthConfig, existingPool?: Pool) {
       "/revoke-other-sessions",
       "/delete-user",
       "/delete-user/callback",
+      "/two-factor/disable",
     ],
   });
 

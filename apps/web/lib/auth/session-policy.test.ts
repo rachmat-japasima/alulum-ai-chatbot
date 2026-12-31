@@ -8,15 +8,15 @@ import {
 
 const createdAt = new Date("2026-12-04T00:00:00Z");
 
-test("session lifetime constants use 30-minute idle and 8-hour absolute", () => {
-  assert.equal(SESSION_IDLE_MS, 30 * 60 * 1000);
+test("session lifetime constants use 60-minute idle and 8-hour absolute", () => {
+  assert.equal(SESSION_IDLE_MS, 60 * 60 * 1000);
   assert.equal(SESSION_ABSOLUTE_MS, 8 * 60 * 60 * 1000);
 });
 
-test("idle expiry still occurs at 30 minutes", () => {
+test("idle expiry occurs at 60 minutes and stays valid just before", () => {
   const atBoundary = sessionPolicy(
     { createdAt, lastActivityAt: new Date("2026-12-04T00:00:00Z") },
-    Date.parse("2026-12-04T00:30:00Z"),
+    Date.parse("2026-12-04T01:00:00Z"),
   );
   assert.equal(atBoundary.idleExpired, true);
   assert.equal(atBoundary.absoluteExpired, false);
@@ -24,7 +24,7 @@ test("idle expiry still occurs at 30 minutes", () => {
 
   const justBefore = sessionPolicy(
     { createdAt, lastActivityAt: new Date("2026-12-04T00:00:00Z") },
-    Date.parse("2026-12-04T00:29:59.999Z"),
+    Date.parse("2026-12-04T00:59:59.999Z"),
   );
   assert.equal(justBefore.idleExpired, false);
   assert.equal(justBefore.valid, true);
@@ -55,7 +55,7 @@ test("absolute expiry occurs at the 8-hour boundary", () => {
 test("session idle window still expires before 8 hours even with absolute time remaining", () => {
   const state = sessionPolicy(
     { createdAt, lastActivityAt: new Date("2026-12-04T01:00:00Z") },
-    Date.parse("2026-12-04T01:30:00Z"),
+    Date.parse("2026-12-04T02:00:00Z"),
   );
   assert.equal(state.idleExpired, true);
   assert.equal(state.absoluteExpired, false);
