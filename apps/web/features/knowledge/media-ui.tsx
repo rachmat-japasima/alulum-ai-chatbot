@@ -124,18 +124,23 @@ export function FileSummary({
     >
       {image ? (
         <div className="flex h-40 w-full shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted md:w-60">
-          {validating || !previewUrl ? (
+          {validating ? (
             <div
               className="h-full w-full animate-pulse bg-muted motion-reduce:animate-none"
               role="status"
               aria-label="Memeriksa gambar"
             />
-          ) : (
+          ) : previewUrl ? (
             // eslint-disable-next-line @next/next/no-img-element -- local object URL preview
             <img
               src={previewUrl}
               alt={`Pratinjau ${file.name}`}
               className="h-full w-full object-contain"
+            />
+          ) : (
+            <FileText
+              className="size-6 text-muted-foreground"
+              aria-hidden="true"
             />
           )}
         </div>
@@ -173,7 +178,7 @@ export function FileSummary({
             {formatMegapixels(dimensions.width, dimensions.height)}
           </p>
         ) : null}
-        {image && !validating ? (
+        {image && !validating && previewUrl ? (
           <p className="text-xs text-muted-foreground">{IMAGE_PREVIEW_CAPTION}</p>
         ) : null}
         {pdf ? (

@@ -7,6 +7,7 @@ import {
   formatStrip,
   imageDimensionError,
   knowledgeErrorCopy,
+  knownFailureCopy,
   supportedFormatsDescription,
   uploadFormatHelper,
   validateUploadFile,
@@ -142,6 +143,23 @@ test("failureCopy covers all 24 approved codes and generic fallback", () => {
   assert.deepEqual(failureCopy(null), generic);
   assert.deepEqual(failureCopy("UNKNOWN"), generic);
   assert.deepEqual(failureCopy("FUTURE_CODE" as never), generic);
+});
+
+test("knownFailureCopy returns titles only for the 24-code vocabulary", () => {
+  assert.equal(knownFailureCopy("UNSUPPORTED_FILE_TYPE"), null);
+  assert.equal(knownFailureCopy("FILE_TOO_LARGE"), null);
+  assert.equal(knownFailureCopy("REVISION_CONFLICT"), null);
+  assert.equal(knownFailureCopy("INVALID_FILE_ENCODING"), null);
+  assert.equal(knownFailureCopy("UNKNOWN"), null);
+  assert.equal(knownFailureCopy(null), null);
+  assert.equal(
+    knownFailureCopy("IMAGE_PIXEL_LIMIT")?.title,
+    "Resolusi gambar terlalu besar",
+  );
+  assert.equal(
+    knownFailureCopy("OCR_TIMEOUT")?.title,
+    "Waktu proses OCR habis",
+  );
 });
 
 test("knowledgeErrorCopy covers new upload and preview errors", () => {

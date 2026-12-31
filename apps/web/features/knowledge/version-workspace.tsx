@@ -567,6 +567,7 @@ export function VersionWorkspace({
       {isMediaVersion ? (
         <SectionCard title="Sumber">
           <SourcePreviewCard
+            key={`${documentId}:${versionId}`}
             documentId={documentId}
             versionId={versionId}
             version={version}
@@ -767,42 +768,26 @@ export function VersionWorkspace({
             </div>
           ) : (
             <div className="space-y-3">
-              {isImageSource ? (
-                <SourcePreviewCard
-                  documentId={documentId}
-                  versionId={versionId}
-                  version={version}
-                  onDownload={download}
-                  onReprocess={
-                    canReprocess ? () => setReprocessOpen(true) : undefined
-                  }
-                />
-              ) : (
-                <>
-                  <dl className="grid gap-4 sm:grid-cols-2">
-                    <MetaItem label="Berkas">
-                      {version.original_filename}
-                    </MetaItem>
-                    <MetaItem label="Ukuran & tipe">
-                      {version.size_bytes ?? 0} byte · {version.mime_type}
-                    </MetaItem>
-                    <MetaItem label="Pengunggah">
-                      {version.created_by_display_name}
-                    </MetaItem>
-                    <MetaItem label="Diunggah">
-                      {formatDateTime(version.created_at)}
-                    </MetaItem>
-                  </dl>
-                  <Button
-                    variant="outline"
-                    className="h-11 min-w-11"
-                    onClick={download}
-                  >
-                    <Download aria-hidden />
-                    Unduh berkas sumber
-                  </Button>
-                </>
-              )}
+              <dl className="grid gap-4 sm:grid-cols-2">
+                <MetaItem label="Berkas">{version.original_filename}</MetaItem>
+                <MetaItem label="Ukuran & tipe">
+                  {version.size_bytes ?? 0} byte · {version.mime_type}
+                </MetaItem>
+                <MetaItem label="Pengunggah">
+                  {version.created_by_display_name}
+                </MetaItem>
+                <MetaItem label="Diunggah">
+                  {formatDateTime(version.created_at)}
+                </MetaItem>
+              </dl>
+              <Button
+                variant="outline"
+                className="h-11 min-w-11"
+                onClick={download}
+              >
+                <Download aria-hidden />
+                Unduh berkas sumber
+              </Button>
               <p className="text-xs text-muted-foreground">
                 Berkas sumber tetap tersedia selama seluruh alur tinjauan,
                 termasuk setelah arsip.

@@ -34,12 +34,12 @@ import {
 import {
   acceptForFormats,
   codePointLength,
-  failureCopy,
   fileFormatFromName,
   fileSizeLabel,
   formatBytes,
   isImageFileFormat,
   knowledgeErrorCopy,
+  knownFailureCopy,
   supportedFormatsDescription,
   uploadFormatHelper,
   uploadTimeoutSeconds,
@@ -1270,13 +1270,7 @@ export function UploadFlow({
             {failedError ? (
               <FailureRecovery
                 code={failedCode}
-                title={
-                  failedCode
-                    ? failureCopy(
-                        failedCode as Parameters<typeof failureCopy>[0],
-                      ).title
-                    : undefined
-                }
+                title={knownFailureCopy(failedCode)?.title ?? "Unggah gagal"}
                 message={knowledgeErrorCopy(failedError)}
                 onReplace={resetForNewLogicalUpload}
               />
