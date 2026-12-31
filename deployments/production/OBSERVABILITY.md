@@ -76,12 +76,12 @@ print the SMTP credentials, recipient address, or rendered config.
 | Input | Format / expectation (values absent) |
 |---|---|
 | `ALERT_ONCALL_NAME` | Simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`. Used in receiver/routing name `owner-email-<name>`. |
-| `ALERT_SMTP_HOST` | Must be `smtp.gmail.com`: Alertmanager and the permanent email relay share the root-only Gmail credentials, and validation rejects other hosts. |
-| `ALERT_SMTP_PORT` | Must be `587` (STARTTLS): shared with the permanent email relay, and validation rejects other ports (implicit TLS/465 is unsupported). |
+| `ALERT_SMTP_HOST` | Must be `smtp.gmail.com` for Alertmanager native SMTP; validation rejects other hosts. The permanent auth email relay uses Gmail API OAuth separately (see `README.md`). |
+| `ALERT_SMTP_PORT` | Must be `587` (STARTTLS) for Alertmanager; validation rejects other ports (implicit TLS/465 is unsupported). |
 | `ALERT_SMTP_FROM` | Bare sender email address (`name@domain`, no display name). |
 | `ALERT_SMTP_TO` | Bare recipient email address for Rachmat/on-call inbox (`name@domain`). |
-| `ALERT_SMTP_USERNAME` | Relay auth username; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). |
-| `ALERT_SMTP_PASSWORD` | Relay auth password/app secret; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). Never print, commit, or log. |
+| `ALERT_SMTP_USERNAME` | Alertmanager SMTP auth username; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). |
+| `ALERT_SMTP_PASSWORD` | Alertmanager SMTP auth password/app secret; root-only runtime env, no whitespace, double quote, backslash, or dollar sign (`$` rejected because Compose env interpolation can alter it). Never print, commit, or log. |
 | `ALERT_SMTP_REQUIRE_TLS` | Must be exactly `true`. STARTTLS is required; certificate validation remains enabled (`tls_config.insecure_skip_verify: false`). |
 
 TLS is fail-closed: `render-template.sh` and `production-common.sh` reject
