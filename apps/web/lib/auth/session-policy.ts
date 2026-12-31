@@ -3,7 +3,7 @@ export type SessionPolicyInput = {
   lastActivityAt?: Date | string | null;
 };
 
-export const SESSION_IDLE_MS = 30 * 60 * 1000;
+export const SESSION_IDLE_MS = 60 * 60 * 1000;
 export const SESSION_ABSOLUTE_MS = 8 * 60 * 60 * 1000;
 
 export function sessionPolicy(
