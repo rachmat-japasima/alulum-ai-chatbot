@@ -233,9 +233,17 @@ func sanitizeKnowledgeFilename(raw string) (string, bool) {
 // ASCII fallback and an RFC 5987 UTF-8 parameter. Control characters cannot
 // survive the percent-encoding.
 func knowledgeContentDisposition(filename string) string {
+	return knowledgeDisposition("attachment", filename)
+}
+
+func knowledgeInlineContentDisposition(filename string) string {
+	return knowledgeDisposition("inline", filename)
+}
+
+func knowledgeDisposition(disposition, filename string) string {
 	fallback := asciiFilenameFallback(filename)
 	encoded := url.PathEscape(filename)
-	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", fallback, encoded)
+	return fmt.Sprintf("%s; filename=%q; filename*=UTF-8''%s", disposition, fallback, encoded)
 }
 
 func asciiFilenameFallback(filename string) string {

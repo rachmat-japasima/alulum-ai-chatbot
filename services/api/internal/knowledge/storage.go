@@ -25,6 +25,15 @@ const (
 	DefaultMaxDOCXEntries                 = 500
 	DefaultMaxDOCXEntryBytes        int64 = 20 * 1024 * 1024
 	DefaultMaxDOCXTotalBytes        int64 = 50 * 1024 * 1024
+	DefaultMaxImagePixels           int64 = 40_000_000
+	DefaultMaxImageSidePX                 = 8192
+	DefaultMaxPDFPages                    = 50
+	DefaultMaxOCRPagesPerVersion          = 50
+	DefaultOCRPageTimeout                 = 30 * time.Second
+	DefaultOCRJobTimeout                  = 10 * time.Minute
+	DefaultMaxOCRResponseBytes      int64 = 8 * 1024 * 1024
+	DefaultOCRWorkerConcurrency           = 4
+	DefaultOCRMaxWorkerReplicas           = 2
 	DefaultBodyReadTimeout                = 120 * time.Second
 	DefaultJobAttentionAfter              = 10 * time.Minute
 	DefaultIdempotencyInProgressTTL       = 130 * time.Second
@@ -40,6 +49,8 @@ const (
 	CodeRequestTooLarge          ErrorCode = "REQUEST_TOO_LARGE"
 	CodeUnsupportedFileType      ErrorCode = "UNSUPPORTED_FILE_TYPE"
 	CodeInvalidFileEncoding      ErrorCode = "INVALID_FILE_ENCODING"
+	CodeImagePixelLimit          ErrorCode = "IMAGE_PIXEL_LIMIT"
+	CodeImageDecodeError         ErrorCode = "IMAGE_DECODE_ERROR"
 	CodeExtractionTooLarge       ErrorCode = "EXTRACTION_TOO_LARGE"
 	CodeExtractionEmpty          ErrorCode = "EXTRACTION_EMPTY"
 	CodeExtractionChunkLimit     ErrorCode = "EXTRACTION_CHUNK_LIMIT"
@@ -55,6 +66,7 @@ const (
 type KnowledgeError struct {
 	Code    ErrorCode
 	message string
+	details map[string]any
 	cause   error
 }
 
@@ -69,6 +81,19 @@ func (e *KnowledgeError) Unwrap() error { return e.cause }
 
 func newKnowledgeError(code ErrorCode, message string, cause error) error {
 	return &KnowledgeError{Code: code, message: message, cause: cause}
+}
+
+func newKnowledgeErrorWithDetails(code ErrorCode, message string, details map[string]any, cause error) error {
+	return &KnowledgeError{Code: code, message: message, details: details, cause: cause}
+}
+
+// ErrorDetails returns safe contract details attached to a stable error.
+func ErrorDetails(err error) map[string]any {
+	var contractErr *KnowledgeError
+	if !errors.As(err, &contractErr) {
+		return nil
+	}
+	return contractErr.details
 }
 
 // ErrorCodeOf returns the stable code carried by an error.
@@ -204,6 +229,15 @@ type IntakePolicy struct {
 	MaxDOCXEntries           int
 	MaxDOCXEntryBytes        int64
 	MaxDOCXTotalBytes        int64
+	OCREnabled               bool
+	MaxImagePixels           int64
+	MaxImageSidePX           int
+	MaxPDFPages              int
+	MaxOCRPagesPerVersion    int
+	OCRPageTimeout           time.Duration
+	OCRJobTimeout            time.Duration
+	MaxOCRResponseBytes      int64
+	OCRConcurrency           int
 	BodyReadTimeout          time.Duration
 	JobAttentionAfter        time.Duration
 	IdempotencyInProgressTTL time.Duration
@@ -222,6 +256,14 @@ func DefaultIntakePolicy() IntakePolicy {
 		MaxDOCXEntries:           DefaultMaxDOCXEntries,
 		MaxDOCXEntryBytes:        DefaultMaxDOCXEntryBytes,
 		MaxDOCXTotalBytes:        DefaultMaxDOCXTotalBytes,
+		MaxImagePixels:           DefaultMaxImagePixels,
+		MaxImageSidePX:           DefaultMaxImageSidePX,
+		MaxPDFPages:              DefaultMaxPDFPages,
+		MaxOCRPagesPerVersion:    DefaultMaxOCRPagesPerVersion,
+		OCRPageTimeout:           DefaultOCRPageTimeout,
+		OCRJobTimeout:            DefaultOCRJobTimeout,
+		MaxOCRResponseBytes:      DefaultMaxOCRResponseBytes,
+		OCRConcurrency:           DefaultOCRWorkerConcurrency,
 		BodyReadTimeout:          DefaultBodyReadTimeout,
 		JobAttentionAfter:        DefaultJobAttentionAfter,
 		IdempotencyInProgressTTL: DefaultIdempotencyInProgressTTL,
@@ -239,6 +281,8 @@ func (p IntakePolicy) Validate() error {
 		{"max extraction JSON bytes", p.MaxExtractionJSONBytes},
 		{"max DOCX entry bytes", p.MaxDOCXEntryBytes},
 		{"max DOCX total bytes", p.MaxDOCXTotalBytes},
+		{"max image pixels", p.MaxImagePixels},
+		{"max OCR response bytes", p.MaxOCRResponseBytes},
 	}
 	for _, value := range values {
 		if value.value <= 0 {
@@ -254,6 +298,10 @@ func (p IntakePolicy) Validate() error {
 		{"max chunk runes", p.MaxChunkRunes},
 		{"max chunks", p.MaxChunks},
 		{"max DOCX entries", p.MaxDOCXEntries},
+		{"max image side px", p.MaxImageSidePX},
+		{"max PDF pages", p.MaxPDFPages},
+		{"max OCR pages per version", p.MaxOCRPagesPerVersion},
+		{"OCR concurrency", p.OCRConcurrency},
 	}
 	for _, value := range ints {
 		if value.value <= 0 {
@@ -263,7 +311,7 @@ func (p IntakePolicy) Validate() error {
 	if p.MaxMultipartRequestBytes <= p.MaxFileBytes {
 		return errors.New("knowledge max multipart request bytes must exceed max file bytes")
 	}
-	if p.BodyReadTimeout <= 0 || p.JobAttentionAfter <= 0 || p.IdempotencyInProgressTTL <= 0 {
+	if p.BodyReadTimeout <= 0 || p.JobAttentionAfter <= 0 || p.IdempotencyInProgressTTL <= 0 || p.OCRPageTimeout <= 0 || p.OCRJobTimeout <= 0 {
 		return errors.New("knowledge timeouts must be positive")
 	}
 	if p.IdempotencyInProgressTTL < p.BodyReadTimeout+10*time.Second {

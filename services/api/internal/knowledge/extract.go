@@ -113,7 +113,7 @@ func loadSource(ctx context.Context, source SourceInput, policy IntakePolicy) ([
 	if err := policy.ValidateUploadFileSize(source.Size); err != nil {
 		return nil, SourceInfo{}, err
 	}
-	info, err := inspectSourceType(source.Filename, source.DeclaredContentType)
+	info, err := inspectSourceType(source.Filename, source.DeclaredContentType, policy)
 	if err != nil {
 		return nil, SourceInfo{}, err
 	}
@@ -130,7 +130,7 @@ func loadSource(ctx context.Context, source SourceInput, policy IntakePolicy) ([
 	return data, info, nil
 }
 
-func inspectSourceType(filename, declaredContentType string) (SourceInfo, error) {
+func inspectSourceType(filename, declaredContentType string, policy IntakePolicy) (SourceInfo, error) {
 	extension := path.Ext(filename)
 	if extension == "" || extension != strings.ToLower(extension) {
 		return SourceInfo{}, unsupportedFileType(nil)
@@ -147,7 +147,14 @@ func inspectSourceType(filename, declaredContentType string) (SourceInfo, error)
 	case FormatDOCX:
 		canonicalMIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	default:
-		return SourceInfo{}, unsupportedFileType(nil)
+		mediaFormat, mediaMIME, ok := imageFormatForExtension(extension)
+		if !ok && extension == ".pdf" {
+			mediaFormat, mediaMIME, ok = FormatPDF, MIMEPDF, true
+		}
+		if !ok || !policy.OCREnabled {
+			return SourceInfo{}, unsupportedFileType(nil)
+		}
+		format, canonicalMIME = mediaFormat, mediaMIME
 	}
 
 	declared, _, err := mime.ParseMediaType(strings.TrimSpace(declaredContentType))
@@ -167,6 +174,14 @@ func declaredMediaTypeAccepted(format SourceFormat, declared string) bool {
 		return declared == "text/csv" || declared == "text/plain"
 	case FormatDOCX:
 		return declared == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case FormatPNG:
+		return declared == MIMEPNG
+	case FormatJPG:
+		return declared == MIMEJPEG
+	case FormatWEBP:
+		return declared == MIMEWEBP
+	case FormatPDF:
+		return declared == MIMEPDF
 	default:
 		return false
 	}
@@ -187,6 +202,10 @@ func validateSourceData(data []byte, info SourceInfo, policy IntakePolicy) error
 			return unsupportedFileType(nil)
 		}
 		return inspectDOCX(data, policy)
+	case FormatPNG, FormatJPG, FormatWEBP:
+		return validateImageData(data, info, policy)
+	case FormatPDF:
+		return validatePDFData(data)
 	default:
 		return unsupportedFileType(nil)
 	}
@@ -227,5 +246,5 @@ func isZIP(data []byte) bool {
 }
 
 func unsupportedFileType(cause error) error {
-	return newKnowledgeError(CodeUnsupportedFileType, "Upload TXT, MD, CSV, or DOCX.", cause)
+	return newKnowledgeError(CodeUnsupportedFileType, "Upload a supported source format.", cause)
 }

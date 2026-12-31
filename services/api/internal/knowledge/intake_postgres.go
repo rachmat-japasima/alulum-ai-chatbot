@@ -599,6 +599,13 @@ func uniqueUUIDs(values []uuid.UUID) []uuid.UUID {
 	return result
 }
 
+func jobKindOrDefault(kind string) string {
+	if kind == JobKindOCR {
+		return JobKindOCR
+	}
+	return JobKindExtract
+}
+
 func valueOr(value *string, fallback string) string {
 	if value == nil {
 		return fallback
@@ -822,8 +829,8 @@ func (r *PostgresIntakeRepository) FinalizeIntake(ctx context.Context, params Fi
 			defaultLanguage(params.Language), params.AcademicYear, params.ValidFrom, params.ValidUntil, params.VersionNotes).Error; err != nil {
 			return fmt.Errorf("create knowledge version: %w", err)
 		}
-		if err := tx.Exec(`INSERT INTO knowledge_ingestion_jobs (version_id, job_kind, state) VALUES (?, 'extract', 'queued')`, params.Reservation.PlannedVersionID).Error; err != nil {
-			return fmt.Errorf("create knowledge extraction job: %w", err)
+		if err := tx.Exec(`INSERT INTO knowledge_ingestion_jobs (version_id, job_kind, state) VALUES (?, ?::varchar, 'queued')`, params.Reservation.PlannedVersionID, jobKindOrDefault(params.JobKind)).Error; err != nil {
+			return fmt.Errorf("create knowledge ingestion job: %w", err)
 		}
 		if err := recomputeDocumentStatus(tx, params.Reservation.PlannedDocumentID); err != nil {
 			return err
@@ -1244,8 +1251,12 @@ func (r *PostgresIntakeRepository) ReprocessVersion(ctx context.Context, params 
 			WHERE id = ?`, string(encoded), previousHash, params.VersionID).Error; err != nil {
 			return err
 		}
+		var mimeType string
+		if err := tx.Raw(`SELECT mime_type FROM knowledge_document_versions WHERE id = ?`, params.VersionID).Scan(&mimeType).Error; err != nil {
+			return err
+		}
 		jobID := uuid.New()
-		if err := tx.Exec(`INSERT INTO knowledge_ingestion_jobs (id, version_id, job_kind, state) VALUES (?, ?, 'extract', 'queued')`, jobID, params.VersionID).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO knowledge_ingestion_jobs (id, version_id, job_kind, state) VALUES (?, ?, ?::varchar, 'queued')`, jobID, params.VersionID, jobKindForMIME(mimeType)).Error; err != nil {
 			return fmt.Errorf("enqueue reprocess job: %w", err)
 		}
 		if err := recomputeDocumentStatus(tx, params.DocumentID); err != nil {

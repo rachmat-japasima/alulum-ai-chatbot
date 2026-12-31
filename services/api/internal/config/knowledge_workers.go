@@ -294,3 +294,230 @@ func LoadKnowledgeEmbeddingWorker() (KnowledgeEmbeddingWorkerConfig, error) {
 	}
 	return cfg, nil
 }
+
+const (
+	DefaultOCRPageTimeout      = 30 * time.Second
+	DefaultOCRJobTimeout       = 10 * time.Minute
+	DefaultOCRMaxResponseBytes = 8 * 1024 * 1024
+	DefaultOCRConcurrency      = 4
+)
+
+// ValidateOCRBaseURL enforces the production host allowlist and rejects
+// credentials, paths, queries, and fragments. Loopback is allowed only for
+// local/test fake-provider runs.
+func ValidateOCRBaseURL(raw, environment string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = "https://api.deepseek.com"
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("KNOWLEDGE_OCR_BASE_URL must be an absolute URL without credentials, path, query, or fragment")
+	}
+	loopback := isLoopbackHost(parsed.Hostname())
+	allowLoopback := environment == "local" || environment == "test"
+	if parsed.Scheme != "https" {
+		if !(parsed.Scheme == "http" && loopback && allowLoopback) {
+			return "", errors.New("KNOWLEDGE_OCR_BASE_URL must use https")
+		}
+	}
+	if !loopback && !strings.EqualFold(parsed.Hostname(), "api.deepseek.com") {
+		return "", errors.New("KNOWLEDGE_OCR_BASE_URL host is not allowlisted")
+	}
+	if loopback && !allowLoopback {
+		return "", errors.New("KNOWLEDGE_OCR_BASE_URL loopback is only allowed for local/test")
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+// KnowledgeOCRWorkerConfig is loaded only by cmd/knowledge-ocr-worker. It
+// carries the OCR provider key (never exposed to API/general workers), Poppler
+// tool settings, storage read config, and bounded job limits.
+type KnowledgeOCRWorkerConfig struct {
+	Environment              string
+	DatabaseURL              string
+	LogLevel                 string
+	StorageDriver            string
+	StorageLocalRoot         string
+	R2Endpoint               string
+	R2Bucket                 string
+	R2Prefix                 string
+	R2Region                 string
+	R2AccessKeyID            string
+	R2SecretAccessKey        string
+	MaxFileBytes             int64
+	MaxMultipartRequestBytes int64
+	MaxExtractionBytes       int64
+	MaxExtractionRunes       int
+	MaxExtractionJSONBytes   int64
+	MaxUploadAttempts        int
+	MaxChunkRunes            int
+	MaxChunks                int
+	MaxDOCXEntries           int
+	MaxDOCXEntryBytes        int64
+	MaxDOCXTotalBytes        int64
+	BodyReadTimeout          time.Duration
+	JobAttentionAfter        time.Duration
+	IdempotencyInProgressTTL time.Duration
+	OCREnabled               bool
+	OCRProvider              string
+	OCRBaseURL               string
+	OCRAPIKey                string
+	OCRPageTimeout           time.Duration
+	OCRJobTimeout            time.Duration
+	OCRConcurrency           int
+	OCRMaxResponseBytes      int64
+	WorkerOwner              string
+	WorkerLease              time.Duration
+	WorkerHeartbeat          time.Duration
+	WorkerInterval           time.Duration
+	WorkerShutdownTimeout    time.Duration
+	MetricsAddr              string
+}
+
+func LoadKnowledgeOCRWorker() (KnowledgeOCRWorkerConfig, error) {
+	cfg := KnowledgeOCRWorkerConfig{
+		Environment:       env("APP_ENV", "development"),
+		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		LogLevel:          strings.ToLower(env("LOG_LEVEL", "info")),
+		StorageDriver:     strings.TrimSpace(env("KNOWLEDGE_STORAGE_DRIVER", "fs")),
+		StorageLocalRoot:  strings.TrimSpace(env("KNOWLEDGE_STORAGE_LOCAL_ROOT", "/var/lib/alulum/knowledge")),
+		R2Endpoint:        strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ENDPOINT")),
+		R2Bucket:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_BUCKET")),
+		R2Prefix:          strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_PREFIX")),
+		R2Region:          strings.TrimSpace(env("KNOWLEDGE_R2_REGION", "auto")),
+		R2AccessKeyID:     strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_ACCESS_KEY_ID")),
+		R2SecretAccessKey: strings.TrimSpace(os.Getenv("KNOWLEDGE_R2_SECRET_ACCESS_KEY")),
+		OCRProvider:       env("KNOWLEDGE_OCR_PROVIDER", "deepseek"),
+		OCRBaseURL:        strings.TrimSpace(os.Getenv("KNOWLEDGE_OCR_BASE_URL")),
+		OCRAPIKey:         strings.TrimSpace(os.Getenv("KNOWLEDGE_OCR_API_KEY")),
+		WorkerOwner:       strings.TrimSpace(os.Getenv("KNOWLEDGE_WORKER_OWNER")),
+		MetricsAddr:       strings.TrimSpace(env("METRICS_ADDR", "")),
+	}
+	var err error
+	if cfg.MaxFileBytes, err = int64Env("KNOWLEDGE_MAX_FILE_BYTES", 25_000_000); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxMultipartRequestBytes, err = int64Env("KNOWLEDGE_MAX_MULTIPART_REQUEST_BYTES", 27_000_000); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_BYTES", 5_242_880); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionJSONBytes, err = int64Env("KNOWLEDGE_MAX_EXTRACTION_JSON_BYTES", 12_582_912); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXEntryBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_ENTRY_BYTES", 20*1024*1024); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXTotalBytes, err = int64Env("KNOWLEDGE_MAX_DOCX_TOTAL_BYTES", 50*1024*1024); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxExtractionRunes, err = intEnv("KNOWLEDGE_MAX_EXTRACTION_RUNES", 1_200_000); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxUploadAttempts, err = intEnv("KNOWLEDGE_MAX_UPLOAD_ATTEMPTS", 3); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxChunkRunes, err = intEnv("KNOWLEDGE_MAX_CHUNK_RUNES", 1200); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxChunks, err = intEnv("KNOWLEDGE_MAX_CHUNKS", 1000); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.MaxDOCXEntries, err = intEnv("KNOWLEDGE_MAX_DOCX_ENTRIES", 500); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.BodyReadTimeout, err = durationEnv("KNOWLEDGE_BODY_READ_TIMEOUT", 120*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.JobAttentionAfter, err = durationEnv("KNOWLEDGE_JOB_ATTENTION_AFTER", 10*time.Minute); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.IdempotencyInProgressTTL, err = durationEnv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", 130*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCREnabled, err = boolEnv("KNOWLEDGE_OCR_ENABLED", false); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCRPageTimeout, err = durationEnv("KNOWLEDGE_OCR_PAGE_TIMEOUT", DefaultOCRPageTimeout); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCRJobTimeout, err = durationEnv("KNOWLEDGE_OCR_JOB_TIMEOUT", DefaultOCRJobTimeout); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCRConcurrency, err = intEnv("KNOWLEDGE_OCR_CONCURRENCY", DefaultOCRConcurrency); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCRMaxResponseBytes, err = int64Env("KNOWLEDGE_OCR_MAX_RESPONSE_BYTES", DefaultOCRMaxResponseBytes); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.WorkerLease, err = durationEnv("KNOWLEDGE_WORKER_LEASE", 60*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.WorkerHeartbeat, err = durationEnv("KNOWLEDGE_OCR_HEARTBEAT", 20*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.WorkerInterval, err = durationEnv("KNOWLEDGE_WORKER_INTERVAL", 2*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.WorkerShutdownTimeout, err = durationEnv("KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT", 40*time.Second); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.DatabaseURL == "" {
+		return KnowledgeOCRWorkerConfig{}, errors.New("DATABASE_URL is required")
+	}
+	if _, err := url.ParseRequestURI(cfg.DatabaseURL); err != nil {
+		return KnowledgeOCRWorkerConfig{}, fmt.Errorf("DATABASE_URL is invalid: %w", err)
+	}
+	if cfg.LogLevel != "debug" && cfg.LogLevel != "info" && cfg.LogLevel != "warn" && cfg.LogLevel != "error" {
+		return KnowledgeOCRWorkerConfig{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
+	}
+	switch cfg.StorageDriver {
+	case "fs":
+		if !filepath.IsAbs(cfg.StorageLocalRoot) {
+			return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_LOCAL_ROOT must be an absolute path")
+		}
+	case "r2":
+		if err := validateR2StorageConfig(cfg.R2Endpoint, cfg.R2Bucket, cfg.R2Prefix, cfg.R2Region, cfg.R2AccessKeyID, cfg.R2SecretAccessKey); err != nil {
+			return KnowledgeOCRWorkerConfig{}, err
+		}
+	default:
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_STORAGE_DRIVER must be fs or r2")
+	}
+	if cfg.OCRProvider != "deepseek" {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_PROVIDER must be deepseek")
+	}
+	if _, err := ValidateOCRBaseURL(cfg.OCRBaseURL, cfg.Environment); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	if cfg.OCREnabled && cfg.OCRAPIKey == "" {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_API_KEY is required when KNOWLEDGE_OCR_ENABLED=true")
+	}
+	if cfg.OCRPageTimeout <= 0 || cfg.OCRPageTimeout > DefaultOCRPageTimeout {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_PAGE_TIMEOUT must be positive and not exceed 30s")
+	}
+	if cfg.OCRJobTimeout <= 0 || cfg.OCRJobTimeout > DefaultOCRJobTimeout {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_JOB_TIMEOUT must be positive and not exceed 10m")
+	}
+	if cfg.OCRConcurrency < 1 || cfg.OCRConcurrency > DefaultOCRConcurrency {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_CONCURRENCY must be between 1 and 4")
+	}
+	if cfg.OCRMaxResponseBytes <= 0 || cfg.OCRMaxResponseBytes > DefaultOCRMaxResponseBytes {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_OCR_MAX_RESPONSE_BYTES must be positive and not exceed 8388608")
+	}
+	if cfg.WorkerLease <= 0 || cfg.WorkerHeartbeat <= 0 || cfg.WorkerHeartbeat >= cfg.WorkerLease {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_WORKER_LEASE must exceed a positive heartbeat")
+	}
+	if cfg.WorkerInterval <= 0 || cfg.WorkerShutdownTimeout <= 0 {
+		return KnowledgeOCRWorkerConfig{}, errors.New("worker interval and shutdown timeout must be positive")
+	}
+	if cfg.WorkerOwner != "" && len(cfg.WorkerOwner) > 128 {
+		return KnowledgeOCRWorkerConfig{}, errors.New("KNOWLEDGE_WORKER_OWNER must not exceed 128 characters")
+	}
+	if err := validateOptionalListenAddr("METRICS_ADDR", cfg.MetricsAddr); err != nil {
+		return KnowledgeOCRWorkerConfig{}, err
+	}
+	return cfg, nil
+}

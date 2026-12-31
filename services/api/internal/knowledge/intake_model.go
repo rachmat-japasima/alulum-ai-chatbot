@@ -56,7 +56,38 @@ const (
 	FailureExtractTooLarge   = "EXTRACT_TOO_LARGE"
 	FailureSourceUnavailable = "SOURCE_UNAVAILABLE"
 	FailureInternal          = "INTERNAL"
+
+	FailurePDFEncrypted        = "PDF_ENCRYPTED"
+	FailurePDFCorrupt          = "PDF_CORRUPT"
+	FailurePDFPageLimit        = "PDF_PAGE_LIMIT"
+	FailurePDFToolFailed       = "PDF_TOOL_FAILED"
+	FailurePDFRenderFailed     = "PDF_RENDER_FAILED"
+	FailureImagePixelLimit     = "IMAGE_PIXEL_LIMIT"
+	FailureImageDecodeError    = "IMAGE_DECODE_ERROR"
+	FailureOCRDisabled         = "OCR_DISABLED"
+	FailureOCRTimeout          = "OCR_TIMEOUT"
+	FailureOCRRateLimited      = "OCR_RATE_LIMITED"
+	FailureOCRUpstream         = "OCR_UPSTREAM_UNAVAILABLE"
+	FailureOCRAuthFailed       = "OCR_AUTH_FAILED"
+	FailureOCRContentBlocked   = "OCR_CONTENT_BLOCKED"
+	FailureOCRRequestRejected  = "OCR_REQUEST_REJECTED"
+	FailureOCRResponseInvalid  = "OCR_RESPONSE_INVALID"
+	FailureOCRResponseTooLarge = "OCR_RESPONSE_TOO_LARGE"
+	FailureOCRTextTruncated    = "OCR_TEXT_TRUNCATED"
+	FailureOCRJobTimeout       = "OCR_JOB_TIMEOUT"
 )
+
+// FailureCodes is the exact stable persisted failure vocabulary owned by the
+// knowledge layer. Server code must never persist a raw error or arbitrary
+// string in failure_code/last_error_code.
+var FailureCodes = []string{
+	FailureUnsupportedType, FailureExtractCorrupt, FailureExtractEmpty, FailureExtractTooLarge, FailureSourceUnavailable, FailureInternal,
+	FailurePDFEncrypted, FailurePDFCorrupt, FailurePDFPageLimit, FailurePDFToolFailed, FailurePDFRenderFailed,
+	FailureImagePixelLimit, FailureImageDecodeError,
+	FailureOCRDisabled, FailureOCRTimeout, FailureOCRRateLimited, FailureOCRUpstream, FailureOCRAuthFailed,
+	FailureOCRContentBlocked, FailureOCRRequestRejected, FailureOCRResponseInvalid, FailureOCRResponseTooLarge,
+	FailureOCRTextTruncated, FailureOCRJobTimeout,
+}
 
 type RequestMeta struct {
 	RequestID string
@@ -113,7 +144,13 @@ func safeKnowledgeErrorMessage(code string) string {
 	case "REQUEST_TOO_LARGE":
 		return "The upload form is too large."
 	case "UNSUPPORTED_FILE_TYPE":
-		return "Upload TXT, MD, CSV, or DOCX."
+		return "Upload a supported source format."
+	case "IMAGE_PIXEL_LIMIT":
+		return "The image dimensions exceed the allowed limit."
+	case "IMAGE_DECODE_ERROR":
+		return "The image could not be decoded."
+	case "PREVIEW_NOT_SUPPORTED":
+		return "This source format does not have an image preview."
 	case "INVALID_FILE_ENCODING":
 		return "The file encoding is invalid."
 	case "EXTRACTION_TOO_LARGE":
@@ -234,6 +271,26 @@ type ExtractionWarning struct {
 	Message string `json:"message"`
 }
 
+type ExtractionMedia struct {
+	Kind              string `json:"kind"`
+	Format            string `json:"format"`
+	PageCount         int    `json:"page_count"`
+	Width             *int   `json:"width"`
+	Height            *int   `json:"height"`
+	EmbeddedTextPages int    `json:"embedded_text_pages"`
+	OCRPages          int    `json:"ocr_pages"`
+	OCREmptyPages     int    `json:"ocr_empty_pages"`
+}
+
+type ExtractionOCR struct {
+	Provider       string `json:"provider"`
+	Purpose        string `json:"purpose"`
+	Attempts       int    `json:"attempts"`
+	SucceededPages int    `json:"succeeded_pages"`
+	InputTokens    int64  `json:"input_tokens"`
+	OutputTokens   int64  `json:"output_tokens"`
+}
+
 type ExtractionMetadata struct {
 	Extractor                        string              `json:"extractor"`
 	ExtractorVersion                 string              `json:"extractor_version"`
@@ -245,6 +302,8 @@ type ExtractionMetadata struct {
 	ManualEditedAt                   *time.Time          `json:"manual_edited_at"`
 	LatestExtractionTransitionReason *string             `json:"latest_extraction_transition_reason"`
 	DiscardedManualEdit              bool                `json:"discarded_manual_edit"`
+	Media                            *ExtractionMedia    `json:"media,omitempty"`
+	OCR                              *ExtractionOCR      `json:"ocr,omitempty"`
 }
 
 type ExtractionPreview struct {
@@ -335,6 +394,14 @@ type IntakePolicyView struct {
 	ExtractionMaxLimit       int      `json:"extraction_max_limit"`
 	BodyReadTimeoutMS        int64    `json:"body_read_timeout_ms"`
 	MaxUploadAttempts        int      `json:"max_upload_attempts"`
+	OCREnabled               bool     `json:"ocr_enabled"`
+	MaxImagePixels           int64    `json:"max_image_pixels"`
+	MaxImageSidePX           int      `json:"max_image_side_px"`
+	MaxPDFPages              int      `json:"max_pdf_pages"`
+	MaxOCRPagesPerVersion    int      `json:"max_ocr_pages_per_version"`
+	OCRPageTimeoutMS         int64    `json:"ocr_page_timeout_ms"`
+	OCRJobTimeoutMS          int64    `json:"ocr_job_timeout_ms"`
+	MaxOCRResponseBytes      int64    `json:"max_ocr_response_bytes"`
 }
 
 type SourceLookup struct {
@@ -526,9 +593,18 @@ type ExtractReleaseInput struct {
 
 type ClaimJobsInput struct {
 	LeaseOwner string
+	Kind       string
 	Limit      int
 	LeaseFor   time.Duration
 	Now        time.Time
+}
+
+type RenewLeaseInput struct {
+	JobID             uuid.UUID
+	LeaseOwner        string
+	FencingGeneration int64
+	LeaseFor          time.Duration
+	Request           RequestMeta
 }
 
 type JobLease struct {
@@ -536,6 +612,7 @@ type JobLease struct {
 	VersionID         uuid.UUID
 	DocumentID        uuid.UUID
 	UnitID            uuid.UUID
+	Kind              string
 	ObjectKey         string
 	Filename          string
 	MIMEType          string
@@ -567,6 +644,7 @@ type IntakeRepository interface {
 	CompleteExtraction(context.Context, CompleteExtractionParams) (VersionSummary, error)
 	FailExtraction(context.Context, FailExtractionParams) error
 	ReleaseExtraction(context.Context, ReleaseExtractionParams) error
+	RenewLease(context.Context, RenewLeaseInput) (time.Time, error)
 	ClaimJobs(context.Context, ClaimJobsInput) ([]JobLease, error)
 }
 
@@ -608,6 +686,7 @@ type FinalizeIntakeParams struct {
 	VersionNotes    *string
 	Filename        string
 	MIMEType        string
+	JobKind         string
 	SizeBytes       int64
 }
 
@@ -669,6 +748,8 @@ type CompleteExtractionParams struct {
 	Extractor         string
 	ExtractorVersion  string
 	Warnings          []ExtractionWarning
+	Media             *ExtractionMedia
+	OCR               *ExtractionOCR
 	Request           RequestMeta
 }
 
