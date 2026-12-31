@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/lib/ui/toast";
+import { actionFailureMessage, requireOkResponse } from "@/lib/ui/action-failure";
 import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function StaffStatusForm() {
@@ -14,7 +15,7 @@ export function StaffStatusForm() {
   async function submit(formData: FormData) {
     setMessage(null);
     try {
-      const ok = await run(async () => {
+      const text = await run(async () => {
         const response = await fetch("/api/auth/staff/status", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -24,16 +25,19 @@ export function StaffStatusForm() {
             current_password: String(formData.get("current_password") ?? ""),
           }),
         });
-        return response.ok;
+        await requireOkResponse(
+          response,
+          "Perubahan status akun tidak dapat diselesaikan.",
+        );
+        return "Status akun diperbarui dan diaudit.";
       });
-      const text = ok
-        ? "Status akun diperbarui dan diaudit."
-        : "Perubahan status akun tidak dapat diselesaikan.";
       setMessage(text);
-      if (ok) toast.success(text);
-      else toast.error(text);
-    } catch {
-      const text = "Perubahan status akun tidak dapat diselesaikan.";
+      toast.success(text);
+    } catch (error) {
+      const text = actionFailureMessage(
+        error,
+        "Perubahan status akun tidak dapat diselesaikan.",
+      );
       setMessage(text);
       toast.error(text);
     }

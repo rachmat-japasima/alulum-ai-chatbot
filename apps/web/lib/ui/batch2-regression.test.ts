@@ -106,3 +106,58 @@ test("toast stack is accessible, portals above dialogs, and wired to action flow
     assert.match(source, /toast/u, `${file} must report action outcomes via shared toast`);
   }
 });
+
+
+test("failed action submissions reject before success tick and show immediate failure copy", async () => {
+  const staffStatus = await read("features/auth/staff-status-form.tsx");
+  const recovery = await read("features/auth/mfa-recovery-form.tsx");
+  const invite = await read("features/auth/staff-invite-form.tsx");
+  assert.match(staffStatus, /await requireOkResponse\(/u);
+  assert.match(recovery, /await requireOkResponse\(/u);
+  assert.match(invite, /throw new ActionFailure\(/u);
+  for (const source of [staffStatus, recovery, invite]) {
+    assert.match(source, /actionFailureMessage\(/u);
+    assert.match(source, /toast\.error\(/u);
+    assert.equal(source.includes("return response.ok"), false);
+    assert.equal(source.includes("ok: false as const"), false);
+    const catchBlock = source.slice(source.indexOf("} catch ("));
+    assert.match(catchBlock, /setMessage\(text\)/u);
+    assert.match(catchBlock, /toast\.error\(text\)/u);
+  }
+  const helper = await read("lib/ui/action-failure.ts");
+  assert.match(helper, /export class ActionFailure/u);
+  assert.match(helper, /export function actionFailureMessage/u);
+  assert.match(helper, /if \(!response\.ok\) throw new ActionFailure/u);
+});
+
+test("knowledge success ticks are tracked per completed action, not one shared flag", async () => {
+  const version = await read("features/knowledge/version-workspace.tsx");
+  const detail = await read("features/knowledge/document-detail.tsx");
+  for (const source of [version, detail]) {
+    assert.doesNotMatch(source, /const \[busy, setBusy\] = useState\(false\)/u);
+    assert.doesNotMatch(source, /const \[done, setDone\] = useState\(false\)/u);
+    assert.doesNotMatch(source, /setDone\(/u);
+    assert.doesNotMatch(source, /loading=\{busy\}/u);
+    assert.doesNotMatch(source, /success=\{done\}/u);
+  }
+  assert.match(detail, /const \[doneAction, setDoneAction\]/u);
+  assert.match(detail, /success=\{doneAction === "reprocess"\}/u);
+  assert.match(detail, /success=\{doneAction === "archive"\}/u);
+  assert.match(version, /type WorkspaceAction/u);
+  assert.match(version, /busyAction === "edit"/u);
+  assert.match(version, /success=\{doneAction === "save"\}/u);
+  assert.match(version, /success=\{doneAction === "approve"\}/u);
+  assert.match(version, /success=\{doneAction === "changes"\}/u);
+  assert.match(version, /success=\{doneAction === "publish"\}/u);
+  assert.match(version, /success=\{doneAction === "reprocess"\}/u);
+});
+
+test("auth forms do not expose raw non-application Error messages", async () => {
+  const login = await read("features/auth/login-form.tsx");
+  const reset = await read("features/auth/password-reset-form.tsx");
+  for (const source of [login, reset]) {
+    assert.match(source, /ActionFailure/u);
+    assert.match(source, /actionFailureMessage\(/u);
+    assert.doesNotMatch(source, /error instanceof Error\s*\?\s*error\.message/u);
+  }
+});

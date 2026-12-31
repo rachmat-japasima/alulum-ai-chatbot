@@ -105,8 +105,10 @@ export function VersionWorkspace({
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishChecked, setPublishChecked] = useState(false);
   const [publishedVersion, setPublishedVersion] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  type WorkspaceAction = "edit" | "save" | "approve" | "changes" | "publish" | "reprocess";
+  const [busyAction, setBusyAction] = useState<WorkspaceAction | null>(null);
+  const [doneAction, setDoneAction] = useState<WorkspaceAction | null>(null);
+  const busy = busyAction !== null;
   const [toast, setToast] = useState<{
     message: string;
     tone: "success" | "warning" | "danger";
@@ -181,7 +183,7 @@ export function VersionWorkspace({
   }
 
   async function enterEdit() {
-    setBusy(true);
+    setBusyAction("edit");
     setEditError(null);
     try {
       let text = "";
@@ -200,7 +202,7 @@ export function VersionWorkspace({
     } catch (error) {
       setEditError(knowledgeErrorCopy(error));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -219,7 +221,7 @@ export function VersionWorkspace({
       setEditError("Ekstraksi melebihi 5 MiB.");
       return;
     }
-    setBusy(true);
+    setBusyAction("save");
     try {
       await updateExtraction(documentId, versionId, {
         expected_revision: version.revision,
@@ -233,12 +235,13 @@ export function VersionWorkspace({
           "Koreksi tersimpan. Revisi baru dibuat pada satu ekstraksi aktif; audit menyimpan hash sebelum dan sesudah.",
         tone: "success",
       });
-      setDone(true); window.setTimeout(() => setDone(false), 900);
+      setDoneAction("save");
+      window.setTimeout(() => setDoneAction(null), 900);
       reload();
     } catch (error) {
       mutationError(error);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -251,7 +254,7 @@ export function VersionWorkspace({
       });
       return;
     }
-    setBusy(true);
+    setBusyAction(kind);
     try {
       await reviewVersion(documentId, versionId, {
         expected_revision: version.revision,
@@ -269,19 +272,20 @@ export function VersionWorkspace({
             : "Permintaan koreksi dikirim. Status kembali ke pengunggah.",
         tone: "success",
       });
-      setDone(true); window.setTimeout(() => setDone(false), 900);
+      setDoneAction(kind);
+      window.setTimeout(() => setDoneAction(null), 900);
       reload();
     } catch (error) {
       setDecision(null);
       mutationError(error);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function publish() {
     if (!publishChecked) return;
-    setBusy(true);
+    setBusyAction("publish");
     try {
       const result = await publishVersion(documentId, versionId, {
         expected_revision: version.revision,
@@ -293,18 +297,19 @@ export function VersionWorkspace({
         message: `Versi ${result.version.version_number} telah dipublikasikan.`,
         tone: "success",
       });
-      setDone(true); window.setTimeout(() => setDone(false), 900);
+      setDoneAction("publish");
+      window.setTimeout(() => setDoneAction(null), 900);
       reload();
     } catch (error) {
       setPublishOpen(false);
       mutationError(error);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function reprocess() {
-    setBusy(true);
+    setBusyAction("reprocess");
     try {
       const result = await reprocessVersion(
         documentId,
@@ -317,12 +322,13 @@ export function VersionWorkspace({
           : "Proses ulang diterima. Versi kembali Diproses.",
         tone: "success",
       });
-      setDone(true); window.setTimeout(() => setDone(false), 900);
+      setDoneAction("reprocess");
+      window.setTimeout(() => setDoneAction(null), 900);
       reload();
     } catch (error) {
       mutationError(error);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -390,8 +396,8 @@ export function VersionWorkspace({
                 className="h-11 min-w-11"
                 onClick={() => void reprocess()}
                 disabled={busy}
-                loading={busy}
-                success={done}
+                loading={busyAction === "reprocess"}
+                success={doneAction === "reprocess"}
                 loadingText="Memproses..."
                 successText="Diterima"
               >
@@ -547,7 +553,7 @@ export function VersionWorkspace({
               className="h-11 min-w-11"
               onClick={() => void enterEdit()}
               disabled={(version.extraction_char_count ?? 0) === 0}
-              loading={busy}
+              loading={busyAction === "edit"}
               loadingText="Memuat..."
             >
               <Pencil aria-hidden />
@@ -662,8 +668,8 @@ export function VersionWorkspace({
                       className="h-11 min-w-11"
                       onClick={() => void saveCorrection()}
                       disabled={busy}
-                      loading={busy}
-                      success={done}
+                      loading={busyAction === "save"}
+                      success={doneAction === "save"}
                       loadingText="Menyimpan..."
                       successText="Tersimpan"
                     >
@@ -892,8 +898,8 @@ export function VersionWorkspace({
               className="h-11 min-w-11"
               onClick={() => void submitReview("approve")}
               disabled={!checkedSource || !checkedMetadata}
-              loading={busy}
-              success={done}
+              loading={busyAction === "approve"}
+              success={doneAction === "approve"}
               loadingText="Menyimpan..."
               successText="Disetujui"
             >
@@ -970,8 +976,8 @@ export function VersionWorkspace({
               className="h-11 min-w-11"
               onClick={() => void submitReview("changes")}
               disabled={reviewNotes.trim().length < 3}
-              loading={busy}
-              success={done}
+              loading={busyAction === "changes"}
+              success={doneAction === "changes"}
               loadingText="Mengirim..."
               successText="Terkirim"
             >
@@ -1023,8 +1029,8 @@ export function VersionWorkspace({
               className="h-11 min-w-11"
               onClick={() => void publish()}
               disabled={!publishChecked}
-              loading={busy}
-              success={done}
+              loading={busyAction === "publish"}
+              success={doneAction === "publish"}
               loadingText="Mempublikasikan..."
               successText="Dipublikasikan"
             >

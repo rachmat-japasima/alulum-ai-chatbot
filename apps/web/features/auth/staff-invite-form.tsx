@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/lib/ui/toast";
+import { ActionFailure, actionFailureMessage } from "@/lib/ui/action-failure";
 import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function StaffInviteForm() {
@@ -14,7 +15,7 @@ export function StaffInviteForm() {
   async function submit(formData: FormData) {
     setMessage(null);
     try {
-      const outcome = await run(async () => {
+      const text = await run(async () => {
         const scope = String(formData.get("scope_type") ?? "unit");
         const unitIDs =
           scope === "all_units"
@@ -36,28 +37,22 @@ export function StaffInviteForm() {
             education_unit_ids: unitIDs,
           }),
         });
-        if (response.status === 201) return { ok: true as const };
-        const body = (await response.json().catch(() => null)) as {
-          error?: { code?: string };
-        } | null;
-        return {
-          ok: false as const,
-          message:
+        if (response.status !== 201) {
+          const body = (await response.json().catch(() => null)) as {
+            error?: { code?: string };
+          } | null;
+          throw new ActionFailure(
             body?.error?.code === "INVITATION_ALREADY_PENDING"
               ? "Undangan aktif untuk email tersebut sudah ada."
               : "Undangan tidak dapat dibuat.",
-        };
+          );
+        }
+        return "Undangan dibuat dan dikirim. Token tidak ditampilkan di browser.";
       });
-      if (!outcome.ok) {
-        setMessage(outcome.message);
-        toast.error(outcome.message);
-        return;
-      }
-      const text = "Undangan dibuat dan dikirim. Token tidak ditampilkan di browser.";
       setMessage(text);
       toast.success(text);
-    } catch {
-      const text = "Undangan tidak dapat dibuat.";
+    } catch (error) {
+      const text = actionFailureMessage(error, "Undangan tidak dapat dibuat.");
       setMessage(text);
       toast.error(text);
     }

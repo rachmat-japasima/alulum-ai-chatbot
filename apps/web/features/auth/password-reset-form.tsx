@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ActionFailure, actionFailureMessage } from "@/lib/ui/action-failure";
 import { toast } from "@/lib/ui/toast";
 import { useActionPhase } from "@/lib/ui/use-action-phase";
 
@@ -20,16 +21,16 @@ export function PasswordResetRequestForm() {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email: String(formData.get("email") ?? "") }),
         });
-        if (!response.ok) throw new Error("Permintaan pemulihan tidak dapat diproses.");
+        if (!response.ok) throw new ActionFailure("Permintaan pemulihan tidak dapat diproses.");
       });
       const text = "Jika alamat email terdaftar, tautan pemulihan akan dikirim.";
       setMessage(text);
       toast.success(text);
     } catch (error) {
-      const text =
-        error instanceof Error
-          ? error.message
-          : "Permintaan pemulihan tidak dapat diproses.";
+      const text = actionFailureMessage(
+        error,
+        "Permintaan pemulihan tidak dapat diproses.",
+      );
       setMessage(text);
       toast.error(text);
     }
@@ -78,7 +79,7 @@ export function PasswordResetForm({ token }: { token: string }) {
           }),
         });
         if (!response.ok) {
-          throw new Error(
+          throw new ActionFailure(
             "Tautan tidak valid, sudah digunakan, atau sudah kedaluwarsa.",
           );
         }
@@ -86,10 +87,10 @@ export function PasswordResetForm({ token }: { token: string }) {
       toast.success("Kata sandi berhasil diatur ulang.");
       router.push("/login?password_reset=complete");
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Kata sandi tidak dapat diatur ulang.";
+      const message = actionFailureMessage(
+        error,
+        "Kata sandi tidak dapat diatur ulang.",
+      );
       setError(message);
       toast.error(message);
     }

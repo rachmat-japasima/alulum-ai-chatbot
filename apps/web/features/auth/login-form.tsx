@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
+import { ActionFailure, actionFailureMessage } from "@/lib/ui/action-failure";
 import { toast } from "@/lib/ui/toast";
 import { useActionPhase } from "@/lib/ui/use-action-phase";
 
@@ -42,12 +43,12 @@ export function LoginForm() {
           return "/login/mfa-setup?onboarding=1";
         }
         if (access.status === 401) {
-          throw new Error("Sesi tidak valid. Silakan masuk kembali.");
+          throw new ActionFailure("Sesi tidak valid. Silakan masuk kembali.");
         }
         if (access.status === 403) {
-          throw new Error("Akun ini belum diotorisasi untuk mengakses aplikasi.");
+          throw new ActionFailure("Akun ini belum diotorisasi untuk mengakses aplikasi.");
         }
-        throw new Error("Layanan autentikasi aplikasi tidak tersedia. Coba lagi.");
+        throw new ActionFailure("Layanan autentikasi aplikasi tidak tersedia. Coba lagi.");
       });
       if (destination === "/login/two-factor") {
         toast.info("Masukkan kode MFA untuk melanjutkan.");
@@ -60,10 +61,10 @@ export function LoginForm() {
       const message =
         requestError instanceof AuthRequestError && requestError.status === 401
           ? "Email atau kata sandi tidak valid."
-          : requestError instanceof Error &&
-              !(requestError instanceof AuthRequestError)
-            ? requestError.message
-            : "Autentikasi tidak dapat diselesaikan. Coba lagi.";
+          : actionFailureMessage(
+              requestError,
+              "Autentikasi tidak dapat diselesaikan. Coba lagi.",
+            );
       setError(message);
       toast.error(message, { key: "login-error" });
     }

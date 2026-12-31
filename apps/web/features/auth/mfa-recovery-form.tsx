@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/lib/ui/toast";
+import { actionFailureMessage, requireOkResponse } from "@/lib/ui/action-failure";
 import { useActionPhase } from "@/lib/ui/use-action-phase";
 
 export function MfaRecoveryForm() {
@@ -14,7 +15,7 @@ export function MfaRecoveryForm() {
   async function submit(formData: FormData) {
     setMessage(null);
     try {
-      const ok = await run(async () => {
+      const text = await run(async () => {
         const response = await fetch("/api/auth/recovery/mfa", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -24,16 +25,16 @@ export function MfaRecoveryForm() {
             reason: String(formData.get("reason") ?? ""),
           }),
         });
-        return response.ok;
+        await requireOkResponse(
+          response,
+          "Pemulihan tidak dijalankan. Periksa otoritas, kata sandi, target, dan status pemulihan.",
+        );
+        return "MFA target telah direset, semua sesinya dicabut, dan email pemulihan kata sandi dikirim.";
       });
-      const text = ok
-        ? "MFA target telah direset, semua sesinya dicabut, dan email pemulihan kata sandi dikirim."
-        : "Pemulihan tidak dijalankan. Periksa otoritas, kata sandi, target, dan status pemulihan.";
       setMessage(text);
-      if (ok) toast.success(text);
-      else toast.error(text);
-    } catch {
-      const text = "Pemulihan tidak dijalankan. Coba lagi.";
+      toast.success(text);
+    } catch (error) {
+      const text = actionFailureMessage(error, "Pemulihan tidak dijalankan. Coba lagi.");
       setMessage(text);
       toast.error(text);
     }
