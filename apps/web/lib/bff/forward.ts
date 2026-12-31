@@ -24,6 +24,9 @@ const RESPONSE_HEADERS = [
   "content-type",
   "content-disposition",
   "content-length",
+  "x-content-type-options",
+  "content-security-policy",
+  "cross-origin-resource-policy",
   "x-request-id",
   "x-trace-id",
   "x-run-id",
@@ -311,6 +314,14 @@ export async function forwardWithDependencies(
   }
   if (!responseHeaders.has("cache-control")) {
     responseHeaders.set("cache-control", "no-store");
+  }
+  if (kind === "preview" && upstreamResponse.status === 200) {
+    responseHeaders.set("x-content-type-options", "nosniff");
+    responseHeaders.set(
+      "content-security-policy",
+      "default-src 'none'; sandbox",
+    );
+    responseHeaders.set("cross-origin-resource-policy", "same-origin");
   }
   log(
     JSON.stringify({

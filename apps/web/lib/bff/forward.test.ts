@@ -174,13 +174,22 @@ const OPERATIONS: Array<{ method: string; path: string; make: () => Request }> =
       ),
   },
   {
+    method: "GET",
+    path: `/api/v1/knowledge/documents/${document}/versions/${version}/preview`,
+    make: () =>
+      request(
+        "GET",
+        `/api/v1/knowledge/documents/${document}/versions/${version}/preview`,
+      ),
+  },
+  {
     method: "POST",
     path: `/api/v1/knowledge/documents/${document}/archive`,
     make: () => jsonRequest("POST", `/api/v1/knowledge/documents/${document}/archive`),
   },
 ];
 
-test("all 15 knowledge operations forward with auth and preserved headers", async () => {
+test("all 16 knowledge operations forward with auth and preserved headers", async () => {
   for (const operation of OPERATIONS) {
     const { calls, fetchImpl } = capture(
       Response.json({ data: {}, meta: {} }, { status: 200 }),
@@ -905,4 +914,101 @@ test("admin assignees GET forwards the optional conversation query with auth", a
   assert.equal(calls[0]?.init.method, "GET");
   const headers = new Headers(calls[0]?.init.headers);
   assert.equal(headers.get("authorization"), "Bearer token-1");
+});
+
+
+test("preview 200 forwards exact bytes and enforces exact security headers", async () => {
+  const payload = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+  const upstream = new Response(payload, {
+    status: 200,
+    headers: {
+      "content-type": "image/png",
+      "content-disposition": 'inline; filename="photo.png"; filename*=UTF-8\'\'photo.png',
+      "content-length": String(payload.byteLength),
+      "cache-control": "private, no-store",
+      "x-request-id": "req-preview-1",
+      "x-trace-id": TRACE,
+      "x-content-type-options": "wrong-value",
+      "content-security-policy": "default-src *",
+      "cross-origin-resource-policy": "cross-origin",
+      "set-cookie": "session=secret",
+      "x-internal-debug": "should-strip",
+      "access-control-allow-origin": "*",
+      "x-frame-options": "SAMEORIGIN",
+    },
+  });
+  const { fetchImpl } = capture(upstream);
+  const response = await forwardWithDependencies(
+    request("GET", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`),
+    dependencies(fetchImpl),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(
+    response.headers.get("content-disposition"),
+    'inline; filename="photo.png"; filename*=UTF-8\'\'photo.png',
+  );
+  assert.equal(response.headers.get("content-length"), String(payload.byteLength));
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-request-id"), "req-preview-1");
+  assert.equal(response.headers.get("x-trace-id"), TRACE);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+  assert.equal(response.headers.get("cross-origin-resource-policy"), "same-origin");
+  for (const stripped of ["set-cookie", "x-internal-debug", "access-control-allow-origin", "x-frame-options"]) {
+    assert.equal(response.headers.get(stripped), null, stripped);
+  }
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), payload);
+});
+
+test("preview 200 repairs missing security headers while non-preview source stays untouched", async () => {
+  const image = new Response(new Uint8Array([1, 2, 3]), {
+    status: 200,
+    headers: { "content-type": "image/jpeg" },
+  });
+  const preview = await forwardWithDependencies(
+    request("GET", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`),
+    dependencies(capture(image).fetchImpl),
+  );
+  assert.equal(preview.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(preview.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+  assert.equal(preview.headers.get("cross-origin-resource-policy"), "same-origin");
+
+  const sourceUpstream = new Response(new Uint8Array([1, 2, 3]), {
+    status: 200,
+    headers: {
+      "content-type": "application/pdf",
+      "x-content-type-options": "nosniff",
+    },
+  });
+  const source = await forwardWithDependencies(
+    request("GET", `/api/v1/knowledge/documents/${document}/versions/${version}/source`),
+    dependencies(capture(sourceUpstream).fetchImpl),
+  );
+  assert.equal(source.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(source.headers.get("content-security-policy"), null);
+  assert.equal(source.headers.get("cross-origin-resource-policy"), null);
+});
+
+test("preview 415 JSON error keeps status, body, and does not synthesize security headers", async () => {
+  const upstream = Response.json(
+    {
+      error: {
+        code: "PREVIEW_NOT_SUPPORTED",
+        message: "This source format does not have an image preview.",
+        request_id: "req-preview-2",
+      },
+    },
+    { status: 415, headers: { "x-request-id": "req-preview-2" } },
+  );
+  const response = await forwardWithDependencies(
+    request("GET", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`),
+    dependencies(capture(upstream).fetchImpl),
+  );
+  assert.equal(response.status, 415);
+  assert.equal(response.headers.get("content-type"), "application/json");
+  assert.equal(response.headers.get("x-request-id"), "req-preview-2");
+  assert.equal(response.headers.get("content-security-policy"), null);
+  const body = (await response.json()) as { error: { code: string } };
+  assert.equal(body.error.code, "PREVIEW_NOT_SUPPORTED");
 });
