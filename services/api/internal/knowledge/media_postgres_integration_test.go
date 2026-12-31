@@ -155,6 +155,38 @@ func (f *mediaDBFixture) createMediaDocument(t *testing.T, key, filename, mime s
 	return result
 }
 
+func TestKnowledgeMediaSampleOCRQueueUsesOldestCreatedAt(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	f := newMediaDBFixture(t, databaseURL)
+	pngData := makeTestPNG(t, 2, 2)
+
+	olderDocument := f.createMediaDocument(t, "older-ocr-doc", "older.png", "image/png", pngData)
+	newerDocument := f.createMediaDocument(t, "newer-ocr-doc", "newer.png", "image/png", pngData)
+	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	for _, job := range []struct {
+		versionID uuid.UUID
+		createdAt time.Time
+	}{
+		{versionID: olderDocument.Version.ID, createdAt: now.Add(-30 * time.Minute)},
+		{versionID: newerDocument.Version.ID, createdAt: now.Add(-5 * time.Minute)},
+	} {
+		if err := f.client.DB.Exec(`UPDATE knowledge_ingestion_jobs SET created_at = ? WHERE version_id = ? AND job_kind = ?`, job.createdAt, job.versionID, JobKindOCR).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state, err := f.service.SampleOCRQueue(f.ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Depth != 2 || state.MaxAge != 30*time.Minute {
+		t.Fatalf("ocr queue = %+v, want depth=2 max_age=30m", state)
+	}
+}
+
 func TestKnowledgeMediaOCRJobsMetadataLeasesReprocessAndArchive(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {

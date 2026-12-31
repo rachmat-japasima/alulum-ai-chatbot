@@ -196,6 +196,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 			WAHAConfigured:      cfg.WAHAWebhookSecret != "",
 			AgentRuntimeEnabled: cfg.AgentRuntimeURL != "",
 			EmbeddingEnabled:    cfg.KnowledgeEmbeddingEnabled,
+			OCREnabled:          cfg.KnowledgeOCREnabled,
 			Logger:              logger,
 		}),
 		KnowledgeIntake:       intakeService,

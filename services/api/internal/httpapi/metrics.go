@@ -13,10 +13,11 @@ import (
 // secrets.
 func (h handlers) metrics(c *gin.Context) {
 	embeddingConfigured := h.monitoring != nil && h.monitoring.EmbeddingConfigured()
-	samples := observability.MonitoringSamples(monitoring.Snapshot{}, false, embeddingConfigured)
+	ocrConfigured := h.monitoring != nil && h.monitoring.OCRConfigured()
+	samples := observability.MonitoringSamples(monitoring.Snapshot{}, false, embeddingConfigured, ocrConfigured)
 	if h.monitoring != nil {
 		if snapshot, err := h.monitoring.Snapshot(c.Request.Context()); err == nil {
-			samples = observability.MonitoringSamples(snapshot, true, embeddingConfigured)
+			samples = observability.MonitoringSamples(snapshot, true, embeddingConfigured, ocrConfigured)
 		}
 	}
 	samples = append(samples, h.verifierSamples()...)
