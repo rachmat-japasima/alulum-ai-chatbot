@@ -675,15 +675,18 @@ The job remains part of the required `integration-required` aggregate.
 The local default stack does not start the OCR worker. `knowledge-ocr-worker`
 and `ocr-harness` exist behind the Compose profile `ocr`; their images and
 runtime use `services/api/Dockerfile.ocr` (Poppler) and
-`scripts/local/fake-ocr.mjs` (deterministic fake provider on internal port
-8091). Generated `.env.local` defaults `KNOWLEDGE_OCR_ENABLED=false`,
-`KNOWLEDGE_OCR_BASE_URL=http://ocr-harness:8091`, and the non-secret local
+`scripts/local/fake-ocr.mjs` (deterministic fake provider on loopback port
+8091 inside the shared harness network namespace; the worker runs with
+`APP_ENV=local` so its URL policy accepts only that local loopback fake).
+Generated `.env.local` defaults `KNOWLEDGE_OCR_ENABLED=false`,
+`KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091`, and the non-secret local
 placeholder `KNOWLEDGE_OCR_API_KEY`; API receives only the enabled flag. Run
 the profile explicitly with
-`docker compose -f deployments/compose/docker-compose.yml --profile ocr --env-file .env.local up -d knowledge-ocr-worker ocr-harness`
-only after the integrated `services/api/cmd/knowledge-ocr-worker` binary and
-migration 000017 exist. CI runs `node scripts/local/fake-ocr-selftest.mjs` and
-renders the profile statically; it never calls DeepSeek or a live provider.
+`docker compose -f deployments/compose/docker-compose.yml --profile ocr --env-file .env.local up -d knowledge-ocr-worker`
+(depending on `ocr-harness` starts it automatically) only after the integrated
+`services/api/cmd/knowledge-ocr-worker` binary and migration 000017 exist. CI
+runs `node scripts/local/fake-ocr-selftest.mjs` and renders the profile
+statically; it never calls DeepSeek or a live provider.
 Production OCR remains `KNOWLEDGE_OCR_ENABLED=false` until a separate
 owner-approved Gate 6 (terms/retention/privacy/budget), and
 `KNOWLEDGE_OCR_API_KEY` is never committed.
