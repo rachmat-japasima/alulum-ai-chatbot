@@ -47,10 +47,10 @@ test("theme init script resolves system preference before paint", () => {
   assert.equal(THEME_INIT_SCRIPT.includes("</script"), false);
 });
 
-test("theme picker always offers a path back to system and labels the resolved state", () => {
+test("theme picker shows only Light and Dark while system default still resolves labels", () => {
   assert.deepEqual(
     THEME_CHOICES.map((choice) => choice.value),
-    ["system", "light", "dark"],
+    ["light", "dark"],
   );
   assert.equal(themeToggleLabel("system", "dark", true), "Tema mengikuti sistem (gelap). Pilih tema");
   assert.equal(themeToggleLabel("system", "light", true), "Tema mengikuti sistem (terang). Pilih tema");

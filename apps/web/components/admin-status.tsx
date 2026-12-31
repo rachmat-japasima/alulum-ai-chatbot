@@ -9,6 +9,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { LoadingRegion, SkeletonRows as SkeletonRowShapes } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 export function ModeBadge({ mode }: { mode: "ai" | "human" }) {
@@ -143,13 +144,8 @@ export function Callout({
 
 export function SkeletonRows({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="space-y-3" aria-label="Memuat data" role="status">
-      {Array.from({ length: rows }).map((_, index) => (
-        <div
-          key={index}
-          className="h-20 animate-pulse rounded-xl border bg-muted/60"
-        />
-      ))}
-    </div>
+    <LoadingRegion label="Memuat data…">
+      <SkeletonRowShapes rows={rows} />
+    </LoadingRegion>
   );
 }

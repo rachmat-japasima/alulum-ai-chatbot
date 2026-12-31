@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { TotpQr } from "@/features/auth/totp-qr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
+import { toast } from "@/lib/ui/toast";
+import { useActionPhase } from "@/lib/ui/use-action-phase";
 import { formatSetupKey, parseTotpSetup } from "@/lib/auth/totp";
 
 type MfaMode = "challenge" | "enroll";
@@ -20,17 +22,18 @@ export function MfaForm({
   redirectTo?: string;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const { phase, run } = useActionPhase();
+  const pending = phase === "pending";
   const [error, setError] = useState<string | null>(null);
   const [enrollment, setEnrollment] = useState<{
     totpURI: string;
     backupCodes: string[];
   } | null>(null);
 
-  function verify(formData: FormData, backupCode = false) {
+  async function verify(formData: FormData, backupCode = false) {
     setError(null);
-    startTransition(async () => {
-      try {
+    try {
+      await run(async () => {
         await postAuth(
           backupCode
             ? "/api/auth/two-factor/verify-backup-code"
@@ -50,37 +53,43 @@ export function MfaForm({
           });
           if (!completion.ok) throw new Error("ONBOARDING_UNAVAILABLE");
         }
-        router.push(redirectTo);
-        router.refresh();
-      } catch (requestError) {
-        setError(
-          requestError instanceof AuthRequestError
-            ? "Kode MFA tidak valid atau sudah kedaluwarsa."
-            : "Verifikasi MFA tidak dapat diselesaikan.",
-        );
-      }
-    });
+      });
+      toast.success("Verifikasi MFA berhasil.");
+      router.push(redirectTo);
+      router.refresh();
+    } catch (requestError) {
+      const message =
+        requestError instanceof AuthRequestError
+          ? "Kode MFA tidak valid atau sudah kedaluwarsa."
+          : "Verifikasi MFA tidak dapat diselesaikan.";
+      setError(message);
+      toast.error(message);
+    }
   }
 
-  function beginEnrollment(formData: FormData) {
+  async function beginEnrollment(formData: FormData) {
     setError(null);
-    startTransition(async () => {
-      try {
-        const result = await postAuth<{
+    try {
+      const result = await run(async () =>
+        postAuth<{
           totpURI: string;
           backupCodes: string[];
         }>("/api/auth/two-factor/enable", {
           method: "totp",
           password: String(formData.get("password") ?? ""),
-        });
-        setEnrollment({
-          totpURI: result.totpURI,
-          backupCodes: result.backupCodes,
-        });
-      } catch {
-        setError("Pendaftaran MFA membutuhkan sesi dan kata sandi yang valid.");
-      }
-    });
+        }),
+      );
+      setEnrollment({
+        totpURI: result.totpURI,
+        backupCodes: result.backupCodes,
+      });
+      toast.success("Pendaftaran MFA dimulai. Pindai kode QR.");
+    } catch {
+      const message =
+        "Pendaftaran MFA membutuhkan sesi dan kata sandi yang valid.";
+      setError(message);
+      toast.error(message);
+    }
   }
 
   if (mode === "enroll" && !enrollment) {
@@ -101,9 +110,7 @@ export function MfaForm({
           minLength={12}
           required
         />
-        <Button type="submit" className="h-11 w-full" disabled={pending}>
-          {pending ? "Menyiapkan..." : "Mulai pendaftaran MFA"}
-        </Button>
+        <Button type="submit" className="h-11 w-full" loading={pending} success={phase === "success"} loadingText="Menyiapkan..." successText="Siap">Mulai pendaftaran MFA</Button>
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -196,9 +203,7 @@ export function MfaForm({
           autoComplete="one-time-code"
           required
         />
-        <Button type="submit" className="h-11 w-full" disabled={pending}>
-          {pending ? "Memverifikasi..." : "Verifikasi"}
-        </Button>
+        <Button type="submit" className="h-11 w-full" loading={pending} success={phase === "success"} loadingText="Memverifikasi..." successText="Ter verifikasi">Verifikasi</Button>
       </form>
       {mode === "challenge" ? (
         <form
@@ -221,7 +226,10 @@ export function MfaForm({
             type="submit"
             variant="outline"
             className="h-11 w-full"
-            disabled={pending}
+            loading={pending}
+            success={phase === "success"}
+            loadingText="Memverifikasi..."
+            successText="Terverifikasi"
           >
             Verifikasi kode pemulihan
           </Button>

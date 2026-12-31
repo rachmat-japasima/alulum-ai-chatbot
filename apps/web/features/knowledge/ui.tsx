@@ -20,6 +20,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LoadingRegion, SkeletonForm, SkeletonRows } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type {
   KnowledgeDocumentStatus,
@@ -27,6 +28,7 @@ import type {
   KnowledgeVersionStatus,
 } from "@/lib/api/knowledge.ts";
 import { versionStatusLabel } from "./format.ts";
+import { toast as sharedToast } from "@/lib/ui/toast";
 
 type BadgeVariant =
   | "default"
@@ -149,16 +151,10 @@ export function AlertBox({
 
 export function LoadingPanel({ label }: { label: string }) {
   return (
-    <div
-      role="status"
-      className="flex items-center gap-3 rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground"
-    >
-      <LoaderCircle
-        className="size-4 animate-spin motion-reduce:animate-none"
-        aria-hidden
-      />
-      {label}
-    </div>
+    <LoadingRegion label={label} className="space-y-4">
+      <SkeletonForm fields={2} />
+      <SkeletonRows rows={4} />
+    </LoadingRegion>
   );
 }
 
@@ -477,25 +473,11 @@ export function Toast({
   tone?: "success" | "warning" | "danger";
   onClose?: () => void;
 }) {
-  return (
-    <AlertBox
-      tone={tone}
-      live
-      action={
-        onClose ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-11 min-w-11"
-            onClick={onClose}
-            aria-label="Tutup pemberitahuan"
-          >
-            <X aria-hidden />
-          </Button>
-        ) : undefined
-      }
-    >
-      {message}
-    </AlertBox>
-  );
+  useEffect(() => {
+    if (tone === "danger") sharedToast.error(message);
+    else if (tone === "warning") sharedToast.warning(message);
+    else sharedToast.success(message);
+    onClose?.();
+  }, [message, tone, onClose]);
+  return null;
 }
