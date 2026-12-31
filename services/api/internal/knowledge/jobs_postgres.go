@@ -251,3 +251,33 @@ func lockClaimedJob(tx *gorm.DB, jobID uuid.UUID, owner string, generation int64
 func leaseLost(cause error) error {
 	return domainError("REVISION_CONFLICT", "The worker lease is no longer current.", map[string]any{"reason": "fencing_generation_changed"}, cause)
 }
+
+// SampleOCRQueue returns the aggregate depth and oldest age of claimable OCR
+// jobs. It selects no identifiers or content.
+func (r *PostgresIntakeRepository) SampleOCRQueue(ctx context.Context, now time.Time) (OCRQueueState, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var row struct {
+		Depth  int
+		Oldest *time.Time
+	}
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT COUNT(*) AS depth, MAX(jobs.created_at) AS oldest
+		FROM knowledge_ingestion_jobs AS jobs
+		JOIN knowledge_document_versions AS versions ON versions.id = jobs.version_id
+		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
+		WHERE jobs.job_kind = ? AND jobs.state = 'queued' AND jobs.available_at <= ?
+		  AND versions.status = 'processing' AND documents.archived_at IS NULL`,
+		JobKindOCR, now).Scan(&row).Error
+	if err != nil {
+		return OCRQueueState{}, fmt.Errorf("sample knowledge ocr queue: %w", err)
+	}
+	state := OCRQueueState{Depth: row.Depth}
+	if row.Oldest != nil {
+		if age := now.Sub(*row.Oldest); age > 0 {
+			state.MaxAge = age
+		}
+	}
+	return state, nil
+}

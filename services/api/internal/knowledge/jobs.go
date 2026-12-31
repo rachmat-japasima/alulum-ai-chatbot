@@ -35,6 +35,10 @@ func (c *JobCoordinator) RenewLease(ctx context.Context, input RenewLeaseInput) 
 	return c.intake.RenewLease(ctx, input)
 }
 
+func (c *JobCoordinator) SampleOCRQueue(ctx context.Context, now time.Time) (OCRQueueState, error) {
+	return c.intake.SampleOCRQueue(ctx, now)
+}
+
 // LeaseRenewer is optional on JobQueue so lightweight fakes can omit leases.
 type LeaseRenewer interface {
 	RenewLease(context.Context, RenewLeaseInput) (time.Time, error)
