@@ -41,8 +41,26 @@ import {
   knowledgeErrorCopy,
   reviewDecisionLabel,
   shortHash,
+  versionMediaFileMeta,
   versionStatusLabel,
 } from "./format.ts";
+import {
+  ExtractionProvenance,
+  FailureRecovery,
+  MediaMetadataSummary,
+  PAGE_MARKER_HELPER,
+  ProcessingState,
+  SourcePreviewCard,
+} from "./media-ui.tsx";
+import {
+  extractionMedia,
+  extractionOcr,
+  versionIsImage,
+  versionIsMedia,
+  versionIsPdf,
+  versionUsesOcr,
+  versionExtractorLabel,
+} from "./media-types.ts";
 import {
   AlertBox,
   Dialog,
@@ -104,6 +122,7 @@ export function VersionWorkspace({
   const [checkedMetadata, setCheckedMetadata] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishChecked, setPublishChecked] = useState(false);
+  const [reprocessOpen, setReprocessOpen] = useState(false);
   const [publishedVersion, setPublishedVersion] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{
@@ -157,6 +176,21 @@ export function VersionWorkspace({
   const activeID = doc.published_version?.id;
   const warnings = version.extraction_metadata.warnings;
   const label = versionStatusLabel(version.status, version.last_review?.decision);
+  const media = extractionMedia(version.extraction_metadata);
+  const ocr = extractionOcr(version.extraction_metadata);
+  const isMediaVersion = versionIsMedia(version);
+  const isImageSource = versionIsImage(version);
+  const isPdfSource = versionIsPdf(version);
+  const usesOcr = versionUsesOcr(version);
+  const isProcessing = version.status === "processing";
+  const processingPhase = isImageSource
+    ? "extracting-image"
+    : isPdfSource
+      ? "extracting-pdf"
+      : "checking";
+  const reprocessDescription = isMediaVersion || usesOcr
+    ? "Koreksi manual dibuang dan versi kembali Diproses. OCR dijalankan ulang."
+    : "Koreksi manual dibuang dan versi kembali Diproses.";
 
   function mutationError(error: unknown) {
     setToast({ message: knowledgeErrorCopy(error), tone: "danger" });
@@ -307,6 +341,7 @@ export function VersionWorkspace({
         versionId,
         version.revision,
       );
+      setReprocessOpen(false);
       setToast({
         message: result.discarded_manual_edit
           ? "Proses ulang diterima. Koreksi manual dibuang dan versi kembali Diproses."
@@ -315,6 +350,7 @@ export function VersionWorkspace({
       });
       reload();
     } catch (error) {
+      setReprocessOpen(false);
       mutationError(error);
     } finally {
       setBusy(false);
@@ -383,7 +419,7 @@ export function VersionWorkspace({
                 variant="outline"
                 size="sm"
                 className="h-11 min-w-11"
-                onClick={() => void reprocess()}
+                onClick={() => setReprocessOpen(true)}
                 disabled={busy}
               >
                 <RefreshCw aria-hidden />
@@ -491,6 +527,9 @@ export function VersionWorkspace({
             Pengunggah = reviewer · akan dicatat dua peran
           </span>
         ) : null}
+        <span className="text-xs text-muted-foreground">
+          {versionMediaFileMeta(version, media)}
+        </span>
       </div>
 
       {isFailed ? (
@@ -525,6 +564,20 @@ export function VersionWorkspace({
         </AlertBox>
       ) : null}
 
+      {isMediaVersion ? (
+        <SectionCard title="Sumber">
+          <SourcePreviewCard
+            documentId={documentId}
+            versionId={versionId}
+            version={version}
+            onDownload={download}
+            onReprocess={
+              canReprocess ? () => setReprocessOpen(true) : undefined
+            }
+          />
+        </SectionCard>
+      ) : null}
+
       <SectionCard
         title="Ekstraksi"
         description={`Satu ekstraksi aktif · revisi ${version.revision} · hash ${shortHash(
@@ -545,6 +598,18 @@ export function VersionWorkspace({
           ) : null
         }
       >
+        {isProcessing ? (
+          <ProcessingState
+            phase={processingPhase}
+            ocrPageTimeoutSeconds={30}
+          />
+        ) : isFailed ? (
+          <FailureRecovery
+            code={version.failure_code}
+            retryable={canReprocess}
+            onRetry={() => setReprocessOpen(true)}
+          />
+        ) : (
         <div className="space-y-4">
           <div
             role="tablist"
@@ -580,24 +645,38 @@ export function VersionWorkspace({
 
           {tab === "text" ? (
             <div className="space-y-4">
-              {warnings.length > 0 ? (
-                <AlertBox
-                  tone="warning"
-                  title={`${warnings.length} peringatan`}
-                >
-                  <ul className="list-disc space-y-1 pl-5">
-                    {warnings.map((warning) => (
-                      <li key={`${warning.code}-${warning.message}`}>
-                        {warning.message}
-                      </li>
-                    ))}
-                  </ul>
-                </AlertBox>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Tidak ada peringatan ekstraksi.
+              {isMediaVersion ? (
+                <ExtractionProvenance
+                  version={version}
+                  warnings={warnings}
+                  ocrPageTimeoutSeconds={30}
+                />
+              ) : null}
+              {isPdfSource ? (
+                <p className="text-xs text-muted-foreground">
+                  {PAGE_MARKER_HELPER}
                 </p>
-              )}
+              ) : null}
+              {!isMediaVersion ? (
+                warnings.length > 0 ? (
+                  <AlertBox
+                    tone="warning"
+                    title={`${warnings.length} peringatan`}
+                  >
+                    <ul className="list-disc space-y-1 pl-5">
+                      {warnings.map((warning) => (
+                        <li key={`${warning.code}-${warning.message}`}>
+                          {warning.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </AlertBox>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Tidak ada peringatan ekstraksi.
+                  </p>
+                )
+              ) : null}
 
               {editMode ? (
                 <div className="space-y-3">
@@ -688,26 +767,42 @@ export function VersionWorkspace({
             </div>
           ) : (
             <div className="space-y-3">
-              <dl className="grid gap-4 sm:grid-cols-2">
-                <MetaItem label="Berkas">{version.original_filename}</MetaItem>
-                <MetaItem label="Ukuran & tipe">
-                  {version.size_bytes ?? 0} byte · {version.mime_type}
-                </MetaItem>
-                <MetaItem label="Pengunggah">
-                  {version.created_by_display_name}
-                </MetaItem>
-                <MetaItem label="Diunggah">
-                  {formatDateTime(version.created_at)}
-                </MetaItem>
-              </dl>
-              <Button
-                variant="outline"
-                className="h-11 min-w-11"
-                onClick={download}
-              >
-                <Download aria-hidden />
-                Unduh berkas sumber
-              </Button>
+              {isImageSource ? (
+                <SourcePreviewCard
+                  documentId={documentId}
+                  versionId={versionId}
+                  version={version}
+                  onDownload={download}
+                  onReprocess={
+                    canReprocess ? () => setReprocessOpen(true) : undefined
+                  }
+                />
+              ) : (
+                <>
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    <MetaItem label="Berkas">
+                      {version.original_filename}
+                    </MetaItem>
+                    <MetaItem label="Ukuran & tipe">
+                      {version.size_bytes ?? 0} byte · {version.mime_type}
+                    </MetaItem>
+                    <MetaItem label="Pengunggah">
+                      {version.created_by_display_name}
+                    </MetaItem>
+                    <MetaItem label="Diunggah">
+                      {formatDateTime(version.created_at)}
+                    </MetaItem>
+                  </dl>
+                  <Button
+                    variant="outline"
+                    className="h-11 min-w-11"
+                    onClick={download}
+                  >
+                    <Download aria-hidden />
+                    Unduh berkas sumber
+                  </Button>
+                </>
+              )}
               <p className="text-xs text-muted-foreground">
                 Berkas sumber tetap tersedia selama seluruh alur tinjauan,
                 termasuk setelah arsip.
@@ -715,6 +810,7 @@ export function VersionWorkspace({
             </div>
           )}
         </div>
+        )}
       </SectionCard>
 
       {canReview && isPending ? (
@@ -726,7 +822,7 @@ export function VersionWorkspace({
             <Button
               className="h-11 min-w-11"
               onClick={() => setDecision("approve")}
-              disabled={busy}
+              disabled={busy || isProcessing || isFailed}
             >
               <ShieldCheck aria-hidden />
               Setujui
@@ -735,11 +831,16 @@ export function VersionWorkspace({
               variant="outline"
               className="h-11 min-w-11"
               onClick={() => setDecision("changes")}
-              disabled={busy}
+              disabled={busy || isProcessing || isFailed}
             >
               Minta koreksi
             </Button>
           </div>
+          {usesOcr ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Setujui hanya setelah memeriksa teks OCR.
+            </p>
+          ) : null}
           {selfReview ? (
             <p className="mt-3 text-xs text-muted-foreground">
               Reviewer dapat sama dengan pengunggah. Persetujuan tetap dicatat
@@ -792,6 +893,13 @@ export function VersionWorkspace({
             {version.extraction_metadata.latest_extraction_transition_reason ??
               "—"}
           </MetaItem>
+          {media ? (
+            <MediaMetadataSummary
+              media={media}
+              ocr={ocr}
+              extractedLabel={versionExtractorLabel(version)}
+            />
+          ) : null}
           {version.version_notes ? (
             <MetaItem label="Catatan versi">{version.version_notes}</MetaItem>
           ) : null}
@@ -981,6 +1089,32 @@ export function VersionWorkspace({
           </div>
         </div>
       </Dialog>
+
+      <Dialog
+        open={reprocessOpen}
+        onClose={() => setReprocessOpen(false)}
+        title={`Proses ulang versi ${version.version_number}?`}
+        description={reprocessDescription}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              className="h-11 min-w-11"
+              onClick={() => setReprocessOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              className="h-11 min-w-11"
+              onClick={() => void reprocess()}
+              disabled={busy}
+            >
+              <RefreshCw aria-hidden />
+              Proses ulang
+            </Button>
+          </>
+        }
+      />
 
       <Dialog
         open={publishOpen}
