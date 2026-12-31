@@ -1,0 +1,62 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+evaluation_interval: 1m
+tests:
+  # Enabled OCR worker + unscrapable target must fire after the 5m hold.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0x10'
+      - series: 'alulum_knowledge_ocr_enabled{job="api_metrics",instance="api:8080"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlulumKnowledgeOcrWorkerTargetDown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AlulumKnowledgeOcrWorkerTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: knowledge
+              inhibit_group: scrape_target
+              runbook: deployments/production/OBSERVABILITY.md#worker-loop-stalled-or-target-down
+              job: knowledge_ocr_worker_metrics
+              instance: knowledge-ocr-worker:9090
+            exp_annotations:
+              summary: Enabled OCR worker metrics target unavailable
+              description: "KNOWLEDGE_OCR_ENABLED is true (API guardrail alulum_knowledge_ocr_enabled=1) and the knowledge_ocr_worker_metrics scrape target has been down for 5m. The worker container may be stopped, unhealthy, or unreachable; disabled OCR profiles stay silent."
+
+  # Disabled OCR profile: target absence stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0x10'
+      - series: 'alulum_knowledge_ocr_enabled{job="api_metrics",instance="api:8080"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AlulumKnowledgeOcrWorkerTargetDown
+        exp_alerts: []
+
+  # Enabled OCR worker with a healthy target stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '1x10'
+      - series: 'alulum_knowledge_ocr_enabled{job="api_metrics",instance="api:8080"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AlulumKnowledgeOcrWorkerTargetDown
+        exp_alerts: []
+
+  # Missing API guardrail (for example api_metrics down) stays silent; API scrape alerts cover it.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AlulumKnowledgeOcrWorkerTargetDown
+        exp_alerts: []

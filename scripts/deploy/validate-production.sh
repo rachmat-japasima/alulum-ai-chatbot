@@ -400,7 +400,7 @@ for doc in "$ROOT/deployments/production/README.md" "$ROOT/deployments/productio
   done
 done
 for doc in "$ROOT/deployments/production/OBSERVABILITY.md" "$ROOT/docs/16-monitoring.md"; do
-  for required in 'knowledge_ocr_worker_metrics' 'alulum_knowledge_ocr_queue_age_seconds' 'AlulumKnowledgeOcrJobFailures' 'AlulumKnowledgeOcrProviderErrors'; do
+  for required in 'knowledge_ocr_worker_metrics' 'alulum_knowledge_ocr_queue_age_seconds' 'AlulumKnowledgeOcrJobFailures' 'AlulumKnowledgeOcrProviderErrors' 'alulum_knowledge_ocr_enabled' 'AlulumKnowledgeOcrWorkerTargetDown'; do
     grep -Fq -- "$required" "$doc" || fail "$doc is missing OCR metadata-only observability contract: $required"
   done
 done
@@ -1299,7 +1299,8 @@ env ALERT_ONCALL_NAME=owner-oncall-dummy \
  # Validation-only rendered files contain dummy values; the container validator
  # images run unprivileged, so make the temporary read-only mount readable.
  chmod 755 "$OBS_TMP"
- chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
+cp "$OBS_DIR/alerts.test.yml" "$OBS_TMP/alerts.test.yml"
+chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml" "$OBS_TMP/alerts.test.yml"
  if grep -Eq "__[A-Z0-9_]+__" "$OBS_TMP/prometheus.yml"; then
   fail "rendered Prometheus config still contains placeholders"
 fi
@@ -1328,6 +1329,8 @@ grep -Fq -- 'targets:' <<<"$(job_block knowledge_ocr_worker_metrics "$OBS_TMP/pr
 grep -Fq -- 'knowledge-ocr-worker:9090' <<<"$(job_block knowledge_ocr_worker_metrics "$OBS_TMP/prometheus.yml")" \
   || fail "knowledge_ocr_worker_metrics scrape must target knowledge-ocr-worker:9090"
 for required in \
+  'alert: AlulumKnowledgeOcrWorkerTargetDown' \
+  'up{job="knowledge_ocr_worker_metrics"} == 0 and on() alulum_knowledge_ocr_enabled == 1' \
   'alert: AlulumKnowledgeOcrWorkerLoopStalled' \
   'worker="knowledge-ocr-worker"' \
   'alert: AlulumKnowledgeOcrQueueAgeHigh' \
@@ -1350,6 +1353,11 @@ if ! prom_output="$(docker run --rm --network none \
    --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
    check rules /etc/prometheus/alerts.yml >/dev/null 2>&1; then
   fail "Prometheus alert rules validation failed"
+fi
+ if ! docker run --rm --network none -v "$OBS_TMP:/etc/prometheus:ro" \
+   --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
+   test rules /etc/prometheus/alerts.test.yml >/dev/null 2>&1; then
+  fail "Prometheus alert rule tests failed"
 fi
  if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
    --entrypoint /bin/amtool "$ALERTMANAGER_VALIDATOR_IMAGE" \
