@@ -13,11 +13,12 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   healthchecks, no build contexts, digest-pinned image variables, and opt-in
   `bootstrap`/`recovery` profiles. Filesystem knowledge (`fs`) is the default
   shape when only this file is used.
-- `docker-compose.r2.yml` — Compose overlay applied automatically when
-  `KNOWLEDGE_STORAGE_DRIVER=r2`. It resets `api`/`knowledge-worker` volumes so
-  the rendered config has no `knowledgedata` top-level volume or local
-  `/var/lib/alulum/knowledge` mount; `docker-compose.yml` plus this overlay is
-  the owner-selected R2 production profile.
+ - `docker-compose.r2.yml` — Compose overlay applied automatically when
+   `KNOWLEDGE_STORAGE_DRIVER=r2`. It resets `api`/`knowledge-worker`/
+   `knowledge-ocr-worker` volumes so the rendered config has no `knowledgedata`
+   top-level volume or local `/var/lib/alulum/knowledge` mount;
+   `docker-compose.yml` plus this overlay is the owner-selected R2 production
+   profile.
 - `Caddyfile` — HTTPS reverse proxy with automatic ACME TLS, HSTS and security
   headers, explicit trusted proxies, ingress header overwrite, public
   `/internal/*` denial, and a single public `/_email/send` route to the
@@ -80,9 +81,10 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    API, workers, migrations, bootstrap, recovery, and the backend side of
    web/agent-runtime/WAHA. `egress` is a dedicated non-internal bridge attached
    to `alertmanager` (outbound email SMTP), `blackbox-exporter` (host-gateway
-   path for the public TLS probe), `api` + `knowledge-worker` (R2
-   knowledge object-storage probe/egress), and `knowledge-embedding-worker`
-   (provider embedding calls when enabled); it does not carry PostgreSQL,
+   path for the public TLS probe), `api` + `knowledge-worker` + `knowledge-ocr-worker`
+   (R2 knowledge object-storage probe/egress), and
+   `knowledge-embedding-worker` (provider embedding calls when enabled);
+   `knowledge-ocr-worker` is included only with its opt-in `ocr` profile; it does not carry PostgreSQL,
    Redis, `migrate`, `auth-migrate`, `whatsapp-worker`, WAHA, Prometheus, or
    node-exporter. All observability
    services still publish no host ports, and no service on `backend` publishes
@@ -118,17 +120,28 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    and rejects other host/port values. Its health endpoint is internal only;
    logs/responses contain no secrets, addresses, subjects, or bodies.
 - **No test-only production path:** the manifest has no local seed service, no
-  `waha-harness`/`embedding-harness`, no `AUTH_E2E_*`, no email test capture
-  path, no `WAHA_CONTROL_TOKEN`, and no embedding evaluation/verifier toggles.
-  Embedding + hybrid retrieval wiring is env-driven with production default
-  `KNOWLEDGE_EMBEDDING_ENABLED=false` (FTS-only) and
+  `waha-harness`/`embedding-harness`/`ocr-harness`, no `AUTH_E2E_*`, no email
+  test capture path, no `WAHA_CONTROL_TOKEN`, and no embedding evaluation/
+  verifier toggles. Embedding + hybrid retrieval wiring is env-driven with
+  production default `KNOWLEDGE_EMBEDDING_ENABLED=false` (FTS-only) and
   `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`; provider credentials/base URLs
   (`VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`,
   `NEURALWATT_API_BASE_URL`) are injected only into `api` and
   `knowledge-embedding-worker`. `KNOWLEDGE_VERIFIER_ENABLED` is absent.
-  Activation is a separate owner-approved operation. `bootstrap` and
-  `recovery` are one-shot profiles that run the production Better Auth scripts
-  only when explicitly invoked.
+  Activation is a separate owner-approved operation.
+
+  Media/PDF OCR wiring is also dark by default:
+  `KNOWLEDGE_OCR_ENABLED=false`; `API` receives only that flag, while
+  `knowledge-ocr-worker` (separate Poppler image built from
+  `services/api/Dockerfile.ocr` as `OCR_WORKER_IMAGE`) receives
+  `KNOWLEDGE_OCR_PROVIDER=deepseek`, `KNOWLEDGE_OCR_BASE_URL`, and the
+  server-only `KNOWLEDGE_OCR_API_KEY`. The worker joins `backend`+`egress`
+  under the opt-in `ocr` Compose profile, with read-only root filesystem, all
+  capabilities dropped, no host port, and a 128 MiB `noexec,nosuid,nodev`
+  `/tmp` tmpfs. It is not started while the flag is off; activation is a
+  separate owner-approved Gate 6 after DeepSeek terms/retention/privacy and
+  budget acceptance. `bootstrap` and `recovery` are one-shot profiles that run
+  the production Better Auth scripts only when explicitly invoked.
 - **Secrets:** owner copies `.env.example` to a root-owned runtime file outside
   the repository (recommended mode `0600`), fills values, and never commits it.
   All images in rendered config are checked for `@sha256:<64 hex>` references;
@@ -151,12 +164,13 @@ in GitHub repository/environment configuration:
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | Embedding/hybrid | `KNOWLEDGE_EMBEDDING_ENABLED`, `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, `NEURALWATT_API_BASE_URL` | Default `false` (FTS-only); set `true` only for the owner-approved activation. Explicit `true` requires both provider keys and both HTTPS base URLs (loopback HTTP only for local tests). Provider credentials/base URLs are server-only and injected only into `api` and `knowledge-embedding-worker`, which uses `backend`+`egress` for provider calls. `KNOWLEDGE_EMBEDDING_EVAL_LIVE` remains `false`; `KNOWLEDGE_VERIFIER_ENABLED` is absent. Never commit or print provider values. |
+| Knowledge OCR/PDF | `OCR_WORKER_IMAGE`, `KNOWLEDGE_OCR_ENABLED=false`, `KNOWLEDGE_OCR_PROVIDER=deepseek`, `KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com`, `KNOWLEDGE_OCR_API_KEY`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=30s`, `KNOWLEDGE_OCR_JOB_TIMEOUT=10m`, `KNOWLEDGE_OCR_CONCURRENCY=4`, `KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608` | Default `false`; API receives only the enabled flag, OCR worker receives provider/key/tunables and runs only with the opt-in `ocr` profile once enabled. `OCR_WORKER_IMAGE` is the release workflow's separate Poppler image (digest-pinned, `knowledge-ocr-worker`); `KNOWLEDGE_OCR_API_KEY` is required only when enabled and is never sent to API/general workers/web. Activation remains closed pending Gate 6 DeepSeek terms/retention/privacy/budget approval; never commit or print the key. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Required and placeholder-refused. `WAHA_API_KEY` must be the preserved legacy host WAHA container's API key; `WAHA_SESSION` must be its WORKING session name (no `default` fallback; for this deployment `Al-Ulum-Bot`); `WAHA_WEBHOOK_SECRET` (>=32 chars) is also written as the legacy session webhook HMAC key by `cutover-legacy-waha.sh`. No live pairing or provider call occurs until owner approval. |
 | Legacy WAHA app wiring | `WAHA_SESSION`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` | `whatsapp-worker` sends over `http://legacy-waha-internal:3000` (internal backend alias, distinct from the edge `legacy-waha` alias, no published port); `api` receives HMAC-signed `message`, `message.ack`, `session.status` webhooks at `http://api:8080/webhooks/whatsapp`. Deploy/rollback preflight fails closed unless the legacy session is `WORKING`, the key authenticates, the session's only webhook is that app endpoint with the matching HMAC (verified by hash, never printed), and both internal probes pass. `scripts/deploy/cutover-legacy-waha.sh` snapshots and rewrites the obsolete n8n webhook targets. |
-| Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). Root-only credential is injected only into `api` and `knowledge-worker`; runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. Only `api` and `knowledge-worker` receive these keys; no other service gets R2 config. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
+| Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). - Root-only credential is injected only into `api`, `knowledge-worker`, and `knowledge-ocr-worker` (the latter only when its opt-in `ocr` profile runs); runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
 | Backup R2 | `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`, `BACKUP_R2_PREFIX`, `BACKUP_R2_REGION`, `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` (root-only backup env, never in production `.env`) | Separate private backup bucket/prefix, distinct from the knowledge bucket, with a static `Object Read & Write` token scoped only to the backup bucket (includes List/Read/Write/Delete needed for retention and verification; no access to the knowledge bucket). Scripts restrict operations to the configured backup prefix. 30-day retention lives in R2; no durable local archive is kept on the VPS. |
 | Operations | optional `LOG_LEVEL`, monitoring thresholds | Non-secret operational overrides documented in `.env.example`. |
-| Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST` (use `ghcr.io`), `PRODUCTION_IMAGE_PREFIX`; built-in `GITHUB_TOKEN` (`packages: write`); workflow-injected `API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`, `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE` | GHCR push uses the workflow-scoped ephemeral `GITHUB_TOKEN` as `github.actor`; no registry PAT secret is required. Only `PRODUCTION_SSH_PRIVATE_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` remain as GitHub deploy secrets. The workflow builds/pushes and records immutable digests for all five application/relay images. |
+| Registry/release | GitHub variables `PRODUCTION_REGISTRY_HOST` (use `ghcr.io`), `PRODUCTION_IMAGE_PREFIX`; built-in `GITHUB_TOKEN` (`packages: write`); workflow-injected `API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`, `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE`, `OCR_WORKER_IMAGE` | GHCR push uses the workflow-scoped ephemeral `GITHUB_TOKEN` as `github.actor`; no registry PAT secret is required. Only `PRODUCTION_SSH_PRIVATE_KEY` and `PRODUCTION_SSH_KNOWN_HOSTS` remain as GitHub deploy secrets. The workflow builds/pushes and records immutable digests for all six application/relay/OCR images. |
 | SSH deployment | GitHub variables `PRODUCTION_SSH_HOST`, `PRODUCTION_SSH_USER`, optional `PRODUCTION_SSH_PORT`, `PRODUCTION_DEPLOY_DIR`, `PRODUCTION_ENV_FILE`; secrets `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS` | Absolute deploy directory and root-only env path (no whitespace); use a dedicated deploy identity with only the access needed to run the production scripts and Docker. Pin the host key in `PRODUCTION_SSH_KNOWN_HOSTS`. When a host `nginx.service` owns `80/443` (for example a legacy ingress), the deploy identity also needs non-interactive `sudo -n systemctl` access for `nginx` (`cat`, `is-active`, `is-enabled`, `stop`, `disable`, `enable`, `start`); `ss` must be installed so the cutover can verify port ownership. |
 | Bootstrap profile | `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`, `AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, optional `AUTH_BOOTSTRAP_NAME` | One-time production bootstrap only; set in root-only env for the approved run, then remove/rotate. No local seed is used. |
 | Recovery profile | `AUTH_RECOVERY_TOKEN_SUPPLIED`, `AUTH_RECOVERY_TOKEN_EXPECTED`, `AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA`, `AUTH_RECOVERY_EMAIL`, `AUTH_RECOVERY_OPERATION_ID`, optional `AUTH_RECOVERY_REASON` | Offline owner-approved break-glass MFA recovery only; persist/reuse the same operation UUID only for retry. Never expose this as a public endpoint. |
@@ -291,9 +305,9 @@ review. Use "Run workflow" with:
 - `operation=release`
 - `candidate_sha=<exact 40-hex master commit SHA>`
 
- It validates the manifest with dummy values, builds and pushes the five app
+ It validates the manifest with dummy values, builds and pushes the six app
  images (`API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`,
- `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE`) by exact candidate SHA, resolves their immutable
+ `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE`, `OCR_WORKER_IMAGE`) by exact candidate SHA, resolves their immutable
 `@sha256` digests into a release manifest artifact, and only after environment
 approval uploads the deployment files and manifest to `PRODUCTION_DEPLOY_DIR`
 and runs `deploy-production.sh` over SSH. The workflow summary/artifact records
