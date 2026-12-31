@@ -368,14 +368,19 @@ jobs:
             -f deployments/compose/docker-compose.yml \
             --profile ocr --env-file .env.local config --format json \
             | jq -e '
+              . as $root |
               (.services["knowledge-ocr-worker"] != null) and
               (.services["knowledge-ocr-worker"].profiles == ["ocr"]) and
               (.services["knowledge-ocr-worker"].image == "alulum-local-core-ocr-worker:local") and
               (.services["knowledge-ocr-worker"].build.dockerfile == "Dockerfile.ocr") and
               (.services["knowledge-ocr-worker"].entrypoint == ["/app/knowledge-ocr-worker"]) and
+              (.services["knowledge-ocr-worker"].environment.APP_ENV == "local") and
               (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "false") and
-              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "http://ocr-harness:8091") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "http://127.0.0.1:8091") and
               (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "local-test-only-not-a-real-ocr-key") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_OWNER == "local-core-knowledge-ocr-worker") and
+              (.services["knowledge-ocr-worker"].network_mode == "service:ocr-harness") and
+              ((.services["knowledge-ocr-worker"].ports // []) | length) == 0 and
               (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
               (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
               (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
@@ -433,7 +438,7 @@ jobs:
           grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_ENABLED=false$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_PROVIDER=deepseek$' "$tmp/.env.local"
-          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://ocr-harness:8091$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_API_KEY=local-test-only-not-a-real-ocr-key$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_PAGE_TIMEOUT=30s$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_JOB_TIMEOUT=10m$' "$tmp/.env.local"
@@ -466,7 +471,7 @@ jobs:
           grep -q '^VOYAGE_API_KEY=$' "$tmp/.env.local"
           grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
           grep -q '^KNOWLEDGE_OCR_ENABLED=false$' "$tmp/.env.local"
-          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://ocr-harness:8091$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091$' "$tmp/.env.local"
           [ "$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")" = "$webhook_secret" ]
           upgraded_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           upgraded_control="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
