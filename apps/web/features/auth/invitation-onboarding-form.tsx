@@ -33,6 +33,17 @@ export function InvitationOnboardingForm({
         body: JSON.stringify(body),
       }).catch(() => null);
       if (!response?.ok) {
+        const responseBody = (await response?.json().catch(() => null)) as {
+          error?: { code?: string };
+        } | null;
+        if (
+          response?.status === 403 &&
+          responseBody?.error?.code === "MFA_REQUIRED"
+        ) {
+          router.push("/login/mfa-setup?onboarding=1");
+          router.refresh();
+          return;
+        }
         setError(
           "Onboarding tidak dapat diselesaikan. Periksa sesi dan coba lagi.",
         );
@@ -61,15 +72,20 @@ export function InvitationOnboardingForm({
             minLength={12}
             autoComplete="new-password"
             required
+            className="h-11"
           />
+          <p className="text-xs text-muted-foreground">
+            Setelah kata sandi disimpan, Anda akan diarahkan ke langkah keamanan
+            akun sesuai peran Anda.
+          </p>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Akun dan MFA sudah siap. Selesaikan aktivasi agar akses aplikasi dapat
-          dimulai.
+          MFA sudah aktif untuk akun ini. Selesaikan aktivasi agar akses
+          aplikasi dapat dimulai.
         </p>
       )}
-      <Button type="submit" className="w-full" disabled={pending}>
+      <Button type="submit" className="h-11 w-full" disabled={pending}>
         {pending
           ? "Memproses..."
           : mode === "password"

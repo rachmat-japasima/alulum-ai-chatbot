@@ -7,25 +7,60 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthRequestError, postAuth } from "@/lib/auth/client";
 import { formatSetupKey, parseTotpSetup } from "@/lib/auth/totp";
+import {
+  MFA_OPTIONAL_SKIP_LABEL,
+  MFA_REQUIRED_COMPLETION_MESSAGE,
+  enrollmentCopy,
+  type MfaRoleHint,
+} from "./mfa-policy-ui";
 
 type MfaMode = "challenge" | "enroll";
+
+type OnboardingCompletion = "ok" | "mfa_required" | "failed";
+
+async function completeOnboarding(): Promise<OnboardingCompletion> {
+  const response = await fetch("/api/auth/onboarding/complete", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }).catch(() => null);
+  if (response?.ok) return "ok";
+  const body = (await response?.json().catch(() => null)) as {
+    error?: { code?: string };
+  } | null;
+  if (response?.status === 403 && body?.error?.code === "MFA_REQUIRED") {
+    return "mfa_required";
+  }
+  return "failed";
+}
 
 export function MfaForm({
   mode,
   onboarding = false,
   redirectTo = "/dashboard",
+  roleHint = "required",
+  optionalOnboarding = false,
 }: {
   mode: MfaMode;
   onboarding?: boolean;
   redirectTo?: string;
+  roleHint?: MfaRoleHint;
+  optionalOnboarding?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [skipUnavailable, setSkipUnavailable] = useState(false);
   const [enrollment, setEnrollment] = useState<{
     totpURI: string;
     backupCodes: string[];
   } | null>(null);
+
+  const effectiveRoleHint: MfaRoleHint = skipUnavailable ? "required" : roleHint;
+  const canSkip =
+    onboarding && optionalOnboarding && effectiveRoleHint === "optional";
 
   function verify(formData: FormData, backupCode = false) {
     setError(null);
@@ -40,25 +75,48 @@ export function MfaForm({
             trustDevice: false,
           },
         );
-        if (onboarding) {
-          const completion = await fetch("/api/auth/onboarding/complete", {
-            method: "POST",
-            credentials: "same-origin",
-            cache: "no-store",
-            headers: { "content-type": "application/json" },
-            body: "{}",
-          });
-          if (!completion.ok) throw new Error("ONBOARDING_UNAVAILABLE");
-        }
-        router.push(redirectTo);
-        router.refresh();
       } catch (requestError) {
         setError(
           requestError instanceof AuthRequestError
             ? "Kode MFA tidak valid atau sudah kedaluwarsa."
             : "Verifikasi MFA tidak dapat diselesaikan.",
         );
+        return;
       }
+      if (onboarding) {
+        const completion = await completeOnboarding();
+        if (completion === "mfa_required") {
+          setSkipUnavailable(true);
+          setError(MFA_REQUIRED_COMPLETION_MESSAGE);
+          return;
+        }
+        if (completion === "failed") {
+          setError(
+            "Verifikasi berhasil, tetapi onboarding belum dapat diselesaikan. Coba lagi.",
+          );
+          return;
+        }
+      }
+      router.push(redirectTo);
+      router.refresh();
+    });
+  }
+
+  function skipForNow() {
+    setError(null);
+    startTransition(async () => {
+      const completion = await completeOnboarding();
+      if (completion === "ok") {
+        router.push("/dashboard");
+        router.refresh();
+        return;
+      }
+      if (completion === "mfa_required") {
+        setSkipUnavailable(true);
+        setError(MFA_REQUIRED_COMPLETION_MESSAGE);
+        return;
+      }
+      setError("Onboarding tidak dapat diselesaikan. Periksa sesi dan coba lagi.");
     });
   }
 
@@ -85,31 +143,49 @@ export function MfaForm({
 
   if (mode === "enroll" && !enrollment) {
     return (
-      <form action={beginEnrollment} className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          MFA wajib untuk Super Admin dan Administrator sebelum dashboard dapat
-          digunakan.
-        </p>
-        <label htmlFor="mfa-password" className="text-sm font-medium">
-          Konfirmasi kata sandi
-        </label>
-        <Input
-          id="mfa-password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          minLength={12}
-          required
-        />
-        <Button type="submit" className="h-11 w-full" disabled={pending}>
-          {pending ? "Menyiapkan..." : "Mulai pendaftaran MFA"}
-        </Button>
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
+      <div className="space-y-4">
+        <form action={beginEnrollment} className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            {enrollmentCopy(effectiveRoleHint)}
           </p>
+          <label htmlFor="mfa-password" className="text-sm font-medium">
+            Konfirmasi kata sandi
+          </label>
+          <Input
+            id="mfa-password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            minLength={12}
+            required
+            className="h-11"
+          />
+          <Button type="submit" className="h-11 w-full" disabled={pending}>
+            {pending ? "Menyiapkan..." : "Mulai pendaftaran MFA"}
+          </Button>
+          {error ? (
+            <p role="alert" aria-live="polite" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </form>
+        {canSkip ? (
+          <div className="space-y-2 border-t pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 w-full"
+              disabled={pending}
+              onClick={skipForNow}
+            >
+              {MFA_OPTIONAL_SKIP_LABEL}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Anda dapat mengaktifkan MFA nanti dari halaman Profil.
+            </p>
+          </div>
         ) : null}
-      </form>
+      </div>
     );
   }
 
@@ -195,6 +271,7 @@ export function MfaForm({
           inputMode="numeric"
           autoComplete="one-time-code"
           required
+          className="h-11"
         />
         <Button type="submit" className="h-11 w-full" disabled={pending}>
           {pending ? "Memverifikasi..." : "Verifikasi"}
@@ -216,6 +293,7 @@ export function MfaForm({
             name="code"
             autoComplete="one-time-code"
             required
+            className="h-11"
           />
           <Button
             type="submit"
@@ -228,7 +306,7 @@ export function MfaForm({
         </form>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" aria-live="polite" className="text-sm text-destructive">
           {error}
         </p>
       ) : null}
