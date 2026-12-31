@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -261,9 +262,9 @@ func TestOCRProviderRetriesOnlyExplicitTransientFailures(t *testing.T) {
 
 func TestOCRProviderTimeoutConnectionResetAndPresendFailure(t *testing.T) {
 	t.Run("slow timeout no retry", func(t *testing.T) {
-		hits := 0
+		var hits atomic.Int64
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits++
+			hits.Add(1)
 			_, _ = io.Copy(io.Discard, r.Body)
 			time.Sleep(120 * time.Millisecond)
 		}))
@@ -272,15 +273,15 @@ func TestOCRProviderTimeoutConnectionResetAndPresendFailure(t *testing.T) {
 			cfg.PageTimeout = 20 * time.Millisecond
 		})
 		_, err := provider.RecognizePage(context.Background(), ocrInput())
-		if code, _ := FailureCodeOf(err); code != FailureOCRTimeout || hits != 1 || len(*sleeps) != 0 {
-			t.Fatalf("code=%q hits=%d sleeps=%v err=%v", code, hits, *sleeps, err)
+		if code, _ := FailureCodeOf(err); code != FailureOCRTimeout || hits.Load() != 1 || len(*sleeps) != 0 {
+			t.Fatalf("code=%q hits=%d sleeps=%v err=%v", code, hits.Load(), *sleeps, err)
 		}
 	})
 
 	t.Run("connection reset after body is ambiguous timeout", func(t *testing.T) {
-		hits := 0
+		var hits atomic.Int64
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits++
+			hits.Add(1)
 			_, _ = io.Copy(io.Discard, r.Body)
 			hijacker, ok := w.(http.Hijacker)
 			if !ok {
@@ -297,23 +298,23 @@ func TestOCRProviderTimeoutConnectionResetAndPresendFailure(t *testing.T) {
 		defer server.Close()
 		provider, sleeps := newTestOCRProvider(t, server.URL, nil)
 		_, err := provider.RecognizePage(context.Background(), ocrInput())
-		if code, _ := FailureCodeOf(err); code != FailureOCRTimeout || hits != 1 || len(*sleeps) != 0 {
-			t.Fatalf("code=%q hits=%d sleeps=%v err=%v", code, hits, *sleeps, err)
+		if code, _ := FailureCodeOf(err); code != FailureOCRTimeout || hits.Load() != 1 || len(*sleeps) != 0 {
+			t.Fatalf("code=%q hits=%d sleeps=%v err=%v", code, hits.Load(), *sleeps, err)
 		}
 	})
 
 	t.Run("transport failure before body write retries", func(t *testing.T) {
-		attempts := 0
+		var attempts atomic.Int64
 		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			attempts++
+			attempts.Add(1)
 			return nil, errors.New("dial refused")
 		})}
 		provider, sleeps := newTestOCRProvider(t, "http://127.0.0.1:1", func(cfg *OCRProviderConfig) {
 			cfg.HTTPClient = client
 		})
 		_, err := provider.RecognizePage(context.Background(), ocrInput())
-		if code, _ := FailureCodeOf(err); code != FailureOCRUpstream || attempts != 3 || len(*sleeps) != 2 {
-			t.Fatalf("code=%q attempts=%d sleeps=%v err=%v", code, attempts, *sleeps, err)
+		if code, _ := FailureCodeOf(err); code != FailureOCRUpstream || attempts.Load() != 3 || len(*sleeps) != 2 {
+			t.Fatalf("code=%q attempts=%d sleeps=%v err=%v", code, attempts.Load(), *sleeps, err)
 		}
 	})
 }
