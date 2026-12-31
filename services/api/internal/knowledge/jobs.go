@@ -31,6 +31,15 @@ func (c *JobCoordinator) Release(ctx context.Context, input ExtractReleaseInput)
 	return c.intake.ReleaseExtraction(ctx, input)
 }
 
+func (c *JobCoordinator) RenewLease(ctx context.Context, input RenewLeaseInput) (time.Time, error) {
+	return c.intake.RenewLease(ctx, input)
+}
+
+// LeaseRenewer is optional on JobQueue so lightweight fakes can omit leases.
+type LeaseRenewer interface {
+	RenewLease(context.Context, RenewLeaseInput) (time.Time, error)
+}
+
 func jobNeedsAttention(summary *IngestionJobSummary, createdAt, now time.Time, queuedAfter time.Duration) bool {
 	if summary == nil {
 		return false
