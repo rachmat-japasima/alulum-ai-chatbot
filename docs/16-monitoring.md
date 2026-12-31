@@ -19,7 +19,8 @@ owner inputs, and activation procedure.
   non-authoritative dependencies (Redis) from blocking auth-first
   startup/readiness. `alertmanager` and `blackbox-exporter` get an explicit
   outbound `egress` network; `api`/`knowledge-worker` join `egress` for R2
-  knowledge object storage and `knowledge-embedding-worker` joins it for
+  knowledge object storage, `knowledge-ocr-worker` joins egress only with the
+  opt-in `ocr` profile, and `knowledge-embedding-worker` joins it for
   provider embedding calls when enabled (see `deployments/production/README.md`).
 - Support recovery from container/VPS restart, backup failure, dirty migration,
   and prior-image rollback with owner approval.
@@ -44,7 +45,9 @@ owner inputs, and activation procedure.
   root, and PostgreSQL `SELECT 1`; `/app/knowledge-embedding-worker healthcheck`
   verifies configuration and PostgreSQL `SELECT 1` without provider calls;
   `/app/whatsapp-worker healthcheck` verifies configuration and PostgreSQL
-  `SELECT 1` without WAHA/ADK calls. The long-running `whatsapp-worker` runs a
+  `SELECT 1` without WAHA/ADK calls. `/app/knowledge-ocr-worker healthcheck`
+  verifies OCR configuration/storage/PostgreSQL without provider calls and is
+  present only with the opt-in `ocr` profile. The long-running `whatsapp-worker` runs a
   status heartbeat loop that probes the configured WAHA session every
   `WHATSAPP_STATUS_INTERVAL` (default `30s`, positive) over the authenticated
   `GET /api/sessions/<WAHA_SESSION>` endpoint without exposing secrets or raw
@@ -142,6 +145,16 @@ sink or trace export is configured.
   unchanged; no run history is deleted or mutated.
 - **ADK `/internal/metrics` (port 8081; Bearer `AGENT_INTERNAL_TOKEN`):** `alulum_agent_runtime_ready`,
   `alulum_agent_runtime_config_ready`, `alulum_agent_runtime_engine_ready`.
+- **Knowledge OCR metadata metrics (dark/opt-in):** worker loop metrics under
+  `worker="knowledge-ocr-worker"`, plus `alulum_knowledge_ocr_jobs_total{result}`,
+  `alulum_knowledge_ocr_pages_total{result}`,
+  `alulum_knowledge_ocr_requests_total{result}`,
+  `alulum_knowledge_ocr_billed_pages_total`,
+  `alulum_knowledge_ocr_inflight_requests`,
+  `alulum_knowledge_ocr_queue_age_seconds`, and
+  `alulum_knowledge_ocr_queue_depth`; no content/document/user labels.
+  Scraped by `knowledge_ocr_worker_metrics`; absent while the profile is off.
+
 - **Workers `/internal/metrics` on `METRICS_ADDR=:9090`:** no application auth,
   private backend network only (never host-published); per-worker enabled,
   last success timestamp, cycles/errors counters, and last batch items for
@@ -224,6 +237,11 @@ Accepted threshold baseline:
 - API/web/ADK canonical readiness failure: 2m, critical.
 - Worker loop no successful cycle while enabled: >600s for 5m, critical;
   worker scrape target down: 5m, warning.
+- Knowledge OCR metadata-only alerts: enabled OCR worker last success >300s
+  for 5m (critical), OCR queue age >600s for 5m (warning),
+  `AlulumKnowledgeOcrJobFailures` on failed jobs in 15m, and
+  `AlulumKnowledgeOcrProviderErrors` on timeout/rate-limit/auth/upstream/
+  invalid/blocked result counters; no document content or user labels.
 - Inbound/outbox current unresolved dead-letter count >0 for 5m, critical
   (`AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`); does not stop firing
   for rows older than 24h.
@@ -282,6 +300,9 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
 
 - API/web/ADK readiness and Redis degraded (D11).
 - Worker loop stalled/target down.
+- Knowledge OCR queue/provider errors: inspect `alulum_knowledge_ocr_queue_age_seconds`,
+  `alulum_knowledge_ocr_queue_depth`, safe failure codes, and provider result
+  counters only; never log document bytes or extracted text.
 - Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
   (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
   `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->

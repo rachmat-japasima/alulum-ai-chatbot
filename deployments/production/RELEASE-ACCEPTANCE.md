@@ -45,7 +45,7 @@ Candidate is **not frozen**. No row below is complete for the final candidate.
 | Release manifest artifact link / hash | `[WS1 workflow artifact; hash]` |
 | Migration version at candidate | `[verify: 16 expected]` |
 | OpenAPI/contracts version at candidate | `[verify at candidate]` |
-| Gate 3A state at candidate | env-driven wiring present; production default `KNOWLEDGE_EMBEDDING_ENABLED=false` (FTS-only) until owner-approved activation; `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, verifier absent, provider credentials/base URLs only on `api` + `knowledge-embedding-worker` |
+ | Gate 3A state at candidate | env-driven wiring present; production default `KNOWLEDGE_EMBEDDING_ENABLED=false` (FTS-only) until owner-approved activation; `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, verifier absent, provider credentials/base URLs only on `api` + `knowledge-embedding-worker`; media/PDF OCR default `KNOWLEDGE_OCR_ENABLED=false` with separate Poppler `OCR_WORKER_IMAGE`/`knowledge-ocr-worker` opt-in `ocr` profile and server-only `KNOWLEDGE_OCR_API_KEY` (Gate 6 DeepSeek terms/retention/privacy/budget approval required before activation) |
 
 Immutable image digests from the WS1 release manifest (`@sha256:<64 hex>`):
 
@@ -54,7 +54,9 @@ Immutable image digests from the WS1 release manifest (`@sha256:<64 hex>`):
 | `API_IMAGE` | `[WS1 manifest]` |
 | `WEB_IMAGE` | `[WS1 manifest]` |
 | `WEB_TOOLS_IMAGE` | `[WS1 manifest]` |
-| `AGENT_RUNTIME_IMAGE` | `[WS1 manifest]` |
+ | `AGENT_RUNTIME_IMAGE` | `[WS1 manifest]` |
+| `EMAIL_RELAY_IMAGE` | `[WS1 manifest]` |
+| `OCR_WORKER_IMAGE` | `[WS1 manifest; separate Poppler OCR worker image built from services/api/Dockerfile.ocr]` |
 | Base image pins (`POSTGRES_IMAGE`, `REDIS_IMAGE`, `CADDY_IMAGE`, observability images) | `[WS1 env, verified by validate-production.sh]` |
 
 ### Required workstream evidence (none complete for the final candidate yet)

@@ -46,6 +46,18 @@ x-embedding-provider-env: &embedding-provider-env
   VOYAGE_API_BASE_URL: ${VOYAGE_API_BASE_URL:-http://embedding-harness:8090/voyage}
   NEURALWATT_API_KEY: ${NEURALWATT_API_KEY:-}
   NEURALWATT_API_BASE_URL: ${NEURALWATT_API_BASE_URL:-http://embedding-harness:8090/neuralwatt}
+#
+# Gate 3A media/PDF OCR provider settings. Dark by default; the local fake
+# OCR harness is the only default base URL. Provider keys are local placeholders.
+x-ocr-provider-env: &ocr-provider-env
+  KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
+  KNOWLEDGE_OCR_PROVIDER: ${KNOWLEDGE_OCR_PROVIDER:-deepseek}
+  KNOWLEDGE_OCR_BASE_URL: ${KNOWLEDGE_OCR_BASE_URL:-http://ocr-harness:8091}
+  KNOWLEDGE_OCR_API_KEY: ${KNOWLEDGE_OCR_API_KEY:-local-test-only-not-a-real-ocr-key}
+  KNOWLEDGE_OCR_PAGE_TIMEOUT: ${KNOWLEDGE_OCR_PAGE_TIMEOUT:-30s}
+  KNOWLEDGE_OCR_JOB_TIMEOUT: ${KNOWLEDGE_OCR_JOB_TIMEOUT:-10m}
+  KNOWLEDGE_OCR_CONCURRENCY: ${KNOWLEDGE_OCR_CONCURRENCY:-4}
+  KNOWLEDGE_OCR_MAX_RESPONSE_BYTES: ${KNOWLEDGE_OCR_MAX_RESPONSE_BYTES:-8388608}
 
 services:
   postgres:
@@ -158,6 +170,7 @@ services:
       MONITORING_QUEUE_AGE_WARN_SECONDS: ${MONITORING_QUEUE_AGE_WARN_SECONDS:-300}
       MONITORING_WAHA_STALE_SECONDS: ${MONITORING_WAHA_STALE_SECONDS:-120}
       KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
+      KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_VECTOR_BUDGET: ${KNOWLEDGE_EMBEDDING_VECTOR_BUDGET:-2s}
       KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: ${KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT:-10s}
       KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: ${KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS:-3}
@@ -306,6 +319,66 @@ services:
       - ../../scripts/local/fake-embedding.mjs:/scripts/fake-embedding.mjs:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 128m
+    logging: *default-logging
+    networks: [internal]
+
+  # Opt-in OCR/PDF worker and deterministic fake OCR harness (profile `ocr`).
+  # Not part of the default local-up set; no live provider/key is used.
+  knowledge-ocr-worker:
+    image: "${ALULUM_LOCAL_PROJECT:-alulum-local-core}-ocr-worker:local"
+    profiles: ["ocr"]
+    restart: unless-stopped
+    build:
+      context: ../../services/api
+      dockerfile: Dockerfile.ocr
+    entrypoint: ["/app/knowledge-ocr-worker"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      DATABASE_URL: ${DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL}
+      <<: [*ocr-provider-env, *knowledge-env]
+      KNOWLEDGE_WORKER_OWNER: ${KNOWLEDGE_WORKER_OWNER:-local-core-knowledge-ocr-worker}
+      KNOWLEDGE_WORKER_LEASE: 60s
+      KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: 40s
+      METRICS_ADDR: ":9090"
+    volumes:
+      - knowledgedata:${KNOWLEDGE_STORAGE_LOCAL_ROOT:-/var/lib/alulum/knowledge}
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/knowledge-ocr-worker", "healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 40s
+    mem_limit: 512m
+    logging: *default-logging
+    networks: [internal]
+
+  ocr-harness:
+    image: *web-tools-image
+    profiles: ["ocr"]
+    restart: unless-stopped
+    command: ["node", "/scripts/fake-ocr.mjs"]
+    environment:
+      OCR_HARNESS_PORT: "8091"
+    expose:
+      - "8091"
+    volumes:
+      - ../../scripts/local/fake-ocr.mjs:/scripts/fake-ocr.mjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 12

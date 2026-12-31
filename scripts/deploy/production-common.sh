@@ -31,7 +31,7 @@ validate_release_manifest() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" || "$line" == \#* ]] && continue
     case "$line" in
-      RELEASE_CANDIDATE_SHA=*|API_IMAGE=*|WEB_IMAGE=*|WEB_TOOLS_IMAGE=*|AGENT_RUNTIME_IMAGE=*|EMAIL_RELAY_IMAGE=*) ;;
+      RELEASE_CANDIDATE_SHA=*|API_IMAGE=*|WEB_IMAGE=*|WEB_TOOLS_IMAGE=*|AGENT_RUNTIME_IMAGE=*|EMAIL_RELAY_IMAGE=*|OCR_WORKER_IMAGE=*) ;;
       *) fail "release manifest contains unexpected key" ;;
     esac
     key="${line%%=*}"
@@ -39,19 +39,37 @@ validate_release_manifest() {
       [[ "${line#*=}" =~ ^[0-9a-f]{40}$ ]] || fail "RELEASE_CANDIDATE_SHA must be 40 lowercase hex characters"
     fi
   done < "$file"
-  local sha api web web_tools agent email_relay
+  local sha api web web_tools agent email_relay ocr_worker
   sha="$(env_value "$file" RELEASE_CANDIDATE_SHA)"
   api="$(env_value "$file" API_IMAGE)"
   web="$(env_value "$file" WEB_IMAGE)"
   web_tools="$(env_value "$file" WEB_TOOLS_IMAGE)"
   agent="$(env_value "$file" AGENT_RUNTIME_IMAGE)"
   email_relay="$(env_value "$file" EMAIL_RELAY_IMAGE)"
+  ocr_worker="$(env_value "$file" OCR_WORKER_IMAGE)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "release manifest is missing a valid RELEASE_CANDIDATE_SHA"
   validate_digest_ref API_IMAGE "$api"
   validate_digest_ref WEB_IMAGE "$web"
   validate_digest_ref WEB_TOOLS_IMAGE "$web_tools"
   validate_digest_ref AGENT_RUNTIME_IMAGE "$agent"
   validate_digest_ref EMAIL_RELAY_IMAGE "$email_relay"
+  # OCR_WORKER_IMAGE is additive for backward rollback compatibility: old
+  # manifests (before the OCR worker existed) may omit it while OCR is off.
+  # When present it must be an immutable digest; activation requires it.
+  if [ -n "$ocr_worker" ]; then
+    validate_digest_ref OCR_WORKER_IMAGE "$ocr_worker"
+  fi
+}
+
+validate_ocr_runtime_manifest() {
+  local file="$1" enabled image
+  enabled="$(env_value "$file" KNOWLEDGE_OCR_ENABLED)"
+  [ -n "$enabled" ] || enabled=false
+  if [ "$enabled" = "true" ]; then
+    image="$(env_value "$file" OCR_WORKER_IMAGE)"
+    [ -n "$image" ] || fail "OCR_WORKER_IMAGE must be configured when KNOWLEDGE_OCR_ENABLED=true"
+    validate_digest_ref OCR_WORKER_IMAGE "$image"
+  fi
 }
 
 validate_alert_token() {
@@ -371,6 +389,66 @@ validate_embedding_env() {
   fi
 }
 
+validate_ocr_secret() {
+  local name="$1" value="$2"
+  [ -z "$value" ] && return 0
+  [[ "$value" != __OWNER_* ]] || fail "$name placeholder value is refused"
+  [[ "$value" != *\"* && "$value" != *"'"* ]] || fail "$name must not contain quote characters"
+  [[ "$value" != *[[:space:]]* ]] || fail "$name must not contain whitespace"
+  [[ "$value" != *$'\r'* && "$value" != *$'\n'* ]] || fail "$name must be single-line"
+}
+
+validate_ocr_base_url() {
+  local value="$1"
+  [ -z "$value" ] && return 0
+  [[ "$value" == "https://api.deepseek.com" ]] \
+    || fail "KNOWLEDGE_OCR_BASE_URL must be https://api.deepseek.com without path, query, credentials, or port"
+}
+
+validate_ocr_duration() {
+  local name="$1" value="$2" default="$3" unit="$4" max="$5" number
+  [ -z "$value" ] && value="$default"
+  if [ "$unit" = "s" ]; then
+    [[ "$value" =~ ^([1-9][0-9]{0,2})s$ ]] || fail "$name must be a bounded whole-second duration (for example 30s)"
+    number="${BASH_REMATCH[1]}"
+  else
+    [[ "$value" =~ ^([1-9][0-9]{0,2})m$ ]] || fail "$name must be a bounded whole-minute duration (for example 10m)"
+    number="${BASH_REMATCH[1]}"
+  fi
+  [ "$number" -le "$max" ] || fail "$name exceeds the approved bound"
+}
+
+validate_ocr_env() {
+  local file="$1" enabled provider base_url key page_timeout job_timeout concurrency max_response
+  enabled="$(env_value "$file" KNOWLEDGE_OCR_ENABLED)"
+  [ -n "$enabled" ] || enabled=false
+  case "$enabled" in
+    true|false) ;;
+    *) fail "KNOWLEDGE_OCR_ENABLED must be true or false" ;;
+  esac
+  provider="$(env_value "$file" KNOWLEDGE_OCR_PROVIDER)"
+  [ -n "$provider" ] || provider=deepseek
+  [ "$provider" = "deepseek" ] || fail "KNOWLEDGE_OCR_PROVIDER must be deepseek"
+  base_url="$(env_value "$file" KNOWLEDGE_OCR_BASE_URL)"
+  validate_ocr_base_url "$base_url"
+  key="$(env_value "$file" KNOWLEDGE_OCR_API_KEY)"
+  validate_ocr_secret KNOWLEDGE_OCR_API_KEY "$key"
+  if [ "$enabled" = "true" ]; then
+    [ -n "$key" ] || fail "KNOWLEDGE_OCR_API_KEY must be configured when KNOWLEDGE_OCR_ENABLED=true"
+  fi
+  page_timeout="$(env_value "$file" KNOWLEDGE_OCR_PAGE_TIMEOUT)"
+  job_timeout="$(env_value "$file" KNOWLEDGE_OCR_JOB_TIMEOUT)"
+  concurrency="$(env_value "$file" KNOWLEDGE_OCR_CONCURRENCY)"
+  max_response="$(env_value "$file" KNOWLEDGE_OCR_MAX_RESPONSE_BYTES)"
+  validate_ocr_duration KNOWLEDGE_OCR_PAGE_TIMEOUT "$page_timeout" 30s s 30
+  validate_ocr_duration KNOWLEDGE_OCR_JOB_TIMEOUT "$job_timeout" 10m m 30
+  [ -n "$concurrency" ] || concurrency=4
+  [[ "$concurrency" =~ ^[1-8]$ ]] || fail "KNOWLEDGE_OCR_CONCURRENCY must be an integer between 1 and 8"
+  [ -n "$max_response" ] || max_response=8388608
+  [[ "$max_response" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$max_response" -le 8388608 ] \
+    || fail "KNOWLEDGE_OCR_MAX_RESPONSE_BYTES must be an integer between 1 and 8388608"
+}
+
 validate_base_env() {
   local file="$1"
   [[ -f "$file" && -r "$file" ]] || fail "production base env file is not readable"
@@ -386,11 +464,12 @@ validate_base_env() {
   validate_legacy_waha_wiring_env "$file"
   validate_knowledge_storage_env "$file"
   validate_embedding_env "$file"
+  validate_ocr_env "$file"
 }
 
 render_merged_env() {
   local base="$1" manifest="$2" out="$3"
-  grep -Ev '^(RELEASE_CANDIDATE_SHA|API_IMAGE|WEB_IMAGE|WEB_TOOLS_IMAGE|AGENT_RUNTIME_IMAGE|EMAIL_RELAY_IMAGE)=' "$base" > "$out" || true
+  grep -Ev '^(RELEASE_CANDIDATE_SHA|API_IMAGE|WEB_IMAGE|WEB_TOOLS_IMAGE|AGENT_RUNTIME_IMAGE|EMAIL_RELAY_IMAGE|OCR_WORKER_IMAGE)=' "$base" > "$out" || true
   cat "$manifest" >> "$out"
   chmod 600 "$out"
 }
@@ -405,6 +484,11 @@ compose_in_dir() {
     [[ -f "$deploy_dir/docker-compose.r2.yml" ]] \
       || fail "R2 compose overlay is missing from deploy directory"
     compose_args+=(-f docker-compose.r2.yml)
+  fi
+  # The OCR worker is opt-in until Gate 6 activation; include its Compose
+  # profile only when the feature flag is explicitly enabled.
+  if [ "$(env_value "$env_file" KNOWLEDGE_OCR_ENABLED)" = "true" ]; then
+    compose_args+=(--profile ocr)
   fi
   (
     cd "$deploy_dir"
@@ -1530,6 +1614,7 @@ apply_release() {
   validate_release_manifest "$manifest"
   render_merged_env "$base_env" "$manifest" "$merged"
   validate_knowledge_storage_env "$merged"
+  validate_ocr_runtime_manifest "$merged"
   compose_in_dir "$deploy_dir" "$merged" config --quiet >/dev/null
   compose_in_dir "$deploy_dir" "$merged" pull >/dev/null
 

@@ -68,6 +68,18 @@ EMBEDDING_DEFAULTS=(
   "VOYAGE_API_KEY="
   "NEURALWATT_API_KEY="
 )
+# Gate 3A media/PDF OCR local defaults. Dark by default; only the fake OCR
+# harness URL and a non-real local placeholder key are configured.
+OCR_DEFAULTS=(
+  "KNOWLEDGE_OCR_ENABLED=false"
+  "KNOWLEDGE_OCR_PROVIDER=deepseek"
+  "KNOWLEDGE_OCR_BASE_URL=http://ocr-harness:8091"
+  "KNOWLEDGE_OCR_API_KEY=local-test-only-not-a-real-ocr-key"
+  "KNOWLEDGE_OCR_PAGE_TIMEOUT=30s"
+  "KNOWLEDGE_OCR_JOB_TIMEOUT=10m"
+  "KNOWLEDGE_OCR_CONCURRENCY=4"
+  "KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608"
+)
 
 LOCAL_SEED_DEFAULTS=(
   "LOCAL_SEED_ADMIN_EMAIL=local-admin@example.test"
@@ -109,6 +121,7 @@ if [ -f .env.local ]; then
 
   missing_k9=()
   missing_embedding=()
+  missing_ocr=()
   missing_monitoring=()
   missing_seed=()
   missing_waha=()
@@ -121,6 +134,10 @@ if [ -f .env.local ]; then
   for entry in "${EMBEDDING_DEFAULTS[@]}"; do
     key="${entry%%=*}"
     [ -n "${existing_set[$key]:-}" ] || missing_embedding+=("$entry")
+  done
+  for entry in "${OCR_DEFAULTS[@]}"; do
+    key="${entry%%=*}"
+    [ -n "${existing_set[$key]:-}" ] || missing_ocr+=("$entry")
   done
   for entry in "${MONITORING_DEFAULTS[@]}"; do
     key="${entry%%=*}"
@@ -141,10 +158,11 @@ if [ -f .env.local ]; then
   done
 
   if [ "${#missing_k9[@]}" -eq 0 ] && [ "${#missing_embedding[@]}" -eq 0 ] &&
+     [ "${#missing_ocr[@]}" -eq 0 ] &&
      [ "${#missing_monitoring[@]}" -eq 0 ] && [ "${#missing_seed[@]}" -eq 0 ] &&
      [ "${#missing_waha[@]}" -eq 0 ] && [ "${#missing_waha_secrets[@]}" -eq 0 ]; then
     chmod 600 .env.local
-    echo ".env.local already defines all K9 knowledge defaults, Gate 3A embedding defaults, monitoring defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
+    echo ".env.local already defines all K9 knowledge defaults, Gate 3A embedding/OCR defaults, monitoring defaults, local seed defaults, and WAHA defaults/secrets; leaving it unchanged"
     exit 0
   fi
 
@@ -157,6 +175,9 @@ if [ -f .env.local ]; then
   fi
   if [ "${#missing_embedding[@]}" -gt 0 ]; then
     append_block "$tmp" "Gate 3A embedding local defaults (non-secret; provider API keys blank/unset)" "${missing_embedding[@]}"
+  fi
+  if [ "${#missing_ocr[@]}" -gt 0 ]; then
+    append_block "$tmp" "Gate 3A OCR local defaults (dark; fake local OCR harness only)" "${missing_ocr[@]}"
   fi
   if [ "${#missing_monitoring[@]}" -gt 0 ]; then
     append_block "$tmp" "DLV-08/09 monitoring defaults (non-secret)" "${missing_monitoring[@]}"
@@ -203,7 +224,7 @@ if [ -f .env.local ]; then
   chmod 600 "$tmp"
   mv "$tmp" .env.local
   trap - EXIT
-  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_embedding[@]} Gate 3A embedding defaults, ${#missing_monitoring[@]} monitoring defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
+  echo "appended ${#missing_k9[@]} K9 knowledge defaults, ${#missing_embedding[@]} Gate 3A embedding defaults, ${#missing_ocr[@]} Gate 3A OCR defaults, ${#missing_monitoring[@]} monitoring defaults, ${#missing_seed[@]} local seed defaults, ${#missing_waha[@]} WAHA defaults, and ${#missing_waha_secrets[@]} generated WAHA secrets to .env.local (existing values preserved, mode 600)"
   exit 0
 fi
 
@@ -252,6 +273,16 @@ for entry in "${EMBEDDING_DEFAULTS[@]}"; do
 done
 if [ "${#missing_embedding[@]}" -gt 0 ]; then
   append_block "$tmp" "Gate 3A embedding local defaults (non-secret; provider API keys blank/unset)" "${missing_embedding[@]}"
+fi
+missing_ocr=()
+for entry in "${OCR_DEFAULTS[@]}"; do
+  key="${entry%%=*}"
+  if ! grep -q "^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$key=" "$tmp"; then
+    missing_ocr+=("$entry")
+  fi
+done
+if [ "${#missing_ocr[@]}" -gt 0 ]; then
+  append_block "$tmp" "Gate 3A OCR local defaults (dark; fake local OCR harness only)" "${missing_ocr[@]}"
 fi
 missing_waha=()
 for entry in "${WHATSAPP_DEFAULTS[@]}"; do

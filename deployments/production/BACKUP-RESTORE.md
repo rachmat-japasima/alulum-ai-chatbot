@@ -34,7 +34,8 @@ provider, WAHA, email, DNS, or production changes.
   `Object Read & Write` scoped only to the private knowledge bucket. This
   permission includes Read/Write/List/DeleteObject; it has no account-wide
   access and no access to the backup bucket. The root-only credential is
-  injected only into `api` and `knowledge-worker`; runtime code does not call Delete,
+  injected only into `api`, `knowledge-worker`, and `knowledge-ocr-worker`
+  (the OCR worker only when its opt-in `ocr` profile runs); runtime code does not call Delete,
   and explicit admin/cleanup tooling is separate. Compensating
   controls: dedicated private bucket with no public access, immutable keys with
   conditional PUT, a separate private backup bucket and bucket-scoped token,
