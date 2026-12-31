@@ -1,12 +1,17 @@
-import { ApiError } from "@/lib/api/client.ts";
+import { ApiError } from "../../lib/api/client.ts";
 import type {
   KnowledgeDocumentStatus,
-  KnowledgeFailureCode,
+  KnowledgeExtractionWarning,
   KnowledgeIntakePolicy,
   KnowledgeJobState,
   KnowledgeReviewDecision,
   KnowledgeVersionStatus,
-} from "@/lib/api/knowledge.ts";
+} from "../../lib/api/knowledge.ts";
+import type {
+  KnowledgeFormat,
+  LocalKnowledgeFailureCode,
+  LocalKnowledgeIntakePolicy,
+} from "./media-types.ts";
 
 /** UI copy and formatting. Labels follow the approved Gate 2 Indonesian copy. */
 
@@ -67,7 +72,7 @@ export function jobStateLabel(state: KnowledgeJobState): string {
   }
 }
 
-export function failureCopy(code: KnowledgeFailureCode | null): {
+export function failureCopy(code: LocalKnowledgeFailureCode | null): {
   title: string;
   action: string;
 } {
@@ -101,6 +106,97 @@ export function failureCopy(code: KnowledgeFailureCode | null): {
       return {
         title: "Pemrosesan gagal",
         action: "Proses ulang sekali. Jika berulang, hubungi administrator sistem.",
+      };
+    case "PDF_ENCRYPTED":
+      return {
+        title: "PDF terkunci kata sandi",
+        action: "Unggah PDF tanpa kata sandi atau proteksi.",
+      };
+    case "PDF_CORRUPT":
+      return {
+        title: "PDF rusak atau tidak valid",
+        action: "Unggah ulang PDF yang dapat dibuka di pembaca PDF.",
+      };
+    case "PDF_PAGE_LIMIT":
+      return {
+        title: "PDF melebihi batas halaman",
+        action: "Unggah PDF maksimal 50 halaman.",
+      };
+    case "PDF_TOOL_FAILED":
+      return {
+        title: "Alat PDF gagal memproses berkas",
+        action: "Proses ulang. Jika berulang, hubungi administrator sistem.",
+      };
+    case "PDF_RENDER_FAILED":
+      return {
+        title: "Halaman PDF tidak dapat dirender",
+        action: "Proses ulang atau unggah PDF dengan kualitas lebih baik.",
+      };
+    case "IMAGE_PIXEL_LIMIT":
+      return {
+        title: "Resolusi gambar terlalu besar",
+        action:
+          "Perkecil gambar agar maksimal 40 megapiksel dan sisi terpanjang 8192 piksel.",
+      };
+    case "IMAGE_DECODE_ERROR":
+      return {
+        title: "Gambar tidak dapat dibaca",
+        action: "Unggah gambar PNG, JPG, atau WebP yang valid.",
+      };
+    case "OCR_DISABLED":
+      return {
+        title: "Layanan OCR sedang tidak aktif",
+        action: "Hubungi administrator sistem atau unggah berkas teks.",
+      };
+    case "OCR_TIMEOUT":
+      return {
+        title: "Waktu proses OCR habis",
+        action: "Proses ulang. Jika berulang, hubungi administrator sistem.",
+      };
+    case "OCR_RATE_LIMITED":
+      return {
+        title: "Layanan OCR sedang sibuk",
+        action: "Coba proses ulang beberapa saat lagi.",
+      };
+    case "OCR_UPSTREAM_UNAVAILABLE":
+      return {
+        title: "Layanan OCR sementara tidak tersedia",
+        action: "Coba proses ulang beberapa saat lagi.",
+      };
+    case "OCR_AUTH_FAILED":
+      return {
+        title: "Konfigurasi layanan OCR bermasalah",
+        action: "Hubungi administrator sistem; jangan unggah ulang berulang kali.",
+      };
+    case "OCR_CONTENT_BLOCKED":
+      return {
+        title: "Konten halaman ditolak layanan OCR",
+        action: "Periksa halaman atau unggah sumber teks pengganti.",
+      };
+    case "OCR_REQUEST_REJECTED":
+      return {
+        title: "Halaman ditolak layanan OCR",
+        action: "Unggah ulang berkas atau gunakan sumber teks.",
+      };
+    case "OCR_RESPONSE_INVALID":
+      return {
+        title: "Respons layanan OCR tidak valid",
+        action: "Proses ulang. Jika berulang, hubungi administrator sistem.",
+      };
+    case "OCR_RESPONSE_TOO_LARGE":
+      return {
+        title: "Respons layanan OCR terlalu besar",
+        action: "Pecah berkas menjadi bagian lebih kecil atau unggah sumber teks.",
+      };
+    case "OCR_TEXT_TRUNCATED":
+      return {
+        title: "Teks OCR terpotong",
+        action: "Pecah berkas menjadi bagian lebih kecil lalu unggah ulang.",
+      };
+    case "OCR_JOB_TIMEOUT":
+      return {
+        title: "Waktu proses OCR total habis",
+        action: "Pecah berkas atau unggah sumber yang lebih ringan.",
       };
     default:
       return {
@@ -208,39 +304,210 @@ export function isPdfFile(file: File): boolean {
   return PDF_EXTENSION.test(file.name) || file.type === "application/pdf";
 }
 
-export const PDF_REJECTION_COPY =
-  "PDF belum didukung di v1. Konversi ke DOCX atau unggah sebagai TXT/MD.";
+export const FORMAT_LABELS: Record<KnowledgeFormat, string> = {
+  txt: "TXT",
+  md: "MD",
+  csv: "CSV",
+  docx: "DOCX",
+  png: "PNG",
+  jpg: "JPG",
+  jpeg: "JPEG",
+  webp: "WEBP",
+  pdf: "PDF",
+};
+
+/**
+ * Uppercase labels in policy order. jpg/jpeg are one visual format: JPEG is
+ * dropped when JPG is already listed so the approved strip shows 8 chips.
+ */
+export function supportedLabels(formats: readonly KnowledgeFormat[]): string[] {
+  const labels: string[] = [];
+  const hasJpg = formats.includes("jpg");
+  for (const format of formats) {
+    if (format === "jpeg" && hasJpg) continue;
+    const label = FORMAT_LABELS[format];
+    if (label && !labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
+export function formatStrip(formats: readonly KnowledgeFormat[]): string {
+  return supportedLabels(formats).join(" · ");
+}
+
+export function supportedFormatsDescription(
+  formats: readonly KnowledgeFormat[],
+): string {
+  return `Format yang tersedia: ${supportedLabels(formats).join(", ")}.`;
+}
+
+const FORMAT_EXTENSIONS: Record<KnowledgeFormat, string> = {
+  txt: ".txt",
+  md: ".md",
+  csv: ".csv",
+  docx: ".docx",
+  png: ".png",
+  jpg: ".jpg",
+  jpeg: ".jpeg",
+  webp: ".webp",
+  pdf: ".pdf",
+};
+
+export function acceptForFormats(formats: readonly KnowledgeFormat[]): string {
+  const extensions: string[] = [];
+  const add = (extension: string) => {
+    if (!extensions.includes(extension)) extensions.push(extension);
+  };
+  for (const format of formats) {
+    add(FORMAT_EXTENSIONS[format]);
+    // Either alias accepts both .jpg and .jpeg.
+    if (format === "jpg") add(".jpeg");
+    if (format === "jpeg") add(".jpg");
+  }
+  return extensions.join(",");
+}
+
+export function uploadLimitLabel(bytes: number): string {
+  if (bytes >= 1_000_000) {
+    return `${(bytes / 1_000_000).toLocaleString("id-ID", {
+      maximumFractionDigits: 1,
+    })} MB`;
+  }
+  return formatBytes(bytes);
+}
+
+export function uploadFormatHelper(
+  policy: Pick<LocalKnowledgeIntakePolicy, "supported_formats" | "max_file_bytes">,
+): string {
+  return `${supportedLabels(policy.supported_formats).join(", ")} · maks ${uploadLimitLabel(policy.max_file_bytes)}`;
+}
+
+export function fileFormatFromName(name: string): string {
+  const extension = name.includes(".") ? name.split(".").pop() ?? "" : "";
+  return extension.toLowerCase();
+}
+
+export function isMediaFileFormat(format: string): boolean {
+  return ["png", "jpg", "jpeg", "webp", "pdf"].includes(format);
+}
+
+export function isImageFileFormat(format: string): boolean {
+  return ["png", "jpg", "jpeg", "webp"].includes(format);
+}
 
 /**
  * Client-side prevalidation is informational; Go remains authoritative for
- * canonical MIME, encoding, and observed type. 25 MB is the approved cap.
+ * canonical MIME, encoding, and observed type.
  */
 export function validateUploadFile(
   file: File,
-  policy: Pick<KnowledgeIntakePolicy, "supported_formats" | "max_file_bytes"> | null,
+  policy:
+    | Pick<LocalKnowledgeIntakePolicy, "supported_formats" | "max_file_bytes">
+    | null,
 ): string | null {
-  if (isPdfFile(file)) return PDF_REJECTION_COPY;
-  if (policy) {
-    const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (
-      !policy.supported_formats.includes(
-        extension as KnowledgeIntakePolicy["supported_formats"][number],
-      )
-    ) {
-      return "Unggah TXT, MD, CSV, atau DOCX.";
-    }
-    if (file.size > policy.max_file_bytes) {
-      return `Ukuran berkas melebihi ${formatBytes(policy.max_file_bytes)}.`;
-    }
+  if (!policy) return null;
+  const extension = fileFormatFromName(file.name);
+  const formats = policy.supported_formats;
+  const imageAlias =
+    (extension === "jpg" || extension === "jpeg") &&
+    (formats.includes("jpg") || formats.includes("jpeg"));
+  const accepted =
+    imageAlias || (formats as readonly string[]).includes(extension);
+  if (!accepted) {
+    return `Format berkas tidak didukung. Gunakan: ${supportedLabels(formats).join(", ")}.`;
+  }
+  if (file.size > policy.max_file_bytes) {
+    return `Ukuran berkas melebihi ${formatBytes(policy.max_file_bytes)}.`;
   }
   return null;
+}
+
+export const IMAGE_DECODE_ERROR_COPY =
+  "Gambar tidak dapat dibaca. Unggah gambar PNG, JPG, atau WebP yang valid.";
+
+export function imageDimensionError(
+  width: number,
+  height: number,
+  limits: { max_image_pixels: number; max_image_side_px: number },
+): string | null {
+  if (
+    width * height > limits.max_image_pixels ||
+    width > limits.max_image_side_px ||
+    height > limits.max_image_side_px
+  ) {
+    return `Dimensi gambar melebihi batas (${limits.max_image_pixels} piksel total, sisi maksimal ${limits.max_image_side_px} px). Perkecil gambar lalu unggah ulang.`;
+  }
+  return null;
+}
+
+const PAGE_NUMBER_PATTERN = /(?:halaman|page)\s*[:#]?\s*(\d+)/iu;
+
+export function warningCopy(
+  warning: KnowledgeExtractionWarning,
+  ocrPageTimeoutSeconds = 30,
+): string {
+  if (
+    warning.message.startsWith("Halaman ") ||
+    warning.message.startsWith("Teks berasal dari OCR")
+  ) {
+    return warning.message;
+  }
+  const page = PAGE_NUMBER_PATTERN.exec(warning.message)?.[1];
+  if (warning.code === "OCR_EMPTY_PAGE" && page) {
+    return `Halaman ${page}: tidak ada teks terdeteksi. Periksa gambar sumber.`;
+  }
+  if (
+    (warning.code === "OCR_TIMEOUT" || warning.code === "OCR_PAGE_TIMEOUT") &&
+    page
+  ) {
+    return `Halaman ${page}: OCR melewati batas waktu ${ocrPageTimeoutSeconds} detik.`;
+  }
+  return warning.message;
 }
 
 export function fileSizeLabel(file: File): string {
   return formatBytes(file.size);
 }
 
-export function uploadTimeoutSeconds(policy: KnowledgeIntakePolicy | null): number {
+export function formatDimensions(width: number, height: number): string {
+  return `${width.toLocaleString("id-ID")} x ${height.toLocaleString("id-ID")} px`;
+}
+
+export function formatMegapixels(width: number, height: number): string {
+  return `${((width * height) / 1_000_000).toLocaleString("id-ID", {
+    maximumFractionDigits: 1,
+  })} MP`;
+}
+
+export function versionMediaFileMeta(
+  version: {
+    original_filename: string;
+    mime_type: string;
+    size_bytes: number | null;
+    version_number: number;
+    extraction_metadata?: { media?: unknown } | null;
+  },
+  media: {
+    kind: "image" | "pdf";
+    page_count: number;
+    width: number | null;
+    height: number | null;
+  } | null,
+): string {
+  const base = `${fileTypeLabel(version.mime_type, version.original_filename)} · ${formatBytes(version.size_bytes)}`;
+  const detail = media
+    ? media.kind === "image" && media.width !== null && media.height !== null
+      ? ` · ${formatDimensions(media.width, media.height)}`
+      : media.kind === "pdf"
+        ? ` · ${media.page_count} halaman`
+        : ""
+    : "";
+  return `${base}${detail} · v${version.version_number}`;
+}
+
+export function uploadTimeoutSeconds(
+  policy: Pick<KnowledgeIntakePolicy, "body_read_timeout_ms"> | null,
+): number {
   return Math.round((policy?.body_read_timeout_ms ?? 120_000) / 1000);
 }
 
@@ -283,7 +550,26 @@ export function knowledgeErrorCopy(error: unknown): string {
     case "FILE_TOO_LARGE":
       return "Berkas sumber terlalu besar.";
     case "UNSUPPORTED_FILE_TYPE":
-      return "Unggah TXT, MD, CSV, atau DOCX.";
+      return "Format berkas tidak didukung. Gunakan salah satu format yang tertera pada halaman unggah.";
+    case "IMAGE_PIXEL_LIMIT": {
+      const maxPixels = error.details?.max_pixels;
+      const maxSide = error.details?.max_side_px;
+      if (
+        typeof maxPixels === "number" &&
+        Number.isFinite(maxPixels) &&
+        maxPixels > 0 &&
+        typeof maxSide === "number" &&
+        Number.isFinite(maxSide) &&
+        maxSide > 0
+      ) {
+        return `Dimensi gambar melebihi batas (${maxPixels} piksel total, sisi maksimal ${maxSide} px). Perkecil gambar lalu unggah ulang.`;
+      }
+      return "Dimensi gambar terlalu besar. Perkecil gambar lalu unggah ulang.";
+    }
+    case "PREVIEW_NOT_SUPPORTED":
+      return "Pratinjau gambar tidak tersedia untuk format ini. Unduh berkas sumber untuk membukanya.";
+    case "IMAGE_DECODE_ERROR":
+      return IMAGE_DECODE_ERROR_COPY;
     case "INVALID_FILE_ENCODING":
       return "Simpan berkas sebagai UTF-8 valid tanpa karakter NUL.";
     case "EXTRACTION_TOO_LARGE":

@@ -17,12 +17,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { ApiError } from "../../lib/api/client.ts";
 import {
   canRetryUpload,
   classifyUploadFailure,
   getIntakePolicy,
+  getVersion,
   initialUploadRecovery,
-  KNOWLEDGE_UPLOAD_TIMEOUT_MS,
   KNOWLEDGE_VERSION_NOTES_MAX,
   knowledgeUploadFingerprint,
   lookupIntake,
@@ -32,21 +33,40 @@ import {
   uploadRecoveryNext,
   uploadVersion,
   type CreateKnowledgeIntakeResult,
-  type KnowledgeIntakePolicy,
   type KnowledgeUnit,
   type UploadProgress,
   type UploadRecoveryState,
-} from "@/lib/api/knowledge.ts";
+} from "../../lib/api/knowledge.ts";
 import {
+  acceptForFormats,
   codePointLength,
-  fileSizeLabel,
+  failureCopy,
+  fileFormatFromName,
   formatBytes,
+  isImageFileFormat,
   knowledgeErrorCopy,
-  PDF_REJECTION_COPY,
+  supportedFormatsDescription,
+  uploadFormatHelper,
   uploadTimeoutSeconds,
   validateUploadFile,
   versionFileMeta,
 } from "./format.ts";
+import {
+  FailureRecovery,
+  FileSummary,
+  FormatChips,
+  METADATA_MEDIA_NOTE,
+  ProcessingState,
+  probeImageFile,
+  revokeUrl,
+  type ImageDimensions,
+  type ProcessingPhase,
+} from "./media-ui.tsx";
+import {
+  FALLBACK_POLICY,
+  normalizeIntakePolicy,
+  type LocalKnowledgeIntakePolicy,
+} from "./media-types.ts";
 import {
   AlertBox,
   ErrorPanel,
@@ -55,20 +75,20 @@ import {
   useAsync,
 } from "./ui.tsx";
 
-const FALLBACK_POLICY: KnowledgeIntakePolicy = {
-  supported_formats: ["txt", "md", "csv", "docx"],
-  max_file_bytes: 25_000_000,
-  max_multipart_request_bytes: 27_000_000,
-  max_extraction_bytes: 5_242_880,
-  max_extraction_runes: 1_200_000,
-  max_extraction_json_bytes: 12_582_912,
-  extraction_default_limit: 50_000,
-  extraction_max_limit: 1_000_000,
-  body_read_timeout_ms: KNOWLEDGE_UPLOAD_TIMEOUT_MS,
-  max_upload_attempts: 3,
-};
+type Step =
+  | "file"
+  | "metadata"
+  | "uploading"
+  | "checking"
+  | "processing"
+  | "failed"
+  | "success";
 
-type Step = "file" | "metadata" | "uploading" | "checking" | "success";
+type ProcessingInfo = {
+  documentId: string;
+  versionId: string;
+  phase: ProcessingPhase;
+};
 
 type LogicalUpload = {
   key: string;
@@ -98,14 +118,28 @@ export function UploadFlow({
   const router = useRouter();
   const versionMode = Boolean(documentId);
   const { state: policyState } = useAsync("intake-policy", getIntakePolicy);
-  const policy =
-    policyState.status === "ready" ? policyState.data : FALLBACK_POLICY;
+  const policy: LocalKnowledgeIntakePolicy =
+    policyState.status === "ready"
+      ? normalizeIntakePolicy(policyState.data) ?? FALLBACK_POLICY
+      : FALLBACK_POLICY;
   const maxAttempts = policy.max_upload_attempts || 3;
 
   const [step, setStep] = useState<Step>("file");
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [imageDimensions, setImageDimensions] =
+    useState<ImageDimensions | null>(null);
+  const [validatingImage, setValidatingImage] = useState(false);
+  const [failedError, setFailedError] = useState<unknown>(null);
+  const [failedCode, setFailedCode] = useState<string | null>(null);
+  const [processing, setProcessing] = useState<ProcessingInfo | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const fileErrorRef = useRef<HTMLDivElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const acceptGenerationRef = useRef(0);
+  const processingGenerationRef = useRef(0);
+  const processingTimerRef = useRef<number | null>(null);
   const [fields, setFields] = useState<MetadataFields>({
     title: "",
     educationUnitId: units[0]?.id ?? "",
@@ -150,8 +184,84 @@ export function UploadFlow({
     return () => {
       invalidateLookup();
       uploadAbortRef.current?.abort();
+      stopProcessing();
+      revokeUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (fileError) fileErrorRef.current?.focus();
+  }, [fileError]);
+
+  function setPreviewFileUrl(url: string | null) {
+    revokeUrl(previewUrlRef.current);
+    previewUrlRef.current = url;
+    setPreviewUrl(url);
+  }
+
+  function stopProcessing() {
+    processingGenerationRef.current += 1;
+    if (processingTimerRef.current !== null) {
+      window.clearTimeout(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+  }
+
+  function beginProcessing(
+    documentIdForVersion: string,
+    versionId: string,
+    format: string,
+  ) {
+    stopProcessing();
+    const generation = processingGenerationRef.current;
+    const phase: ProcessingPhase =
+      format === "pdf"
+        ? "extracting-pdf"
+        : isImageFileFormat(format)
+          ? "extracting-image"
+          : "checking";
+    setProcessing({
+      documentId: documentIdForVersion,
+      versionId,
+      phase,
+    });
+    setStep("processing");
+
+    const poll = async () => {
+      if (processingGenerationRef.current !== generation) return;
+      try {
+        const version = await getVersion(documentIdForVersion, versionId);
+        if (processingGenerationRef.current !== generation) return;
+        if (version.status === "processing") {
+          processingTimerRef.current = window.setTimeout(() => {
+            void poll();
+          }, 2000);
+          return;
+        }
+        setProcessing(null);
+        if (version.status === "failed") {
+          setFailedError(null);
+          setFailedCode(version.failure_code);
+          setStep("failed");
+          return;
+        }
+        setResult((current) =>
+          current ? { ...current, version: { ...current.version, ...version } } : current,
+        );
+        setStep("success");
+      } catch {
+        if (processingGenerationRef.current !== generation) return;
+        processingTimerRef.current = window.setTimeout(() => {
+          void poll();
+        }, 3000);
+      }
+    };
+    processingTimerRef.current = window.setTimeout(() => {
+      void poll();
+    }, 1200);
+  }
 
   /**
    * Stops every consequence of the current lookup: the request, its scheduled
@@ -180,16 +290,51 @@ export function UploadFlow({
 
   function acceptFile(candidate: File | null) {
     if (!candidate) return;
+    const generation = acceptGenerationRef.current + 1;
+    acceptGenerationRef.current = generation;
+    setFileError(null);
     const error = validateUploadFile(candidate, policy);
     if (error) {
       setFileError(error);
       setFile(null);
+      setValidatingImage(false);
+      setImageDimensions(null);
+      setPreviewFileUrl(null);
       return;
     }
-    setFileError(null);
-    setFile(candidate);
-    setStep("metadata");
+    const format = fileFormatFromName(candidate.name);
     setFormError(null);
+    if (!isImageFileFormat(format)) {
+      setValidatingImage(false);
+      setImageDimensions(null);
+      setPreviewFileUrl(null);
+      setFile(candidate);
+      setStep("metadata");
+      return;
+    }
+    setFile(candidate);
+    setImageDimensions(null);
+    setPreviewFileUrl(null);
+    setValidatingImage(true);
+    void probeImageFile(candidate, policy).then((probed) => {
+      if (acceptGenerationRef.current !== generation) {
+        if (probed.ok && probed.previewUrl) revokeUrl(probed.previewUrl);
+        return;
+      }
+      setValidatingImage(false);
+      if (!probed.ok) {
+        setFile(null);
+        setImageDimensions(null);
+        setPreviewFileUrl(null);
+        setFileError(probed.error);
+        return;
+      }
+      if (probed.previewUrl && probed.width !== null && probed.height !== null) {
+        setPreviewFileUrl(probed.previewUrl);
+        setImageDimensions({ width: probed.width, height: probed.height });
+      }
+      setStep("metadata");
+    });
   }
 
   function onDrop(event: React.DragEvent<HTMLDivElement>) {
@@ -358,12 +503,23 @@ export function UploadFlow({
       setRecovery((value) =>
         uploadRecoveryNext(value, { type: "lookup_completed" }),
       );
-      setStep("success");
+      if (uploaded.result.version.status === "processing") {
+        beginProcessing(
+          uploaded.result.document.id,
+          uploaded.result.version.id,
+          fileFormatFromName(file.name),
+        );
+      } else {
+        setStep("success");
+      }
     } catch (error) {
       const failure = classifyUploadFailure(error);
       if (failure.kind === "fatal") {
-        setFormError(knowledgeErrorCopy(failure.error));
-        setStep("metadata");
+        setFailedError(failure.error);
+        setFailedCode(
+          failure.error instanceof ApiError ? failure.error.code : null,
+        );
+        setStep("failed");
         logicalUploadRef.current = null;
         setRecovery(initialUploadRecovery(maxAttempts));
         return;
