@@ -6,6 +6,7 @@
 - Base commit: `c2d830cbef32e82950ed93dfefced47d1ef3742d`
 - Forge contract merged: `75829eccab4f8c81f383cc4966d3b383e826d012` (merge commit `53172e0`)
 - Implementation commit: `565dff0fa0c542f1609b355347dfa04a2b3ca3cb`
+- Lens round-1 fixes commit: `4453162849729a90fe193a03d55bea95d2f122a3`
 - Scope: local only. No push, PR, merge to master, deploy, provider call, or secret.
 
 ## Files changed (owned by Slice)
@@ -64,6 +65,14 @@ UI-local helpers that need not move to `lib/api`: `extractionMedia`, `extraction
 - Review workspace: Sumber card (image authenticated preview / PDF metadata), Berkas sumber tab image preview, ExtractionProvenance chips, OCR warning, page warnings, `[Halaman N]` helper, provenance + media/OCR metadata summary, failure recovery without partial textarea, decision hint, reprocess confirmation dialog with OCR description, 415 `PREVIEW_NOT_SUPPORTED` copy, approve/publish/edit preserved.
 - Responsive checks at 390/768/1280 in Playwright; light and dark screenshots; 44 px touch targets; 36 px desktop clear; existing focus-visible rings; reduced-motion classes on new animation; existing loading/empty/error panels and toasts reused.
 
+## Lens round-1 fixes (commit `4453162`)
+
+- F1: `FileSummary` now shows the pulsing "Memeriksa gambar" loader only while `validating`; when no local preview exists (probe unavailable/timeout) it renders a static neutral `FileText` placeholder with no animation/status role, and the "Pratinjau lokal — belum diunggah." caption appears only when `previewUrl` exists. Added Playwright regression (`image without local preview shows a static placeholder, not a permanent loader`).
+- F2: removed the duplicate image `SourcePreviewCard` from the "Berkas sumber" tab; the "Sumber" card is the single image-preview location, and the tab stays useful with filename/type/uploader/date metadata plus download. Added Playwright assertion that selecting the tab does not issue another `/preview` request.
+- F3: keyed the workspace `SourcePreviewCard` by `${documentId}:${versionId}` so document/version changes remount with clean loading state and old blob URLs are revoked.
+- F4: added `knownFailureCopy()` (24-code vocabulary only) and the upload failed state now uses `knownFailureCopy(failedCode)?.title ?? "Unggah gagal"`, so non-failure API codes such as `UNSUPPORTED_FILE_TYPE` show the neutral "Unggah gagal" title above the correct `knowledgeErrorCopy` message. Added unit assertion for non-failure codes and Playwright regression.
+- Re-ran: `format.test.ts` 7/7, `npm test` 231/231, media Playwright 10/10, typecheck, lint, build PASS. Screenshots refreshed.
+
 ## Screenshots (evidence)
 
 - `screenshots/knowledge-media-upload-390-light.png`
@@ -83,11 +92,11 @@ Run from `apps/web` unless noted.
 2. `npm run lint` — PASS (`eslint`, 0 errors, 0 warnings).
 3. `npm run build` — PASS (Next.js 16.5.0 production build, all knowledge routes emitted).
 4. `npm test` — PASS, 231/231 existing `lib/**/*.test.ts` tests (includes touch-target a11y regression, dialogs/theme/QR etc.). Repo has no axe/a11y framework; `lib/ui/touch-targets.test.ts` is the existing a11y-related check, and Playwright dialog focus/render regression ran in existing knowledge spec.
-5. `node --experimental-strip-types --test features/knowledge/format.test.ts` — PASS, 6/6 tests (all 24 failure codes, error copy, dynamic policy/accept/strip, validation, dimension limits/warnings, extraction metadata helpers).
+5. `node --experimental-strip-types --test features/knowledge/format.test.ts` — PASS, 7/7 tests after Lens round-1 (all 24 failure codes, error copy, known-failure title guard, dynamic policy/accept/strip, validation, dimension limits/warnings, extraction metadata helpers).
 6. Focused Playwright media UI/e2e:
    - Host browser libs (`libnspr4` etc.) are absent and cannot be installed without root, so tests ran inside the repo's existing Playwright container image with a dev server in the same container:
    - `docker run --rm --add-host=host.docker.internal:host-gateway --env-file /tmp/alulum-web.env -e AUTH_DATABASE_URL='postgres://alulum:alulum-local@host.docker.internal:55432/alulum?sslmode=disable' -e GO_API_INTERNAL_URL='http://host.docker.internal:18080' -e PLAYWRIGHT_BASE_URL='http://localhost:13000' -e E2E_STAFF_PASSWORD='<local test-only password>' -v "$PWD":/work -w /work mcr.microsoft.com/playwright:v1.65.2-noble bash -c 'npm run dev -- -p 13000 -H 127.0.0.1 & ...; npx playwright test e2e/knowledge-media.spec.ts --reporter=line --timeout=60000; ...'`
-   - Result: **8/8 passed** (image preview/processing/success, disabled-OCR policy copy, local dimension rejection, PDF workspace provenance/warnings/reprocess dialog, 415 preview copy, 422 upload failure copy, failed OCR version code/retry, responsive screenshots + no horizontal scroll at 390/768/1280).
+   - Result after Lens round-1: **10/10 passed** (image preview/processing/success, disabled-OCR policy copy, local dimension rejection, PDF workspace provenance/warnings/reprocess dialog, 415 preview copy + no duplicate preview fetch on tab, 422 upload failure copy, no-preview static placeholder, non-failure upload title, failed OCR version code/retry, responsive screenshots + no horizontal scroll at 390/768/1280).
    - No provider calls; all knowledge API responses mocked in Playwright. Auth used the local test stack DB and test-only seeded staff accounts.
 7. Existing text workflow regression:
    - Same container command with `npx playwright test e2e/knowledge.spec.ts --reporter=line --timeout=60000` — **12/12 passed** (list/viewports, upload timeout+lookup+retry, queues/errors/empty/forbidden, history, edit/approve/publish, failed reprocess/archive/download, conflict refetch, idempotency key changes, stale lookup isolation, unit scopes, editable states, dialog focus).
