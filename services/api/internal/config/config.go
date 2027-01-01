@@ -68,6 +68,7 @@ type Config struct {
 	KnowledgeBodyReadTimeout           time.Duration
 	KnowledgeJobAttentionAfter         time.Duration
 	KnowledgeIdempotencyInProgressTTL  time.Duration
+	KnowledgeOCREnabled                bool
 	KnowledgeEmbeddingEnabled          bool
 	KnowledgeEmbeddingEvalLive         bool
 	KnowledgeEmbeddingVectorBudget     time.Duration
@@ -223,6 +224,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.KnowledgeIdempotencyInProgressTTL, err = durationEnv("KNOWLEDGE_IDEMPOTENCY_IN_PROGRESS_TTL", 130*time.Second); err != nil {
+		return Config{}, err
+	}
+	if cfg.KnowledgeOCREnabled, err = boolEnv("KNOWLEDGE_OCR_ENABLED", false); err != nil {
 		return Config{}, err
 	}
 	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {

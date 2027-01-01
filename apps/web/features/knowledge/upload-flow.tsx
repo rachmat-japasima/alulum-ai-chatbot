@@ -4,26 +4,21 @@ import type * as React from "react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  CheckCircle2,
-  FileText,
-  LoaderCircle,
-  ShieldCheck,
-  Upload,
-} from "lucide-react";
+import { CheckCircle2, LoaderCircle, Upload } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { ApiError } from "../../lib/api/client.ts";
 import { toast } from "@/lib/ui/toast";
 import {
   canRetryUpload,
   classifyUploadFailure,
   getIntakePolicy,
+  getVersion,
   initialUploadRecovery,
-  KNOWLEDGE_UPLOAD_TIMEOUT_MS,
   KNOWLEDGE_VERSION_NOTES_MAX,
   knowledgeUploadFingerprint,
   lookupIntake,
@@ -33,21 +28,41 @@ import {
   uploadRecoveryNext,
   uploadVersion,
   type CreateKnowledgeIntakeResult,
-  type KnowledgeIntakePolicy,
   type KnowledgeUnit,
   type UploadProgress,
   type UploadRecoveryState,
-} from "@/lib/api/knowledge.ts";
+} from "../../lib/api/knowledge.ts";
 import {
+  acceptForFormats,
   codePointLength,
+  fileFormatFromName,
   fileSizeLabel,
   formatBytes,
+  isImageFileFormat,
   knowledgeErrorCopy,
-  PDF_REJECTION_COPY,
+  knownFailureCopy,
+  supportedFormatsDescription,
+  uploadFormatHelper,
   uploadTimeoutSeconds,
   validateUploadFile,
   versionFileMeta,
 } from "./format.ts";
+import {
+  FailureRecovery,
+  FileSummary,
+  FormatChips,
+  METADATA_MEDIA_NOTE,
+  ProcessingState,
+  probeImageFile,
+  revokeUrl,
+  type ImageDimensions,
+  type ProcessingPhase,
+} from "./media-ui.tsx";
+import {
+  FALLBACK_POLICY,
+  normalizeIntakePolicy,
+  type ResolvedKnowledgeIntakePolicy,
+} from "./media-types.ts";
 import {
   AlertBox,
   ErrorPanel,
@@ -56,20 +71,20 @@ import {
   useAsync,
 } from "./ui.tsx";
 
-const FALLBACK_POLICY: KnowledgeIntakePolicy = {
-  supported_formats: ["txt", "md", "csv", "docx"],
-  max_file_bytes: 25_000_000,
-  max_multipart_request_bytes: 27_000_000,
-  max_extraction_bytes: 5_242_880,
-  max_extraction_runes: 1_200_000,
-  max_extraction_json_bytes: 12_582_912,
-  extraction_default_limit: 50_000,
-  extraction_max_limit: 1_000_000,
-  body_read_timeout_ms: KNOWLEDGE_UPLOAD_TIMEOUT_MS,
-  max_upload_attempts: 3,
-};
+type Step =
+  | "file"
+  | "metadata"
+  | "uploading"
+  | "checking"
+  | "processing"
+  | "failed"
+  | "success";
 
-type Step = "file" | "metadata" | "uploading" | "checking" | "success";
+type ProcessingInfo = {
+  documentId: string;
+  versionId: string;
+  phase: ProcessingPhase;
+};
 
 type LogicalUpload = {
   key: string;
@@ -99,14 +114,28 @@ export function UploadFlow({
   const router = useRouter();
   const versionMode = Boolean(documentId);
   const { state: policyState } = useAsync("intake-policy", getIntakePolicy);
-  const policy =
-    policyState.status === "ready" ? policyState.data : FALLBACK_POLICY;
+  const policy: ResolvedKnowledgeIntakePolicy =
+    policyState.status === "ready"
+      ? normalizeIntakePolicy(policyState.data) ?? FALLBACK_POLICY
+      : FALLBACK_POLICY;
   const maxAttempts = policy.max_upload_attempts || 3;
 
   const [step, setStep] = useState<Step>("file");
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [imageDimensions, setImageDimensions] =
+    useState<ImageDimensions | null>(null);
+  const [validatingImage, setValidatingImage] = useState(false);
+  const [failedError, setFailedError] = useState<unknown>(null);
+  const [failedCode, setFailedCode] = useState<string | null>(null);
+  const [processing, setProcessing] = useState<ProcessingInfo | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const fileErrorRef = useRef<HTMLDivElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const acceptGenerationRef = useRef(0);
+  const processingGenerationRef = useRef(0);
+  const processingTimerRef = useRef<number | null>(null);
   const [fields, setFields] = useState<MetadataFields>({
     title: "",
     educationUnitId: units[0]?.id ?? "",
@@ -122,7 +151,7 @@ export function UploadFlow({
     initialUploadRecovery(maxAttempts),
   );
   const recoveryRef = useRef(recovery);
-  recoveryRef.current = recovery;
+  const [logicalKey, setLogicalKey] = useState<string | null>(null);
   const logicalUploadRef = useRef<LogicalUpload | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -141,6 +170,13 @@ export function UploadFlow({
   const [replayed, setReplayed] = useState(false);
 
   const timeoutSeconds = uploadTimeoutSeconds(policy);
+  const selectedFormat = file ? fileFormatFromName(file.name) : "";
+  const isMediaSelection =
+    isImageFileFormat(selectedFormat) || selectedFormat === "pdf";
+
+  useEffect(() => {
+    recoveryRef.current = recovery;
+  }, [recovery]);
 
   useEffect(() => {
     if (step !== "success") return;
@@ -148,11 +184,76 @@ export function UploadFlow({
   }, [step]);
 
   useEffect(() => {
-    return () => {
-      invalidateLookup();
-      uploadAbortRef.current?.abort();
+    if (fileError) fileErrorRef.current?.focus();
+  }, [fileError]);
+
+  function setPreviewFileUrl(url: string | null) {
+    revokeUrl(previewUrlRef.current);
+    previewUrlRef.current = url;
+    setPreviewUrl(url);
+  }
+
+  function stopProcessing() {
+    processingGenerationRef.current += 1;
+    if (processingTimerRef.current !== null) {
+      window.clearTimeout(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+  }
+
+  function beginProcessing(
+    documentIdForVersion: string,
+    versionId: string,
+    format: string,
+  ) {
+    stopProcessing();
+    const generation = processingGenerationRef.current;
+    const phase: ProcessingPhase =
+      format === "pdf"
+        ? "extracting-pdf"
+        : isImageFileFormat(format)
+          ? "extracting-image"
+          : "checking";
+    setProcessing({
+      documentId: documentIdForVersion,
+      versionId,
+      phase,
+    });
+    setStep("processing");
+
+    const poll = async () => {
+      if (processingGenerationRef.current !== generation) return;
+      try {
+        const version = await getVersion(documentIdForVersion, versionId);
+        if (processingGenerationRef.current !== generation) return;
+        if (version.status === "processing") {
+          processingTimerRef.current = window.setTimeout(() => {
+            void poll();
+          }, 2000);
+          return;
+        }
+        setProcessing(null);
+        if (version.status === "failed") {
+          setFailedError(null);
+          setFailedCode(version.failure_code);
+          setStep("failed");
+          return;
+        }
+        setResult((current) =>
+          current ? { ...current, version: { ...current.version, ...version } } : current,
+        );
+        setStep("success");
+      } catch {
+        if (processingGenerationRef.current !== generation) return;
+        processingTimerRef.current = window.setTimeout(() => {
+          void poll();
+        }, 3000);
+      }
     };
-  }, []);
+    processingTimerRef.current = window.setTimeout(() => {
+      void poll();
+    }, 1200);
+  }
 
   /**
    * Stops every consequence of the current lookup: the request, its scheduled
@@ -169,6 +270,25 @@ export function UploadFlow({
     }
   }
 
+  useEffect(() => {
+    return () => {
+      lookupGenerationRef.current += 1;
+      lookupAbortRef.current?.abort();
+      uploadAbortRef.current?.abort();
+      processingGenerationRef.current += 1;
+      if (processingTimerRef.current !== null) {
+        window.clearTimeout(processingTimerRef.current);
+        processingTimerRef.current = null;
+      }
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      revokeUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
+    };
+  }, []);
+
   function scheduleLookup(delay = 2500) {
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current);
@@ -181,16 +301,51 @@ export function UploadFlow({
 
   function acceptFile(candidate: File | null) {
     if (!candidate) return;
+    const generation = acceptGenerationRef.current + 1;
+    acceptGenerationRef.current = generation;
+    setFileError(null);
     const error = validateUploadFile(candidate, policy);
     if (error) {
       setFileError(error);
       setFile(null);
+      setValidatingImage(false);
+      setImageDimensions(null);
+      setPreviewFileUrl(null);
       return;
     }
-    setFileError(null);
-    setFile(candidate);
-    setStep("metadata");
+    const format = fileFormatFromName(candidate.name);
     setFormError(null);
+    if (!isImageFileFormat(format)) {
+      setValidatingImage(false);
+      setImageDimensions(null);
+      setPreviewFileUrl(null);
+      setFile(candidate);
+      setStep("metadata");
+      return;
+    }
+    setFile(candidate);
+    setImageDimensions(null);
+    setPreviewFileUrl(null);
+    setValidatingImage(true);
+    void probeImageFile(candidate, policy).then((probed) => {
+      if (acceptGenerationRef.current !== generation) {
+        if (probed.ok && probed.previewUrl) revokeUrl(probed.previewUrl);
+        return;
+      }
+      setValidatingImage(false);
+      if (!probed.ok) {
+        setFile(null);
+        setImageDimensions(null);
+        setPreviewFileUrl(null);
+        setFileError(probed.error);
+        return;
+      }
+      if (probed.previewUrl && probed.width !== null && probed.height !== null) {
+        setPreviewFileUrl(probed.previewUrl);
+        setImageDimensions({ width: probed.width, height: probed.height });
+      }
+      setStep("metadata");
+    });
   }
 
   function onDrop(event: React.DragEvent<HTMLDivElement>) {
@@ -270,6 +425,7 @@ export function UploadFlow({
     ) {
       invalidateLookup();
       logicalUploadRef.current = null;
+      setLogicalKey(null);
       const reset = initialUploadRecovery(maxAttempts);
       recoveryRef.current = reset;
       setRecovery(reset);
@@ -293,12 +449,14 @@ export function UploadFlow({
     }
 
     if (!logicalUploadRef.current) {
+      const key = globalThis.crypto.randomUUID();
       logicalUploadRef.current = {
-        key: globalThis.crypto.randomUUID(),
+        key,
         operation: versionMode ? "create_version" : "create_document",
         documentId,
         fingerprint,
       };
+      setLogicalKey(key);
     }
     const logical = logicalUploadRef.current;
 
@@ -360,16 +518,28 @@ export function UploadFlow({
       setRecovery((value) =>
         uploadRecoveryNext(value, { type: "lookup_completed" }),
       );
-      setStep("success");
+      if (uploaded.result.version.status === "processing") {
+        beginProcessing(
+          uploaded.result.document.id,
+          uploaded.result.version.id,
+          fileFormatFromName(file.name),
+        );
+      } else {
+        setStep("success");
+      }
       toast.success("Berkas berhasil diunggah dan sedang diproses.");
     } catch (error) {
       const failure = classifyUploadFailure(error);
       if (failure.kind === "fatal") {
         const message = knowledgeErrorCopy(failure.error);
-        setFormError(message);
+        setFailedError(failure.error);
+        setFailedCode(
+          failure.error instanceof ApiError ? failure.error.code : null,
+        );
         toast.error(message);
-        setStep("metadata");
+        setStep("failed");
         logicalUploadRef.current = null;
+        setLogicalKey(null);
         setRecovery(initialUploadRecovery(maxAttempts));
         return;
       }
@@ -461,7 +631,10 @@ export function UploadFlow({
 
   function resetForNewLogicalUpload() {
     invalidateLookup();
+    stopProcessing();
+    acceptGenerationRef.current += 1;
     logicalUploadRef.current = null;
+    setLogicalKey(null);
     setRecovery(initialUploadRecovery(maxAttempts));
     setResult(null);
     setReplayed(false);
@@ -469,6 +642,12 @@ export function UploadFlow({
     setLookupError(null);
     setFile(null);
     setFileError(null);
+    setPreviewFileUrl(null);
+    setImageDimensions(null);
+    setValidatingImage(false);
+    setFailedError(null);
+    setFailedCode(null);
+    setProcessing(null);
     setStep("file");
   }
 
@@ -494,7 +673,7 @@ export function UploadFlow({
         description={
           versionMode
             ? "Berkas sumber baru menjadi versi kerja. Konten yang sudah dipublikasikan tetap aktif sampai publikasi baru dikonfirmasi."
-            : "Format v1: TXT, MD, CSV, DOCX. PDF ditunda ke perubahan terpisah."
+            : supportedFormatsDescription(policy.supported_formats)
         }
         actions={
           <Link
@@ -523,10 +702,17 @@ export function UploadFlow({
             "metadata",
             "uploading",
             "checking",
+            "processing",
+            "failed",
             "success",
           ];
           const current = order.indexOf(
-            step === "checking" || step === "success" ? "uploading" : step,
+            step === "checking" ||
+              step === "processing" ||
+              step === "failed" ||
+              step === "success"
+              ? "uploading"
+              : step,
           );
           const active = index === current;
           const done = index < current;
@@ -583,11 +769,13 @@ export function UploadFlow({
             >
               <Upload className="size-8 text-muted-foreground" aria-hidden />
               <p className="text-base font-semibold">
-                Tarik berkas ke sini atau pilih dari perangkat
+                Tarik berkas ke sini atau pilih dari komputer
               </p>
-              <p className="text-sm text-muted-foreground">
-                Diperiksa sebelum diunggah: tipe berkas, ukuran, dan struktur
-                dasar.
+              <p
+                id="knowledge-upload-format-help"
+                className="text-sm text-muted-foreground"
+              >
+                {uploadFormatHelper(policy)}
               </p>
               <label
                 className={cn(
@@ -600,51 +788,43 @@ export function UploadFlow({
                   type="file"
                   className="sr-only"
                   aria-label="Pilih berkas sumber"
-                  accept=".txt,.md,.csv,.docx,.pdf"
-                  onChange={(event) =>
-                    acceptFile(event.target.files?.[0] ?? null)
-                  }
+                  aria-describedby="knowledge-upload-format-help"
+                  accept={acceptForFormats(policy.supported_formats)}
+                  onChange={(event) => {
+                    acceptFile(event.target.files?.[0] ?? null);
+                    event.target.value = "";
+                  }}
                 />
               </label>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>TXT · MD · CSV · DOCX</span>
-              <span>Maks. {formatBytes(policy.max_file_bytes)} per berkas</span>
+              <FormatChips
+                formats={policy.supported_formats}
+                maxFileBytes={policy.max_file_bytes}
+              />
             </div>
 
             {fileError ? (
-              <AlertBox tone="danger" title="Berkas belum dapat dipakai">
-                {fileError === PDF_REJECTION_COPY
-                  ? PDF_REJECTION_COPY
-                  : fileError}
-              </AlertBox>
+              <div ref={fileErrorRef} tabIndex={-1} className="outline-none">
+                <AlertBox tone="danger" title="Berkas belum dapat dipakai">
+                  {fileError}
+                </AlertBox>
+              </div>
             ) : null}
 
             {file ? (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
-                <FileText className="size-5 text-muted-foreground" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{file.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {fileSizeLabel(file)} · siap diunggah
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="size-4" aria-hidden />
-                  Valid
-                </span>
-                <Button
-                  variant="ghost"
-                  className="h-11 min-w-11"
-                  onClick={() => {
-                    setFile(null);
-                    setStep("file");
-                  }}
-                >
-                  Ganti
-                </Button>
-              </div>
+              <FileSummary
+                file={file}
+                previewUrl={previewUrl}
+                dimensions={imageDimensions}
+                validating={validatingImage}
+                onRemove={() => {
+                  acceptGenerationRef.current += 1;
+                  setValidatingImage(false);
+                  setFile(null);
+                  setPreviewFileUrl(null);
+                  setImageDimensions(null);
+                  setStep("file");
+                }}
+              />
             ) : null}
 
             <p className="text-xs text-muted-foreground">
@@ -675,22 +855,19 @@ export function UploadFlow({
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               {file ? (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 p-3 sm:col-span-2">
-                  <FileText className="size-5 text-muted-foreground" aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{file.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {fileSizeLabel(file)}
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    className="h-11 min-w-11"
-                    onClick={() => setStep("file")}
-                  >
-                    Ganti
-                  </Button>
-                </div>
+                <FileSummary
+                  className="sm:col-span-2"
+                  file={file}
+                  previewUrl={previewUrl}
+                  dimensions={imageDimensions}
+                  validating={validatingImage}
+                  onRemove={() => setStep("file")}
+                />
+              ) : null}
+              {versionMode && isMediaSelection ? (
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  {METADATA_MEDIA_NOTE}
+                </p>
               ) : null}
 
               {!versionMode ? (
@@ -714,6 +891,11 @@ export function UploadFlow({
                       required
                     />
                   </Field>
+                  {isMediaSelection ? (
+                    <p className="text-xs text-muted-foreground sm:col-span-2">
+                      {METADATA_MEDIA_NOTE}
+                    </p>
+                  ) : null}
                   <Field
                     label="Unit pendidikan"
                     required
@@ -964,7 +1146,7 @@ export function UploadFlow({
           <CardContent className="space-y-4">
             <AlertBox tone="warning" title="Cegah unggahan ganda">
               Periksa antrean terlebih dahulu. Jika job{" "}
-              {logicalUploadRef.current?.key.slice(0, 8) ?? "unggahan"} sudah
+              {logicalKey ? logicalKey.slice(0, 8) : "unggahan"} sudah
               ada, gunakan job itu. Coba lagi hanya bila tidak ditemukan.
             </AlertBox>
             <p className="text-sm text-muted-foreground" role="status">
@@ -985,7 +1167,7 @@ export function UploadFlow({
               <div className="min-w-0">
                 <dt className="text-xs text-muted-foreground">ID percobaan</dt>
                 <dd className="truncate font-mono text-xs">
-                  {logicalUploadRef.current?.key ?? "—"}
+                  {logicalKey ?? "—"}
                 </dd>
               </div>
             </dl>
@@ -1081,6 +1263,36 @@ export function UploadFlow({
         </Card>
       ) : null}
 
+      {step === "processing" && processing ? (
+        <ProcessingState
+          phase={processing.phase}
+          ocrPageTimeoutSeconds={Math.round(policy.ocr_page_timeout_ms / 1000)}
+        />
+      ) : null}
+
+      {step === "failed" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Unggah gagal</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {failedError ? (
+              <FailureRecovery
+                code={failedCode}
+                title={knownFailureCopy(failedCode)?.title ?? "Unggah gagal"}
+                message={knowledgeErrorCopy(failedError)}
+                onReplace={resetForNewLogicalUpload}
+              />
+            ) : (
+              <FailureRecovery
+                code={failedCode}
+                onReplace={resetForNewLogicalUpload}
+              />
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       {step === "success" && result ? (
         <Card>
           <CardContent className="space-y-4 pt-5">
@@ -1093,7 +1305,8 @@ export function UploadFlow({
               Unggah selesai
             </h2>
             <AlertBox tone="success" title="Berkas diterima dengan aman">
-              Berkas dan metadata sudah diterima; workflow sudah masuk Diproses.
+              Berkas diterima. Versi {result.version.version_number} sedang
+              diproses. Anda akan meninjau teksnya sebelum publikasi.
               {replayed
                 ? " Permintaan ini adalah pemutaran ulang respons tersimpan."
                 : ""}
@@ -1123,7 +1336,7 @@ export function UploadFlow({
               <div>
                 <dt className="text-xs text-muted-foreground">ID unggahan</dt>
                 <dd className="truncate font-mono text-xs">
-                  {logicalUploadRef.current?.key ?? result.document.id}
+                  {logicalKey ?? result.document.id}
                 </dd>
               </div>
             </dl>
@@ -1131,10 +1344,26 @@ export function UploadFlow({
               Anda dapat menutup halaman ini. Pemrosesan berjalan di server.
             </p>
             <div className="flex flex-wrap gap-2">
+              {result.version.status === "pending_review" ? (
+                <Link
+                  href={`/knowledge/${result.document.id}/versions/${result.version.id}`}
+                  className={cn(
+                    buttonVariants({ variant: "default" }),
+                    "h-11 min-w-11",
+                  )}
+                >
+                  Tinjau versi
+                </Link>
+              ) : null}
               <Link
                 href={`/knowledge/${result.document.id}`}
                 className={cn(
-                  buttonVariants({ variant: "default" }),
+                  buttonVariants({
+                    variant:
+                      result.version.status === "pending_review"
+                        ? "outline"
+                        : "default",
+                  }),
                   "h-11 min-w-11",
                 )}
               >

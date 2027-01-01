@@ -20,6 +20,7 @@ const KNOWLEDGE_OPS = [
   'POST /api/v1/knowledge/documents/{id}/versions/{version_id}/publish',
   'POST /api/v1/knowledge/documents/{id}/versions/{version_id}/reprocess',
   'GET /api/v1/knowledge/documents/{id}/versions/{version_id}/source',
+  'GET /api/v1/knowledge/documents/{id}/versions/{version_id}/preview',
   'POST /api/v1/knowledge/documents/{id}/archive',
 ];
 

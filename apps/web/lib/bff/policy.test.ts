@@ -49,10 +49,14 @@ const OPERATIONS: Array<{ method: string; path: string }> = [
     method: "GET",
     path: `/api/v1/knowledge/documents/${document}/versions/${version}/source`,
   },
+  {
+    method: "GET",
+    path: `/api/v1/knowledge/documents/${document}/versions/${version}/preview`,
+  },
   { method: "POST", path: `/api/v1/knowledge/documents/${document}/archive` },
 ];
 
-test("BFF allowlist covers exactly the 15 knowledge operations", () => {
+test("BFF allowlist covers exactly the 16 knowledge operations", () => {
   for (const operation of OPERATIONS) {
     assert.equal(
       isAllowedBFFRoute(operation.method, operation.path),
@@ -77,6 +81,13 @@ test("BFF allowlist rejects wrong methods, bad IDs, and broad prefixes", () => {
     ["GET", "/api/v1/knowledge/intake-requests/bad key"],
     ["GET", `/api/v1/knowledge/intake-requests/${"a".repeat(129)}`],
     ["GET", `/api/v1/knowledge/documents/${document}/versions/${version}/source/extra`],
+    ["POST", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`],
+    ["PUT", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`],
+    ["DELETE", `/api/v1/knowledge/documents/${document}/versions/${version}/preview`],
+    ["GET", `/api/v1/knowledge/documents/${document}/versions/${version}/preview/extra`],
+    ["GET", `/api/v1/knowledge/documents/not-a-uuid/versions/${version}/preview`],
+    ["GET", `/api/v1/knowledge/documents/${document}/versions/not-a-uuid/preview`],
+    ["GET", "/api/v1/knowledge/preview"],
     ["GET", "/internal/v1/knowledge/search"],
   ] as const;
   for (const [method, path] of rejected) {
@@ -105,6 +116,13 @@ test("BFF route kinds select the approved transport rules", () => {
     "source",
   );
   assert.equal(
+    bffRouteKind(
+      "GET",
+      `/api/v1/knowledge/documents/${document}/versions/${version}/preview`,
+    ),
+    "preview",
+  );
+  assert.equal(
     bffRouteKind("GET", "/api/v1/knowledge/intake-requests/key-1"),
     "lookup",
   );
@@ -120,6 +138,7 @@ test("knowledge body caps are exact and absent elsewhere", () => {
   assert.equal(isKnowledgeBodyCapped("extraction"), 12_582_912);
   assert.equal(isKnowledgeBodyCapped("plain"), null);
   assert.equal(isKnowledgeBodyCapped("source"), null);
+  assert.equal(isKnowledgeBodyCapped("preview"), null);
   assert.equal(isKnowledgeBodyCapped("lookup"), null);
 });
 

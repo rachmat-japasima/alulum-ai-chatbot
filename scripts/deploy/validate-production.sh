@@ -69,9 +69,12 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/backup/tar-inventory.py" \
   "$ROOT/scripts/backup/r2-s3.py" "$ROOT/scripts/backup/fake-r2-server.py" \
   "$ROOT/scripts/backup/test-r2-s3-signature.py" \
-  "$ROOT/deployments/production/email-relay/relay.py" \
-  "$ROOT/deployments/production/email-relay/Dockerfile" \
-  "$ROOT/deployments/production/email-relay/test_relay.py" \
+   "$ROOT/deployments/production/email-relay/relay.py" \
+   "$ROOT/deployments/production/email-relay/Dockerfile" \
+   "$ROOT/deployments/production/email-relay/test_relay.py" \
+   "$ROOT/services/api/Dockerfile.ocr" \
+   "$ROOT/scripts/local/fake-ocr.mjs" \
+   "$ROOT/scripts/local/fake-ocr-selftest.mjs" \
   "$OBS_DIR/prometheus.yml" "$OBS_DIR/alerts.yml" "$OBS_DIR/blackbox.yml.tmpl" \
   "$OBS_DIR/alertmanager.yml.tmpl" "$OBS_DIR/render-template.sh" \
   "$ROOT/scripts/observability/backup-failure-hook.sh" \
@@ -124,6 +127,7 @@ WEB_IMAGE=dummy.invalid/web@sha256:$DUMMY_DIGEST
 WEB_TOOLS_IMAGE=dummy.invalid/web-tools@sha256:$DUMMY_DIGEST
 AGENT_RUNTIME_IMAGE=dummy.invalid/agent-runtime@sha256:$DUMMY_DIGEST
 EMAIL_RELAY_IMAGE=dummy.invalid/email-relay@sha256:$DUMMY_DIGEST
+OCR_WORKER_IMAGE=dummy.invalid/ocr-worker@sha256:$DUMMY_DIGEST
 POSTGRES_USER=dummy
 POSTGRES_DB=dummy
 POSTGRES_PASSWORD=dummy
@@ -150,6 +154,14 @@ VOYAGE_API_KEY=dummy-voyage-key
 VOYAGE_API_BASE_URL=https://voyage.dummy.invalid/v1
 NEURALWATT_API_KEY=dummy-neuralwatt-key
 NEURALWATT_API_BASE_URL=https://neuralwatt.dummy.invalid/v1
+KNOWLEDGE_OCR_ENABLED=false
+KNOWLEDGE_OCR_PROVIDER=deepseek
+KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com
+KNOWLEDGE_OCR_API_KEY=
+KNOWLEDGE_OCR_PAGE_TIMEOUT=30s
+KNOWLEDGE_OCR_JOB_TIMEOUT=10m
+KNOWLEDGE_OCR_CONCURRENCY=4
+KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608
 KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
@@ -278,7 +290,72 @@ chmod 600 "$EMBEDDING_BLANK_ENABLED"
 if ( validate_embedding_env "$EMBEDDING_BLANK_ENABLED" ) >/dev/null 2>&1; then
   fail "embedding activation with blank VOYAGE_API_BASE_URL was accepted"
 fi
-rm -f "$EMBEDDING_BLANK_ENABLED"
+ rm -f "$EMBEDDING_BLANK_ENABLED"
+
+# Gate 3A OCR env contract: default false accepts omitted/blank key and default
+# base URL; activation requires a non-placeholder key, only approved provider/
+# base host, and bounded tunables. No provider value is printed on failure.
+OCR_ENABLED_ENV="$TMP/ocr-enabled.env"
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_API_KEY)=' "$ENV_FILE" > "$OCR_ENABLED_ENV"
+cat >> "$OCR_ENABLED_ENV" <<'EOF'
+KNOWLEDGE_OCR_ENABLED=true
+KNOWLEDGE_OCR_API_KEY=dummy-deepseek-key
+EOF
+chmod 600 "$OCR_ENABLED_ENV"
+( validate_base_env "$OCR_ENABLED_ENV" ) >/dev/null \
+  || fail "explicit OCR activation env was rejected"
+
+OCR_DEFAULT_ENV="$TMP/ocr-default.env"
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_PROVIDER|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_PAGE_TIMEOUT|KNOWLEDGE_OCR_JOB_TIMEOUT|KNOWLEDGE_OCR_CONCURRENCY|KNOWLEDGE_OCR_MAX_RESPONSE_BYTES)=' \
+  "$ENV_FILE" > "$OCR_DEFAULT_ENV"
+chmod 600 "$OCR_DEFAULT_ENV"
+( validate_base_env "$OCR_DEFAULT_ENV" ) >/dev/null \
+  || fail "OCR default-disabled env with omitted values was rejected"
+
+check_bad_ocr_env() {
+  local name="$1" base="$2" key="$3" value="$4"
+  local bad_file="$TMP/bad-ocr-${name}.env" bad_out="$TMP/bad-ocr-${name}.out"
+  grep -Ev "^${key}=" "$base" > "$bad_file"
+  if [ -n "$value" ]; then
+    printf '%s=%s\n' "$key" "$value" >> "$bad_file"
+  fi
+  chmod 600 "$bad_file"
+  set +e
+  ( validate_ocr_env "$bad_file" ) >"$bad_out" 2>&1
+  local bad_status=$?
+  set -e
+  if [ "$bad_status" -eq 0 ]; then
+    fail "invalid OCR configuration accepted: $name"
+  fi
+  if grep -Eq 'dummy-deepseek|secret|__OWNER_' "$bad_out"; then
+    fail "OCR validation output leaked provider values: $name"
+  fi
+}
+check_bad_ocr_env invalid_flag "$ENV_FILE" KNOWLEDGE_OCR_ENABLED sometimes
+check_bad_ocr_env missing_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY ""
+check_bad_ocr_env placeholder_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY __OWNER_KNOWLEDGE_OCR_API_KEY__
+check_bad_ocr_env quoted_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY '"dummy-deepseek-key"'
+check_bad_ocr_env whitespace_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY 'bad key'
+check_bad_ocr_env bad_provider "$ENV_FILE" KNOWLEDGE_OCR_PROVIDER openai
+check_bad_ocr_env http_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL http://api.deepseek.com
+check_bad_ocr_env other_host "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.example.test
+check_bad_ocr_env path_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.deepseek.com/v1
+check_bad_ocr_env query_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL 'https://api.deepseek.com?x=1'
+check_bad_ocr_env credentials_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://user:pass@api.deepseek.com
+check_bad_ocr_env page_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_PAGE_TIMEOUT 60s
+check_bad_ocr_env job_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_JOB_TIMEOUT 60m
+check_bad_ocr_env concurrency_high "$ENV_FILE" KNOWLEDGE_OCR_CONCURRENCY 9
+check_bad_ocr_env response_bytes_high "$ENV_FILE" KNOWLEDGE_OCR_MAX_RESPONSE_BYTES 9000000
+OCR_BLANK_ENV="$TMP/ocr-blank.env"
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY)=' "$ENV_FILE" > "$OCR_BLANK_ENV"
+cat >> "$OCR_BLANK_ENV" <<'EOF'
+KNOWLEDGE_OCR_ENABLED=false
+KNOWLEDGE_OCR_BASE_URL=
+KNOWLEDGE_OCR_API_KEY=
+EOF
+chmod 600 "$OCR_BLANK_ENV"
+( validate_base_env "$OCR_BLANK_ENV" ) >/dev/null \
+  || fail "OCR-disabled explicit blank key/base values were rejected"
 
 # Legacy WAHA preservation contract: required non-secret hostname distinct from
 # PRODUCTION_HOSTNAME, plus a non-secret container name with default `waha`.
@@ -337,6 +414,22 @@ chmod 600 "$DEFAULT_LEGACY_ENV"
   || fail "LEGACY_WAHA_CONTAINER default waha was rejected"
 rm -f "$DEFAULT_LEGACY_ENV"
 
+ # OCR production wiring docs and metadata-only observability documentation.
+for doc in "$ROOT/deployments/production/README.md" "$ROOT/deployments/production/RELEASE-ACCEPTANCE.md"; do
+  for required in 'Poppler' 'OCR_WORKER_IMAGE' 'knowledge-ocr-worker' 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY'; do
+    grep -Fq -- "$required" "$doc" || fail "$doc is missing OCR production wiring contract: $required"
+  done
+done
+for doc in "$ROOT/deployments/production/OBSERVABILITY.md" "$ROOT/docs/16-monitoring.md"; do
+  for required in 'knowledge_ocr_worker_metrics' 'alulum_knowledge_ocr_queue_age_seconds' 'AlulumKnowledgeOcrJobFailures' 'AlulumKnowledgeOcrProviderErrors' 'alulum_knowledge_ocr_enabled' 'AlulumKnowledgeOcrWorkerTargetDown'; do
+    grep -Fq -- "$required" "$doc" || fail "$doc is missing OCR metadata-only observability contract: $required"
+  done
+done
+for required in 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY' 'knowledge-ocr-worker' 'Poppler' 'Gate 6'; do
+  grep -Fq -- "$required" "$ROOT/docs/06-knowledge-rag.md" \
+    || fail "docs/06-knowledge-rag.md is missing OCR infrastructure contract: $required"
+done
+
 # Every required placeholder must remain documented in the example file.
 required_names=(
   PRODUCTION_PROJECT PRODUCTION_HOSTNAME WAHA_LEGACY_HOSTNAME
@@ -356,8 +449,12 @@ required_names=(
   KNOWLEDGE_STORAGE_DRIVER KNOWLEDGE_R2_ENDPOINT KNOWLEDGE_R2_BUCKET \
   KNOWLEDGE_R2_PREFIX KNOWLEDGE_R2_REGION KNOWLEDGE_R2_ACCESS_KEY_ID \
   KNOWLEDGE_R2_SECRET_ACCESS_KEY \
-  KNOWLEDGE_EMBEDDING_ENABLED VOYAGE_API_KEY VOYAGE_API_BASE_URL \
-  NEURALWATT_API_KEY NEURALWATT_API_BASE_URL
+   KNOWLEDGE_EMBEDDING_ENABLED VOYAGE_API_KEY VOYAGE_API_BASE_URL \
+  NEURALWATT_API_KEY NEURALWATT_API_BASE_URL \
+  OCR_WORKER_IMAGE KNOWLEDGE_OCR_ENABLED KNOWLEDGE_OCR_PROVIDER \
+  KNOWLEDGE_OCR_BASE_URL KNOWLEDGE_OCR_API_KEY KNOWLEDGE_OCR_PAGE_TIMEOUT \
+  KNOWLEDGE_OCR_JOB_TIMEOUT KNOWLEDGE_OCR_CONCURRENCY \
+  KNOWLEDGE_OCR_MAX_RESPONSE_BYTES
 )
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
@@ -586,6 +683,13 @@ docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --profile bootstrap --pr
   --env-file "$R2_ENV_FILE" config --quiet >/dev/null
 RENDERED_EMBEDDING_ENABLED="$TMP/compose-embedding-enabled.json"
 docker compose -f "$COMPOSE_FILE" --env-file "$EMBEDDING_ENABLED_ENV" config --format json > "$RENDERED_EMBEDDING_ENABLED"
+RENDERED_OCR="$TMP/compose-ocr.json"
+docker compose -f "$COMPOSE_FILE" --profile ocr --env-file "$ENV_FILE" config --format json > "$RENDERED_OCR"
+RENDERED_OCR_R2="$TMP/compose-ocr-r2.json"
+docker compose -f "$COMPOSE_FILE" -f "$R2_COMPOSE_FILE" --profile ocr --env-file "$R2_ENV_FILE" config --format json > "$RENDERED_OCR_R2"
+RENDERED_OCR_ENABLED="$TMP/compose-ocr-enabled.json"
+docker compose -f "$COMPOSE_FILE" --profile ocr --env-file "$OCR_ENABLED_ENV" config --format json > "$RENDERED_OCR_ENABLED"
+
 RENDERED_EMBEDDING_DEFAULT="$TMP/compose-embedding-default.json"
 docker compose -f "$COMPOSE_FILE" --env-file "$EMBEDDING_DEFAULT_ENV" config --format json > "$RENDERED_EMBEDDING_DEFAULT"
 jq -e '
@@ -657,6 +761,56 @@ if jq -e '
 ' "$RENDERED" >/dev/null; then
   fail "textfile bind target must not be nested under the read-only /host mount"
 fi
+
+# OCR worker shape contract (rendered with the opt-in `ocr` profile). Flag-off
+# default renders keep this service out of the default service set; activation
+# requires this profile contract plus OCR_WORKER_IMAGE.
+ocr_profile_jq() {
+  local rendered="$1" driver="$2"
+  jq -e --arg driver "$driver" '
+    (.services["knowledge-ocr-worker"] != null) and
+    (.services["knowledge-ocr-worker"].profiles == ["ocr"]) and
+    (.services["knowledge-ocr-worker"].image | startswith("dummy.invalid/ocr-worker@sha256:")) and
+    (.services["knowledge-ocr-worker"].entrypoint == ["/app/knowledge-ocr-worker"]) and
+    (.services["knowledge-ocr-worker"].read_only == true) and
+    (.services["knowledge-ocr-worker"].cap_drop == ["ALL"]) and
+    (.services["knowledge-ocr-worker"].security_opt == ["no-new-privileges:true"]) and
+    ((.services["knowledge-ocr-worker"].tmpfs | join(" ")) | contains("noexec") and contains("nosuid") and contains("nodev")) and
+    (.services["knowledge-ocr-worker"].environment.APP_ENV == "production") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "false") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PROVIDER == "deepseek") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.deepseek.com") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "30s") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "10m") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_CONCURRENCY == "4") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MAX_RESPONSE_BYTES == "8388608") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_OWNER == "production-knowledge-ocr-worker") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_LEASE == "60s") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "40s") and
+    (.services["knowledge-ocr-worker"].environment.METRICS_ADDR == ":9090") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_STORAGE_DRIVER == $driver) and
+    (.services["knowledge-ocr-worker"].environment | has("REDIS_URL") | not) and
+    (.services["knowledge-ocr-worker"].networks | keys | sort) == ["backend","egress"] and
+    (.services["knowledge-ocr-worker"].ports == null) and
+    (.services["knowledge-ocr-worker"].healthcheck.test == ["CMD", "/app/knowledge-ocr-worker", "healthcheck"]) and
+    (.services["knowledge-ocr-worker"].healthcheck.timeout == "10s") and
+    (.services["knowledge-ocr-worker"].stop_grace_period == "40s") and
+    (if $driver == "fs" then
+      ([.services["knowledge-ocr-worker"].volumes[] | select(.target == "/var/lib/alulum/knowledge" and .source == "knowledgedata")] | length) == 1
+     else
+      (((.services["knowledge-ocr-worker"].volumes // []) | length) == 0) and
+      (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_R2_ENDPOINT == "https://r2.dummy.invalid")
+     end) and
+    (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY")) | .key] | sort) == ["knowledge-ocr-worker"] and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_BASE_URL")) | .key] | sort) == ["knowledge-ocr-worker"] and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_PROVIDER")) | .key] | sort) == ["knowledge-ocr-worker"] and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED")) | .key] | sort) == ["api","knowledge-ocr-worker"] and
+    (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
+    (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not)
+  ' "$rendered" >/dev/null
+}
 
 # Renders the production Compose shape contract. Exits non-zero when the
 # rendered config violates any invariant; negative-case tests call this
@@ -739,6 +893,12 @@ compose_shape_jq() {
   (.services.api.environment.NEURALWATT_API_KEY == "dummy-neuralwatt-key") and
   (.services.api.environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
   (.services.api.environment | has("KNOWLEDGE_VERIFIER_ENABLED") | not) and
+  (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
+  (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
+  (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
+  (.services.api.environment | has("KNOWLEDGE_OCR_PROVIDER") | not) and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY") or has("KNOWLEDGE_OCR_BASE_URL") or has("KNOWLEDGE_OCR_PROVIDER")) | .key] | length) == 0 and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED")) | .key] | sort) == ["api"] and
   (.services.api.environment | has("WAHA_API_KEY") | not) and
   (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
   (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
@@ -896,6 +1056,39 @@ assert_compose_shape "$RENDERED" fs "$FS_VOLUMES" \
   "rendered production Compose shape assertions failed"
 assert_compose_shape "$RENDERED_R2" r2 "$R2_VOLUMES" \
   "rendered R2 production Compose shape assertions failed"
+ocr_profile_jq "$RENDERED_OCR" fs || fail "rendered OCR profile (fs) shape assertions failed"
+ocr_profile_jq "$RENDERED_OCR_R2" r2 || fail "rendered OCR profile (R2) shape assertions failed"
+
+jq -e '
+  (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "true") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "true") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "dummy-deepseek-key") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.deepseek.com") and
+  (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
+  (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not)
+' "$RENDERED_OCR_ENABLED" >/dev/null \
+  || fail "explicit OCR activation render did not map flag to API/OCR worker and key/base to OCR worker only"
+
+check_bad_ocr_profile_case() {
+  local name="$1" expr="$2" bad="$TMP/bad-ocr-profile-${name}.json"
+  jq "$expr" "$RENDERED_OCR" > "$bad"
+  if ocr_profile_jq "$bad" fs; then
+    fail "invalid OCR profile shape accepted: $name"
+  fi
+}
+check_bad_ocr_profile_case "profile removed" 'del(.services["knowledge-ocr-worker"].profiles)'
+check_bad_ocr_profile_case "image falls back to API" '.services["knowledge-ocr-worker"].image = .services.api.image'
+check_bad_ocr_profile_case "read_only disabled" '.services["knowledge-ocr-worker"].read_only = false'
+check_bad_ocr_profile_case "cap_drop missing" 'del(.services["knowledge-ocr-worker"].cap_drop)'
+check_bad_ocr_profile_case "security_opt missing" '.services["knowledge-ocr-worker"].security_opt = []'
+check_bad_ocr_profile_case "tmpfs options weakened" '.services["knowledge-ocr-worker"].tmpfs = []'
+check_bad_ocr_profile_case "flag default true" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED = "true"'
+check_bad_ocr_profile_case "key leaked to API" '.services.api.environment.KNOWLEDGE_OCR_API_KEY = "dummy-deepseek-key"'
+check_bad_ocr_profile_case "base URL leaked to web" '.services.web.environment.KNOWLEDGE_OCR_BASE_URL = "https://api.deepseek.com"'
+check_bad_ocr_profile_case "egress removed" 'del(.services["knowledge-ocr-worker"].networks.egress)'
+check_bad_ocr_profile_case "backend removed" 'del(.services["knowledge-ocr-worker"].networks.backend)'
+check_bad_ocr_profile_case "shutdown timeout weakened" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT = "10s"'
+check_bad_ocr_profile_case "fs volume removed" '.services["knowledge-ocr-worker"].volumes = []'
 
 # Network shape negative cases: api and knowledge-worker must keep backend for
 # internal dependencies and join the non-internal egress bridge for R2; no
@@ -1033,7 +1226,10 @@ for required in \
   'buildx build --push' \
   'deployments/production/docker-compose.r2.yml' \
   'deployments/production/email-relay/Dockerfile' \
-  'EMAIL_RELAY_IMAGE'; do
+  'EMAIL_RELAY_IMAGE' \
+  'services/api/Dockerfile.ocr' \
+  'OCR_WORKER_IMAGE' \
+  'build_and_push OCR_WORKER_IMAGE ocr-worker services/api services/api/Dockerfile.ocr'; do
   grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow is missing: $required"
 done
  if grep -Eq '^  (push|pull_request):' "$RELEASE_WORKFLOW"; then
@@ -1134,7 +1330,8 @@ env ALERT_ONCALL_NAME=owner-oncall-dummy \
  # Validation-only rendered files contain dummy values; the container validator
  # images run unprivileged, so make the temporary read-only mount readable.
  chmod 755 "$OBS_TMP"
- chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml"
+cp "$OBS_DIR/alerts.test.yml" "$OBS_TMP/alerts.test.yml"
+chmod 644 "$OBS_TMP/prometheus.yml" "$OBS_TMP/alerts.yml" "$OBS_TMP/alertmanager.yml" "$OBS_TMP/blackbox.yml" "$OBS_TMP/alerts.test.yml"
  if grep -Eq "__[A-Z0-9_]+__" "$OBS_TMP/prometheus.yml"; then
   fail "rendered Prometheus config still contains placeholders"
 fi
@@ -1151,11 +1348,31 @@ grep -Fq 'credentials: "dummy-go-internal"' <<<"$api_block" || fail "api_metrics
 runtime_block="$(job_block agent_runtime_metrics "$OBS_TMP/prometheus.yml")"
 grep -Fq "authorization:" <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing authorization"
 grep -Fq 'credentials: "dummy-runtime-service"' <<<"$runtime_block" || fail "agent_runtime_metrics scrape missing AGENT_RUNTIME_SERVICE_TOKEN"
-for worker_job in knowledge_worker_metrics embedding_worker_metrics whatsapp_worker_metrics; do
+ for worker_job in knowledge_worker_metrics embedding_worker_metrics knowledge_ocr_worker_metrics whatsapp_worker_metrics; do
   worker_block="$(job_block "$worker_job" "$OBS_TMP/prometheus.yml")"
+  [ -n "$worker_block" ] || fail "$worker_job scrape block is missing"
   if grep -Fq "authorization:" <<<"$worker_block"; then
     fail "$worker_job scrape must remain unauthenticated"
   fi
+done
+grep -Fq -- 'targets:' <<<"$(job_block knowledge_ocr_worker_metrics "$OBS_TMP/prometheus.yml")" \
+  || fail "knowledge_ocr_worker_metrics scrape target is missing"
+grep -Fq -- 'knowledge-ocr-worker:9090' <<<"$(job_block knowledge_ocr_worker_metrics "$OBS_TMP/prometheus.yml")" \
+  || fail "knowledge_ocr_worker_metrics scrape must target knowledge-ocr-worker:9090"
+for required in \
+  'alert: AlulumKnowledgeOcrWorkerTargetDown' \
+  'up{job="knowledge_ocr_worker_metrics"} == 0 and on() alulum_knowledge_ocr_enabled == 1' \
+  'alert: AlulumKnowledgeOcrWorkerLoopStalled' \
+  'worker="knowledge-ocr-worker"' \
+  'alert: AlulumKnowledgeOcrQueueAgeHigh' \
+  'alulum_knowledge_ocr_queue_age_seconds > 600' \
+  'alert: AlulumKnowledgeOcrJobFailures' \
+  'alulum_knowledge_ocr_jobs_total{result="failed"}' \
+  'alert: AlulumKnowledgeOcrProviderErrors' \
+  'alulum_knowledge_ocr_requests_total' \
+  'metadata-only'; do
+  grep -Fq -- "$required" "$OBS_DIR/alerts.yml" \
+    || fail "OCR metadata-only alert/observability contract missing: $required"
 done
 if ! prom_output="$(docker run --rm --network none \
    -v "$OBS_TMP:/etc/prometheus:ro" --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
@@ -1167,6 +1384,11 @@ if ! prom_output="$(docker run --rm --network none \
    --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
    check rules /etc/prometheus/alerts.yml >/dev/null 2>&1; then
   fail "Prometheus alert rules validation failed"
+fi
+ if ! docker run --rm --network none -v "$OBS_TMP:/etc/prometheus:ro" \
+   --entrypoint /bin/promtool "$PROM_VALIDATOR_IMAGE" \
+   test rules /etc/prometheus/alerts.test.yml >/dev/null 2>&1; then
+  fail "Prometheus alert rule tests failed"
 fi
  if ! docker run --rm --network none -v "$OBS_TMP:/config:ro" \
    --entrypoint /bin/amtool "$ALERTMANAGER_VALIDATOR_IMAGE" \
@@ -1273,6 +1495,7 @@ done
  echo "PASS: observability services are internal backend-only except alertmanager/blackbox-exporter egress, digest-pinned, log-rotated, and expose no host ports"
  echo "PASS: Prometheus config/rules, Alertmanager config, and blackbox exporter config validated with dummy values"
  echo "PASS: Prometheus API/ADK scrapes use bearer auth from rendered secrets; worker scrapes stay unauthenticated"
+ echo "PASS: OCR worker image/profile/env/network/security and metadata-only scrape/alerts validated; negative OCR profile cases rejected"
  echo "PASS: WS6 dead-letter current count/age/24h alerts and runbook CLI contract validated"
  echo "PASS: R2 knowledge storage contract validated (r2 required fields; fs fallback; IPv4 bucket rejected; partial/invalid rejected without value leakage; knowledgedata absent in r2 config)"
  echo "PASS: R2 backup env/scripts contract files present; legacy local-archive/rsync keys absent"

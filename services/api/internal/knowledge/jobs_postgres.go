@@ -22,6 +22,7 @@ func (r *PostgresIntakeRepository) ClaimJobs(ctx context.Context, input ClaimJob
 		VersionID         uuid.UUID
 		DocumentID        uuid.UUID
 		UnitID            uuid.UUID
+		Kind              string
 		ObjectKey         string
 		Filename          string
 		MIMEType          string
@@ -38,7 +39,7 @@ func (r *PostgresIntakeRepository) ClaimJobs(ctx context.Context, input ClaimJob
 			FROM knowledge_ingestion_jobs AS jobs
 			JOIN knowledge_document_versions AS versions ON versions.id = jobs.version_id
 			JOIN knowledge_documents AS documents ON documents.id = versions.document_id
-			WHERE jobs.job_kind = 'extract'
+			WHERE jobs.job_kind = ?
 			  AND (jobs.state = 'queued' OR (jobs.state = 'leased' AND jobs.lease_expires_at <= ?))
 			  AND jobs.available_at <= ? AND jobs.attempts < jobs.max_attempts
 			  AND versions.status = 'processing' AND documents.archived_at IS NULL
@@ -53,20 +54,21 @@ func (r *PostgresIntakeRepository) ClaimJobs(ctx context.Context, input ClaimJob
 			RETURNING jobs.*
 		)
 		SELECT claimed.id AS job_id, versions.id AS version_id, documents.id AS document_id,
-			documents.education_unit_id AS unit_id, versions.source_object_key AS object_key,
+			documents.education_unit_id AS unit_id, claimed.job_kind AS kind,
+			versions.source_object_key AS object_key,
 			versions.original_filename AS filename, versions.mime_type, versions.size_bytes,
 			claimed.attempts, claimed.max_attempts, claimed.fencing_generation,
 			claimed.lease_owner, claimed.lease_expires_at
 		FROM claimed
 		JOIN knowledge_document_versions AS versions ON versions.id = claimed.version_id
 		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
-		ORDER BY claimed.available_at, claimed.id`, now, now, input.Limit, input.LeaseOwner, expires).Scan(&rows).Error
+		ORDER BY claimed.available_at, claimed.id`, jobKindOrDefault(input.Kind), now, now, input.Limit, input.LeaseOwner, expires).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("claim knowledge ingestion jobs: %w", err)
 	}
 	leases := make([]JobLease, 0, len(rows))
 	for _, row := range rows {
-		leases = append(leases, JobLease{JobID: row.JobID, VersionID: row.VersionID, DocumentID: row.DocumentID, UnitID: row.UnitID, ObjectKey: row.ObjectKey, Filename: row.Filename, MIMEType: row.MIMEType, SizeBytes: row.SizeBytes, Attempts: row.Attempts, MaxAttempts: row.MaxAttempts, FencingGeneration: row.FencingGeneration, LeaseOwner: row.LeaseOwner, LeaseExpiresAt: row.LeaseExpiresAt})
+		leases = append(leases, JobLease{JobID: row.JobID, VersionID: row.VersionID, DocumentID: row.DocumentID, UnitID: row.UnitID, Kind: row.Kind, ObjectKey: row.ObjectKey, Filename: row.Filename, MIMEType: row.MIMEType, SizeBytes: row.SizeBytes, Attempts: row.Attempts, MaxAttempts: row.MaxAttempts, FencingGeneration: row.FencingGeneration, LeaseOwner: row.LeaseOwner, LeaseExpiresAt: row.LeaseExpiresAt})
 	}
 	return leases, nil
 }
@@ -90,7 +92,7 @@ func (r *PostgresIntakeRepository) CompleteExtraction(ctx context.Context, param
 		if err != nil {
 			return err
 		}
-		metadata := ExtractionMetadata{Extractor: params.Extractor, ExtractorVersion: params.ExtractorVersion, ContentSHA256: params.ContentSHA256, ExtractionCharCount: utf8.RuneCountInString(params.Text), ExtractionByteCount: int64(len(params.Text)), Warnings: params.Warnings}
+		metadata := ExtractionMetadata{Extractor: params.Extractor, ExtractorVersion: params.ExtractorVersion, ContentSHA256: params.ContentSHA256, ExtractionCharCount: utf8.RuneCountInString(params.Text), ExtractionByteCount: int64(len(params.Text)), Warnings: params.Warnings, Media: params.Media, OCR: params.OCR}
 		if len(version.ExtractionMetadata) > 0 {
 			var existing ExtractionMetadata
 			if json.Unmarshal(version.ExtractionMetadata, &existing) == nil {
@@ -154,6 +156,27 @@ func (r *PostgresIntakeRepository) FailExtraction(ctx context.Context, params Fa
 		}
 		return recordKnowledgeAudit(tx, knowledgeAuditParams{Action: "knowledge.extraction.failed", ResourceType: "knowledge_version", ResourceID: job.VersionID, UnitID: job.UnitID, ActorUserID: nil, Request: params.Request, Metadata: map[string]any{"job_id": job.ID, "attempts": job.Attempts, "failure_code": params.FailureCode}})
 	})
+}
+
+func (r *PostgresIntakeRepository) RenewLease(ctx context.Context, input RenewLeaseInput) (time.Time, error) {
+	var expires time.Time
+	err := r.db.WithContext(ctx).Raw(`
+		UPDATE knowledge_ingestion_jobs AS jobs
+		SET lease_expires_at = ?
+		FROM knowledge_document_versions AS versions
+		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
+		WHERE jobs.id = ? AND jobs.version_id = versions.id
+		  AND jobs.state = 'leased' AND jobs.lease_owner = ? AND jobs.fencing_generation = ?
+		  AND versions.status = 'processing' AND documents.archived_at IS NULL
+		RETURNING jobs.lease_expires_at`,
+		time.Now().UTC().Add(input.LeaseFor), input.JobID, input.LeaseOwner, input.FencingGeneration).Scan(&expires).Error
+	if err != nil {
+		return time.Time{}, fmt.Errorf("renew knowledge job lease: %w", err)
+	}
+	if expires.IsZero() {
+		return time.Time{}, leaseLost(nil)
+	}
+	return expires, nil
 }
 
 func (r *PostgresIntakeRepository) ReleaseExtraction(ctx context.Context, params ReleaseExtractionParams) error {
@@ -227,4 +250,34 @@ func lockClaimedJob(tx *gorm.DB, jobID uuid.UUID, owner string, generation int64
 
 func leaseLost(cause error) error {
 	return domainError("REVISION_CONFLICT", "The worker lease is no longer current.", map[string]any{"reason": "fencing_generation_changed"}, cause)
+}
+
+// SampleOCRQueue returns the aggregate depth and oldest age of claimable OCR
+// jobs. It selects no identifiers or content.
+func (r *PostgresIntakeRepository) SampleOCRQueue(ctx context.Context, now time.Time) (OCRQueueState, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var row struct {
+		Depth  int
+		Oldest *time.Time
+	}
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT COUNT(*) AS depth, MIN(jobs.created_at) AS oldest
+		FROM knowledge_ingestion_jobs AS jobs
+		JOIN knowledge_document_versions AS versions ON versions.id = jobs.version_id
+		JOIN knowledge_documents AS documents ON documents.id = versions.document_id
+		WHERE jobs.job_kind = ? AND jobs.state = 'queued' AND jobs.available_at <= ?
+		  AND versions.status = 'processing' AND documents.archived_at IS NULL`,
+		JobKindOCR, now).Scan(&row).Error
+	if err != nil {
+		return OCRQueueState{}, fmt.Errorf("sample knowledge ocr queue: %w", err)
+	}
+	state := OCRQueueState{Depth: row.Depth}
+	if row.Oldest != nil {
+		if age := now.Sub(*row.Oldest); age > 0 {
+			state.MaxAge = age
+		}
+	}
+	return state, nil
 }

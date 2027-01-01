@@ -124,7 +124,7 @@ Files under `deployments/production/observability/`:
 
 - `prometheus.yml` — scrape jobs (`api_metrics`, `agent_runtime_metrics`,
   `knowledge_worker_metrics`, `embedding_worker_metrics`,
-  `whatsapp_worker_metrics`, `node_exporter`, `blackbox_exporter`,
+  `knowledge_ocr_worker_metrics`, `whatsapp_worker_metrics`, `node_exporter`, `blackbox_exporter`,
   `prometheus`, `alertmanager`), blackbox readiness/TLS probe jobs, rule file
   `/etc/prometheus/alerts.yml`, and `alertmanagers: alertmanager:9093`.
   `api_metrics` and `agent_runtime_metrics` carry bearer `authorization`
@@ -239,7 +239,12 @@ and `alulum_embedding_enabled` (reports the configured
 `KNOWLEDGE_EMBEDDING_ENABLED` flag: default `false` keeps FTS-only retrieval,
 while an owner-approved activation sets `true` with provider credentials only
 on `api` and `knowledge-embedding-worker`; evaluation-live and verifier remain
-disabled in production).
+disabled in production), plus `alulum_knowledge_ocr_enabled` (gauge `0`/`1` from
+`KNOWLEDGE_OCR_ENABLED`, no labels; always emitted by API `/internal/metrics`
+even if the monitoring snapshot is unavailable, mirroring
+`alulum_embedding_enabled`). `alulum_knowledge_ocr_enabled` gates the OCR
+target-down alert across the `api_metrics` and `knowledge_ocr_worker_metrics`
+jobs.
 
 The API monitoring contract is 37 series total: 30 WS6/WS5 series plus the
 seven monitoring-health series `alulum_monitoring_status{status=ok|degraded|partial}`
@@ -289,7 +294,25 @@ Worker `/internal/metrics` (port 9090 via `METRICS_ADDR: ":9090"`) exports
 `alulum_worker_cycles_total`, `alulum_worker_errors_total`, and
 `alulum_worker_last_batch_items` for `knowledge-worker`,
 `knowledge-embedding-worker` (enabled by `KNOWLEDGE_EMBEDDING_ENABLED`; default
-false), `whatsapp-worker-inbound`, and `whatsapp-worker-outbox`.
+false), `knowledge-ocr-worker` (opt-in `ocr` profile; disabled by default),
+`whatsapp-worker-inbound`, and `whatsapp-worker-outbox`.
+
+Knowledge OCR/PDF metadata-only metrics (no document, user, extracted-text, or
+provider-body labels): `alulum_knowledge_ocr_jobs_total{result}`,
+`alulum_knowledge_ocr_job_duration_seconds`,
+`alulum_knowledge_ocr_pages_total{result}`,
+`alulum_knowledge_ocr_requests_total{result}`,
+`alulum_knowledge_ocr_request_duration_seconds`,
+`alulum_knowledge_ocr_billed_pages_total`,
+`alulum_knowledge_ocr_inflight_requests`,
+`alulum_knowledge_ocr_queue_age_seconds`, and
+`alulum_knowledge_ocr_queue_depth`. The `knowledge_ocr_worker_metrics` scrape is
+unauthenticated on backend only; the worker starts only with the opt-in `ocr`
+profile after Gate 6 activation, so its target is absent while
+`KNOWLEDGE_OCR_ENABLED=false`. `AlulumKnowledgeOcrWorkerTargetDown` joins that
+target's `up` state with the API `alulum_knowledge_ocr_enabled` guardrail, so an
+enabled worker that cannot be scraped alerts while a disabled profile stays
+silent.
 
 Correlation uses structured logs with `request_id` and `trace_id` propagated
 from Caddy/Next/Go through queues/ADK/WhatsApp; no external trace exporter or
@@ -311,8 +334,9 @@ defaults unless stated. `for` durations reduce transient noise.
 | API monitoring / PostgreSQL | `AlulumApiMonitoringUnavailable`, `AlulumPostgresUnavailable` | monitoring down `5m`; PostgreSQL down `2m` | warning / critical |
 | ADK internal readiness | `AlulumAgentRuntimeNotReady`, `AlulumAgentRuntimeConfigNotReady`, `AlulumAgentRuntimeEngineNotReady` | gauge `==0` for `2m` | critical / warning / critical |
 | Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_monitoring_up == 1` and `alulum_redis_up == 0` for `5m` (a missing monitoring snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness must stay 200 | warning (never readiness failure) |
-| Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m` | warning / critical / warning |
+| Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m`; OCR enabled guardrail + `knowledge_ocr_worker_metrics` target down for `5m` (`AlulumKnowledgeOcrWorkerTargetDown`) | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
+| Knowledge OCR | `AlulumKnowledgeOcrWorkerTargetDown`, `AlulumKnowledgeOcrWorkerLoopStalled`, `AlulumKnowledgeOcrQueueAgeHigh`, `AlulumKnowledgeOcrJobFailures`, `AlulumKnowledgeOcrProviderErrors` | API guardrail `alulum_knowledge_ocr_enabled == 1` and OCR scrape target down for `5m`; OCR worker last success `>300s` when enabled; queue age `>600s`; failed jobs/provider errors in `15m` | warning / critical / warning; metadata-only labels |
 | Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (primary; does not expire after 24h); 24h-window unresolved dead-letter count (rows updated within last 24h) `>0` for `5m` (secondary warning; requeue removes row immediately); oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
 | Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | unresolved failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
@@ -423,6 +447,27 @@ metric wrapper/hook without changing backup/restore behavior:
 3. Restart only the affected worker through approved Compose operations after
    capturing safe evidence; verify cycles/last-success timestamp advances and
    queue ages return below thresholds. No bulk requeue.
+
+### Knowledge OCR queue and provider alerts
+
+The OCR worker exposes only metadata counters/gauges on `/internal/metrics`
+(`METRICS_ADDR=:9090`), scraped by `knowledge_ocr_worker_metrics`.
+`AlulumKnowledgeOcrWorkerTargetDown` fires when the API guardrail
+`alulum_knowledge_ocr_enabled == 1` and
+`up{job="knowledge_ocr_worker_metrics"} == 0` for 5m, covering an enabled
+worker that is stopped, unhealthy, or otherwise unscrapable. The target is
+intentionally excluded from generic scrape-target rules so a disabled profile
+does not alert; `AlulumKnowledgeOcrWorkerLoopStalled` covers a scrapable worker
+that is enabled but not completing cycles. `AlulumKnowledgeOcrWorkerLoopStalled`
+fires only when `alulum_worker_enabled{worker="knowledge-ocr-worker"} == 1` and
+last success is older than 5m; neither rule fires while
+`KNOWLEDGE_OCR_ENABLED=false` (profile not started). `AlulumKnowledgeOcrQueueAgeHigh` warns when
+`alulum_knowledge_ocr_queue_age_seconds > 600`. `AlulumKnowledgeOcrJobFailures`
+and `AlulumKnowledgeOcrProviderErrors` count safe result labels only
+(`succeeded|failed|cancelled`, `success|timeout|rate_limited|auth|upstream|
+invalid|blocked`) — never document bytes, extracted text, prompts, provider
+responses, or per-user labels. Inspect safe failure codes and queue counts;
+never paste document content into incident notes.
 
 ### Dead-letter triage
 

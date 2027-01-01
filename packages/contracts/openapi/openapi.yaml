@@ -1139,6 +1139,14 @@ paths:
                   extraction_max_limit: 1000000
                   body_read_timeout_ms: 120000
                   max_upload_attempts: 3
+                  ocr_enabled: false
+                  max_image_pixels: 40000000
+                  max_image_side_px: 8192
+                  max_pdf_pages: 50
+                  max_ocr_pages_per_version: 50
+                  ocr_page_timeout_ms: 30000
+                  ocr_job_timeout_ms: 600000
+                  max_ocr_response_bytes: 8388608
                 meta:
                   request_id: req-policy-1
                   trace_id: 0123456789abcdef0123456789abcdef
@@ -1993,6 +2001,104 @@ paths:
           $ref: '#/components/responses/KnowledgeNotFound'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/knowledge/documents/{id}/versions/{version_id}/preview:
+    get:
+      tags:
+        - Knowledge
+      operationId: previewKnowledgeSource
+      summary: Display an authenticated image source preview
+      description: "Requires `knowledge.read` on the document's education unit and\nremains available for archived and unpublished sources, consistent with\n`/source`. Returns the original bytes only for stored image/png,\nimage/jpeg, or image/webp with the canonical stored Content-Type, an\nRFC 6266 inline disposition, exact Content-Length, private/no-store\ncaching, nosniff, sandbox CSP, and same-origin CORP. Range/resume is not\nsupported. Other source formats return 415 PREVIEW_NOT_SUPPORTED as\nJSON; a missing object returns 404 SOURCE_OBJECT_NOT_FOUND; a size\nmismatch returns 503 STORAGE_INTEGRITY_ERROR.\n"
+      parameters:
+        - $ref: '#/components/parameters/KnowledgeDocumentID'
+        - $ref: '#/components/parameters/KnowledgeVersionID'
+      responses:
+        '200':
+          description: Image source bytes
+          headers:
+            Content-Type:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+            Content-Security-Policy:
+              schema:
+                type: string
+            Cross-Origin-Resource-Policy:
+              schema:
+                type: string
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            X-Trace-ID:
+              $ref: '#/components/headers/TraceID'
+          content:
+            image/png:
+              schema:
+                type: string
+                contentEncoding: binary
+            image/jpeg:
+              schema:
+                type: string
+                contentEncoding: binary
+            image/webp:
+              schema:
+                type: string
+                contentEncoding: binary
+        '400':
+          $ref: '#/components/responses/KnowledgeBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/KnowledgeNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          description: Source format has no image preview
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - error
+                properties:
+                  error:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - code
+                      - message
+                      - request_id
+                    properties:
+                      code:
+                        enum:
+                          - PREVIEW_NOT_SUPPORTED
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          supported_mime_types:
+                            type: array
+                            items:
+                              type: string
+                      request_id:
+                        type: string
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -3566,6 +3672,24 @@ components:
         - EXTRACT_TOO_LARGE
         - SOURCE_UNAVAILABLE
         - INTERNAL
+        - PDF_ENCRYPTED
+        - PDF_CORRUPT
+        - PDF_PAGE_LIMIT
+        - PDF_TOOL_FAILED
+        - PDF_RENDER_FAILED
+        - IMAGE_PIXEL_LIMIT
+        - IMAGE_DECODE_ERROR
+        - OCR_DISABLED
+        - OCR_TIMEOUT
+        - OCR_RATE_LIMITED
+        - OCR_UPSTREAM_UNAVAILABLE
+        - OCR_AUTH_FAILED
+        - OCR_CONTENT_BLOCKED
+        - OCR_REQUEST_REJECTED
+        - OCR_RESPONSE_INVALID
+        - OCR_RESPONSE_TOO_LARGE
+        - OCR_TEXT_TRUNCATED
+        - OCR_JOB_TIMEOUT
     KnowledgeIntakeLookupState:
       type:
         - string
@@ -3596,6 +3720,7 @@ components:
         kind:
           enum:
             - extract
+            - ocr
         state:
           enum:
             - queued
@@ -3803,6 +3928,86 @@ components:
         message:
           type: string
           maxLength: 500
+    KnowledgeExtractionMedia:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - format
+        - page_count
+        - width
+        - height
+        - embedded_text_pages
+        - ocr_pages
+        - ocr_empty_pages
+      properties:
+        kind:
+          enum:
+            - image
+            - pdf
+        format:
+          enum:
+            - png
+            - jpg
+            - webp
+            - pdf
+        page_count:
+          type: integer
+          minimum: 1
+          maximum: 50
+        width:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+        height:
+          type:
+            - integer
+            - 'null'
+          minimum: 1
+        embedded_text_pages:
+          type: integer
+          minimum: 0
+          maximum: 50
+        ocr_pages:
+          type: integer
+          minimum: 0
+          maximum: 50
+        ocr_empty_pages:
+          type: integer
+          minimum: 0
+          maximum: 50
+    KnowledgeExtractionOCR:
+      type: object
+      additionalProperties: false
+      required:
+        - provider
+        - purpose
+        - attempts
+        - succeeded_pages
+        - input_tokens
+        - output_tokens
+      properties:
+        provider:
+          enum:
+            - deepseek
+        purpose:
+          enum:
+            - text_recognition
+        attempts:
+          type: integer
+          minimum: 1
+          maximum: 150
+        succeeded_pages:
+          type: integer
+          minimum: 1
+          maximum: 50
+        input_tokens:
+          type: integer
+          minimum: 0
+        output_tokens:
+          type: integer
+          minimum: 0
     KnowledgeExtractionMetadata:
       type: object
       additionalProperties: false
@@ -3826,6 +4031,10 @@ components:
             - docx-v1
             - manual-v1
             - legacy
+            - png-v1
+            - jpg-v1
+            - webp-v1
+            - pdf-v1
         extractor_version:
           type: string
         content_sha256:
@@ -3858,6 +4067,14 @@ components:
           maxLength: 500
         discarded_manual_edit:
           type: boolean
+        media:
+          oneOf:
+            - $ref: '#/components/schemas/KnowledgeExtractionMedia'
+            - type: 'null'
+        ocr:
+          oneOf:
+            - $ref: '#/components/schemas/KnowledgeExtractionOCR'
+            - type: 'null'
     KnowledgeReviewSummary:
       type: object
       additionalProperties: false
@@ -4295,6 +4512,14 @@ components:
         - extraction_max_limit
         - body_read_timeout_ms
         - max_upload_attempts
+        - ocr_enabled
+        - max_image_pixels
+        - max_image_side_px
+        - max_pdf_pages
+        - max_ocr_pages_per_version
+        - ocr_page_timeout_ms
+        - ocr_job_timeout_ms
+        - max_ocr_response_bytes
       properties:
         supported_formats:
           type: array
@@ -4304,6 +4529,11 @@ components:
               - md
               - csv
               - docx
+              - png
+              - jpg
+              - jpeg
+              - webp
+              - pdf
         max_file_bytes:
           type: integer
           minimum: 1
@@ -4332,6 +4562,29 @@ components:
           type: integer
           minimum: 1
           maximum: 3
+        ocr_enabled:
+          type: boolean
+        max_image_pixels:
+          type: integer
+          minimum: 1
+        max_image_side_px:
+          type: integer
+          minimum: 1
+        max_pdf_pages:
+          type: integer
+          minimum: 1
+        max_ocr_pages_per_version:
+          type: integer
+          minimum: 1
+        ocr_page_timeout_ms:
+          type: integer
+          minimum: 1
+        ocr_job_timeout_ms:
+          type: integer
+          minimum: 1
+        max_ocr_response_bytes:
+          type: integer
+          minimum: 1
     CreateKnowledgeIntakeResult:
       type: object
       additionalProperties: false

@@ -349,6 +349,8 @@ jobs:
           node --check scripts/local/fake-waha.mjs
           node --check scripts/local/fake-embedding.mjs
           node --check scripts/local/fake-embedding-selftest.mjs
+          node --check scripts/local/fake-ocr.mjs
+          node --check scripts/local/fake-ocr-selftest.mjs
           grep -Fq 'if [ -f ./cmd/knowledge-embedding-worker/main.go ]' services/api/Dockerfile
           grep -Fq '/out/knowledge-embedding-worker' services/api/Dockerfile
           grep -Fq 'if [ -f ./cmd/knowledge-embed/main.go ]' services/api/Dockerfile
@@ -357,6 +359,43 @@ jobs:
       # local static harness check only; never run embedding acceptance.
       - name: Verify dark embedding harness static contract (Gate 3A parked)
         run: node scripts/local/fake-embedding-selftest.mjs
+      - name: Verify dark OCR local fake-provider static contract
+        run: |
+          set -euo pipefail
+          node scripts/local/fake-ocr-selftest.mjs
+          ALULUM_LOCAL_PROJECT=alulum-local-core docker compose \
+            --project-name alulum-local-core \
+            -f deployments/compose/docker-compose.yml \
+            --profile ocr --env-file .env.local config --format json \
+            | jq -e '
+              . as $root |
+              (.services["knowledge-ocr-worker"] != null) and
+              (.services["knowledge-ocr-worker"].profiles == ["ocr"]) and
+              (.services["knowledge-ocr-worker"].image == "alulum-local-core-ocr-worker:local") and
+              (.services["knowledge-ocr-worker"].build.dockerfile == "Dockerfile.ocr") and
+              (.services["knowledge-ocr-worker"].entrypoint == ["/app/knowledge-ocr-worker"]) and
+              (.services["knowledge-ocr-worker"].environment.APP_ENV == "local") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "false") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "http://127.0.0.1:8091") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "local-test-only-not-a-real-ocr-key") and
+              (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_OWNER == "local-core-knowledge-ocr-worker") and
+              (.services["knowledge-ocr-worker"].network_mode == "service:ocr-harness") and
+              ((.services["knowledge-ocr-worker"].ports // []) | length) == 0 and
+              (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
+              (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
+              (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
+              (.services["ocr-harness"] != null) and
+              (.services["ocr-harness"].profiles == ["ocr"]) and
+              (.services["ocr-harness"].command == ["node", "/scripts/fake-ocr.mjs"]) and
+              ((.services["ocr-harness"].ports // []) | length) == 0 and
+              ((.services["ocr-harness"].expose // []) | map(tostring) | index("8091") != null) and
+              ((.services["ocr-harness"].environment | has("DATABASE_URL")) | not) and
+              ((.services["ocr-harness"].environment | has("REDIS_URL")) | not) and
+              ((.services["ocr-harness"].environment | has("KNOWLEDGE_OCR_API_KEY")) | not) and
+              (["web","knowledge-worker","whatsapp-worker","agent-runtime"] | all(. as $svc |
+                ["KNOWLEDGE_OCR_API_KEY","KNOWLEDGE_OCR_BASE_URL","KNOWLEDGE_OCR_PROVIDER"] | all(. as $key |
+                  (($root.services[$svc].environment | has($key)) | not))))
+            ' >/dev/null
       - name: Verify local env generation, Gate 3A defaults, and WAHA defaults
         run: |
           set -euo pipefail
@@ -397,6 +436,14 @@ jobs:
           grep -q '^NEURALWATT_API_BASE_URL=http://embedding-harness:8090/neuralwatt$' "$tmp/.env.local"
           grep -q '^VOYAGE_API_KEY=$' "$tmp/.env.local"
           grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_ENABLED=false$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_PROVIDER=deepseek$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_API_KEY=local-test-only-not-a-real-ocr-key$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_PAGE_TIMEOUT=30s$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_JOB_TIMEOUT=10m$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_CONCURRENCY=4$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608$' "$tmp/.env.local"
           api_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           webhook_secret="$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")"
           control_token="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"
@@ -407,6 +454,7 @@ jobs:
           [ "$(sha256sum "$tmp/.env.local" | awk '{print $1}')" = "$sha_before" ]
           grep -v '^WAHA_HTTP_TIMEOUT=' "$tmp/.env.local" | grep -v '^WAHA_API_KEY=' | grep -v '^WAHA_CONTROL_TOKEN=' \
             | grep -v '^KNOWLEDGE_EMBEDDING_INTERVAL=' | grep -v '^VOYAGE_API_BASE_URL=' | grep -v '^NEURALWATT_API_BASE_URL=' \
+            | grep -v '^KNOWLEDGE_OCR_' \
             | grep -v '^MONITORING_QUEUE_AGE_WARN_SECONDS=' | grep -v '^MONITORING_WAHA_STALE_SECONDS=' > "$tmp/.env.upgrade"
           printf 'CUSTOM_PRESERVE=keep\nNEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt\nMONITORING_WAHA_STALE_SECONDS=75\n' >> "$tmp/.env.upgrade"
           chmod 644 "$tmp/.env.upgrade"
@@ -422,6 +470,8 @@ jobs:
           grep -q '^NEURALWATT_API_BASE_URL=http://preserved-local-harness:8090/neuralwatt$' "$tmp/.env.local"
           grep -q '^VOYAGE_API_KEY=$' "$tmp/.env.local"
           grep -q '^NEURALWATT_API_KEY=$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_ENABLED=false$' "$tmp/.env.local"
+          grep -q '^KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091$' "$tmp/.env.local"
           [ "$(sed -n 's/^WAHA_WEBHOOK_SECRET=//p' "$tmp/.env.local")" = "$webhook_secret" ]
           upgraded_key="$(sed -n 's/^WAHA_API_KEY=//p' "$tmp/.env.local")"
           upgraded_control="$(sed -n 's/^WAHA_CONTROL_TOKEN=//p' "$tmp/.env.local")"

@@ -7,7 +7,7 @@ import "github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/moni
 // no user identifiers, content, object keys, URLs, error text, or secrets.
 // An unavailable snapshot still returns the full known series so scrapers and
 // alerts can distinguish "zero" from "monitoring/PostgreSQL unreachable".
-func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigured bool) []Sample {
+func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigured, ocrConfigured bool) []Sample {
 	if !available {
 		snapshot = monitoring.Snapshot{}
 	}
@@ -74,6 +74,7 @@ func MonitoringSamples(snapshot monitoring.Snapshot, available, embeddingConfigu
 		// with no provider calls. An accidental 1 is an unparked configuration:
 		// it fires this guardrail and must be reverted.
 		{Name: "alulum_embedding_enabled", Value: boolValue(embeddingConfigured)},
+		{Name: "alulum_knowledge_ocr_enabled", Value: boolValue(ocrConfigured)},
 	}
 }
 

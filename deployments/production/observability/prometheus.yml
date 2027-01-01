@@ -68,6 +68,12 @@ scrape_configs:
       - targets:
           - knowledge-embedding-worker:9090
 
+  - job_name: knowledge_ocr_worker_metrics
+    metrics_path: /internal/metrics
+    static_configs:
+      - targets:
+          - knowledge-ocr-worker:9090
+
   - job_name: whatsapp_worker_metrics
     metrics_path: /internal/metrics
     static_configs:

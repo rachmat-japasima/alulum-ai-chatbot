@@ -22,8 +22,8 @@ evaluation check): live embedding provider calls, live Cloudflare R2/object
 storage checks (production selected R2 knowledge storage with the
 `docker-compose.r2.yml` overlay and a separate private R2 backup bucket/prefix;
 this local-development workflow keeps the filesystem named volume and does not
-need R2 credentials), OCR, notifications, Kubernetes, and production
-infrastructure.
+need R2 credentials), live OCR provider calls, notifications, Kubernetes, and
+production infrastructure.
 
 ## Prerequisites
 
@@ -648,7 +648,7 @@ dark embedding worker and local embedding harness with empty provider keys,
 API/worker/web WAHA env isolation, embedding provider env isolation, no
 deterministic mounts), rendered `docker-compose.waha-test.yml` and
 `docker-compose.waha.yml` shapes, `COMPOSE_PROJECT_NAME=hostile make
-local-project-check` cannot redirect the project, and `make local-reset` without
+`local-project-check` cannot redirect the project, and `make local-reset` without
 `CONFIRM=1` exits non-zero before touching Docker. **Gate 3A embedding/hybrid
 evaluation is owner-parked (e5508): CI must not run `make local-embedding-test`
 or claim a technical PASS/final 62-row result while parked; the old embedding
@@ -669,3 +669,24 @@ project volumes plus synthetic optional volume existed/removed, that only
 project resources were removed, and that non-project
 volumes/containers/networks and every legacy container state are unchanged.
 The job remains part of the required `integration-required` aggregate.
+
+## Media/PDF OCR local fake-provider profile (dark, opt-in)
+
+The local default stack does not start the OCR worker. `knowledge-ocr-worker`
+and `ocr-harness` exist behind the Compose profile `ocr`; their images and
+runtime use `services/api/Dockerfile.ocr` (Poppler) and
+`scripts/local/fake-ocr.mjs` (deterministic fake provider on loopback port
+8091 inside the shared harness network namespace; the worker runs with
+`APP_ENV=local` so its URL policy accepts only that local loopback fake).
+Generated `.env.local` defaults `KNOWLEDGE_OCR_ENABLED=false`,
+`KNOWLEDGE_OCR_BASE_URL=http://127.0.0.1:8091`, and the non-secret local
+placeholder `KNOWLEDGE_OCR_API_KEY`; API receives only the enabled flag. Run
+the profile explicitly with
+`docker compose -f deployments/compose/docker-compose.yml --profile ocr --env-file .env.local up -d knowledge-ocr-worker`
+(depending on `ocr-harness` starts it automatically) only after the integrated
+`services/api/cmd/knowledge-ocr-worker` binary and migration 000017 exist. CI
+runs `node scripts/local/fake-ocr-selftest.mjs` and renders the profile
+statically; it never calls DeepSeek or a live provider.
+Production OCR remains `KNOWLEDGE_OCR_ENABLED=false` until a separate
+owner-approved Gate 6 (terms/retention/privacy/budget), and
+`KNOWLEDGE_OCR_API_KEY` is never committed.

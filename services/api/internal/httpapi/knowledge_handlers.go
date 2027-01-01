@@ -570,6 +570,61 @@ func (h *knowledgeHandlers) reprocessVersion(c *gin.Context) {
 	writeData(c, http.StatusAccepted, result, nil)
 }
 
+// previewSource serves GET .../versions/{version_id}/preview as inline image
+// bytes. It shares Source's auth, unit scope, and archived/unpublished rules.
+func (h *knowledgeHandlers) previewSource(c *gin.Context) {
+	if !h.available(c) {
+		return
+	}
+	documentID, ok := parsePathUUID(c, "id")
+	if !ok {
+		return
+	}
+	versionID, ok := parsePathUUID(c, "version_id")
+	if !ok {
+		return
+	}
+	if h.objects == nil {
+		writeError(c, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE", "Knowledge storage is unavailable.", nil)
+		return
+	}
+	source, err := h.intake.Source(c.Request.Context(), currentPrincipal(c), documentID, versionID)
+	if err != nil {
+		h.failSource(c, err, versionID)
+		return
+	}
+	if !knowledge.IsPreviewableMIME(source.MIMEType) {
+		h.writeKnowledgeFailure(c, "PREVIEW_NOT_SUPPORTED", "This source format does not have an image preview.", gin.H{
+			"supported_mime_types": knowledge.PreviewMIMETypes,
+		})
+		return
+	}
+	reader, size, err := h.objects.Open(c.Request.Context(), source.ObjectKey)
+	if err != nil {
+		h.failSource(c, err, versionID)
+		return
+	}
+	defer func() { _ = reader.Close() }()
+	if source.SizeBytes != nil && size != *source.SizeBytes {
+		h.logger.ErrorContext(c.Request.Context(), "knowledge_preview_size_mismatch",
+			"request_id", c.GetString(requestIDKey), "version_id", versionID,
+			"metadata_bytes", *source.SizeBytes, "object_bytes", size)
+		h.writeKnowledgeFailure(c, "STORAGE_INTEGRITY_ERROR", "The source needs administrator attention.", gin.H{"version_id": versionID})
+		return
+	}
+	c.Header("Content-Type", source.MIMEType)
+	c.Header("Content-Disposition", knowledgeInlineContentDisposition(source.Filename))
+	c.Header("Content-Length", strconv.FormatInt(size, 10))
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
+	c.Status(http.StatusOK)
+	if _, err := io.CopyBuffer(c.Writer, reader, make([]byte, knowledgeUploadBufferSize)); err != nil {
+		_ = c.Error(err)
+	}
+}
+
 // sourceDownload serves GET .../versions/{version_id}/source as bytes.
 func (h *knowledgeHandlers) sourceDownload(c *gin.Context) {
 	if !h.available(c) {
@@ -781,8 +836,10 @@ func knowledgeErrorStatus(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case "UNSUPPORTED_MEDIA_TYPE", "UNSUPPORTED_FILE_TYPE":
 		return http.StatusUnsupportedMediaType
-	case "INVALID_FILE_ENCODING", "EXTRACTION_EMPTY", "EXTRACTION_CHUNK_LIMIT", "INVALID_VALIDITY_WINDOW", "EDUCATION_UNIT_UNAVAILABLE":
+	case "INVALID_FILE_ENCODING", "EXTRACTION_EMPTY", "EXTRACTION_CHUNK_LIMIT", "INVALID_VALIDITY_WINDOW", "EDUCATION_UNIT_UNAVAILABLE", "IMAGE_PIXEL_LIMIT", "IMAGE_DECODE_ERROR":
 		return http.StatusUnprocessableEntity
+	case "PREVIEW_NOT_SUPPORTED":
+		return http.StatusUnsupportedMediaType
 	case "KNOWLEDGE_UNAVAILABLE", "STORAGE_UNAVAILABLE", "STORAGE_INTEGRITY_ERROR":
 		return http.StatusServiceUnavailable
 	default:
@@ -815,7 +872,13 @@ func knowledgeSafeMessage(code string) string {
 	case "REQUEST_TOO_LARGE":
 		return "The upload form is too large."
 	case "UNSUPPORTED_FILE_TYPE":
-		return "Upload TXT, MD, CSV, or DOCX."
+		return "Upload a supported source format."
+	case "IMAGE_PIXEL_LIMIT":
+		return "The image dimensions exceed the allowed limit."
+	case "IMAGE_DECODE_ERROR":
+		return "The image could not be decoded."
+	case "PREVIEW_NOT_SUPPORTED":
+		return "This source format does not have an image preview."
 	case "INVALID_FILE_ENCODING":
 		return "The file encoding is invalid."
 	case "EXTRACTION_TOO_LARGE":

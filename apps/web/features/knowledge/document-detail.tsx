@@ -40,6 +40,12 @@ import {
   statusLabel,
   versionFileMeta,
 } from "./format.ts";
+import { MediaMetadataSummary } from "./media-ui.tsx";
+import {
+  extractionMedia,
+  extractionOcr,
+  versionExtractorLabel,
+} from "./media-types.ts";
 import {
   AlertBox,
   Dialog,
@@ -399,6 +405,17 @@ export function DocumentDetail({
             {latest.extraction_char_count ?? 0} karakter ·{" "}
             {latest.extraction_byte_count ?? 0} byte
           </MetaItem>
+          {extractionMedia(doc.latest_extraction_metadata) ? (
+            <MediaMetadataSummary
+              media={extractionMedia(doc.latest_extraction_metadata)!}
+              ocr={extractionOcr(doc.latest_extraction_metadata)}
+              extractedLabel={versionExtractorLabel({
+                mime_type: latest.mime_type,
+                original_filename: latest.original_filename,
+                extraction_metadata: doc.latest_extraction_metadata,
+              })}
+            />
+          ) : null}
           <MetaItem label="Hash ekstraksi">
             <span className="font-mono text-xs">
               {shortHash(doc.latest_extraction_metadata.content_sha256)}

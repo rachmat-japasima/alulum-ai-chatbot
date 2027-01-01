@@ -33,6 +33,7 @@ type Config struct {
 	WAHAConfigured      bool
 	AgentRuntimeEnabled bool
 	EmbeddingEnabled    bool
+	OCREnabled          bool
 	Logger              *slog.Logger
 }
 
@@ -45,6 +46,7 @@ type Service struct {
 	wahaConfigured         bool
 	agentRuntimeConfigured bool
 	embeddingEnabled       bool
+	ocrEnabled             bool
 	logger                 *slog.Logger
 }
 
@@ -68,7 +70,7 @@ func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
 	return &Service{
 		db: db, redis: redis, queueWarn: queueWarn, wahaStale: wahaStale, attentionAfter: attentionAfter,
 		wahaConfigured: cfg.WAHAConfigured, agentRuntimeConfigured: cfg.AgentRuntimeEnabled,
-		embeddingEnabled: cfg.EmbeddingEnabled, logger: logger,
+		embeddingEnabled: cfg.EmbeddingEnabled, ocrEnabled: cfg.OCREnabled, logger: logger,
 	}
 }
 
@@ -79,6 +81,11 @@ func NewService(db *gorm.DB, redis PingChecker, cfg Config) *Service {
 // unparked configuration that fires the metrics guardrail and must be reverted.
 func (s *Service) EmbeddingConfigured() bool {
 	return s != nil && s.embeddingEnabled
+}
+
+// OCRConfigured reports whether KNOWLEDGE_OCR_ENABLED was configured at startup.
+func (s *Service) OCRConfigured() bool {
+	return s != nil && s.ocrEnabled
 }
 
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {

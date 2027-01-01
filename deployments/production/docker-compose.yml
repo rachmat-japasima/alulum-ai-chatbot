@@ -219,6 +219,7 @@ services:
       MONITORING_WAHA_STALE_SECONDS: ${MONITORING_WAHA_STALE_SECONDS:-120}
       KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_EVAL_LIVE: "false"
+      KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_VECTOR_BUDGET: 2s
       KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: 10s
       KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: "3"
@@ -323,6 +324,56 @@ services:
     logging: *prod-logging
     # backend serves postgres/migrate; egress is the non-internal route used
     # by provider embedding calls when KNOWLEDGE_EMBEDDING_ENABLED=true.
+    networks: [backend, egress]
+
+  # OCR/PDF extraction worker image (Poppler runtime, separate from API/general
+  # worker). Opt-in via the `ocr` profile so flag-off/rollback releases do not
+  # require or start it; the deploy script enables the profile only when
+  # KNOWLEDGE_OCR_ENABLED=true. Provider calls leave through egress.
+  knowledge-ocr-worker:
+    image: ${OCR_WORKER_IMAGE:-${API_IMAGE:?set API_IMAGE}}
+    profiles: ["ocr"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["/app/knowledge-ocr-worker"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
+      KNOWLEDGE_OCR_PROVIDER: ${KNOWLEDGE_OCR_PROVIDER:-deepseek}
+      KNOWLEDGE_OCR_BASE_URL: ${KNOWLEDGE_OCR_BASE_URL:-https://api.deepseek.com}
+      KNOWLEDGE_OCR_API_KEY: ${KNOWLEDGE_OCR_API_KEY:-}
+      KNOWLEDGE_OCR_PAGE_TIMEOUT: ${KNOWLEDGE_OCR_PAGE_TIMEOUT:-30s}
+      KNOWLEDGE_OCR_JOB_TIMEOUT: ${KNOWLEDGE_OCR_JOB_TIMEOUT:-10m}
+      KNOWLEDGE_OCR_CONCURRENCY: ${KNOWLEDGE_OCR_CONCURRENCY:-4}
+      KNOWLEDGE_OCR_MAX_RESPONSE_BYTES: ${KNOWLEDGE_OCR_MAX_RESPONSE_BYTES:-8388608}
+      KNOWLEDGE_WORKER_OWNER: production-knowledge-ocr-worker
+      KNOWLEDGE_WORKER_LEASE: 60s
+      KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: 40s
+      METRICS_ADDR: ":9090"
+      <<: *prod-knowledge-env
+    volumes:
+      - knowledgedata:/var/lib/alulum/knowledge
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/knowledge-ocr-worker", "healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 40s
+    logging: *prod-logging
+    # backend serves postgres/migrate; egress provides the non-internal route
+    # to the approved DeepSeek OCR API when OCR is explicitly enabled.
     networks: [backend, egress]
 
   whatsapp-worker:
@@ -664,9 +715,11 @@ networks:
     internal: true
   # Non-internal bridge for services that need outbound internet: alertmanager
   # (Gmail SMTP), blackbox-exporter (public TLS probe via host-gateway),
-  # api + knowledge-worker (R2 knowledge object storage), and
-  # knowledge-embedding-worker (embedding provider API calls). Membership is pinned
-  # by validate-production.sh. Never add a published port to this network.
+  # api + knowledge-worker + knowledge-ocr-worker (R2 knowledge object
+  # storage; OCR pulls its image/runtime but has no provider call while off),
+  # and knowledge-embedding-worker (embedding provider API calls).
+  # Membership is pinned by validate-production.sh. Never add a published port
+  # to this network.
   egress:
     name: "${PRODUCTION_PROJECT:?set PRODUCTION_PROJECT}-egress"
     driver: bridge

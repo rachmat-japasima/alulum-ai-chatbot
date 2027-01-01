@@ -14,9 +14,15 @@ export const KNOWLEDGE_BFF_TIMEOUT_MS = 125_000;
 /**
  * Transport behavior required for one allowlisted route. `plain` keeps the
  * existing JSON-only POST rule; `upload` and `extraction` carry the approved
- * streaming caps; `source` is a raw-byte GET.
+ * streaming caps; `source` and `preview` are raw-byte GETs.
  */
-export type BFFRouteKind = "plain" | "upload" | "extraction" | "source" | "lookup";
+export type BFFRouteKind =
+  | "plain"
+  | "upload"
+  | "extraction"
+  | "source"
+  | "preview"
+  | "lookup";
 const ADMIN_IDEMPOTENCY_KEY = new RegExp(`^${IDEMPOTENCY_KEY}$`, "u");
 
 const ROUTES: Array<{
@@ -72,6 +78,11 @@ const ROUTES: Array<{
     method: "GET",
     pattern: new RegExp(`^/api/v1/knowledge/documents/${UUID}/versions/${UUID}/source$`, "u"),
     kind: "source",
+  },
+  {
+    method: "GET",
+    pattern: new RegExp(`^/api/v1/knowledge/documents/${UUID}/versions/${UUID}/preview$`, "u"),
+    kind: "preview",
   },
   {
     method: "POST",

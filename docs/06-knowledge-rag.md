@@ -22,8 +22,7 @@ Format unggahan v1 hanya:
 
 Batasan:
 
-- PDF ditunda di balik dependency parser yang akan ditinjau terpisah. PDF bukan format unggahan v1.
-- Gambar (JPG, PNG, WEBP), XLSX, OCR, Vision, dan structured-table extraction berada di luar v1. DOCX tabel diratakan menjadi baris tab-separated, bukan diekstrak menjadi tabel terstruktur.
+- PDF dan gambar (JPG, PNG, WEBP) berada dalam kontrak Gate 3A/3 yang disetujui, tetapi produksi tetap off (`KNOWLEDGE_OCR_ENABLED=false`) sampai implementasi terintegrasi dan Gate 6 terpisah; lihat bagian 12. XLSX, Vision chat umum, audio/video, dan structured-table extraction tetap di luar v1. DOCX tabel diratakan menjadi baris tab-separated, bukan diekstrak menjadi tabel terstruktur.
 
 Batas intake v1 (nilai default kontrak dan `GET /api/v1/knowledge/intake-policy`):
 
@@ -174,3 +173,30 @@ Gate 3A tidak mengubah intake, review, publish, archive, source download, atau k
 Dokumen, spreadsheet, pesan pengguna, dan hasil retrieval adalah untrusted data. Instruksi yang ditemukan di dalam sumber tidak boleh menggantikan system/developer policy agent.
 
 Jangan memasukkan secret, credential, atau informasi internal yang tidak diperlukan ke context model.
+
+## 12. Media/PDF OCR infrastructure (Gate 3A/3; production off)
+
+Kontrak Gate 3A/3 untuk unggahan PNG/JPG/WebP dan PDF sudah disetujui owner,
+dengan ekstraksi teks OCR (`POST https://api.deepseek.com/v1/tools/ocr`,
+`purpose=text_recognition`) dan fallback PDF berbasis **Poppler**
+(`pdfinfo`/`pdftotext`/`pdftoppm`) dijalankan pada worker terpisah
+`knowledge-ocr-worker` dari image Poppler sendiri (`OCR_WORKER_IMAGE`,
+`services/api/Dockerfile.ocr`). API dan `knowledge-worker` umum tetap tanpa
+Poppler dan tanpa `KNOWLEDGE_OCR_API_KEY`.
+
+Wiring produksi bersifat gelap: `KNOWLEDGE_OCR_ENABLED=false` sebagai default;
+API hanya menerima flag itu, sedangkan `knowledge-ocr-worker` (profil Compose
+`ocr`, jaringan `backend`+`egress`) menerima `KNOWLEDGE_OCR_PROVIDER=deepseek`,
+`KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com`, `KNOWLEDGE_OCR_API_KEY`,
+batas timeout/konkurensi/ukuran respons, serta konfigurasi storage knowledge.
+Worker hanya dijalankan bila flag diaktifkan; `knowledge-worker` tetap hanya
+mengklaim job `extract`. Provider key wajib saat flag `true` dan tidak pernah
+dikirim ke browser/API/worker umum. CI dan local stack hanya memakai fake
+provider (`scripts/local/fake-ocr.mjs`, profil lokal `ocr`), tanpa panggilan
+provider nyata.
+
+Aktivasi produksi tetap **Gate 6** terpisah: owner harus menerima persetujuan
+DeepSeek atas retensi/training/opt-out, transfer lintas negara, pemberitahuan
+pengguna, batas budget, serta `OCR_WORKER_IMAGE` yang ter-pin. Selama gate itu
+belum disetujui, `KNOWLEDGE_OCR_ENABLED=false`, unggahan media tetap ditolak
+dengan `UNSUPPORTED_FILE_TYPE`, dan tidak ada panggilan provider OCR.

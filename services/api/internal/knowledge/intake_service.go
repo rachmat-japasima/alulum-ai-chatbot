@@ -68,13 +68,43 @@ func normalizeIntakeMetadataFields(language string, academicYear *string) (strin
 }
 
 func (s *IntakeService) Policy() IntakePolicyView {
+	formats := []string{"txt", "md", "csv", "docx"}
+	if s.policy.OCREnabled {
+		formats = append(formats, "png", "jpg", "jpeg", "webp", "pdf")
+	}
+	policy := s.policy
+	if policy.MaxImagePixels <= 0 {
+		policy.MaxImagePixels = DefaultMaxImagePixels
+	}
+	if policy.MaxImageSidePX <= 0 {
+		policy.MaxImageSidePX = DefaultMaxImageSidePX
+	}
+	if policy.MaxPDFPages <= 0 {
+		policy.MaxPDFPages = DefaultMaxPDFPages
+	}
+	if policy.MaxOCRPagesPerVersion <= 0 {
+		policy.MaxOCRPagesPerVersion = DefaultMaxOCRPagesPerVersion
+	}
+	if policy.OCRPageTimeout <= 0 {
+		policy.OCRPageTimeout = DefaultOCRPageTimeout
+	}
+	if policy.OCRJobTimeout <= 0 {
+		policy.OCRJobTimeout = DefaultOCRJobTimeout
+	}
+	if policy.MaxOCRResponseBytes <= 0 {
+		policy.MaxOCRResponseBytes = DefaultMaxOCRResponseBytes
+	}
 	return IntakePolicyView{
-		SupportedFormats: []string{"txt", "md", "csv", "docx"},
-		MaxFileBytes:     s.policy.MaxFileBytes, MaxMultipartRequestBytes: s.policy.MaxMultipartRequestBytes,
-		MaxExtractionBytes: s.policy.MaxExtractionBytes, MaxExtractionRunes: s.policy.MaxExtractionRunes,
-		MaxExtractionJSONBytes: s.policy.MaxExtractionJSONBytes,
+		SupportedFormats: formats,
+		MaxFileBytes:     policy.MaxFileBytes, MaxMultipartRequestBytes: policy.MaxMultipartRequestBytes,
+		MaxExtractionBytes: policy.MaxExtractionBytes, MaxExtractionRunes: policy.MaxExtractionRunes,
+		MaxExtractionJSONBytes: policy.MaxExtractionJSONBytes,
 		ExtractionDefaultLimit: ExtractionDefaultLimit, ExtractionMaxLimit: ExtractionMaximumLimit,
-		BodyReadTimeoutMS: s.policy.BodyReadTimeout.Milliseconds(), MaxUploadAttempts: s.policy.MaxUploadAttempts,
+		BodyReadTimeoutMS: policy.BodyReadTimeout.Milliseconds(), MaxUploadAttempts: policy.MaxUploadAttempts,
+		OCREnabled: policy.OCREnabled, MaxImagePixels: policy.MaxImagePixels, MaxImageSidePX: policy.MaxImageSidePX,
+		MaxPDFPages: policy.MaxPDFPages, MaxOCRPagesPerVersion: policy.MaxOCRPagesPerVersion,
+		OCRPageTimeoutMS: policy.OCRPageTimeout.Milliseconds(), OCRJobTimeoutMS: policy.OCRJobTimeout.Milliseconds(),
+		MaxOCRResponseBytes: policy.MaxOCRResponseBytes,
 	}
 }
 
@@ -146,7 +176,7 @@ func (s *IntakeService) CreateDocument(ctx context.Context, input CreateDocument
 		Title: input.Title, EducationUnitID: input.EducationUnitID, Category: input.Category,
 		Language: input.Language, AcademicYear: input.AcademicYear,
 		ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil, VersionNotes: input.VersionNotes,
-		Filename: input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
+		Filename: input.Filename, MIMEType: info.MIME, JobKind: jobKindForFormat(info.Format), SizeBytes: input.Size,
 	})
 }
 
@@ -213,7 +243,7 @@ func (s *IntakeService) CreateVersion(ctx context.Context, input CreateVersionIn
 		EducationUnitID: scope.UnitID, Language: input.Language,
 		AcademicYear: input.AcademicYear, ValidFrom: input.ValidFrom, ValidUntil: input.ValidUntil,
 		VersionNotes: input.VersionNotes,
-		Filename:     input.Filename, MIMEType: info.MIME, SizeBytes: input.Size,
+		Filename:     input.Filename, MIMEType: info.MIME, JobKind: jobKindForFormat(info.Format), SizeBytes: input.Size,
 	})
 }
 
@@ -510,7 +540,8 @@ func (s *IntakeService) CompleteExtraction(ctx context.Context, input ExtractSuc
 	return s.store.CompleteExtraction(ctx, CompleteExtractionParams{
 		JobID: input.JobID, LeaseOwner: input.LeaseOwner, FencingGeneration: input.FencingGeneration,
 		Text: input.Text, ContentSHA256: metadata.ContentSHA256, Extractor: input.Extractor,
-		ExtractorVersion: input.ExtractorVersion, Warnings: metadata.Warnings, Request: input.Request,
+		ExtractorVersion: input.ExtractorVersion, Warnings: metadata.Warnings,
+		Media: metadata.Media, OCR: metadata.OCR, Request: input.Request,
 	})
 }
 
@@ -525,11 +556,32 @@ func (s *IntakeService) ReleaseExtraction(ctx context.Context, input ExtractRele
 	return s.store.ReleaseExtraction(ctx, ReleaseExtractionParams{JobID: input.JobID, LeaseOwner: input.LeaseOwner, FencingGeneration: input.FencingGeneration, Request: input.Request})
 }
 
+func (s *IntakeService) SampleOCRQueue(ctx context.Context, now time.Time) (OCRQueueState, error) {
+	sampler, ok := s.store.(OCRQueueSampler)
+	if !ok {
+		return OCRQueueState{}, nil
+	}
+	return sampler.SampleOCRQueue(ctx, now)
+}
+
 func (s *IntakeService) ClaimJobs(ctx context.Context, input ClaimJobsInput) ([]JobLease, error) {
 	if input.LeaseOwner == "" || input.Limit < 1 || input.Limit > 100 || input.LeaseFor <= 0 {
 		return nil, domainError("INVALID_REQUEST", "The request is invalid.", nil, nil)
 	}
+	if input.Kind == "" {
+		input.Kind = JobKindExtract
+	}
+	if input.Kind != JobKindExtract && input.Kind != JobKindOCR {
+		return nil, domainError("INVALID_REQUEST", "The request is invalid.", map[string]any{"field": "kind"}, nil)
+	}
 	return s.store.ClaimJobs(ctx, input)
+}
+
+func (s *IntakeService) RenewLease(ctx context.Context, input RenewLeaseInput) (time.Time, error) {
+	if input.JobID == uuid.Nil || input.LeaseOwner == "" || input.FencingGeneration <= 0 || input.LeaseFor <= 0 {
+		return time.Time{}, domainError("INVALID_REQUEST", "The request is invalid.", nil, nil)
+	}
+	return s.store.RenewLease(ctx, input)
 }
 
 func (s *IntakeService) validateSourceAndIdempotency(key string, attempt int, from, until *time.Time) error {
@@ -545,6 +597,11 @@ func (s *IntakeService) validateSourceAndIdempotency(key string, attempt int, fr
 func (s *IntakeService) inspectSource(ctx context.Context, filename, mimeType string, size int64, source io.ReaderAt) (SourceInfo, string, error) {
 	info, err := ValidateSourceWithPolicy(ctx, SourceInput{Filename: filename, DeclaredContentType: mimeType, Size: size, Reader: source}, s.policy)
 	if err != nil {
+		if code, ok := ErrorCodeOf(err); ok {
+			if details := ErrorDetails(err); details != nil {
+				return SourceInfo{}, "", domainError(string(code), safeKnowledgeErrorMessage(string(code)), details, err)
+			}
+		}
 		return SourceInfo{}, "", domainErrorFrom(err)
 	}
 	digest, err := hashReaderAt(source, size)
@@ -668,7 +725,7 @@ func invalidTransition(scope VersionScope) error {
 
 func validExtractor(value string) bool {
 	switch value {
-	case "txt-v1", "md-v1", "csv-v1", "docx-v1", "manual-v1", "legacy":
+	case "txt-v1", "md-v1", "csv-v1", "docx-v1", "manual-v1", "legacy", "png-v1", "jpg-v1", "webp-v1", "pdf-v1":
 		return true
 	default:
 		return false
@@ -677,10 +734,38 @@ func validExtractor(value string) bool {
 
 func validFailureCode(value string) bool {
 	switch value {
-	case FailureUnsupportedType, FailureExtractCorrupt, FailureExtractEmpty, FailureExtractTooLarge, FailureSourceUnavailable, FailureInternal:
+	case FailureUnsupportedType, FailureExtractCorrupt, FailureExtractEmpty, FailureExtractTooLarge, FailureSourceUnavailable, FailureInternal,
+		FailurePDFEncrypted, FailurePDFCorrupt, FailurePDFPageLimit, FailurePDFToolFailed, FailurePDFRenderFailed,
+		FailureImagePixelLimit, FailureImageDecodeError,
+		FailureOCRDisabled, FailureOCRTimeout, FailureOCRRateLimited, FailureOCRUpstream, FailureOCRAuthFailed,
+		FailureOCRContentBlocked, FailureOCRRequestRejected, FailureOCRResponseInvalid, FailureOCRResponseTooLarge,
+		FailureOCRTextTruncated, FailureOCRJobTimeout:
 		return true
 	default:
 		return false
+	}
+}
+
+const (
+	JobKindExtract = "extract"
+	JobKindOCR     = "ocr"
+)
+
+func jobKindForFormat(format SourceFormat) string {
+	switch format {
+	case FormatPNG, FormatJPG, FormatWEBP, FormatPDF:
+		return JobKindOCR
+	default:
+		return JobKindExtract
+	}
+}
+
+func jobKindForMIME(mimeType string) string {
+	switch mimeType {
+	case "image/png", "image/jpeg", "image/webp", "application/pdf":
+		return JobKindOCR
+	default:
+		return JobKindExtract
 	}
 }
 

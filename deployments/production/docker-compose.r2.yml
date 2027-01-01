@@ -8,3 +8,5 @@ services:
     volumes: !reset []
   knowledge-worker:
     volumes: !reset []
+  knowledge-ocr-worker:
+    volumes: !reset []

@@ -141,6 +141,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		v1.POST("/knowledge/documents/:id/versions/:version_id/publish", intakeHandlers.publishVersion)
 		v1.POST("/knowledge/documents/:id/versions/:version_id/reprocess", intakeHandlers.reprocessVersion)
 		v1.GET("/knowledge/documents/:id/versions/:version_id/source", intakeHandlers.sourceDownload)
+		v1.GET("/knowledge/documents/:id/versions/:version_id/preview", intakeHandlers.previewSource)
 		v1.POST("/knowledge/documents/:id/archive", intakeHandlers.archiveDocument)
 	}
 	return router
