@@ -739,7 +739,7 @@ func validFailureCode(value string) bool {
 		FailureImagePixelLimit, FailureImageDecodeError,
 		FailureOCRDisabled, FailureOCRTimeout, FailureOCRRateLimited, FailureOCRUpstream, FailureOCRAuthFailed,
 		FailureOCRContentBlocked, FailureOCRRequestRejected, FailureOCRResponseInvalid, FailureOCRResponseTooLarge,
-		FailureOCRTextTruncated, FailureOCRJobTimeout:
+		FailureOCRTextTruncated, FailureOCRJobTimeout, FailureOCRTierMismatch, FailureOCRCostLimit:
 		return true
 	default:
 		return false

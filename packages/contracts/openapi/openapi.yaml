@@ -3690,6 +3690,8 @@ components:
         - OCR_RESPONSE_TOO_LARGE
         - OCR_TEXT_TRUNCATED
         - OCR_JOB_TIMEOUT
+        - OCR_TIER_MISMATCH
+        - OCR_COST_LIMIT
     KnowledgeIntakeLookupState:
       type:
         - string
@@ -3989,9 +3991,12 @@ components:
         - output_tokens
       properties:
         provider:
+          type: string
           enum:
             - deepseek
+            - neuralwatt
         purpose:
+          type: string
           enum:
             - text_recognition
         attempts:
@@ -4005,9 +4010,54 @@ components:
         input_tokens:
           type: integer
           minimum: 0
+          maximum: 500000000
         output_tokens:
           type: integer
           minimum: 0
+          maximum: 500000000
+        model:
+          type: string
+          minLength: 1
+          maxLength: 128
+          enum:
+            - deepseek-v4.1-flash-flex
+        service_tier:
+          type: string
+          enum:
+            - flex-10
+            - flex-35
+        cached_input_tokens:
+          type: integer
+          minimum: 0
+          maximum: 500000000
+        energy_joules:
+          type: number
+          minimum: 0
+          maximum: 1000000
+        estimated_cost_usd:
+          type: number
+          minimum: 0
+          maximum: 1000000
+      allOf:
+        - if:
+            properties:
+              provider:
+                const: neuralwatt
+            required:
+              - provider
+          then:
+            required:
+              - model
+              - service_tier
+              - cached_input_tokens
+              - estimated_cost_usd
+          else:
+            properties:
+              model: false
+              service_tier: false
+              cached_input_tokens: false
+              energy_joules: false
+              estimated_cost_usd: false
     KnowledgeExtractionMetadata:
       type: object
       additionalProperties: false
