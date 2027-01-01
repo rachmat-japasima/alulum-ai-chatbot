@@ -45,7 +45,7 @@ export async function completeInvitationOnboarding(
   const auth = getServerAuth();
   const session = await getSessionFromHeaders(request.headers);
   if (!session) throw new Error("UNAUTHENTICATED");
-  if (!session.user.emailVerified || !session.user.twoFactorEnabled) {
+  if (!session.user.emailVerified) {
     throw new Error("ONBOARDING_INCOMPLETE");
   }
   const assertion = await auth.api.getToken({ headers: request.headers });
@@ -67,8 +67,15 @@ export async function completeInvitationOnboarding(
       body: "{}",
     },
   );
-  if (!response.ok)
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { code?: string };
+    } | null;
+    if (response.status === 403 && body?.error?.code === "MFA_REQUIRED") {
+      throw new Error("MFA_REQUIRED");
+    }
     throw new Error(
       response.status === 403 ? "ONBOARDING_INCOMPLETE" : "API_UNAVAILABLE",
     );
+  }
 }

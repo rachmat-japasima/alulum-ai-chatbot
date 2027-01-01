@@ -53,7 +53,8 @@ export async function POST(request: Request): Promise<Response> {
           code === "UNAUTHENTICATED"
             ? 401
             : code === "ORIGIN_FORBIDDEN" ||
-                code === "ONBOARDING_INCOMPLETE"
+                code === "ONBOARDING_INCOMPLETE" ||
+                code === "MFA_REQUIRED"
               ? 403
               : 503;
         return Response.json(

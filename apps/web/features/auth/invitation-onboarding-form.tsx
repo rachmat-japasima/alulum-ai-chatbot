@@ -18,6 +18,7 @@ export function InvitationOnboardingForm({
 
   async function submit(formData: FormData) {
     setError(null);
+    let mfaRequired = false;
     try {
       await run(async () => {
         const path =
@@ -34,19 +35,36 @@ export function InvitationOnboardingForm({
           cache: "no-store",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
-        });
-        if (!response.ok) {
+        }).catch(() => null);
+        if (!response?.ok) {
+          const responseBody = (await response?.json().catch(() => null)) as {
+            error?: { code?: string };
+          } | null;
+          if (
+            response?.status === 403 &&
+            responseBody?.error?.code === "MFA_REQUIRED"
+          ) {
+            mfaRequired = true;
+            return;
+          }
           throw new Error(
             "Onboarding tidak dapat diselesaikan. Periksa sesi dan coba lagi.",
           );
         }
       });
+      if (mfaRequired) {
+        router.push("/login/mfa-setup?onboarding=1");
+        router.refresh();
+        return;
+      }
       toast.success(
         mode === "password"
           ? "Kata sandi tersimpan. Lanjutkan pendaftaran MFA."
           : "Aktivasi selesai. Selamat datang di dashboard.",
       );
-      router.push(mode === "password" ? "/login/mfa-setup?onboarding=1" : "/dashboard");
+      router.push(
+        mode === "password" ? "/login/mfa-setup?onboarding=1" : "/dashboard",
+      );
       router.refresh();
     } catch (error) {
       const message =
@@ -72,17 +90,22 @@ export function InvitationOnboardingForm({
             minLength={12}
             autoComplete="new-password"
             required
+            className="h-11"
           />
+          <p className="text-xs text-muted-foreground">
+            Setelah kata sandi disimpan, Anda akan diarahkan ke langkah keamanan
+            akun sesuai peran Anda.
+          </p>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Akun dan MFA sudah siap. Selesaikan aktivasi agar akses aplikasi dapat
-          dimulai.
+          MFA sudah aktif untuk akun ini. Selesaikan aktivasi agar akses
+          aplikasi dapat dimulai.
         </p>
       )}
       <Button
         type="submit"
-        className="w-full"
+        className="h-11 w-full"
         loading={phase === "pending"}
         success={phase === "success"}
         loadingText="Memproses..."
