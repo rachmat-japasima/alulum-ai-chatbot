@@ -94,6 +94,11 @@ cat > "$BIN/docker" <<'EOF'
 set_state() { sed -i "s/^$1=.*/$1=$2/" "$FAKE_STATE"; }
 cmd="${1:-}"; shift || true
 case "$cmd" in
+  image)
+    [ "${1:-}" = "inspect" ] || { echo "fake docker: unsupported image command" >&2; exit 1; }
+    [ "${IMAGE_MISSING:-0}" = "0" ] && exit 0
+    exit 1
+    ;;
   inspect)
     container="${1:-}"
     if [ "$container" = "waha" ] || [ "$container" = "waha-cid-0001" ]; then
@@ -274,6 +279,49 @@ case "$cmd" in
             exit "${WORKER_PROBE_EXIT:-0}"
             ;;
           *) echo "fake docker: unexpected compose exec service: $svc" >&2; exit 93 ;;
+        esac
+        ;;
+      run)
+        entrypoint=""; service=""; args=()
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --rm|--no-deps|-T|--no-TTY) shift ;;
+            --entrypoint) entrypoint="${2:-}"; shift 2 ;;
+            *) service="$1"; shift; break ;;
+          esac
+        done
+        args=("$@")
+        printf 'docker compose run service=%s entrypoint=%s args=%s\n' "$service" "$entrypoint" "${args[*]}" >> "$FAKE_LOG"
+        case "$service" in
+          postgres)
+            [ "$entrypoint" = "sh" ] || [ "$entrypoint" = "/bin/sh" ] \
+              || { echo "fake docker: postgres run must use sh" >&2; exit 92; }
+            printf '%s|%s|%s\n' "$SCHEMA_VERSION" "$SCHEMA_DIRTY" "$OCR_JOBS"
+            exit 0
+            ;;
+          migrate)
+            [ "$entrypoint" = "/app/migrate" ] || { echo "fake docker: migrate run entrypoint" >&2; exit 92; }
+            case " ${args[*]} " in
+              *" -direction down "*)
+                [ "${MIGRATE_DOWN_EXIT:-0}" = "0" ] || exit "$MIGRATE_DOWN_EXIT"
+                [ "${OCR_JOBS:-0}" = "0" ] || { echo "cannot roll back 000017: ocr jobs exist" >&2; exit 1; }
+                set_state SCHEMA_VERSION 16
+                set_state SCHEMA_DIRTY false
+                echo "database migration complete: version=16 dirty=false"
+                exit 0
+                ;;
+              *" -direction verify "*)
+                if [ "$SCHEMA_VERSION" = "16" ] && [ "$SCHEMA_DIRTY" = "false" ]; then
+                  echo "database migration verified: version=16 dirty=false"
+                  exit 0
+                fi
+                echo "database migration mismatch: version=$SCHEMA_VERSION dirty=$SCHEMA_DIRTY expected=16" >&2
+                exit 1
+                ;;
+              *) echo "fake docker: unexpected migrate args: ${args[*]}" >&2; exit 93 ;;
+            esac
+            ;;
+          *) echo "fake docker: unexpected compose run service: $service" >&2; exit 93 ;;
         esac
         ;;
       up)
@@ -470,6 +518,11 @@ reset_state() {
     echo "FAKE_WAHA_PUT_MODE=ok"
     echo "FAKE_WAHA_KEY=dummy-waha-api-key"
     echo "FAKE_WAHA_SESSION=Al-Ulum-Bot"
+    echo "SCHEMA_VERSION=16"
+    echo "SCHEMA_DIRTY=false"
+    echo "OCR_JOBS=0"
+    echo "MIGRATE_DOWN_EXIT=0"
+    echo "IMAGE_MISSING=0"
   } > "$FAKE_STATE"
   : > "$FAKE_LOG"
   build_session
@@ -761,7 +814,10 @@ echo "PASS: ingress cutover EXIT trap restores host nginx after an abrupt exit a
 #     legacy alias, and never touches host nginx.
 ROLLBACK_DEPLOY="$TMP/rollback-deploy"
 mkdir -p "$ROLLBACK_DEPLOY/observability" "$ROLLBACK_DEPLOY/releases" \
-  "$ROLLBACK_DEPLOY/scripts/observability"
+  "$ROLLBACK_DEPLOY/scripts/observability" "$ROLLBACK_DEPLOY/scripts/deploy"
+cp "$SCRIPT_DIR/production-common.sh" "$SCRIPT_DIR/deploy-production.sh" \
+  "$SCRIPT_DIR/rollback-production.sh" "$SCRIPT_DIR/run-production-job.sh" \
+  "$SCRIPT_DIR/cutover-legacy-waha.sh" "$ROLLBACK_DEPLOY/scripts/deploy/"
 printf 'name: dummy-production\n' > "$ROLLBACK_DEPLOY/docker-compose.yml"
 printf 'name: dummy-production\nservices: {}\n' > "$ROLLBACK_DEPLOY/docker-compose.r2.yml"
 printf '# dummy caddyfile\n' > "$ROLLBACK_DEPLOY/Caddyfile"
@@ -821,6 +877,7 @@ EOF
 }
 make_manifest "$CURRENT_SHA" "$ROLLBACK_DEPLOY/releases/current.env"
 make_manifest "$PREVIOUS_SHA" "$ROLLBACK_DEPLOY/releases/previous.env"
+snapshot_deployment_files "$ROLLBACK_DEPLOY" "$PREVIOUS_SHA" >/dev/null
 reset_state 1 0 0 1 0 0 1
 set_var LEGACY_ATTACHED 1
 set_var LEGACY_ALIAS 1

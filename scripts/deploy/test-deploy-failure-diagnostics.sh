@@ -346,6 +346,10 @@ apply_release() {
   printf 'apply_release %s\n' "$*" >> "$ROLLBACK_LOG"
   return 0
 }
+rollback_release_with_files() {
+  printf 'rollback_release_with_files %s\n' "$*" >> "$ROLLBACK_LOG"
+  return 0
+}
 OUT_HANDLER="$TMP/handler.out"
 handle_candidate_release_failure "$TMP/deploy" "$ENV_FILE" "$CANDIDATE_SHA" "$ENV_FILE" "$TMP" "$CURRENT" "$TMP/prior.env" > "$OUT_HANDLER" 2>&1
 expect_contains "$OUT_HANDLER" "deploy_failed_candidate_sha=$CANDIDATE_SHA"
@@ -355,7 +359,7 @@ expect_contains "$OUT_HANDLER" "automatic_rollback_succeeded_candidate_sha=bbbbb
 dline=$(grep -n 'deploy_failure_diagnostics_begin=1' "$OUT_HANDLER" | head -1 | cut -d: -f1)
 rline=$(grep -n 'automatic_rollback_starting=current.env' "$OUT_HANDLER" | head -1 | cut -d: -f1)
 [ "$dline" -lt "$rline" ] || fail "diagnostics were not captured before automatic rollback"
-grep -Fq "apply_release $TMP/deploy $ENV_FILE $CURRENT $TMP/prior.env" "$ROLLBACK_LOG" \
+grep -Fq "rollback_release_with_files $TMP/deploy $ENV_FILE $ENV_FILE $CURRENT $TMP/prior.env $TMP/auto-rollback" "$ROLLBACK_LOG" \
   || fail "automatic rollback did not run"
 echo "PASS: diagnostics run before automatic rollback and rollback proceeds"
 
@@ -369,7 +373,7 @@ unset FAKE_PS_SLEEP RELEASE_FAILURE_DIAGNOSTICS_TIMEOUT_SECONDS
 expect_contains "$OUT_TIMEOUT" "deploy_failed_candidate_sha=$CANDIDATE_SHA"
 expect_contains "$OUT_TIMEOUT" "deploy_failure_diagnostics=timeout_or_failed"
 expect_contains "$OUT_TIMEOUT" "automatic_rollback_succeeded_candidate_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-grep -Fq "apply_release $TMP/deploy $ENV_FILE $CURRENT $TMP/prior.env" "$ROLLBACK_LOG" \
+grep -Fq "rollback_release_with_files $TMP/deploy $ENV_FILE $ENV_FILE $CURRENT $TMP/prior.env $TMP/auto-rollback" "$ROLLBACK_LOG" \
   || fail "rollback did not proceed after diagnostics timeout"
 echo "PASS: diagnostics timeout/failure does not block automatic rollback"
 
@@ -381,7 +385,7 @@ handle_candidate_release_failure "$TMP/deploy" "$ENV_FILE" "$CANDIDATE_SHA" "$EN
 unset FAKE_PS_FAIL
 expect_contains "$OUT_PS_FAIL" "deploy_failure_diagnostics=ps_unavailable"
 expect_contains "$OUT_PS_FAIL" "automatic_rollback_succeeded_candidate_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-grep -Fq "apply_release $TMP/deploy $ENV_FILE $CURRENT $TMP/prior.env" "$ROLLBACK_LOG" \
+grep -Fq "rollback_release_with_files $TMP/deploy $ENV_FILE $ENV_FILE $CURRENT $TMP/prior.env $TMP/auto-rollback" "$ROLLBACK_LOG" \
   || fail "rollback did not proceed after diagnostics docker failure"
 echo "PASS: diagnostics docker failure does not block automatic rollback"
 

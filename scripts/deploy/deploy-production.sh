@@ -34,6 +34,11 @@ validate_release_manifest "$RELEASE_FILE"
 TARGET_SHA="$(env_value "$RELEASE_FILE" RELEASE_CANDIDATE_SHA)"
 CURRENT="$DEPLOY_DIR/releases/current.env"
 PREVIOUS="$DEPLOY_DIR/releases/previous.env"
+if [ -f "$CURRENT" ]; then
+  PRIOR_SHA="$(env_value "$CURRENT" RELEASE_CANDIDATE_SHA)"
+  verify_deployment_snapshot "$DEPLOY_DIR" "$PRIOR_SHA" \
+    || fail "refusing deploy: prior deployment snapshot is missing or invalid; snapshot active files before applying candidate files"
+fi
 WORK="$(mktemp -d "$DEPLOY_DIR/releases/.deploy.XXXXXX")"
 # Safety net: if the script exits while host nginx is stopped for the ingress
 # cutover (SIGINT, unexpected error), restore nginx unless the Compose proxy

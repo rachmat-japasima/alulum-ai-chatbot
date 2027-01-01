@@ -55,9 +55,15 @@ cleanup() {
 }
 trap cleanup EXIT
 chmod 700 "$WORK"
+CURRENT_MERGED="$WORK/current.env"
 MERGED="$WORK/previous.env"
+render_merged_env "$BASE_ENV" "$CURRENT" "$CURRENT_MERGED"
 
-apply_release "$DEPLOY_DIR" "$BASE_ENV" "$PREVIOUS" "$MERGED"
+if ! rollback_release_with_files \
+  "$DEPLOY_DIR" "$BASE_ENV" "$CURRENT_MERGED" "$PREVIOUS" "$MERGED" "$WORK"; then
+  echo "rollback_release_failed=1" >&2
+  exit 1
+fi
 
 # Rollback succeeded: preserve the rolled-back manifest for audit, then make
 # the previous verified manifest active.

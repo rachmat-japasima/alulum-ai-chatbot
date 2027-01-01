@@ -2094,7 +2094,8 @@ handle_candidate_release_failure() {
     echo "automatic_rollback_starting=current.env" >&2
     local prior_sha
     prior_sha="$(env_value "$current" RELEASE_CANDIDATE_SHA || true)"
-    if apply_release "$deploy_dir" "$base_env" "$current" "$prior_merged"; then
+    if rollback_release_with_files \
+      "$deploy_dir" "$base_env" "$merged" "$current" "$prior_merged" "$scratch/auto-rollback"; then
       echo "automatic_rollback_succeeded_candidate_sha=$prior_sha" >&2
     else
       echo "automatic_rollback_failed_candidate_sha=$prior_sha" >&2
@@ -2129,4 +2130,478 @@ prepare_deploy_paths() {
   install -d -m 700 "$deploy_dir/releases" "$deploy_dir/observability" "$deploy_dir/scripts/observability"
   install -d -m 755 "$deploy_dir/observability/textfile"
   chmod 755 "$deploy_dir/observability/textfile" || fail "cannot secure observability textfile directory"
+}
+# ---------------------------------------------------------------------------
+# Deployment-file snapshots and deterministic rollback file/schema handling.
+
+deployment_required_paths() {
+  cat <<'EOF'
+docker-compose.yml
+docker-compose.r2.yml
+Caddyfile
+scripts/deploy/production-common.sh
+scripts/deploy/deploy-production.sh
+scripts/deploy/rollback-production.sh
+scripts/deploy/run-production-job.sh
+scripts/deploy/cutover-legacy-waha.sh
+observability/prometheus.yml
+observability/alerts.yml
+observability/blackbox.yml.tmpl
+observability/alertmanager.yml.tmpl
+observability/render-template.sh
+scripts/observability/backup-metrics-lib.sh
+scripts/observability/backup-failure-hook.sh
+scripts/observability/backup-with-metrics.sh
+scripts/observability/alert-test-lib.sh
+scripts/observability/scan-logs.sh
+scripts/observability/test-alert.sh
+EOF
+}
+
+deployment_snapshot_dir() {
+  local deploy_dir="$1" sha="$2"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s/releases/deployment-snapshots/%s\n' "$deploy_dir" "$sha"
+}
+
+collect_deployment_file_paths() {
+  local deploy_dir="$1" rel path
+  for rel in docker-compose.yml docker-compose.r2.yml Caddyfile; do
+    [[ -f "$deploy_dir/$rel" && ! -L "$deploy_dir/$rel" ]] || {
+      echo "deployment_snapshot=failed missing_or_symlink path=$rel" >&2
+      return 1
+    }
+    printf '%s\n' "$rel"
+  done
+  for rel in scripts/deploy observability scripts/observability; do
+    [[ -d "$deploy_dir/$rel" && ! -L "$deploy_dir/$rel" ]] || {
+      echo "deployment_snapshot=failed missing_or_symlink path=$rel" >&2
+      return 1
+    }
+    if find "$deploy_dir/$rel" -type l -print -quit 2>/dev/null | grep -q .; then
+      echo "deployment_snapshot=failed symlink path=$rel" >&2
+      return 1
+    fi
+  done
+  while IFS= read -r path; do
+    rel="${path#$deploy_dir/}"
+    printf '%s\n' "$rel"
+  done < <(find "$deploy_dir/scripts/deploy" -maxdepth 1 -type f 2>/dev/null | LC_ALL=C sort)
+  while IFS= read -r path; do
+    rel="${path#$deploy_dir/}"
+    printf '%s\n' "$rel"
+  done < <(find "$deploy_dir/observability" -maxdepth 1 -type f 2>/dev/null | LC_ALL=C sort)
+  while IFS= read -r path; do
+    rel="${path#$deploy_dir/}"
+    printf '%s\n' "$rel"
+  done < <(find "$deploy_dir/scripts/observability" -type f 2>/dev/null | LC_ALL=C sort)
+}
+
+verify_deployment_snapshot_at() {
+  local snapshot="$1" expected_sha="$2" rel req actual expected line
+  local list_file
+  [[ -d "$snapshot" && ! -L "$snapshot" ]] || {
+    echo "deployment_snapshot_verify=failed reason=missing" >&2
+    return 1
+  }
+  for rel in META SHA256SUMS; do
+    [[ -f "$snapshot/$rel" && ! -L "$snapshot/$rel" ]] || {
+      echo "deployment_snapshot_verify=failed reason=$rel" >&2
+      return 1
+    }
+  done
+  if ! grep -Fqx 'DEPLOYMENT_SNAPSHOT_VERSION=1' "$snapshot/META" \
+    || ! grep -Fqx "DEPLOYMENT_SNAPSHOT_SOURCE_SHA=$expected_sha" "$snapshot/META"; then
+    echo "deployment_snapshot_verify=failed reason=metadata_mismatch" >&2
+    return 1
+  fi
+  if find "$snapshot" -type l -print -quit 2>/dev/null | grep -q .; then
+    echo "deployment_snapshot_verify=failed reason=symlink" >&2
+    return 1
+  fi
+  list_file="$(mktemp "$snapshot/.verify-list.XXXXXX" 2>/dev/null)" || {
+    echo "deployment_snapshot_verify=failed reason=scratch_unavailable" >&2
+    return 1
+  }
+  chmod 600 "$list_file"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    if [[ ! "$line" =~ ^[0-9a-f]{64}[[:space:]][[:space:]]([A-Za-z0-9._/-]+)$ ]]; then
+      rm -f "$list_file"
+      echo "deployment_snapshot_verify=failed reason=manifest_format" >&2
+      return 1
+    fi
+    rel="${BASH_REMATCH[1]}"
+    case "$rel" in
+      /*|*..*|*//*) rm -f "$list_file"; echo "deployment_snapshot_verify=failed reason=path_unsafe" >&2; return 1 ;;
+    esac
+    [[ -f "$snapshot/$rel" && ! -L "$snapshot/$rel" ]] || {
+      rm -f "$list_file"
+      echo "deployment_snapshot_verify=failed reason=missing_file" >&2
+      return 1
+    }
+    printf '%s\n' "$rel" >> "$list_file"
+  done < "$snapshot/SHA256SUMS"
+  if [ ! -s "$list_file" ]; then
+    rm -f "$list_file"
+    echo "deployment_snapshot_verify=failed reason=empty_manifest" >&2
+    return 1
+  fi
+  actual="$(find "$snapshot" -type f ! -name SHA256SUMS ! -name META ! -name '.verify-list.*' -printf '%P\n' 2>/dev/null | LC_ALL=C sort)"
+  expected="$(LC_ALL=C sort -u "$list_file")"
+  if [ "$actual" != "$expected" ] || [ "$(wc -l < "$list_file")" -ne "$(printf '%s\n' "$expected" | wc -l)" ]; then
+    rm -f "$list_file"
+    echo "deployment_snapshot_verify=failed reason=extra_or_duplicate_files" >&2
+    return 1
+  fi
+  while IFS= read -r req; do
+    if ! awk -v p="$req" '$2 == p { found = 1 } END { exit(found ? 0 : 1) }' "$snapshot/SHA256SUMS"; then
+      rm -f "$list_file"
+      echo "deployment_snapshot_verify=failed reason=missing_required:$req" >&2
+      return 1
+    fi
+  done < <(deployment_required_paths)
+  if ! (cd "$snapshot" && sha256sum -c --strict SHA256SUMS >/dev/null 2>&1); then
+    rm -f "$list_file"
+    echo "deployment_snapshot_verify=failed reason=hash_mismatch" >&2
+    return 1
+  fi
+  rm -f "$list_file"
+  return 0
+}
+
+verify_deployment_snapshot() {
+  local deploy_dir="$1" expected_sha="$2" snapshot
+  snapshot="$(deployment_snapshot_dir "$deploy_dir" "$expected_sha")" || {
+    echo "deployment_snapshot_verify=failed reason=invalid_sha" >&2
+    return 1
+  }
+  verify_deployment_snapshot_at "$snapshot" "$expected_sha"
+}
+
+snapshot_deployment_files() {
+  local deploy_dir="$1" sha="$2" snapshot parent tmp list count rel req dir
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "snapshot source SHA must be 40 lowercase hex characters"
+  prepare_deploy_paths "$deploy_dir"
+  snapshot="$(deployment_snapshot_dir "$deploy_dir" "$sha")" || fail "invalid snapshot source SHA"
+  parent="$deploy_dir/releases/deployment-snapshots"
+  install -d -m 700 "$parent" || fail "cannot create deployment snapshot directory"
+  if [ -e "$snapshot" ] || [ -L "$snapshot" ]; then
+    verify_deployment_snapshot "$deploy_dir" "$sha" || fail "existing deployment snapshot is invalid"
+    echo "deployment_snapshot=already_present source_sha=$sha sha256=$(sha256sum "$snapshot/SHA256SUMS" | awk '{print $1}')"
+    return 0
+  fi
+  tmp="$(mktemp -d "$parent/.snapshot.XXXXXX")" || fail "cannot create temporary deployment snapshot"
+  chmod 700 "$tmp"
+  list="$tmp/.paths"
+  if ! collect_deployment_file_paths "$deploy_dir" | LC_ALL=C sort -u > "$list"; then
+    rm -rf "$tmp"
+    fail "cannot collect deployment files for snapshot"
+  fi
+  chmod 600 "$list"
+  while IFS= read -r req; do
+    if ! grep -Fqx -- "$req" "$list"; then
+      rm -rf "$tmp"
+      fail "deployment snapshot cannot prove required file: $req"
+    fi
+  done < <(deployment_required_paths)
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    dir="$(dirname "$rel")"
+    if [ "$dir" != "." ]; then
+      install -d -m 700 "$tmp/$dir" || { rm -rf "$tmp"; fail "cannot create snapshot subdirectory"; }
+    fi
+    cp -p "$deploy_dir/$rel" "$tmp/$rel" || { rm -rf "$tmp"; fail "cannot copy file into deployment snapshot"; }
+  done < "$list"
+  (
+    cd "$tmp"
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      sha256sum "$rel"
+    done < .paths > SHA256SUMS
+  ) || { rm -rf "$tmp"; fail "cannot hash deployment snapshot files"; }
+  {
+    echo 'DEPLOYMENT_SNAPSHOT_VERSION=1'
+    echo "DEPLOYMENT_SNAPSHOT_SOURCE_SHA=$sha"
+    echo "DEPLOYMENT_SNAPSHOT_CREATED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$tmp/META"
+  rm -f "$list"
+  chmod 600 "$tmp/META" "$tmp/SHA256SUMS"
+  if ! verify_deployment_snapshot_at "$tmp" "$sha"; then
+    rm -rf "$tmp"
+    fail "new deployment snapshot failed verification"
+  fi
+  mv "$tmp" "$snapshot" || { rm -rf "$tmp"; fail "cannot publish deployment snapshot"; }
+  count="$(wc -l < "$snapshot/SHA256SUMS" | tr -d ' ')"
+  echo "deployment_snapshot=created source_sha=$sha files=$count sha256=$(sha256sum "$snapshot/SHA256SUMS" | awk '{print $1}')"
+}
+
+remove_extra_deployment_files() {
+  local deploy_dir="$1" snapshot="$2" rel path allowed
+  allowed="$(mktemp "$deploy_dir/releases/.snapshot-allowed.XXXXXX")" || return 1
+  chmod 600 "$allowed"
+  awk '{print $2}' "$snapshot/SHA256SUMS" | LC_ALL=C sort -u > "$allowed"
+  while IFS= read -r path; do
+    rel="${path#$deploy_dir/}"
+    if ! grep -Fqx -- "$rel" "$allowed"; then
+      rm -f "$path" || { rm -f "$allowed"; return 1; }
+    fi
+  done < <(find "$deploy_dir/scripts/deploy" "$deploy_dir/scripts/observability" -type f 2>/dev/null | LC_ALL=C sort)
+  while IFS= read -r path; do
+    rel="${path#$deploy_dir/}"
+    if ! grep -Fqx -- "$rel" "$allowed"; then
+      rm -f "$path" || { rm -f "$allowed"; return 1; }
+    fi
+  done < <(find "$deploy_dir/observability" -maxdepth 1 -type f 2>/dev/null | LC_ALL=C sort)
+  rm -f "$allowed"
+  return 0
+}
+
+restore_deployment_files() {
+  local deploy_dir="$1" sha="$2" snapshot stage rel dir count
+  snapshot="$(deployment_snapshot_dir "$deploy_dir" "$sha")" || {
+    echo "deployment_files_restore=failed reason=invalid_sha" >&2
+    return 1
+  }
+  if ! verify_deployment_snapshot_at "$snapshot" "$sha"; then
+    echo "deployment_files_restore=failed reason=snapshot_invalid" >&2
+    return 1
+  fi
+  stage="$(mktemp -d "$deploy_dir/releases/.deployment-restore.XXXXXX")" || {
+    echo "deployment_files_restore=failed reason=scratch_unavailable" >&2
+    return 1
+  }
+  chmod 700 "$stage"
+  while read -r _ rel; do
+    [ -n "$rel" ] || continue
+    dir="$(dirname "$rel")"
+    if [ "$dir" != "." ]; then
+      install -d -m 700 "$stage/$dir" || {
+        rm -rf "$stage"
+        echo "deployment_files_restore=failed reason=stage_mkdir" >&2
+        return 1
+      }
+    fi
+    cp -p "$snapshot/$rel" "$stage/$rel" || {
+      rm -rf "$stage"
+      echo "deployment_files_restore=failed reason=stage_copy" >&2
+      return 1
+    }
+  done < "$snapshot/SHA256SUMS"
+  while read -r _ rel; do
+    [ -n "$rel" ] || continue
+    dir="$(dirname "$rel")"
+    if [ "$dir" != "." ]; then
+      install -d -m 700 "$deploy_dir/$dir" || {
+        rm -rf "$stage"
+        echo "deployment_files_restore=failed reason=deploy_mkdir" >&2
+        return 1
+      }
+    fi
+    mv -f "$stage/$rel" "$deploy_dir/$rel" || {
+      rm -rf "$stage"
+      echo "deployment_files_restore=failed reason=install_failed" >&2
+      return 1
+    }
+  done < "$snapshot/SHA256SUMS"
+  rm -rf "$stage"
+  if ! remove_extra_deployment_files "$deploy_dir" "$snapshot"; then
+    echo "deployment_files_restore=failed reason=extra_cleanup" >&2
+    return 1
+  fi
+  install -d -m 700 "$deploy_dir/observability" "$deploy_dir/scripts/deploy" "$deploy_dir/scripts/observability" || {
+    echo "deployment_files_restore=failed reason=mkdir" >&2
+    return 1
+  }
+  install -d -m 755 "$deploy_dir/observability/textfile" || {
+    echo "deployment_files_restore=failed reason=textfile_mkdir" >&2
+    return 1
+  }
+  chmod 755 "$deploy_dir/observability/textfile" || {
+    echo "deployment_files_restore=failed reason=textfile_mode" >&2
+    return 1
+  }
+  if ! (cd "$deploy_dir" && sha256sum -c --strict "$snapshot/SHA256SUMS" >/dev/null 2>&1); then
+    echo "deployment_files_restore=failed reason=post_restore_hash" >&2
+    return 1
+  fi
+  count="$(wc -l < "$snapshot/SHA256SUMS" | tr -d ' ')"
+  echo "deployment_files_restore=ok source_sha=$sha files=$count"
+}
+
+verify_release_images_present() {
+  local manifest="$1" key ref
+  for key in API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE EMAIL_RELAY_IMAGE; do
+    ref="$(env_value "$manifest" "$key")"
+    if [ -z "$ref" ] || ! docker image inspect "$ref" >/dev/null 2>&1; then
+      echo "rollback_previous_image=missing key=$key" >&2
+      return 1
+    fi
+  done
+  ref="$(env_value "$manifest" OCR_WORKER_IMAGE)"
+  if [ -n "$ref" ] && ! docker image inspect "$ref" >/dev/null 2>&1; then
+    echo "rollback_previous_image=missing key=OCR_WORKER_IMAGE" >&2
+    return 1
+  fi
+  echo "rollback_previous_images=present" >&2
+  return 0
+}
+
+emit_rollback_command_diagnostics() {
+  local env_file="$1" out="$2" err="$3" scratch="$4" raw
+  raw="$(mktemp "${scratch%/}/rollback-diag.XXXXXX" 2>/dev/null)" || {
+    echo "rollback_diagnostics=unavailable" >&2
+    return 0
+  }
+  chmod 600 "$raw"
+  cat "$out" "$err" 2>/dev/null > "$raw" || true
+  emit_redacted_bounded_diagnostics "$env_file" "$raw" "$scratch" 240 4096 >&2 || true
+  rm -f "$raw"
+}
+
+query_rollback_schema_state() {
+  local deploy_dir="$1" env_file="$2" out="$3" err="$4"
+  compose_in_dir "$deploy_dir" "$env_file" run --rm -T --no-deps --entrypoint sh postgres \
+    -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -v ON_ERROR_STOP=1 -c "SELECT version, dirty::text, (SELECT count(*) FROM knowledge_ingestion_jobs WHERE job_kind = '\''ocr'\'') FROM schema_migrations"' \
+    >"$out" 2>"$err"
+}
+
+prepare_rollback_schema() {
+  local deploy_dir="$1" current_env="$2" scratch="$3"
+  local out err line_count state version dirty ocr
+  install -d -m 700 "$scratch" || {
+    echo "rollback_schema_guard=unproven reason=scratch_unavailable" >&2
+    return 1
+  }
+  out="$scratch/schema-state.out"
+  err="$scratch/schema-state.err"
+  if ! query_rollback_schema_state "$deploy_dir" "$current_env" "$out" "$err"; then
+    echo "rollback_schema_guard=unproven reason=query_failed" >&2
+    emit_rollback_command_diagnostics "$current_env" "$out" "$err" "$scratch"
+    return 1
+  fi
+  line_count="$(awk 'NF { n++ } END { print n + 0 }' "$out")"
+  if [ "$line_count" != "1" ]; then
+    echo "rollback_schema_guard=unproven reason=unexpected_rows" >&2
+    return 1
+  fi
+  state="$(tr -d '\r' < "$out")"
+  if [[ ! "$state" =~ ^([0-9]+)\|(true|false)\|([0-9]+)$ ]]; then
+    echo "rollback_schema_guard=unproven reason=unparseable_state" >&2
+    return 1
+  fi
+  version="${BASH_REMATCH[1]}"
+  dirty="${BASH_REMATCH[2]}"
+  ocr="${BASH_REMATCH[3]}"
+  if [ "$dirty" != "false" ]; then
+    echo "rollback_schema_guard=dirty_schema version=$version" >&2
+    return 1
+  fi
+  if [ "$version" = "16" ]; then
+    if [ "$ocr" != "0" ]; then
+      echo "rollback_schema_guard=ocr_jobs_present version=16 count=$ocr" >&2
+      return 1
+    fi
+    echo "rollback_schema_guard=ok version=16" >&2
+    return 0
+  fi
+  if [ "$version" != "17" ]; then
+    echo "rollback_schema_guard=unsupported_schema_version version=$version" >&2
+    return 1
+  fi
+  if [ "$ocr" != "0" ]; then
+    echo "rollback_schema_guard=ocr_jobs_present version=17 count=$ocr" >&2
+    return 1
+  fi
+  echo "rollback_schema_down=starting from=17 to=16" >&2
+  if ! compose_in_dir "$deploy_dir" "$current_env" run --rm -T --no-deps \
+    --entrypoint /app/migrate migrate -direction down -steps 1 >"$out" 2>"$err"; then
+    echo "rollback_schema_down=failed" >&2
+    emit_rollback_command_diagnostics "$current_env" "$out" "$err" "$scratch"
+    return 1
+  fi
+  if ! query_rollback_schema_state "$deploy_dir" "$current_env" "$out" "$err"; then
+    echo "rollback_schema_down=postcheck_failed reason=query_failed" >&2
+    emit_rollback_command_diagnostics "$current_env" "$out" "$err" "$scratch"
+    return 1
+  fi
+  line_count="$(awk 'NF { n++ } END { print n + 0 }' "$out")"
+  state="$(tr -d '\r' < "$out")"
+  if [ "$line_count" != "1" ] || [[ ! "$state" =~ ^16\|false\|0$ ]]; then
+    echo "rollback_schema_down=postcheck_failed reason=expected_16_clean" >&2
+    return 1
+  fi
+  echo "rollback_schema_down=ok version=16" >&2
+  return 0
+}
+
+verify_previous_schema_ready() {
+  local deploy_dir="$1" env_file="$2" work="$3"
+  local out err
+  install -d -m 700 "$work" || {
+    echo "rollback_schema_ready=failed reason=scratch_unavailable" >&2
+    return 1
+  }
+  out="$work/previous-schema-verify.out"
+  err="$work/previous-schema-verify.err"
+  if ! compose_in_dir "$deploy_dir" "$env_file" run --rm -T --no-deps \
+    --entrypoint /app/migrate migrate -direction verify >"$out" 2>"$err"; then
+    echo "rollback_schema_ready=failed reason=migration_verify" >&2
+    emit_rollback_command_diagnostics "$env_file" "$out" "$err" "$work"
+    return 1
+  fi
+  if ! tr -d '\r' < "$out" | grep -Fq 'database migration verified: version=16 dirty=false'; then
+    echo "rollback_schema_ready=failed reason=unexpected_output" >&2
+    emit_rollback_command_diagnostics "$env_file" "$out" "$err" "$work"
+    return 1
+  fi
+  echo "rollback_schema_ready=ok version=16" >&2
+  return 0
+}
+
+rollback_release_with_files() {
+  local deploy_dir="$1" base_env="$2" current_schema_env="$3" target_manifest="$4" target_merged="$5" work="$6"
+  local target_sha
+  install -d -m 700 "$work" || {
+    echo "rollback_failed=scratch_unavailable" >&2
+    return 1
+  }
+  if [ ! -f "$target_manifest" ]; then
+    echo "rollback_failed=target_manifest_missing" >&2
+    return 1
+  fi
+  if ! ( validate_release_manifest "$target_manifest" ); then
+    echo "rollback_failed=target_manifest_invalid" >&2
+    return 1
+  fi
+  target_sha="$(env_value "$target_manifest" RELEASE_CANDIDATE_SHA)"
+  if ! verify_release_images_present "$target_manifest"; then
+    echo "rollback_failed=previous_image_missing" >&2
+    return 1
+  fi
+  if ! verify_deployment_snapshot "$deploy_dir" "$target_sha"; then
+    echo "rollback_failed=snapshot_invalid" >&2
+    return 1
+  fi
+  if ! prepare_rollback_schema "$deploy_dir" "$current_schema_env" "$work/schema"; then
+    echo "rollback_failed=schema_guard_or_down" >&2
+    return 1
+  fi
+  if ! restore_deployment_files "$deploy_dir" "$target_sha"; then
+    echo "rollback_failed=deployment_files_restore" >&2
+    return 1
+  fi
+  if ! render_merged_env "$base_env" "$target_manifest" "$target_merged"; then
+    echo "rollback_failed=render_target_env" >&2
+    return 1
+  fi
+  if ! verify_previous_schema_ready "$deploy_dir" "$target_merged" "$work/schema"; then
+    echo "rollback_failed=previous_schema_mismatch" >&2
+    return 1
+  fi
+  if ! apply_release "$deploy_dir" "$base_env" "$target_manifest" "$target_merged"; then
+    echo "rollback_failed=apply_previous_release" >&2
+    return 1
+  fi
+  return 0
 }

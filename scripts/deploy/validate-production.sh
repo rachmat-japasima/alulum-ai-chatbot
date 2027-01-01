@@ -84,7 +84,9 @@ for f in "$COMPOSE_FILE" "$R2_COMPOSE_FILE" "$CADDYFILE" "$ENV_EXAMPLE" "$BACKUP
   "$ROOT/scripts/observability/scan-logs.sh" \
   "$ROOT/scripts/observability/test-alert.sh" \
   "$ROOT/scripts/deploy/cutover-legacy-waha.sh" \
+  "$ROOT/scripts/deploy/snapshot-deployment-files.sh" \
   "$ROOT/scripts/deploy/test-ingress-cutover.sh" \
+  "$ROOT/scripts/deploy/test-rollback-compat.sh" \
   "$ROOT/scripts/deploy/test-deploy-failure-diagnostics.sh"; do
   [ -f "$f" ] || fail "missing required file: $f"
 done
@@ -659,6 +661,11 @@ FAILURE_DIAG_TEST_OUT="$TMP/failure-diagnostics-test.out"
 if ! bash "$ROOT/scripts/deploy/test-deploy-failure-diagnostics.sh" >"$FAILURE_DIAG_TEST_OUT" 2>&1; then
   printf '%s\n' "$FAILURE_DIAG_TEST_OUT" >&2
   fail "deploy failure diagnostics tests failed"
+fi
+ROLLBACK_COMPAT_TEST_OUT="$TMP/rollback-compat-test.out"
+if ! bash "$ROOT/scripts/deploy/test-rollback-compat.sh" >"$ROLLBACK_COMPAT_TEST_OUT" 2>&1; then
+  printf '%s\n' "$ROLLBACK_COMPAT_TEST_OUT" >&2
+  fail "rollback compatibility tests failed"
 fi
 
 # Compose syntax and rendered shape. Never print the rendered environment.
@@ -1239,10 +1246,32 @@ done
    'deployments/production/observability/.' \
    'scripts/observability/.' \
    'scripts/deploy/cutover-legacy-waha.sh' \
+   'scripts/deploy/snapshot-deployment-files.sh' \
    'observability/textfile' \
    'chmod 755 "$deploy_dir/observability/textfile"'; do
    grep -Fq -- "$required" "$RELEASE_WORKFLOW" || fail "production release workflow does not upload/install: $required"
  done
+ snapshot_line="$(grep -n 'snapshot-deployment-files.sh.*DEPLOY_DIR\|snapshot-deployment-files.sh\|deployment_snapshot' "$RELEASE_WORKFLOW" | head -1 | cut -d: -f1)"
+ upload_line="$(grep -n 'scp "${scp_opts\[@\]}" deployments/production/docker-compose.yml' "$RELEASE_WORKFLOW" | head -1 | cut -d: -f1)"
+ [ -n "$snapshot_line" ] && [ -n "$upload_line" ] && [ "$snapshot_line" -lt "$upload_line" ] \
+   || fail "production release workflow must snapshot active deployment files before candidate upload"
+ for required in \
+   'snapshot_deployment_files' \
+   'verify_deployment_snapshot' \
+   'restore_deployment_files' \
+   'prepare_rollback_schema' \
+   'rollback_release_with_files' \
+   'knowledge_ingestion_jobs' \
+   'ocr_jobs_present' \
+   '-direction down -steps 1' \
+   '-direction verify'; do
+   grep -Fq -- "$required" "$ROOT/scripts/deploy/production-common.sh" \
+     || fail "rollback compatibility helper is missing: $required"
+ done
+ grep -Fq -- 'verify_deployment_snapshot' "$ROOT/scripts/deploy/deploy-production.sh" \
+   || fail "deploy-production.sh must verify the prior deployment snapshot before apply"
+ grep -Fq -- 'rollback_release_with_files' "$ROOT/scripts/deploy/rollback-production.sh" \
+   || fail "rollback-production.sh must restore deployment files through rollback_release_with_files"
  grep -Fq 'chmod 755 "$deploy_dir/observability/textfile"' \
    "$ROOT/scripts/deploy/production-common.sh" \
    || fail "production-common.sh does not set textfile directory mode 0755"

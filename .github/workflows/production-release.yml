@@ -218,15 +218,36 @@ jobs:
           chmod 755 "$deploy_dir/observability/textfile"
           REMOTE
 
-          scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/docker-compose.r2.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
-          scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh scripts/deploy/cutover-legacy-waha.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
-          scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
-          scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
-
           : > "$RECORD_FILE"
           chmod 600 "$RECORD_FILE"
 
           if [[ "$OPERATION" == "release" ]]; then
+            # Snapshot the active deployment inputs BEFORE candidate files touch
+            # the live host paths. The snapshot is keyed by current.env's SHA
+            # and verified again by deploy-production.sh before apply.
+            tools_dir="$DEPLOY_DIR/releases/.deploy-tools-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            ssh "${ssh_opts[@]}" "$remote" bash -s -- "$tools_dir" <<'REMOTE'
+          set -euo pipefail
+          tools_dir="$1"
+          install -d -m 700 "$tools_dir/scripts/deploy"
+          REMOTE
+            scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/snapshot-deployment-files.sh "$remote:$tools_dir/scripts/deploy/"
+            ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$tools_dir" <<'REMOTE'
+          set -euo pipefail
+          deploy_dir="$1"
+          tools_dir="$2"
+          trap 'rm -rf "$tools_dir"' EXIT
+          if [[ -f "$deploy_dir/releases/current.env" ]]; then
+            bash "$tools_dir/scripts/deploy/snapshot-deployment-files.sh" "$deploy_dir"
+          else
+            echo "deployment_snapshot=skipped_no_current_release"
+          fi
+          REMOTE
+
+            scp "${scp_opts[@]}" deployments/production/docker-compose.yml deployments/production/docker-compose.r2.yml deployments/production/Caddyfile "$remote:$DEPLOY_DIR/"
+            scp "${scp_opts[@]}" scripts/deploy/production-common.sh scripts/deploy/deploy-production.sh scripts/deploy/rollback-production.sh scripts/deploy/run-production-job.sh scripts/deploy/cutover-legacy-waha.sh scripts/deploy/snapshot-deployment-files.sh "$remote:$DEPLOY_DIR/scripts/deploy/"
+            scp -r "${scp_opts[@]}" deployments/production/observability/. "$remote:$DEPLOY_DIR/observability/"
+            scp -r "${scp_opts[@]}" scripts/observability/. "$remote:$DEPLOY_DIR/scripts/observability/"
             scp "${scp_opts[@]}" "$RELEASE_ENV" "$remote:$DEPLOY_DIR/releases/${CANDIDATE_SHA}.env"
             ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$BASE_ENV_FILE" "$CANDIDATE_SHA" <<'REMOTE' | tee "$RECORD_FILE"
           set -euo pipefail
@@ -238,6 +259,9 @@ jobs:
             bash scripts/deploy/deploy-production.sh "releases/${sha}.env"
           REMOTE
           else
+            # Rollback must not overwrite the active deployment files with
+            # candidate/current-master files. The active rollback script
+            # restores the verified snapshot for previous.env before compose.
             ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$BASE_ENV_FILE" <<'REMOTE' | tee "$RECORD_FILE"
           set -euo pipefail
           deploy_dir="$1"
