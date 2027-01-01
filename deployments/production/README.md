@@ -335,23 +335,38 @@ review. Use "Run workflow" with:
  images (`API_IMAGE`, `WEB_IMAGE`, `WEB_TOOLS_IMAGE`,
  `AGENT_RUNTIME_IMAGE`, `EMAIL_RELAY_IMAGE`, `OCR_WORKER_IMAGE`) by exact candidate SHA, resolves their immutable
 `@sha256` digests into a release manifest artifact, and only after environment
-approval uploads the deployment files and manifest to `PRODUCTION_DEPLOY_DIR`
-and runs `deploy-production.sh` over SSH. The workflow summary/artifact records
-the exact candidate SHA and manifest hash; on a failed apply it also records a
-bounded, redacted failure-diagnostics block (safe container state/health plus
-recent logs) before automatic rollback. It never prints env values, secrets,
-message/document content, or embeddings.
+approval snapshots the active deployment inputs before uploading candidate
+files. The snapshot is stored under
+`PRODUCTION_DEPLOY_DIR/releases/deployment-snapshots/<active-sha>/` with
+`META`, `SHA256SUMS`, and copies of the active Compose/R2/Caddy files,
+`scripts/deploy/`, `observability/` files (excluding runtime `textfile/`), and
+`scripts/observability/`; the workflow verifies it before overwriting any
+active file, and `deploy-production.sh` verifies it again before apply. The
+workflow then uploads the candidate deployment files and manifest to
+`PRODUCTION_DEPLOY_DIR` and runs `deploy-production.sh` over SSH. The workflow
+summary/artifact records the exact candidate SHA and manifest hash; on a failed
+apply it also records a bounded, redacted failure-diagnostics block (safe
+container state/health plus recent logs) before automatic rollback. It never
+prints env values, secrets, message/document content, or embeddings.
 
 Manual equivalent command shape on a host where the deploy files and release
-manifest are present (set owner paths; no secret value on the command line):
+manifest are present (set owner paths; no secret value on the command line).
+Before replacing active deployment files with candidate files, snapshot the
+active inputs while `releases/current.env` still names the active release:
 
 ```bash
 export PRODUCTION_DEPLOY_DIR=/owner/production/dir
 export PRODUCTION_ENV_FILE=/owner/production/dir/production.env
+bash scripts/deploy/snapshot-deployment-files.sh "$PRODUCTION_DEPLOY_DIR"
+# Then place the candidate deployment files and immutable release manifest.
 CONFIRM_PRODUCTION_DEPLOY=1 \
   bash scripts/deploy/deploy-production.sh \
   /owner/production/dir/releases/<candidate-sha>.env
 ```
+
+`deploy-production.sh` refuses to apply when `current.env` exists and its
+verified deployment snapshot is missing or invalid (fail-closed before
+compose/migrations). A first deploy with no `current.env` skips the snapshot.
 
  The deploy script:
 
@@ -415,10 +430,15 @@ CONFIRM_PRODUCTION_DEPLOY=1 \
    for failed, restarting, or unhealthy project containers (state/exit/OOM/
    restart/health/error plus at most 12 recent redacted log lines per selected
    container, hard-capped to 16 KiB) before rollback, then attempts automatic
-   rollback to `releases/current.env` if it existed (the rollback applies the
-   same two-phase cutover and leaves the last active ingress path serving), and
-   exits non-zero. Diagnostics are best-effort with a hard timeout (default 5s);
-   capture failure/timeout never blocks rollback or hides the original failure.
+   rollback to `releases/current.env` if it existed: it verifies the previous
+   manifest's images and deployment snapshot, applies the schema compatibility
+   guard, restores the previous deployment files, verifies the previous API's
+   exact schema readiness, and applies the previous manifest (the rollback
+   applies the same two-phase cutover and leaves the last active ingress path
+   serving), and exits non-zero. Diagnostics are best-effort with a hard timeout
+   (default 5s); capture failure/timeout never blocks rollback or hides the
+   original failure. A failed snapshot/schema/file guard fails closed with
+   fixed markers plus bounded redacted diagnostics; no data is deleted.
 
 Host ingress ownership notes:
 
@@ -564,19 +584,53 @@ PRODUCTION_ENV_FILE=/owner/production/dir/production.env \
 ```
 
 The protected workflow can run the same operation with `operation=rollback`
-(leave `candidate_sha` empty); it resolves **no build**, uploads the current
-deployment scripts, invokes the host rollback under the `production` GitHub
-Environment gate, and uploads a record artifact containing
-`rolled_back_from_candidate_sha` and `rollback_candidate_sha`.
+(leave `candidate_sha` empty); it resolves **no build**, does **not** upload or
+overwrite active deployment files, invokes the host rollback under the
+`production` GitHub Environment gate, and uploads a record artifact containing
+`rolled_back_from_candidate_sha` and `rollback_candidate_sha`. Because the
+rollback operation runs the resident host rollback helper, hosts deployed
+before the rollback-compatibility fix (pre-PR-71) still run their older helper
+until a release deployment installs the new scripts or an owner-approved
+root-owned install updates them; those older helpers do not restore prior
+deployment files or apply the schema guard. Verify the active helper is the
+snapshot-aware version before relying on `operation=rollback`, or run the
+owner-approved release workflow once to install it.
 
-The rollback script validates the previous manifest's immutable digests,
-recreates the active stack with `docker compose up -d --wait`, archives the
-rolled-back manifest as `releases/rolled-back-<UTC>.env`, moves the prior
-manifest to `current.env`, and removes `previous.env`. It uses the same
+The rollback script validates the previous manifest's immutable digests and
+deployment snapshot keyed by the previous SHA
+(`releases/deployment-snapshots/<previous-sha>/`), checks previous image
+availability and safely pulls any missing digest-pinned manifest image before
+applying, applies the schema compatibility guard, restores the previous
+Compose/R2/Caddy/deploy scripts/observability files before composing, verifies
+the previous API's `migrate -direction verify` reports exact schema 16, then
+recreates the active stack with `docker compose up -d --wait`. If a previous
+image is still unavailable after the pull attempt, rollback fails closed with
+`rollback_previous_image=unavailable`, `rollback_previous_images=unavailable
+action=pull_target_manifest_images`, and
+`rollback_failed=previous_image_unavailable
+action=pull_target_manifest_images_failed`; the operator must restore registry
+access or the image, then retry, with no schema change or file restore applied.
+It archives the rolled-back manifest as `releases/rolled-back-<UTC>.env`, moves
+the prior manifest to `current.env`, and removes `previous.env`. Restoring the
+previous files is required for bundle compatibility (for example the
+pre-Gmail SMTP `email-relay` image and Compose env). It uses the same
 two-phase cutover/legacy-WAHA preflight as deploy: over an already-cut-over
 Caddy ingress it keeps the existing `legacy-waha` alias and leaves host nginx
 untouched; if a rollback cutover fails and restores host nginx, the alias it
-attached is detached and the host nginx state is restored. It never removes
+attached is detached and the host nginx state is restored.
+
+Schema migration 000017 is handled deterministically: the rollback queries the
+running `postgres` service with `docker compose exec -T postgres sh -eu -c`
+and `PGPASSWORD`/`POSTGRES_USER`/`POSTGRES_DB` from the container environment
+(`psql -X -A -t -F "|" -v ON_ERROR_STOP=1`), reading `schema_migrations` and
+counting `knowledge_ingestion_jobs` with `job_kind='ocr'`; it never starts a
+serverless one-off postgres container. A clean schema 17 with zero OCR jobs
+runs the candidate image's `/app/migrate -direction down -steps 1`, then
+rechecks schema 16 and no OCR jobs. A dirty schema, any OCR job, an
+unproven/unsupported schema state, or a failed down migration fails closed
+before restoring files or applying the previous release, emits fixed markers
+plus bounded redacted diagnostics, and never deletes data. A clean schema 16
+release skips down migration (ordinary release rollback). It never removes
 volumes and never changes production data automatically. Follow WS3/D3 policy:
 if migration 000016 has run and takeover/application data exists, prefer
 forward-fix or verified backup restore; do not blindly run destructive
