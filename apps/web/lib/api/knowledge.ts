@@ -62,7 +62,9 @@ export type KnownFailureCode =
   | "OCR_RESPONSE_INVALID"
   | "OCR_RESPONSE_TOO_LARGE"
   | "OCR_TEXT_TRUNCATED"
-  | "OCR_JOB_TIMEOUT";
+  | "OCR_JOB_TIMEOUT"
+  | "OCR_TIER_MISMATCH"
+  | "OCR_COST_LIMIT";
 
 /** `UNKNOWN` is consumer-local and never sent on the wire. */
 export type KnowledgeFailureCode = KnownFailureCode | "UNKNOWN";
@@ -173,7 +175,7 @@ export type KnowledgeExtractionMedia = {
   ocr_empty_pages: number;
 };
 
-export type KnowledgeExtractionOCR = {
+export type KnowledgeExtractionOCRDeepSeek = {
   provider: "deepseek";
   purpose: "text_recognition";
   attempts: number;
@@ -181,6 +183,24 @@ export type KnowledgeExtractionOCR = {
   input_tokens: number;
   output_tokens: number;
 };
+
+export type KnowledgeExtractionOCRNeuralwatt = {
+  provider: "neuralwatt";
+  purpose: "text_recognition";
+  attempts: number;
+  succeeded_pages: number;
+  input_tokens: number;
+  output_tokens: number;
+  model: "deepseek-v4.1-flash-flex";
+  service_tier: "flex-10" | "flex-35";
+  cached_input_tokens: number;
+  energy_joules?: number;
+  estimated_cost_usd: number;
+};
+
+export type KnowledgeExtractionOCR =
+  | KnowledgeExtractionOCRDeepSeek
+  | KnowledgeExtractionOCRNeuralwatt;
 
 export type KnowledgeExtractionMetadata = {
   extractor: KnowledgeExtractor;
@@ -437,6 +457,8 @@ const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set<KnownFailureCode>([
   "OCR_RESPONSE_TOO_LARGE",
   "OCR_TEXT_TRUNCATED",
   "OCR_JOB_TIMEOUT",
+  "OCR_TIER_MISMATCH",
+  "OCR_COST_LIMIT",
 ]);
 const FAILURE_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,79}$/u;
 const MEDIA_FORMATS: readonly KnowledgeFormat[] = ["png", "jpg", "jpeg", "webp", "pdf"];
@@ -694,27 +716,136 @@ function parseExtractionMedia(value: unknown): KnowledgeExtractionMedia | null {
   };
 }
 
-function parseExtractionOCR(value: unknown): KnowledgeExtractionOCR | null {
+const DEEPSEEK_OCR_KEYS = new Set([
+  "provider",
+  "purpose",
+  "attempts",
+  "succeeded_pages",
+  "input_tokens",
+  "output_tokens",
+]);
+const NEURALWATT_OCR_REQUIRED_KEYS = new Set([
+  ...DEEPSEEK_OCR_KEYS,
+  "model",
+  "service_tier",
+  "cached_input_tokens",
+  "estimated_cost_usd",
+]);
+const NEURALWATT_OCR_ALLOWED_KEYS = new Set([
+  ...NEURALWATT_OCR_REQUIRED_KEYS,
+  "energy_joules",
+]);
+const MAX_OCR_TOKEN_COUNT = 500_000_000;
+const MAX_OCR_ENERGY_JOULES = 1_000_000;
+const MAX_OCR_ESTIMATED_COST_USD = 1_000_000;
+const OCR_MODEL_ALIAS = "deepseek-v4.1-flash-flex";
+
+function hasExactKeys(
+  value: Record<string, unknown>,
+  required: ReadonlySet<string>,
+  allowed: ReadonlySet<string> = required,
+): boolean {
+  const keys = Object.keys(value);
+  if (keys.length < required.size) return false;
+  return keys.every((key) => allowed.has(key)) &&
+    [...required].every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function isBoundedNonNegativeInteger(value: unknown, maximum: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= maximum
+  );
+}
+
+function isBoundedPositiveInteger(value: unknown, maximum: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= maximum
+  );
+}
+
+function isFiniteBoundedNumber(value: unknown, maximum: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= maximum
+  );
+}
+
+export function parseExtractionOCR(
+  value: unknown,
+): KnowledgeExtractionOCR | null {
   if (value === null || value === undefined) return null;
+  if (!isRecord(value) || Array.isArray(value)) throw invalidResponse();
+  const provider = value.provider;
+  if (provider !== "deepseek" && provider !== "neuralwatt") {
+    throw invalidResponse();
+  }
+  if (value.purpose !== "text_recognition") throw invalidResponse();
+
+  if (provider === "deepseek") {
+    if (!hasExactKeys(value, DEEPSEEK_OCR_KEYS)) throw invalidResponse();
+    if (
+      !isBoundedPositiveInteger(value.attempts, 150) ||
+      !isBoundedPositiveInteger(value.succeeded_pages, 50) ||
+      !isBoundedNonNegativeInteger(value.input_tokens, MAX_OCR_TOKEN_COUNT) ||
+      !isBoundedNonNegativeInteger(value.output_tokens, MAX_OCR_TOKEN_COUNT)
+    ) {
+      throw invalidResponse();
+    }
+    return {
+      provider: "deepseek",
+      purpose: "text_recognition",
+      attempts: value.attempts,
+      succeeded_pages: value.succeeded_pages,
+      input_tokens: value.input_tokens,
+      output_tokens: value.output_tokens,
+    };
+  }
+
+  if (!hasExactKeys(value, NEURALWATT_OCR_REQUIRED_KEYS, NEURALWATT_OCR_ALLOWED_KEYS)) {
+    throw invalidResponse();
+  }
   if (
-    !isRecord(value) ||
-    value.provider !== "deepseek" ||
-    value.purpose !== "text_recognition" ||
-    !isPositiveInteger(value.attempts) ||
-    !isPositiveInteger(value.succeeded_pages) ||
-    !isNonNegativeInteger(value.input_tokens) ||
-    !isNonNegativeInteger(value.output_tokens)
+    !isBoundedPositiveInteger(value.attempts, 150) ||
+    !isBoundedPositiveInteger(value.succeeded_pages, 50) ||
+    !isBoundedNonNegativeInteger(value.input_tokens, MAX_OCR_TOKEN_COUNT) ||
+    !isBoundedNonNegativeInteger(value.output_tokens, MAX_OCR_TOKEN_COUNT) ||
+    !isBoundedNonNegativeInteger(value.cached_input_tokens, MAX_OCR_TOKEN_COUNT) ||
+    value.succeeded_pages > value.attempts ||
+    value.attempts > value.succeeded_pages * 3 ||
+    value.cached_input_tokens > value.input_tokens ||
+    value.model !== OCR_MODEL_ALIAS ||
+    (value.service_tier !== "flex-10" && value.service_tier !== "flex-35") ||
+    !isFiniteBoundedNumber(value.estimated_cost_usd, MAX_OCR_ESTIMATED_COST_USD) ||
+    (value.energy_joules !== undefined &&
+      (value.energy_joules === null ||
+        !isFiniteBoundedNumber(value.energy_joules, MAX_OCR_ENERGY_JOULES)))
   ) {
     throw invalidResponse();
   }
-  return {
-    provider: "deepseek",
+  const result: KnowledgeExtractionOCRNeuralwatt = {
+    provider: "neuralwatt",
     purpose: "text_recognition",
     attempts: value.attempts,
     succeeded_pages: value.succeeded_pages,
     input_tokens: value.input_tokens,
     output_tokens: value.output_tokens,
+    model: value.model,
+    service_tier: value.service_tier,
+    cached_input_tokens: value.cached_input_tokens,
+    estimated_cost_usd: value.estimated_cost_usd,
   };
+  if (value.energy_joules !== undefined) {
+    result.energy_joules = value.energy_joules as number;
+  }
+  return result;
 }
 
 function parseExtractionMetadata(value: unknown): KnowledgeExtractionMetadata {

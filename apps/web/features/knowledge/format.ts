@@ -95,14 +95,27 @@ const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set<KnowledgeFailureCode>([
   "OCR_RESPONSE_TOO_LARGE",
   "OCR_TEXT_TRUNCATED",
   "OCR_JOB_TIMEOUT",
+  "OCR_TIER_MISMATCH",
+  "OCR_COST_LIMIT",
 ]);
 
-/** Returns failure copy only for the 24-code vocabulary; null otherwise. */
+/** Returns failure copy only for the 26-code vocabulary; null otherwise. */
 export function knownFailureCopy(
   code: string | null | undefined,
 ): { title: string; action: string } | null {
   if (!code || !KNOWN_FAILURE_CODES.has(code)) return null;
   return failureCopy(code as KnowledgeFailureCode);
+}
+
+/**
+ * These failures require an operator to repair provider tier/config or the
+ * configured cost cap before a retry can succeed, so user-facing reprocess
+ * triggers stay hidden while the code is present.
+ */
+export function isNonReprocessableFailureCode(
+  code: string | null | undefined,
+): boolean {
+  return code === "OCR_TIER_MISMATCH" || code === "OCR_COST_LIMIT";
 }
 
 export function failureCopy(code: KnowledgeFailureCode | null): {
@@ -230,6 +243,18 @@ export function failureCopy(code: KnowledgeFailureCode | null): {
       return {
         title: "Waktu proses OCR total habis",
         action: "Pecah berkas atau unggah sumber yang lebih ringan.",
+      };
+    case "OCR_TIER_MISMATCH":
+      return {
+        title: "Tier layanan OCR tidak sesuai",
+        action:
+          "Permintaan dihentikan untuk mencegah biaya di luar kesepakatan. Hubungi administrator sistem sebelum memproses ulang.",
+      };
+    case "OCR_COST_LIMIT":
+      return {
+        title: "Batas biaya OCR tercapai",
+        action:
+          "Batas biaya OCR tercapai atau belum dapat diverifikasi. Hubungi administrator sistem; berkas tidak dikirim ke penyedia.",
       };
     default:
       return {
@@ -481,9 +506,18 @@ export function imageDimensionError(
 
 const PAGE_NUMBER_PATTERN = /(?:halaman|page)\s*[:#]?\s*(\d+)/iu;
 
+function isPositiveSeconds(value: number | undefined): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 1
+  );
+}
+
 export function warningCopy(
   warning: KnowledgeExtractionWarning,
-  ocrPageTimeoutSeconds = 30,
+  ocrPageTimeoutSeconds?: number,
 ): string {
   if (
     warning.message.startsWith("Halaman ") ||
@@ -499,9 +533,36 @@ export function warningCopy(
     (warning.code === "OCR_TIMEOUT" || warning.code === "OCR_PAGE_TIMEOUT") &&
     page
   ) {
-    return `Halaman ${page}: OCR melewati batas waktu ${ocrPageTimeoutSeconds} detik.`;
+    return isPositiveSeconds(ocrPageTimeoutSeconds)
+      ? `Halaman ${page}: OCR melewati batas waktu ${ocrPageTimeoutSeconds} detik.`
+      : `Halaman ${page}: OCR melewati batas waktu layanan.`;
   }
   return warning.message;
+}
+
+const tokenFormatter = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 0,
+});
+const energyFormatter = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 2,
+});
+const costFormatter = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
+export function formatOcrTokenCount(value: number): string {
+  return `${tokenFormatter.format(value)} token`;
+}
+
+export function formatOcrEnergy(joules: number): string {
+  return `${energyFormatter.format(joules)} J`;
+}
+
+export function formatOcrEstimatedCostUsd(value: number): string {
+  return costFormatter.format(value);
 }
 
 export function fileSizeLabel(file: File): string {

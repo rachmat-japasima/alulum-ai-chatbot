@@ -34,6 +34,7 @@ import {
   formatDateTime,
   formatValidity,
   jobStateLabel,
+  isNonReprocessableFailureCode,
   knowledgeErrorCopy,
   reviewDecisionLabel,
   shortHash,
@@ -128,7 +129,8 @@ export function DocumentDetail({
   const canReprocess =
     canCreate &&
     !archived &&
-    ["failed", "pending_review", "approved"].includes(latest.status);
+    ["failed", "pending_review", "approved"].includes(latest.status) &&
+    !isNonReprocessableFailureCode(latest.failure_code);
   const canReviewLatest =
     canReview && ["pending_review", "approved"].includes(latest.status);
 

@@ -99,6 +99,44 @@ function version(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function neuralwattMetadata(overrides: Record<string, unknown> = {}) {
+  return {
+    extractor: "pdf-v1",
+    extractor_version: "1",
+    content_sha256: HASH,
+    extraction_char_count: 1200,
+    extraction_byte_count: 1300,
+    warnings: [],
+    manual_edited_by: null,
+    manual_edited_at: null,
+    latest_extraction_transition_reason: null,
+    discarded_manual_edit: false,
+    media: {
+      kind: "pdf",
+      format: "pdf",
+      page_count: 3,
+      width: null,
+      height: null,
+      embedded_text_pages: 1,
+      ocr_pages: 2,
+      ocr_empty_pages: 0,
+    },
+    ocr: {
+      provider: "neuralwatt",
+      purpose: "text_recognition",
+      attempts: 3,
+      succeeded_pages: 2,
+      input_tokens: 1800,
+      output_tokens: 180,
+      cached_input_tokens: 200,
+      model: "deepseek-v4.1-flash-flex",
+      service_tier: "flex-35",
+      estimated_cost_usd: 0.000228,
+    },
+    ...overrides,
+  };
+}
+
 function mediaMetadata(overrides: Record<string, unknown> = {}) {
   return {
     extractor: "pdf-v1",
@@ -709,6 +747,158 @@ test("failed OCR version shows failure copy, code, and Proses ulang dialog", asy
   await expect(
     page.getByRole("button", { name: "Proses ulang" }).first(),
   ).toBeVisible();
+  await context.close();
+});
+
+test("NeuralWatt PDF review shows provider/model/tier/cost estimate and remains readable with OCR disabled", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    policy: () => ({ ...policy(false), ocr_page_timeout_ms: 360_000 }),
+    versionDetail: () =>
+      versionDetail({ extraction_metadata: neuralwattMetadata() }),
+  });
+  await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+
+  await expect(page.getByText("OCR · Neuralwatt (DeepSeek V4.1 Flash)").first()).toBeVisible();
+  await expect(page.getByText("Neuralwatt").first()).toBeVisible();
+  await expect(page.getByText("DeepSeek V4.1 Flash Flex (deepseek-v4.1-flash-flex)").first()).toBeVisible();
+  await expect(page.getByText("Flex 35% (flex-35)").first()).toBeVisible();
+  await expect(page.getByText("input 1.800 token · output 180 token · cache 200 token").first()).toBeVisible();
+  await expect(page.getByText("Energi terukur")).toHaveCount(0);
+  await expect(page.getByText("Estimasi biaya (bukan tagihan)").first()).toBeVisible();
+  await expect(page.getByText("US$0,0002").first()).toBeVisible();
+  await expect(page.getByText("Estimasi dari tarif yang dikonfigurasi.").first()).toBeVisible();
+  await context.close();
+
+  const energyContext = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const energyPage = await energyContext.newPage();
+  await login(energyPage);
+  await installMocks(energyPage, {
+    versionDetail: () =>
+      versionDetail({
+        extraction_metadata: neuralwattMetadata({
+          ocr: {
+            ...neuralwattMetadata().ocr,
+            energy_joules: 120,
+            estimated_cost_usd: 0.000068,
+          },
+        }),
+      }),
+  });
+  await energyPage.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+  await expect(energyPage.getByText("Energi terukur").first()).toBeVisible();
+  await expect(energyPage.getByText("120 J").first()).toBeVisible();
+  await expect(energyPage.getByText("Konsumsi energi terukur, bukan tagihan.").first()).toBeVisible();
+  await expect(energyPage.getByText("US$0,0001").first()).toBeVisible();
+  await energyContext.close();
+});
+
+test("tier mismatch and cost limit failures hide Proses ulang while OCR timeout keeps it", async ({
+  browser,
+}) => {
+  for (const [code, title, action] of [
+    [
+      "OCR_TIER_MISMATCH",
+      "Tier layanan OCR tidak sesuai",
+      "Permintaan dihentikan untuk mencegah biaya di luar kesepakatan. Hubungi administrator sistem sebelum memproses ulang.",
+    ],
+    [
+      "OCR_COST_LIMIT",
+      "Batas biaya OCR tercapai",
+      "Batas biaya OCR tercapai atau belum dapat diverifikasi. Hubungi administrator sistem; berkas tidak dikirim ke penyedia.",
+    ],
+  ] as const) {
+    const context = await browser.newContext({
+      baseURL: webBaseURL,
+      ignoreHTTPSErrors: true,
+    });
+    const page = await context.newPage();
+    await login(page);
+    await installMocks(page, {
+      versionDetail: () =>
+        versionDetail({ status: "failed", failure_code: code }),
+    });
+    await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+    await expect(page.getByText(title).first()).toBeVisible();
+    await expect(page.getByText(action).first()).toBeVisible();
+    await expect(page.getByText(`Kode: ${code}`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Proses ulang" })).toHaveCount(0);
+    await expect(page.getByText("Proses ulang", { exact: true })).toHaveCount(0);
+    await context.close();
+  }
+});
+
+test("NeuralWatt and new failure metadata stay within width at 390/768/1280 light and dark", async ({
+  browser,
+}) => {
+  for (const width of [390, 768, 1280]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const context = await browser.newContext({
+        baseURL: webBaseURL,
+        ignoreHTTPSErrors: true,
+        colorScheme,
+      });
+      const page = await context.newPage();
+      await login(page);
+      await installMocks(page, {
+        versionDetail: () =>
+          versionDetail({
+            status: "failed",
+            failure_code: "OCR_TIER_MISMATCH",
+            extraction_metadata: neuralwattMetadata(),
+          }),
+      });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : width === 768 ? 1024 : 800 });
+      await page.goto(`/knowledge/${DOC_ID}/versions/${VERSION_ID}`);
+      await expect(page.getByText("OCR · Neuralwatt (DeepSeek V4.1 Flash)").first()).toBeVisible();
+      await expect(page.getByText("Tier layanan OCR tidak sesuai").first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, `${width}px ${colorScheme} must not scroll horizontally`).toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: `test-results/knowledge-neuralwatt-${width}-${colorScheme}.png`,
+        fullPage: true,
+      });
+      await context.close();
+    }
+  }
+});
+
+test("upload processing timeout copy follows loaded policy (360s vs 30s)", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: webBaseURL,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  await login(page);
+  await installMocks(page, {
+    policy: () => ({ ...policy(true), ocr_page_timeout_ms: 360_000 }),
+    versionStatuses: ["processing", "processing"],
+  });
+  await page.goto("/knowledge/upload");
+  await page.getByLabel("Pilih berkas sumber").setInputFiles({
+    name: "foto.png",
+    mimeType: "image/png",
+    buffer: PNG_1X1,
+  });
+  await fillMetadata(page);
+  await page.getByRole("button", { name: "Unggah dan proses" }).click();
+  await expect(page.getByRole("heading", { name: "Memproses berkas" })).toBeVisible();
+  await expect(page.getByText("Batas OCR 360 detik per halaman")).toBeVisible();
+  await expect(page.getByText("Batas OCR 30 detik per halaman")).toHaveCount(0);
   await context.close();
 });
 

@@ -18,9 +18,13 @@ import {
   formatBytes,
   formatDimensions,
   formatMegapixels,
+  formatOcrEnergy,
+  formatOcrEstimatedCostUsd,
+  formatOcrTokenCount,
   imageDimensionError,
   IMAGE_DECODE_ERROR_COPY,
   isImageFileFormat,
+  isNonReprocessableFailureCode,
   knowledgeErrorCopy,
   shortHash,
   supportedLabels,
@@ -31,6 +35,10 @@ import {
   extractionMedia,
   extractionOcr,
   fetchPreview,
+  ocrProviderDisplayName,
+  ocrServiceTierLabel,
+  OCR_MODEL_DISPLAY,
+  ocrProviderLabel,
   versionExtractorLabel,
   versionIsImage,
   versionIsPdf,
@@ -301,11 +309,14 @@ export function processingLabel(
   return "Membaca teks PDF…";
 }
 
+export const OCR_TIMEOUT_POLICY_NEUTRAL =
+  "Batas waktu OCR mengikuti kebijakan layanan.";
+
 export function ProcessingState({
   phase,
   pdfPage,
   pdfTotal,
-  ocrPageTimeoutSeconds = 30,
+  ocrPageTimeoutSeconds,
 }: {
   phase: ProcessingPhase;
   pdfPage?: number | null;
@@ -332,7 +343,11 @@ export function ProcessingState({
           </div>
           {extracting ? (
             <p className="text-xs text-muted-foreground">
-              Batas OCR {ocrPageTimeoutSeconds} detik per halaman
+              {typeof ocrPageTimeoutSeconds === "number" &&
+              Number.isInteger(ocrPageTimeoutSeconds) &&
+              ocrPageTimeoutSeconds >= 1
+                ? `Batas OCR ${ocrPageTimeoutSeconds} detik per halaman`
+                : OCR_TIMEOUT_POLICY_NEUTRAL}
             </p>
           ) : null}
           {phase === "extracting-pdf" && pdfPage && pdfTotal ? (
@@ -516,7 +531,7 @@ function fileSizeLabelBytes(size: number | null): string {
 export function ExtractionProvenance({
   version,
   warnings,
-  ocrPageTimeoutSeconds = 30,
+  ocrPageTimeoutSeconds,
 }: {
   version: KnowledgeVersionSummary & {
     extraction_metadata?: KnowledgeExtractionMetadata | null;
@@ -529,7 +544,7 @@ export function ExtractionProvenance({
   if (!image && !pdf) return null;
   const media = extractionMedia(version.extraction_metadata);
   const ocr = extractionOcr(version.extraction_metadata);
-  const extractorLabel = versionExtractorLabel(version);
+  const extractorLabel = ocrProviderLabel(ocr) ?? versionExtractorLabel(version);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -580,6 +595,7 @@ export function FailureRecovery({
   children?: ReactNode;
 }) {
   const copy = failureCopy(code as Parameters<typeof failureCopy>[0]);
+  const canRetry = retryable && !isNonReprocessableFailureCode(code);
   return (
     <div className="space-y-3">
       <AlertBox tone="danger" title={title ?? copy.title}>
@@ -593,7 +609,7 @@ export function FailureRecovery({
       </AlertBox>
       {onRetry || onReplace ? (
         <div className="flex flex-wrap gap-2">
-          {retryable && onRetry ? (
+          {canRetry && onRetry ? (
             <Button className="h-11 min-w-11" onClick={onRetry}>
               <RefreshCw aria-hidden />
               Proses ulang
@@ -627,9 +643,11 @@ export function MediaMetadataSummary({
   ocr: ReturnType<typeof extractionOcr>;
   extractedLabel: string;
 }) {
+  const providerName = ocrProviderDisplayName(ocr);
+  const label = ocrProviderLabel(ocr) ?? extractedLabel;
   return (
     <>
-      <MetaItem label="Media">{extractedLabel}</MetaItem>
+      <MetaItem label="Media">{label}</MetaItem>
       <MetaItem label="Halaman">
         {media.page_count} halaman · {media.embedded_text_pages} teks ·{" "}
         {media.ocr_pages} OCR · {media.ocr_empty_pages} kosong
@@ -643,11 +661,44 @@ export function MediaMetadataSummary({
         </MetaItem>
       ) : null}
       {ocr ? (
-        <MetaItem label="OCR">
-          {ocr.provider} · {ocr.attempts} percobaan · {ocr.succeeded_pages}{" "}
-          halaman · input {ocr.input_tokens} token · output {ocr.output_tokens}{" "}
-          token
-        </MetaItem>
+        <>
+          <MetaItem label="Penyedia OCR">{providerName}</MetaItem>
+          {ocr.provider === "neuralwatt" ? (
+            <>
+              <MetaItem label="Model">{OCR_MODEL_DISPLAY}</MetaItem>
+              <MetaItem label="Tier">
+                {ocrServiceTierLabel(ocr.service_tier)}
+              </MetaItem>
+            </>
+          ) : null}
+          <MetaItem label="OCR">
+            {ocr.attempts} percobaan · {ocr.succeeded_pages} halaman
+          </MetaItem>
+          <MetaItem label="Token">
+            input {formatOcrTokenCount(ocr.input_tokens)} · output{" "}
+            {formatOcrTokenCount(ocr.output_tokens)}
+            {ocr.provider === "neuralwatt"
+              ? ` · cache ${formatOcrTokenCount(ocr.cached_input_tokens)}`
+              : ""}
+          </MetaItem>
+          {ocr.provider === "neuralwatt" &&
+          typeof ocr.energy_joules === "number" ? (
+            <MetaItem label="Energi terukur">
+              {formatOcrEnergy(ocr.energy_joules)}
+              <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                Konsumsi energi terukur, bukan tagihan.
+              </span>
+            </MetaItem>
+          ) : null}
+          {ocr.provider === "neuralwatt" ? (
+            <MetaItem label="Estimasi biaya (bukan tagihan)">
+              {formatOcrEstimatedCostUsd(ocr.estimated_cost_usd)}
+              <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                Estimasi dari tarif yang dikonfigurasi.
+              </span>
+            </MetaItem>
+          ) : null}
+        </>
       ) : null}
     </>
   );

@@ -5,6 +5,8 @@ import {
   type KnowledgeExtractionMetadata,
   type KnowledgeExtractionMedia,
   type KnowledgeExtractionOCR,
+  type KnowledgeExtractionOCRDeepSeek,
+  type KnowledgeExtractionOCRNeuralwatt,
   type KnowledgeFormat,
   type KnowledgeIntakePolicy,
   type KnowledgeVersionSummary,
@@ -17,7 +19,32 @@ import {
  * previewImage helper (endpoints.knowledge.preview is already exported).
  */
 
-export type { KnowledgeExtractionMedia, KnowledgeExtractionOCR };
+export type {
+  KnowledgeExtractionMedia,
+  KnowledgeExtractionOCR,
+  KnowledgeExtractionOCRDeepSeek,
+  KnowledgeExtractionOCRNeuralwatt,
+};
+
+/**
+ * Product copy pending owner/Pixel confirmation (proposal §5.5 / §12.10 n2).
+ * Kept in one place so the confirmed label and provider spelling can be
+ * switched without touching components.
+ */
+export const OCR_PROVIDER_LABEL_DEEPSEEK = "OCR · DeepSeek Vision";
+export const OCR_PROVIDER_LABEL_NEURALWATT =
+  "OCR · Neuralwatt (DeepSeek V4.1 Flash)";
+export const OCR_PROVIDER_LABEL_UNKNOWN = "OCR · Penyedia tidak dikenal";
+export const OCR_PROVIDER_NEURALWATT_NAME = "Neuralwatt";
+export const OCR_PROVIDER_DEEPSEEK_NAME = "DeepSeek";
+export const OCR_MODEL_DISPLAY =
+  "DeepSeek V4.1 Flash Flex (deepseek-v4.1-flash-flex)";
+
+export function ocrServiceTierLabel(
+  tier: "flex-10" | "flex-35",
+): string {
+  return tier === "flex-10" ? "Flex 10% (flex-10)" : "Flex 35% (flex-35)";
+}
 
 export type ResolvedKnowledgeIntakePolicy = KnowledgeIntakePolicy & {
   supported_formats: KnowledgeFormat[];
@@ -121,7 +148,10 @@ export function extractionOcr(
 ): KnowledgeExtractionOCR | null {
   if (!meta || !isRecord(meta.ocr)) return null;
   const ocr = meta.ocr;
-  if (ocr.provider !== "deepseek" || ocr.purpose !== "text_recognition") {
+  if (
+    (ocr.provider !== "deepseek" && ocr.provider !== "neuralwatt") ||
+    ocr.purpose !== "text_recognition"
+  ) {
     return null;
   }
   return ocr as KnowledgeExtractionOCR;
@@ -166,8 +196,31 @@ export function versionUsesOcr(version: VersionMediaInput): boolean {
   return extractionOcr(version.extraction_metadata) !== null;
 }
 
+export function ocrProviderLabel(
+  ocr: KnowledgeExtractionOCR | null,
+): string | null {
+  if (!ocr) return null;
+  if (ocr.provider === "deepseek") return OCR_PROVIDER_LABEL_DEEPSEEK;
+  if (ocr.provider === "neuralwatt") return OCR_PROVIDER_LABEL_NEURALWATT;
+  return OCR_PROVIDER_LABEL_UNKNOWN;
+}
+
+export function ocrProviderDisplayName(
+  ocr: KnowledgeExtractionOCR | null,
+): string | null {
+  if (!ocr) return null;
+  if (ocr.provider === "deepseek") return OCR_PROVIDER_DEEPSEEK_NAME;
+  if (ocr.provider === "neuralwatt") return OCR_PROVIDER_NEURALWATT_NAME;
+  return "Penyedia tidak dikenal";
+}
+
 export function versionExtractorLabel(version: VersionMediaInput): string {
-  if (versionUsesOcr(version)) return "OCR · DeepSeek Vision";
+  const ocr = extractionOcr(version.extraction_metadata);
+  if (ocr) return ocrProviderLabel(ocr) ?? OCR_PROVIDER_LABEL_UNKNOWN;
+  const rawOcr = version.extraction_metadata?.ocr;
+  if (rawOcr && typeof rawOcr === "object" && !Array.isArray(rawOcr)) {
+    return OCR_PROVIDER_LABEL_UNKNOWN;
+  }
   if (versionIsPdf(version)) return "Teks PDF";
   if (versionIsImage(version)) return "OCR";
   return "Ekstraksi";

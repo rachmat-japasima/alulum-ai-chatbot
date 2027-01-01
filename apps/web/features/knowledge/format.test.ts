@@ -4,8 +4,12 @@ import { ApiError } from "../../lib/api/client.ts";
 import {
   acceptForFormats,
   failureCopy,
+  formatOcrEnergy,
+  formatOcrEstimatedCostUsd,
+  formatOcrTokenCount,
   formatStrip,
   imageDimensionError,
+  isNonReprocessableFailureCode,
   knowledgeErrorCopy,
   knownFailureCopy,
   supportedFormatsDescription,
@@ -18,6 +22,9 @@ import {
   extractionOcr,
   FALLBACK_POLICY,
   normalizeIntakePolicy,
+  ocrProviderDisplayName,
+  ocrProviderLabel,
+  ocrServiceTierLabel,
   versionExtractorLabel,
   versionIsImage,
   versionIsPdf,
@@ -49,6 +56,8 @@ const KNOWN_CODES = [
   "OCR_RESPONSE_TOO_LARGE",
   "OCR_TEXT_TRUNCATED",
   "OCR_JOB_TIMEOUT",
+  "OCR_TIER_MISMATCH",
+  "OCR_COST_LIMIT",
 ] as const;
 
 const EXPECTED_COPY: Record<string, { title: string; action: string }> = {
@@ -125,9 +134,19 @@ const EXPECTED_COPY: Record<string, { title: string; action: string }> = {
     title: "Waktu proses OCR total habis",
     action: "Pecah berkas atau unggah sumber yang lebih ringan.",
   },
+  OCR_TIER_MISMATCH: {
+    title: "Tier layanan OCR tidak sesuai",
+    action:
+      "Permintaan dihentikan untuk mencegah biaya di luar kesepakatan. Hubungi administrator sistem sebelum memproses ulang.",
+  },
+  OCR_COST_LIMIT: {
+    title: "Batas biaya OCR tercapai",
+    action:
+      "Batas biaya OCR tercapai atau belum dapat diverifikasi. Hubungi administrator sistem; berkas tidak dikirim ke penyedia.",
+  },
 };
 
-test("failureCopy covers all 24 approved codes and generic fallback", () => {
+test("failureCopy covers all 26 approved codes and generic fallback", () => {
   for (const code of KNOWN_CODES) {
     const copy = failureCopy(code);
     assert.ok(copy.title.length > 0, `${code} must have a title`);
@@ -145,7 +164,7 @@ test("failureCopy covers all 24 approved codes and generic fallback", () => {
   assert.deepEqual(failureCopy("FUTURE_CODE" as never), generic);
 });
 
-test("knownFailureCopy returns titles only for the 24-code vocabulary", () => {
+test("knownFailureCopy returns titles only for the 26-code vocabulary", () => {
   assert.equal(knownFailureCopy("UNSUPPORTED_FILE_TYPE"), null);
   assert.equal(knownFailureCopy("FILE_TOO_LARGE"), null);
   assert.equal(knownFailureCopy("REVISION_CONFLICT"), null);
@@ -309,6 +328,18 @@ test("image dimension limits and warning copy match approved strings", () => {
     "Halaman 5: OCR melewati batas waktu 30 detik.",
   );
   assert.equal(
+    warningCopy({ code: "OCR_PAGE_TIMEOUT", message: "page 5 timeout" }, 360),
+    "Halaman 5: OCR melewati batas waktu 360 detik.",
+  );
+  assert.equal(
+    warningCopy({ code: "OCR_PAGE_TIMEOUT", message: "page 5 timeout" }),
+    "Halaman 5: OCR melewati batas waktu layanan.",
+  );
+  assert.equal(
+    warningCopy({ code: "OCR_TIMEOUT", message: "page 2 timeout" }, 0),
+    "Halaman 2: OCR melewati batas waktu layanan.",
+  );
+  assert.equal(
     warningCopy({ code: "DATE", message: "Pesan khusus." }),
     "Pesan khusus.",
   );
@@ -374,4 +405,71 @@ test("extraction helpers read Forge media/OCR metadata safely", () => {
   };
   assert.equal(versionIsImage(image), true);
   assert.equal(versionIsPdf(image), false);
+});
+
+test("NeuralWatt OCR metadata/labels follow approved provider contract", () => {
+  const neuralMetadata = {
+    extractor: "pdf-v1" as const,
+    extractor_version: "1",
+    content_sha256: "a".repeat(64),
+    extraction_char_count: 10,
+    extraction_byte_count: 10,
+    warnings: [],
+    manual_edited_by: null,
+    manual_edited_at: null,
+    latest_extraction_transition_reason: null,
+    discarded_manual_edit: false,
+    media: {
+      kind: "pdf" as const,
+      format: "pdf" as const,
+      page_count: 3,
+      width: null,
+      height: null,
+      embedded_text_pages: 1,
+      ocr_pages: 2,
+      ocr_empty_pages: 0,
+    },
+    ocr: {
+      provider: "neuralwatt" as const,
+      purpose: "text_recognition" as const,
+      attempts: 3,
+      succeeded_pages: 2,
+      input_tokens: 1800,
+      cached_input_tokens: 200,
+      output_tokens: 180,
+      model: "deepseek-v4.1-flash-flex" as const,
+      service_tier: "flex-35" as const,
+      estimated_cost_usd: 0.000228,
+    },
+  };
+  const version = {
+    mime_type: "application/pdf",
+    original_filename: "scan.pdf",
+    extraction_metadata: neuralMetadata,
+  };
+  assert.equal(extractionOcr(neuralMetadata)?.provider, "neuralwatt");
+  assert.equal(versionUsesOcr(version), true);
+  assert.equal(versionExtractorLabel(version), "OCR · Neuralwatt (DeepSeek V4.1 Flash)");
+  assert.equal(ocrProviderLabel(extractionOcr(neuralMetadata)), "OCR · Neuralwatt (DeepSeek V4.1 Flash)");
+  assert.equal(ocrProviderDisplayName(extractionOcr(neuralMetadata)), "Neuralwatt");
+  assert.equal(ocrServiceTierLabel("flex-35"), "Flex 35% (flex-35)");
+  assert.equal(ocrServiceTierLabel("flex-10"), "Flex 10% (flex-10)");
+  assert.equal(formatOcrTokenCount(1800), "1.800 token");
+  assert.equal(formatOcrEnergy(293.08), "293,08 J");
+  assert.equal(formatOcrEstimatedCostUsd(0.000228), "US$0,0002");
+
+  const unknown = {
+    ...neuralMetadata,
+    ocr: { ...neuralMetadata.ocr, provider: "other" as never },
+  };
+  assert.equal(extractionOcr(unknown), null);
+  assert.equal(versionExtractorLabel({ mime_type: "application/pdf", original_filename: "scan.pdf", extraction_metadata: unknown }), "OCR · Penyedia tidak dikenal");
+});
+
+test("new OCR failure codes hide retry CTA while upstream failure remains retryable", () => {
+  assert.equal(isNonReprocessableFailureCode("OCR_TIER_MISMATCH"), true);
+  assert.equal(isNonReprocessableFailureCode("OCR_COST_LIMIT"), true);
+  assert.equal(isNonReprocessableFailureCode("OCR_UPSTREAM_UNAVAILABLE"), false);
+  assert.equal(isNonReprocessableFailureCode("OCR_TIMEOUT"), false);
+  assert.equal(isNonReprocessableFailureCode(null), false);
 });
