@@ -878,10 +878,7 @@ ALERT_SMTP_REQUIRE_TLS=true
 AUTH_EMAIL_WEBHOOK_URL=https://app.dummy.invalid/_email/send
 AUTH_EMAIL_WEBHOOK_SECRET=dummy-auth-email-secret-1234567890
 AUTH_EMAIL_FROM=security@dummy.invalid
-GMAIL_API_ACCOUNT=security@dummy.invalid
-GMAIL_API_CLIENT_ID=1234567890-dummy.apps.googleusercontent.com
-GMAIL_API_CLIENT_SECRET=dummy-gmail-client-secret
-GMAIL_API_REFRESH_TOKEN=dummy-gmail-refresh-token
+RESEND_API_KEY=re_dummy-resend-api-key
 KNOWLEDGE_STORAGE_DRIVER=fs
 EOF
 CURRENT_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
