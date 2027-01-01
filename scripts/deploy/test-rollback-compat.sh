@@ -17,8 +17,22 @@ export PATH="$BIN:$PATH"
 cat > "$BIN/docker" <<'FAKE'
 #!/usr/bin/env bash
 if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
+  ref="${3:-}"
+  if [ -n "${FAKE_IMAGE_MISSING_REF:-}" ] && [ "$ref" = "$FAKE_IMAGE_MISSING_REF" ] \
+    && [ ! -f "${FAKE_PULL_MARKER:-/nonexistent}" ]; then
+    exit 1
+  fi
   [ "${FAKE_IMAGE_INSPECT_EXIT:-0}" = "0" ] && exit 0
   exit 1
+fi
+if [ "${1:-}" = "pull" ]; then
+  ref="${2:-}"
+  printf 'pull %s\n' "$ref" >> "${PULL_LOG:-/dev/null}"
+  [ "${FAKE_PULL_EXIT:-0}" = "0" ] || exit "$FAKE_PULL_EXIT"
+  if [ -n "${FAKE_PULL_MARKER:-}" ]; then
+    touch "$FAKE_PULL_MARKER"
+  fi
+  exit 0
 fi
 echo "fake docker: unexpected command: $*" >&2
 exit 1
@@ -32,15 +46,17 @@ NEW_MANIFEST="$TMP/new.env"
 BASE_ENV="$TMP/base.env"
 COMPOSE_LOG="$TMP/compose.log"
 APPLY_LOG="$TMP/apply.log"
+PULL_LOG="$TMP/pull.log"
 FAKE_SCHEMA=16
 FAKE_DIRTY=false
 FAKE_OCR=0
 FAKE_QUERY_EXIT=0
 FAKE_DOWN_EXIT=0
 FAKE_VERIFY_EXIT=0
-export COMPOSE_LOG APPLY_LOG
+export COMPOSE_LOG APPLY_LOG PULL_LOG
 : > "$COMPOSE_LOG"
 : > "$APPLY_LOG"
+: > "$PULL_LOG"
 
 make_base_env() {
   cat > "$BASE_ENV" <<'ENV'
@@ -133,8 +149,37 @@ compose_in_dir() {
   local deploy_dir="$1" env_file="$2"
   : "$deploy_dir" "$env_file"
   shift 2
-  [ "${1:-}" = "run" ] || { echo "fake compose: expected run, got ${1:-}" >&2; return 1; }
-  shift
+  local sub="${1:-}"
+  shift || true
+  if [ "$sub" = "exec" ]; then
+    [ "${1:-}" = "-T" ] || { echo "fake compose: postgres query must use exec -T" >&2; return 1; }
+    shift
+    [ "${1:-}" = "postgres" ] || { echo "fake compose: schema query must exec postgres" >&2; return 1; }
+    shift
+    [ "${1:-}" = "sh" ] || { echo "fake compose: postgres exec must use sh" >&2; return 1; }
+    shift
+    [ "${1:-}" = "-eu" ] || { echo "fake compose: postgres exec must use sh -eu" >&2; return 1; }
+    shift
+    [ "${1:-}" = "-c" ] || { echo "fake compose: postgres exec must use sh -c" >&2; return 1; }
+    shift
+    local script="${1:-}"
+    shift || true
+    [ "$#" -eq 0 ] || { echo "fake compose: unexpected postgres exec args" >&2; return 1; }
+    for required in \
+      'PGPASSWORD="$POSTGRES_PASSWORD"' \
+      'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -F "|" -v ON_ERROR_STOP=1' \
+      'SELECT version, dirty::text' \
+      'knowledge_ingestion_jobs' \
+      "job_kind = 'ocr'"; do
+      grep -Fq -- "$required" <<<"$script" \
+        || { echo "fake compose: postgres exec missing psql env/args: $required" >&2; return 1; }
+    done
+    printf 'exec service=postgres mode=running_container args=sh -eu -c psql\n' >> "$COMPOSE_LOG"
+    [ "$FAKE_QUERY_EXIT" = "0" ] || return "$FAKE_QUERY_EXIT"
+    printf '%s|%s|%s\n' "$FAKE_SCHEMA" "$FAKE_DIRTY" "$FAKE_OCR"
+    return 0
+  fi
+  [ "$sub" = "run" ] || { echo "fake compose: expected exec or run, got $sub" >&2; return 1; }
   local service="" entrypoint="" arg
   local args=()
   while [ "$#" -gt 0 ]; do
@@ -145,11 +190,11 @@ compose_in_dir() {
     esac
   done
   args=("$@")
-  printf 'service=%s entrypoint=%s args=%s\n' "$service" "$entrypoint" "${args[*]-}" >> "$COMPOSE_LOG"
+  printf 'run service=%s entrypoint=%s args=%s\n' "$service" "$entrypoint" "${args[*]-}" >> "$COMPOSE_LOG"
   case "$service" in
     postgres)
-      [ "$FAKE_QUERY_EXIT" = "0" ] || return "$FAKE_QUERY_EXIT"
-      printf '%s|%s|%s\n' "$FAKE_SCHEMA" "$FAKE_DIRTY" "$FAKE_OCR"
+      echo "fake compose: schema query must not use a serverless run postgres container" >&2
+      return 1
       ;;
     migrate)
       case " ${args[*]-} " in
@@ -253,6 +298,8 @@ expect_contains "$TMP/out-after-migration" "deployment_files_restore=ok source_s
 expect_contains "$TMP/out-after-migration" "rollback_schema_ready=ok version=16"
 expect_contains "$DEPLOY/docker-compose.yml" "SMTP_HOST: smtp.gmail.com"
 grep -Fq 'apply_release aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$APPLY_LOG" || { echo "FAIL: previous release not applied" >&2; exit 1; }
+grep -Fq -- 'exec service=postgres mode=running_container args=sh -eu -c psql' "$COMPOSE_LOG" || { echo "FAIL: schema query did not exec running postgres with psql env/args" >&2; exit 1; }
+if grep -Fq 'run service=postgres' "$COMPOSE_LOG"; then echo "FAIL: schema query ran a serverless postgres container" >&2; exit 1; fi
 grep -Fq -- '-direction down' "$COMPOSE_LOG" || { echo "FAIL: migration down not invoked" >&2; exit 1; }
 grep -Fq -- '-direction verify' "$COMPOSE_LOG" || { echo "FAIL: previous API schema verify not invoked" >&2; exit 1; }
 echo "PASS: schema 17->16 rollback guards/down-verifies, restores files, verifies prior API, applies previous release"
@@ -303,16 +350,38 @@ make_deploy_files "$DEPLOY" old
 snapshot_deployment_files "$DEPLOY" "$OLD_SHA" >/dev/null
 make_deploy_files "$DEPLOY" new
 render_merged_env "$BASE_ENV" "$NEW_MANIFEST" "$TMP/current-schema.env"
-: > "$COMPOSE_LOG"; : > "$APPLY_LOG"
+: > "$COMPOSE_LOG"; : > "$APPLY_LOG"; : > "$PULL_LOG"
 set +e
-FAKE_IMAGE_INSPECT_EXIT=1 rollback_release_with_files "$DEPLOY" "$BASE_ENV" "$TMP/current-schema.env" \
+FAKE_IMAGE_INSPECT_EXIT=1 FAKE_PULL_EXIT=1 rollback_release_with_files "$DEPLOY" "$BASE_ENV" "$TMP/current-schema.env" \
   "$OLD_MANIFEST" "$TMP/target.env" "$TMP/work-image-missing" > "$TMP/out-image-missing" 2>&1
 rc=$?
 set -e
 [ "$rc" -ne 0 ] || { echo "FAIL: missing image accepted" >&2; exit 1; }
-expect_contains "$TMP/out-image-missing" "rollback_previous_image=missing"
-expect_contains "$TMP/out-image-missing" "rollback_failed=previous_image_missing"
+expect_contains "$TMP/out-image-missing" "rollback_previous_image=missing key=API_IMAGE action=pull"
+expect_contains "$TMP/out-image-missing" "rollback_previous_image=unavailable key=API_IMAGE action=pull_failed"
+expect_contains "$TMP/out-image-missing" "rollback_failed=previous_image_unavailable action=pull_target_manifest_images_failed"
+grep -Fq 'pull dummy.invalid/api@sha256:' "$PULL_LOG" || { echo "FAIL: missing image pull was not attempted" >&2; exit 1; }
 [ ! -s "$COMPOSE_LOG" ] || { echo "FAIL: schema compose ran before missing image check" >&2; exit 1; }
+
+# 7b. A pruned previous image is pulled safely by digest before rollback proceeds.
+rm -rf "$DEPLOY"
+make_deploy_files "$DEPLOY" old
+snapshot_deployment_files "$DEPLOY" "$OLD_SHA" >/dev/null
+make_deploy_files "$DEPLOY" new
+render_merged_env "$BASE_ENV" "$NEW_MANIFEST" "$TMP/current-schema.env"
+EMAIL_REF="$(env_value "$OLD_MANIFEST" EMAIL_RELAY_IMAGE)"
+PULL_MARKER="$TMP/pulled-email.marker"
+rm -f "$PULL_MARKER"
+: > "$COMPOSE_LOG"; : > "$APPLY_LOG"; : > "$PULL_LOG"
+FAKE_IMAGE_MISSING_REF="$EMAIL_REF" FAKE_PULL_MARKER="$PULL_MARKER" FAKE_PULL_EXIT=0 \
+  rollback_release_with_files "$DEPLOY" "$BASE_ENV" "$TMP/current-schema.env" \
+  "$OLD_MANIFEST" "$TMP/target.env" "$TMP/work-image-pulled" > "$TMP/out-image-pulled" 2>&1 \
+  || { cat "$TMP/out-image-pulled" >&2; echo "FAIL: pullable missing image rejected" >&2; exit 1; }
+expect_contains "$TMP/out-image-pulled" "rollback_previous_image=missing key=EMAIL_RELAY_IMAGE action=pull"
+expect_contains "$TMP/out-image-pulled" "rollback_previous_image=pulled key=EMAIL_RELAY_IMAGE"
+expect_contains "$TMP/out-image-pulled" "rollback_previous_images=present"
+grep -Fq "pull $EMAIL_REF" "$PULL_LOG" || { echo "FAIL: email relay image not pulled by digest" >&2; exit 1; }
+grep -Fq 'apply_release aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$APPLY_LOG" || { echo "FAIL: previous release not applied after image pull" >&2; exit 1; }
 set +e
 rollback_release_with_files "$DEPLOY" "$BASE_ENV" "$TMP/current-schema.env" \
   "$TMP/no-such-manifest.env" "$TMP/target.env" "$TMP/work-manifest-missing" > "$TMP/out-manifest-missing" 2>&1
@@ -334,7 +403,7 @@ set -e
 expect_contains "$TMP/out-verify-fail" "rollback_schema_ready=failed reason=migration_verify"
 expect_contains "$TMP/out-verify-fail" "rollback_failed=previous_schema_mismatch"
 [ ! -s "$APPLY_LOG" ] || { echo "FAIL: previous release applied despite schema readiness failure" >&2; exit 1; }
-echo "PASS: missing image/manifest and schema-readiness failure paths fail closed"
+echo "PASS: missing image/manifest, pruned-image pull, and schema-readiness failure paths fail closed"
 
 # 8. Automatic handler restores files after schema down and reports success;
 #    OCR guard failure preserves original candidate failure and marker.

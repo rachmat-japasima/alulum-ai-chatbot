@@ -1264,10 +1264,16 @@ done
    'knowledge_ingestion_jobs' \
    'ocr_jobs_present' \
    '-direction down -steps 1' \
-   '-direction verify'; do
+   '-direction verify' \
+   'exec -T postgres sh -eu -c' \
+   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql' \
+   'rollback_previous_image=unavailable'; do
    grep -Fq -- "$required" "$ROOT/scripts/deploy/production-common.sh" \
      || fail "rollback compatibility helper is missing: $required"
  done
+ if grep -Fq -- 'run --rm -T --no-deps --entrypoint sh postgres' "$ROOT/scripts/deploy/production-common.sh"; then
+   fail "rollback schema query must exec the running postgres container, not a serverless run container"
+ fi
  grep -Fq -- 'verify_deployment_snapshot' "$ROOT/scripts/deploy/deploy-production.sh" \
    || fail "deploy-production.sh must verify the prior deployment snapshot before apply"
  grep -Fq -- 'rollback_release_with_files' "$ROOT/scripts/deploy/rollback-production.sh" \

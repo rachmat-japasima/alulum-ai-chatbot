@@ -262,6 +262,9 @@ jobs:
             # Rollback must not overwrite the active deployment files with
             # candidate/current-master files. The active rollback script
             # restores the verified snapshot for previous.env before compose.
+            # Pre-PR-71 hosts still run their resident older helper until a
+            # release deployment installs the snapshot-aware scripts; see
+            # deployments/production/README.md before relying on rollback.
             ssh "${ssh_opts[@]}" "$remote" bash -s -- "$DEPLOY_DIR" "$BASE_ENV_FILE" <<'REMOTE' | tee "$RECORD_FILE"
           set -euo pipefail
           deploy_dir="$1"

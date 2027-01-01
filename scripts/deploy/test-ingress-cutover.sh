@@ -278,6 +278,30 @@ case "$cmd" in
             [ "$LEGACY_BACKEND_ATTACHED" = "1" ] && [ "$LEGACY_BACKEND_ALIAS" = "1" ] || exit 90
             exit "${WORKER_PROBE_EXIT:-0}"
             ;;
+          postgres)
+            [ "${1:-}" = "sh" ] || { echo "fake docker: postgres exec must use sh" >&2; exit 92; }
+            shift
+            [ "${1:-}" = "-eu" ] || { echo "fake docker: postgres exec must use sh -eu" >&2; exit 92; }
+            shift
+            [ "${1:-}" = "-c" ] || { echo "fake docker: postgres exec must use sh -c" >&2; exit 92; }
+            shift
+            script="${1:-}"; shift || true
+            [ "$#" -eq 0 ] || { echo "fake docker: unexpected postgres exec args" >&2; exit 92; }
+            for required in \
+              'PGPASSWORD="$POSTGRES_PASSWORD"' \
+              'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -F "|" -v ON_ERROR_STOP=1' \
+              'SELECT version, dirty::text' \
+              'knowledge_ingestion_jobs' \
+              "job_kind = 'ocr'"; do
+              case "$script" in
+                *"$required"*) ;;
+                *) echo "fake docker: postgres exec missing psql env/args: $required" >&2; exit 92 ;;
+              esac
+            done
+            printf 'docker compose exec postgres psql query mode=running_container\n' >> "$FAKE_LOG"
+            printf '%s|%s|%s\n' "$SCHEMA_VERSION" "$SCHEMA_DIRTY" "$OCR_JOBS"
+            exit 0
+            ;;
           *) echo "fake docker: unexpected compose exec service: $svc" >&2; exit 93 ;;
         esac
         ;;
@@ -294,10 +318,8 @@ case "$cmd" in
         printf 'docker compose run service=%s entrypoint=%s args=%s\n' "$service" "$entrypoint" "${args[*]}" >> "$FAKE_LOG"
         case "$service" in
           postgres)
-            [ "$entrypoint" = "sh" ] || [ "$entrypoint" = "/bin/sh" ] \
-              || { echo "fake docker: postgres run must use sh" >&2; exit 92; }
-            printf '%s|%s|%s\n' "$SCHEMA_VERSION" "$SCHEMA_DIRTY" "$OCR_JOBS"
-            exit 0
+            echo "fake docker: schema query must not use a serverless run postgres container" >&2
+            exit 92
             ;;
           migrate)
             [ "$entrypoint" = "/app/migrate" ] || { echo "fake docker: migrate run entrypoint" >&2; exit 92; }

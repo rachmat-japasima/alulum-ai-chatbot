@@ -2430,17 +2430,35 @@ restore_deployment_files() {
 }
 
 verify_release_images_present() {
-  local manifest="$1" key ref
-  for key in API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE EMAIL_RELAY_IMAGE; do
+  local manifest="$1" key ref missing=0
+  for key in API_IMAGE WEB_IMAGE WEB_TOOLS_IMAGE AGENT_RUNTIME_IMAGE EMAIL_RELAY_IMAGE OCR_WORKER_IMAGE; do
     ref="$(env_value "$manifest" "$key")"
-    if [ -z "$ref" ] || ! docker image inspect "$ref" >/dev/null 2>&1; then
-      echo "rollback_previous_image=missing key=$key" >&2
-      return 1
+    if [ -z "$ref" ]; then
+      if [ "$key" = "OCR_WORKER_IMAGE" ]; then
+        continue
+      fi
+      echo "rollback_previous_image=missing key=$key action=none" >&2
+      missing=1
+      continue
     fi
+    if docker image inspect "$ref" >/dev/null 2>&1; then
+      continue
+    fi
+    echo "rollback_previous_image=missing key=$key action=pull" >&2
+    if ! docker pull "$ref" >/dev/null 2>&1; then
+      echo "rollback_previous_image=unavailable key=$key action=pull_failed" >&2
+      missing=1
+      continue
+    fi
+    if ! docker image inspect "$ref" >/dev/null 2>&1; then
+      echo "rollback_previous_image=unavailable key=$key action=inspect_after_pull" >&2
+      missing=1
+      continue
+    fi
+    echo "rollback_previous_image=pulled key=$key" >&2
   done
-  ref="$(env_value "$manifest" OCR_WORKER_IMAGE)"
-  if [ -n "$ref" ] && ! docker image inspect "$ref" >/dev/null 2>&1; then
-    echo "rollback_previous_image=missing key=OCR_WORKER_IMAGE" >&2
+  if [ "$missing" = "1" ]; then
+    echo "rollback_previous_images=unavailable action=pull_target_manifest_images" >&2
     return 1
   fi
   echo "rollback_previous_images=present" >&2
@@ -2461,8 +2479,8 @@ emit_rollback_command_diagnostics() {
 
 query_rollback_schema_state() {
   local deploy_dir="$1" env_file="$2" out="$3" err="$4"
-  compose_in_dir "$deploy_dir" "$env_file" run --rm -T --no-deps --entrypoint sh postgres \
-    -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -v ON_ERROR_STOP=1 -c "SELECT version, dirty::text, (SELECT count(*) FROM knowledge_ingestion_jobs WHERE job_kind = '\''ocr'\'') FROM schema_migrations"' \
+  compose_in_dir "$deploy_dir" "$env_file" exec -T postgres sh -eu -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -F "|" -v ON_ERROR_STOP=1 -c "SELECT version, dirty::text, (SELECT count(*) FROM knowledge_ingestion_jobs WHERE job_kind = '\''ocr'\'') FROM schema_migrations"' \
     >"$out" 2>"$err"
 }
 
@@ -2575,12 +2593,12 @@ rollback_release_with_files() {
     return 1
   fi
   target_sha="$(env_value "$target_manifest" RELEASE_CANDIDATE_SHA)"
-  if ! verify_release_images_present "$target_manifest"; then
-    echo "rollback_failed=previous_image_missing" >&2
-    return 1
-  fi
   if ! verify_deployment_snapshot "$deploy_dir" "$target_sha"; then
     echo "rollback_failed=snapshot_invalid" >&2
+    return 1
+  fi
+  if ! verify_release_images_present "$target_manifest"; then
+    echo "rollback_failed=previous_image_unavailable action=pull_target_manifest_images_failed" >&2
     return 1
   fi
   if ! prepare_rollback_schema "$deploy_dir" "$current_schema_env" "$work/schema"; then

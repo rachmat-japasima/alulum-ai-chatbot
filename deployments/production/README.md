@@ -587,38 +587,55 @@ The protected workflow can run the same operation with `operation=rollback`
 (leave `candidate_sha` empty); it resolves **no build**, does **not** upload or
 overwrite active deployment files, invokes the host rollback under the
 `production` GitHub Environment gate, and uploads a record artifact containing
-`rolled_back_from_candidate_sha` and `rollback_candidate_sha`.
+`rolled_back_from_candidate_sha` and `rollback_candidate_sha`. Because the
+rollback operation runs the resident host rollback helper, hosts deployed
+before the rollback-compatibility fix (pre-PR-71) still run their older helper
+until a release deployment installs the new scripts or an owner-approved
+root-owned install updates them; those older helpers do not restore prior
+deployment files or apply the schema guard. Verify the active helper is the
+snapshot-aware version before relying on `operation=rollback`, or run the
+owner-approved release workflow once to install it.
 
 The rollback script validates the previous manifest's immutable digests and
-local image presence, verifies the deployment snapshot keyed by the previous
-SHA (`releases/deployment-snapshots/<previous-sha>/`), applies the schema
-compatibility guard, restores the previous Compose/R2/Caddy/deploy
-scripts/observability files before composing, verifies the previous API's
-`migrate -direction verify` reports exact schema 16, then recreates the active
-stack with `docker compose up -d --wait`. It archives the rolled-back manifest
-as `releases/rolled-back-<UTC>.env`, moves the prior manifest to `current.env`,
-and removes `previous.env`. Restoring the previous files is required for
-bundle compatibility (for example the pre-Gmail SMTP `email-relay` image and
-Compose env). It uses the same two-phase cutover/legacy-WAHA preflight as
-deploy: over an already-cut-over Caddy ingress it keeps the existing
-`legacy-waha` alias and leaves host nginx untouched; if a rollback cutover
-fails and restores host nginx, the alias it attached is detached and the host
-nginx state is restored.
+deployment snapshot keyed by the previous SHA
+(`releases/deployment-snapshots/<previous-sha>/`), checks previous image
+availability and safely pulls any missing digest-pinned manifest image before
+applying, applies the schema compatibility guard, restores the previous
+Compose/R2/Caddy/deploy scripts/observability files before composing, verifies
+the previous API's `migrate -direction verify` reports exact schema 16, then
+recreates the active stack with `docker compose up -d --wait`. If a previous
+image is still unavailable after the pull attempt, rollback fails closed with
+`rollback_previous_image=unavailable`, `rollback_previous_images=unavailable
+action=pull_target_manifest_images`, and
+`rollback_failed=previous_image_unavailable
+action=pull_target_manifest_images_failed`; the operator must restore registry
+access or the image, then retry, with no schema change or file restore applied.
+It archives the rolled-back manifest as `releases/rolled-back-<UTC>.env`, moves
+the prior manifest to `current.env`, and removes `previous.env`. Restoring the
+previous files is required for bundle compatibility (for example the
+pre-Gmail SMTP `email-relay` image and Compose env). It uses the same
+two-phase cutover/legacy-WAHA preflight as deploy: over an already-cut-over
+Caddy ingress it keeps the existing `legacy-waha` alias and leaves host nginx
+untouched; if a rollback cutover fails and restores host nginx, the alias it
+attached is detached and the host nginx state is restored.
 
-Schema migration 000017 is handled deterministically: the rollback queries
-`schema_migrations` and counts `knowledge_ingestion_jobs` with `job_kind='ocr'`.
-A clean schema 17 with zero OCR jobs runs the candidate image's
-`/app/migrate -direction down -steps 1`, then rechecks schema 16 and no OCR
-jobs. A dirty schema, any OCR job, an unproven/unsupported schema state, or a
-failed down migration fails closed before restoring files or applying the
-previous release, emits fixed markers plus bounded redacted diagnostics, and
-never deletes data. A clean schema 16 release skips down migration (ordinary
-release rollback). It never removes volumes and never changes production data
-automatically. Follow WS3/D3 policy: if migration 000016 has run and
-takeover/application data exists, prefer forward-fix or verified backup
-restore; do not blindly run destructive migration-down or volume deletion. A
-failed automatic rollback during deploy exits non-zero and requires
-owner/operator review (restore procedure WS2/WS3).
+Schema migration 000017 is handled deterministically: the rollback queries the
+running `postgres` service with `docker compose exec -T postgres sh -eu -c`
+and `PGPASSWORD`/`POSTGRES_USER`/`POSTGRES_DB` from the container environment
+(`psql -X -A -t -F "|" -v ON_ERROR_STOP=1`), reading `schema_migrations` and
+counting `knowledge_ingestion_jobs` with `job_kind='ocr'`; it never starts a
+serverless one-off postgres container. A clean schema 17 with zero OCR jobs
+runs the candidate image's `/app/migrate -direction down -steps 1`, then
+rechecks schema 16 and no OCR jobs. A dirty schema, any OCR job, an
+unproven/unsupported schema state, or a failed down migration fails closed
+before restoring files or applying the previous release, emits fixed markers
+plus bounded redacted diagnostics, and never deletes data. A clean schema 16
+release skips down migration (ordinary release rollback). It never removes
+volumes and never changes production data automatically. Follow WS3/D3 policy:
+if migration 000016 has run and takeover/application data exists, prefer
+forward-fix or verified backup restore; do not blindly run destructive
+migration-down or volume deletion. A failed automatic rollback during deploy
+exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
 
 ## Known cross-bot dependencies before first production activation
 
