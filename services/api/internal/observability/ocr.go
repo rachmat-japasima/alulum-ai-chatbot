@@ -1,7 +1,9 @@
 package observability
 
 import (
+	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -10,24 +12,33 @@ import (
 // are fixed allowlists; unknown values are ignored so no document, filename,
 // content, or provider error can become a label or series.
 type OCRMetrics struct {
-	mu              sync.Mutex
-	jobs            map[string]uint64
-	pages           map[string]uint64
-	requests        map[string]uint64
-	billedPages     uint64
-	inflight        int64
-	queueAgeSeconds float64
-	queueDepth      int
-	jobDuration     histogram
-	reqDuration     histogram
+	mu                sync.Mutex
+	jobs              map[string]uint64
+	pages             map[string]uint64
+	requests          map[string]uint64
+	tokens            map[string]uint64
+	billedPages       uint64
+	inflight          int64
+	queueAgeSeconds   float64
+	queueDepth        int
+	energyJoules      float64
+	estimatedCostUSD  float64
+	uncertainRequests uint64
+	tierMismatch      uint64
+	costCapUSD        float64
+	costCapExceeded   bool
+	uncertainCostUSD  float64
+	jobDuration       histogram
+	reqDuration       histogram
 }
 
 var (
-	ocrJobResults     = []string{"succeeded", "failed", "cancelled"}
-	ocrPageResults    = []string{"embedded", "ocr_succeeded", "ocr_empty", "ocr_failed"}
-	ocrRequestResults = []string{"success", "timeout", "rate_limited", "upstream", "invalid", "blocked", "auth"}
-	ocrJobBuckets     = []float64{0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600}
-	ocrRequestBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30}
+	ocrJobResults      = []string{"succeeded", "failed", "cancelled"}
+	ocrPageResults     = []string{"embedded", "ocr_succeeded", "ocr_empty", "ocr_failed"}
+	ocrRequestResults  = []string{"success", "timeout", "rate_limited", "upstream", "invalid", "blocked", "auth", "tier_mismatch", "cost_limit"}
+	ocrTokenDirections = []string{"input", "cached_input", "output"}
+	ocrJobBuckets      = []float64{0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600}
+	ocrRequestBuckets  = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30}
 )
 
 func NewOCRMetrics() *OCRMetrics {
@@ -35,6 +46,7 @@ func NewOCRMetrics() *OCRMetrics {
 		jobs:        allowlist(ocrJobResults),
 		pages:       allowlist(ocrPageResults),
 		requests:    allowlist(ocrRequestResults),
+		tokens:      allowlist(ocrTokenDirections),
 		jobDuration: newHistogram(ocrJobBuckets),
 		reqDuration: newHistogram(ocrRequestBuckets),
 	}
@@ -138,6 +150,85 @@ func (m *OCRMetrics) AddBilledPages(count int) {
 	m.mu.Unlock()
 }
 
+func (m *OCRMetrics) RecordTokens(input, cached, output int64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if input > 0 {
+		m.tokens["input"] += uint64(input)
+	}
+	if cached > 0 {
+		m.tokens["cached_input"] += uint64(cached)
+	}
+	if output > 0 {
+		m.tokens["output"] += uint64(output)
+	}
+}
+
+func (m *OCRMetrics) RecordEnergy(joules float64) {
+	if m == nil || math.IsNaN(joules) || math.IsInf(joules, 0) || joules < 0 {
+		return
+	}
+	m.mu.Lock()
+	m.energyJoules += joules
+	m.mu.Unlock()
+}
+
+func (m *OCRMetrics) RecordEstimatedCost(usdUnits int64) {
+	if m == nil || usdUnits <= 0 {
+		return
+	}
+	m.mu.Lock()
+	m.estimatedCostUSD += float64(usdUnits) / 1e10
+	m.mu.Unlock()
+}
+
+func (m *OCRMetrics) RecordUncertain(usdUnits int64) {
+	if m == nil {
+		return
+	}
+	if usdUnits < 0 {
+		usdUnits = 0
+	}
+	m.mu.Lock()
+	m.uncertainRequests++
+	m.uncertainCostUSD += float64(usdUnits) / 1e10
+	m.mu.Unlock()
+}
+
+func (m *OCRMetrics) RecordTierMismatch() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tierMismatch++
+	m.mu.Unlock()
+}
+
+func (m *OCRMetrics) SetCostCapUSD(usd string) {
+	if m == nil {
+		return
+	}
+	value, err := strconv.ParseFloat(strings.TrimSpace(usd), 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return
+	}
+	m.mu.Lock()
+	m.costCapUSD = value
+	m.mu.Unlock()
+}
+
+func (m *OCRMetrics) SetCostCapExceeded(exceeded bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.costCapExceeded = exceeded
+	m.mu.Unlock()
+}
+
 func (m *OCRMetrics) BeginRequest() {
 	if m == nil {
 		return
@@ -206,6 +297,25 @@ func (m *OCRMetrics) Samples() []Sample {
 		Sample{Name: "alulum_knowledge_ocr_inflight_requests", Value: float64(m.inflight)},
 		Sample{Name: "alulum_knowledge_ocr_queue_age_seconds", Value: m.queueAgeSeconds},
 		Sample{Name: "alulum_knowledge_ocr_queue_depth", Value: float64(m.queueDepth)},
+	)
+	for _, direction := range ocrTokenDirections {
+		samples = append(samples, Sample{
+			Name: "alulum_knowledge_ocr_tokens_total", Labels: []Label{{Name: "direction", Value: direction}},
+			Value: float64(m.tokens[direction]),
+		})
+	}
+	capExceeded := 0.0
+	if m.costCapExceeded {
+		capExceeded = 1
+	}
+	samples = append(samples,
+		Sample{Name: "alulum_knowledge_ocr_energy_joules_total", Value: m.energyJoules},
+		Sample{Name: "alulum_knowledge_ocr_estimated_cost_usd_total", Value: m.estimatedCostUSD},
+		Sample{Name: "alulum_knowledge_ocr_uncertain_requests_total", Value: float64(m.uncertainRequests)},
+		Sample{Name: "alulum_knowledge_ocr_tier_mismatch_total", Value: float64(m.tierMismatch)},
+		Sample{Name: "alulum_knowledge_ocr_cost_cap_usd", Value: m.costCapUSD},
+		Sample{Name: "alulum_knowledge_ocr_cost_cap_exceeded", Value: capExceeded},
+		Sample{Name: "alulum_knowledge_ocr_uncertain_cost_usd", Value: m.uncertainCostUSD},
 	)
 	return samples
 }

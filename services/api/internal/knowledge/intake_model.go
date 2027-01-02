@@ -75,6 +75,8 @@ const (
 	FailureOCRResponseTooLarge = "OCR_RESPONSE_TOO_LARGE"
 	FailureOCRTextTruncated    = "OCR_TEXT_TRUNCATED"
 	FailureOCRJobTimeout       = "OCR_JOB_TIMEOUT"
+	FailureOCRTierMismatch     = "OCR_TIER_MISMATCH"
+	FailureOCRCostLimit        = "OCR_COST_LIMIT"
 )
 
 // FailureCodes is the exact stable persisted failure vocabulary owned by the
@@ -86,7 +88,7 @@ var FailureCodes = []string{
 	FailureImagePixelLimit, FailureImageDecodeError,
 	FailureOCRDisabled, FailureOCRTimeout, FailureOCRRateLimited, FailureOCRUpstream, FailureOCRAuthFailed,
 	FailureOCRContentBlocked, FailureOCRRequestRejected, FailureOCRResponseInvalid, FailureOCRResponseTooLarge,
-	FailureOCRTextTruncated, FailureOCRJobTimeout,
+	FailureOCRTextTruncated, FailureOCRJobTimeout, FailureOCRTierMismatch, FailureOCRCostLimit,
 }
 
 type RequestMeta struct {
@@ -283,12 +285,17 @@ type ExtractionMedia struct {
 }
 
 type ExtractionOCR struct {
-	Provider       string `json:"provider"`
-	Purpose        string `json:"purpose"`
-	Attempts       int    `json:"attempts"`
-	SucceededPages int    `json:"succeeded_pages"`
-	InputTokens    int64  `json:"input_tokens"`
-	OutputTokens   int64  `json:"output_tokens"`
+	Provider          string   `json:"provider"`
+	Purpose           string   `json:"purpose"`
+	Attempts          int      `json:"attempts"`
+	SucceededPages    int      `json:"succeeded_pages"`
+	InputTokens       int64    `json:"input_tokens"`
+	OutputTokens      int64    `json:"output_tokens"`
+	Model             string   `json:"model,omitempty"`
+	ServiceTier       string   `json:"service_tier,omitempty"`
+	CachedInputTokens *int64   `json:"cached_input_tokens,omitempty"`
+	EnergyJoules      *float64 `json:"energy_joules,omitempty"`
+	EstimatedCostUSD  *float64 `json:"estimated_cost_usd,omitempty"`
 }
 
 type ExtractionMetadata struct {

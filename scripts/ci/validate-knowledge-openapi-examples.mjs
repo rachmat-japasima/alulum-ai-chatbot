@@ -3,6 +3,8 @@
 // documented schema. Uses a small block-YAML reader and JSON-Schema subset so
 // CI needs no extra dependency; @redocly/cli still owns general linting.
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const specPath = process.argv[2] ?? 'packages/contracts/openapi/openapi.yaml';
 const KNOWLEDGE_OPS = [
@@ -270,9 +272,31 @@ function typeMatches(value, type) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
-function validate(document, value, schema, path, errors) {
+export function validate(document, value, schema, path, errors) {
+  if (schema === true) return;
+  if (schema === false) {
+    errors.push(`${path}: rejected by false schema`);
+    return;
+  }
   const resolved = resolveSchema(document, schema);
   if (!resolved) return;
+  if (resolved === true) return;
+  if (resolved === false) {
+    errors.push(`${path}: rejected by false schema`);
+    return;
+  }
+  for (const sub of resolved.allOf ?? []) {
+    validate(document, value, sub, path, errors);
+  }
+  if (resolved.if) {
+    const conditionErrors = [];
+    validate(document, value, resolved.if, path, conditionErrors);
+    if (conditionErrors.length === 0) {
+      if (resolved.then) validate(document, value, resolved.then, path, errors);
+    } else if (resolved.else) {
+      validate(document, value, resolved.else, path, errors);
+    }
+  }
   if (resolved.oneOf) {
     const matches = resolved.oneOf.filter((option) => {
       const nested = [];
@@ -316,7 +340,7 @@ function validate(document, value, schema, path, errors) {
     }
     const properties = resolved.properties ?? {};
     for (const [key, item] of Object.entries(value)) {
-      if (properties[key]) {
+      if (Object.prototype.hasOwnProperty.call(properties, key)) {
         validate(document, item, properties[key], `${path}.${key}`, errors);
       } else if (resolved.additionalProperties === false) {
         errors.push(`${path}: unexpected property ${key}`);
@@ -344,35 +368,129 @@ function collectExamples(operation, label, collected) {
   visit(operation, '');
 }
 
-const document = parseYaml(readFileSync(specPath, 'utf8'));
-const operations = [];
-for (const [path, item] of Object.entries(document.paths ?? {})) {
-  for (const [method, operation] of Object.entries(item ?? {})) {
-    if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue;
-    if (!path.startsWith('/api/v1/knowledge')) continue;
-    operations.push({ key: `${method.toUpperCase()} ${path}`, operation, path });
+export function schemaAccepts(document, schemaName, value) {
+  const schema = document.components?.schemas?.[schemaName];
+  if (!schema) return false;
+  const errors = [];
+  validate(document, value, schema, schemaName, errors);
+  return errors.length === 0;
+}
+
+function validateKnowledgeExtractionFixtures(document) {
+  const base = {
+    provider: 'deepseek',
+    purpose: 'text_recognition',
+    attempts: 2,
+    succeeded_pages: 2,
+    input_tokens: 1000,
+    output_tokens: 100,
+  };
+  const neuralwatt = {
+    ...base,
+    provider: 'neuralwatt',
+    model: 'deepseek-v4.1-flash-flex',
+    service_tier: 'flex-35',
+    cached_input_tokens: 200,
+    estimated_cost_usd: 0.000228,
+  };
+  const allow = [
+    ['deepseek exact six fields', base],
+    ['neuralwatt complete fixture', neuralwatt],
+    ['neuralwatt without optional energy', neuralwatt],
+    ['neuralwatt with energy in bounds', { ...neuralwatt, energy_joules: 120 }],
+    ['neuralwatt zero bounds', { ...neuralwatt, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, estimated_cost_usd: 0, energy_joules: 0 }],
+    ['neuralwatt flex-10', { ...neuralwatt, service_tier: 'flex-10' }],
+  ];
+  const reject = [
+    ['deepseek with model', { ...base, model: 'deepseek-v4.1-flash-flex' }],
+    ['deepseek with service tier', { ...base, service_tier: 'flex-35' }],
+    ['deepseek with cached tokens', { ...base, cached_input_tokens: 0 }],
+    ['deepseek with energy', { ...base, energy_joules: 0 }],
+    ['deepseek with estimated cost', { ...base, estimated_cost_usd: 0 }],
+    ['neuralwatt missing model', { ...neuralwatt, model: undefined }],
+    ['neuralwatt missing service tier', { ...neuralwatt, service_tier: undefined }],
+    ['neuralwatt missing cached tokens', { ...neuralwatt, cached_input_tokens: undefined }],
+    ['neuralwatt missing estimated cost', { ...neuralwatt, estimated_cost_usd: undefined }],
+    ['neuralwatt unknown provider', { ...neuralwatt, provider: 'future-v9' }],
+    ['neuralwatt wrong model enum', { ...neuralwatt, model: 'deepseek-v4.1-flash-flex-speed' }],
+    ['neuralwatt wrong tier enum', { ...neuralwatt, service_tier: 'flex-50' }],
+    ['neuralwatt null model', { ...neuralwatt, model: null }],
+    ['neuralwatt null cached tokens', { ...neuralwatt, cached_input_tokens: null }],
+    ['neuralwatt null estimated cost', { ...neuralwatt, estimated_cost_usd: null }],
+    ['neuralwatt null energy', { ...neuralwatt, energy_joules: null }],
+    ['neuralwatt negative tokens', { ...neuralwatt, output_tokens: -1 }],
+    ['neuralwatt input over bound', { ...neuralwatt, input_tokens: 500000001 }],
+    ['neuralwatt cached over bound', { ...neuralwatt, cached_input_tokens: 500000001 }],
+    ['neuralwatt cost over bound', { ...neuralwatt, estimated_cost_usd: 1000000.000001 }],
+    ['neuralwatt energy over bound', { ...neuralwatt, energy_joules: 1000000.000001 }],
+    ['neuralwatt unknown key', { ...neuralwatt, raw_body: 'secret' }],
+  ];
+  const errors = [];
+  for (const [name, value] of allow) {
+    if (!schemaAccepts(document, 'KnowledgeExtractionOCR', value)) {
+      errors.push(`KnowledgeExtractionOCR fixture must validate: ${name}`);
+    }
   }
+  for (const [name, value] of reject) {
+    if (schemaAccepts(document, 'KnowledgeExtractionOCR', value)) {
+      errors.push(`KnowledgeExtractionOCR fixture must fail: ${name}`);
+    }
+  }
+  for (const code of ['OCR_TIER_MISMATCH', 'OCR_COST_LIMIT']) {
+    if (!schemaAccepts(document, 'KnowledgeFailureCode', code)) {
+      errors.push(`KnowledgeFailureCode must accept ${code}`);
+    }
+  }
+  if (schemaAccepts(document, 'KnowledgeFailureCode', 'OCR_FUTURE_CODE')) {
+    errors.push('KnowledgeFailureCode must reject unknown codes');
+  }
+  return errors;
 }
 
-const errors = [];
-const documented = new Set(operations.map((entry) => entry.key));
-for (const expected of KNOWLEDGE_OPS) {
-  if (!documented.has(expected)) errors.push(`missing knowledge operation ${expected}`);
-}
-for (const key of documented) {
-  if (!KNOWLEDGE_OPS.includes(key)) errors.push(`unexpected knowledge operation ${key}`);
+export function loadDocument(specPath = 'packages/contracts/openapi/openapi.yaml') {
+  return parseYaml(readFileSync(specPath, 'utf8'));
 }
 
-const examples = [];
-for (const entry of operations) {
-  collectExamples(entry.operation, entry.key, examples);
-}
-for (const example of examples) {
-  validate(document, example.value, example.schema, `${example.label}${example.where}`, errors);
+export function runValidator(specPath = process.argv[2] ?? 'packages/contracts/openapi/openapi.yaml') {
+  const document = loadDocument(specPath);
+  const operations = [];
+  for (const [path, item] of Object.entries(document.paths ?? {})) {
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue;
+      if (!path.startsWith('/api/v1/knowledge')) continue;
+      operations.push({ key: `${method.toUpperCase()} ${path}`, operation, path });
+    }
+  }
+
+  const errors = [];
+  const documented = new Set(operations.map((entry) => entry.key));
+  for (const expected of KNOWLEDGE_OPS) {
+    if (!documented.has(expected)) errors.push(`missing knowledge operation ${expected}`);
+  }
+  for (const key of documented) {
+    if (!KNOWLEDGE_OPS.includes(key)) errors.push(`unexpected knowledge operation ${key}`);
+  }
+
+  const examples = [];
+  for (const entry of operations) {
+    collectExamples(entry.operation, entry.key, examples);
+  }
+  for (const example of examples) {
+    validate(document, example.value, example.schema, `${example.label}${example.where}`, errors);
+  }
+  errors.push(...validateKnowledgeExtractionFixtures(document));
+  return { errors, operations, examples };
 }
 
-if (errors.length > 0) {
-  for (const error of errors) console.error(`FAIL ${error}`);
-  process.exit(1);
+function isMainModule() {
+  return process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 }
-console.log(`Validated ${operations.length} knowledge operations and ${examples.length} examples against ${specPath}.`);
+
+if (isMainModule()) {
+  const { errors, operations, examples } = runValidator();
+  if (errors.length > 0) {
+    for (const error of errors) console.error(`FAIL ${error}`);
+    process.exit(1);
+  }
+  console.log(`Validated ${operations.length} knowledge operations and ${examples.length} examples against ${process.argv[2] ?? 'packages/contracts/openapi/openapi.yaml'}.`);
+}
