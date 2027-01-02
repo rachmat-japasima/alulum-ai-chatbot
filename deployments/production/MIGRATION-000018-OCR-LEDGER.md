@@ -20,8 +20,8 @@ Rows are immutable accounting/audit metadata.
 4. Confirm `KNOWLEDGE_OCR_PROVIDER=neuralwatt`,
    `KNOWLEDGE_OCR_SERVICE_TIER=flex-35`, the shared API/worker timeout policy,
    worker-only rate card/caps (including owner-confirmed
-   `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH`), and no API/worker secret leakage before
-   any live OCR activation.
+   `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00`), and no API/worker secret leakage
+   before any live OCR activation.
 
 ## Deploy verification
 

@@ -336,9 +336,10 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
   request, fix worker-only tier/model/rate/cap/ledger or UTC-month state, and
   use only the existing authenticated reprocess API with `knowledge.create`
   and `expected_revision` for operator recovery; keep UI `Proses ulang` hidden
-  for `OCR_TIER_MISMATCH`/`OCR_COST_LIMIT`. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH`
-  remains owner-input required before activation; migration `000018` is
-  additive and down refuses non-empty ledger rows.
+  for `OCR_TIER_MISMATCH`/`OCR_COST_LIMIT`. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00`
+  is the owner-confirmed rate (OCR remains off until activation; blank, zero,
+  negative, or non-finite values fail validation closed); migration `000018`
+  is additive and down refuses non-empty ledger rows.
 - Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
   (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
   `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->

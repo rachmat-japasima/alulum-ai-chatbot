@@ -168,7 +168,7 @@ KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES=20971520
 KNOWLEDGE_OCR_INPUT_USD_PER_MILLION=0.15
 KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION=0.015
 KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION=0.60
-KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=
+KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00
 KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65
 KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=10.00
 KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD=0.01
@@ -304,16 +304,17 @@ fi
  rm -f "$EMBEDDING_BLANK_ENABLED"
 
 # Neuralwatt OCR env contract: default false accepts omitted/blank key, blank
-# energy rate, and blank worker rate/caps; activation requires a non-placeholder
-# shared key, approved provider/tier/base host, bounded tunables, and every
-# worker rate/cap including owner-confirmed energy rate. No value is printed on
-# failure.
+# worker rate/caps, and the owner-confirmed energy rate; activation requires a
+# non-placeholder shared key, approved provider/tier/base host, bounded
+# tunables, and every worker rate/cap including owner-confirmed energy rate.
+# Blank/zero/negative/non-finite energy values fail closed. No value is printed
+# on failure.
 OCR_ENABLED_ENV="$TMP/ocr-enabled.env"
 grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_ENERGY_USD_PER_KWH)=' "$ENV_FILE" > "$OCR_ENABLED_ENV"
 cat >> "$OCR_ENABLED_ENV" <<'EOF'
 KNOWLEDGE_OCR_ENABLED=true
 KNOWLEDGE_OCR_API_KEY=dummy-neuralwatt-key
-KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=0.12
+KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00
 EOF
 chmod 600 "$OCR_ENABLED_ENV"
 ( validate_base_env "$OCR_ENABLED_ENV" ) >/dev/null \
@@ -374,6 +375,9 @@ check_bad_ocr_env monthly_cap_zero "$ENV_FILE" KNOWLEDGE_OCR_MONTHLY_COST_CAP_US
 check_bad_ocr_env reservation_zero "$ENV_FILE" KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD 0
 check_bad_ocr_env alert_negative "$ENV_FILE" KNOWLEDGE_OCR_COST_ALERT_USD -1
 check_bad_ocr_env missing_energy "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH ""
+check_bad_ocr_env zero_energy_enabled "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH 0
+check_bad_ocr_env negative_energy_enabled "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH -1
+check_bad_ocr_env nonfinite_energy_enabled "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH NaN
 check_bad_ocr_env invalid_energy_disabled "$ENV_FILE" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH -1
 OCR_BLANK_ENV="$TMP/ocr-blank.env"
 grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_ENERGY_USD_PER_KWH|KNOWLEDGE_OCR_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION|KNOWLEDGE_OCR_FLEX_MULTIPLIER|KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD|KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD|KNOWLEDGE_OCR_COST_ALERT_USD)=' "$ENV_FILE" > "$OCR_BLANK_ENV"
@@ -516,6 +520,8 @@ required_names=(
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
 done
+grep -Fxq 'KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00' "$ENV_EXAMPLE" \
+  || fail ".env.example must record owner-confirmed KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00"
 grep -Fq 'RESEND_API_KEY' "$ROOT/deployments/production/README.md" \
   || fail "production README is missing Resend API key owner contract"
 grep -Fq 'Resend-verified domain' "$ROOT/deployments/production/README.md" \
@@ -872,7 +878,7 @@ ocr_profile_jq() {
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_INPUT_USD_PER_MILLION == "0.15") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION == "0.015") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION == "0.60") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "10.00") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_FLEX_MULTIPLIER == "0.65") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD == "10.00") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD == "0.01") and
@@ -1167,7 +1173,7 @@ jq -e '
   (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
   (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "dummy-neuralwatt-key") and
   (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.neuralwatt.com") and
-  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "0.12") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "10.00") and
   (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
   (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
   (.services.api.environment | has("KNOWLEDGE_OCR_MODEL") | not) and
@@ -1195,7 +1201,7 @@ check_bad_ocr_profile_case "key leaked to API" '.services.api.environment.KNOWLE
 check_bad_ocr_profile_case "base URL leaked to web" '.services.web.environment.KNOWLEDGE_OCR_BASE_URL = "https://api.neuralwatt.com"'
 check_bad_ocr_profile_case "model leaked to API" '.services.api.environment.KNOWLEDGE_OCR_MODEL = "deepseek-v4.1-flash-flex"'
 check_bad_ocr_profile_case "cost cap leaked to API" '.services.api.environment.KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD = "10.00"'
-check_bad_ocr_profile_case "energy rate invented in default" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH = "10.00"'
+check_bad_ocr_profile_case "energy rate altered in default" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH = "0.12"'
 check_bad_ocr_profile_case "API provider policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_PROVIDER = "deepseek"'
 check_bad_ocr_profile_case "API tier policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_SERVICE_TIER = "flex-10"'
 check_bad_ocr_profile_case "API page timeout policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_PAGE_TIMEOUT = "30s"'

@@ -204,10 +204,11 @@ Keputusan owner untuk biaya: rate card standar input `$0.15` / cached input
 `$0.015` / output `$0.60` per 1M token, `KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`,
 monthly cap `$10.00` per UTC calendar month, page reservation floor `$0.01`,
 dan cost alert `$8.00`; tidak ada provider-side per-key allowance karena key
-dibagi dengan embedding. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH` wajib diisi owner
-sebelum aktivasi; nilai produksi belum disediakan sehingga aktivasi tetap
-fail-closed. Ledger biaya metadata-only `knowledge_ocr_cost_ledger` ditambahkan
-oleh migration `000018` (lihat `MIGRATION-000018-OCR-LEDGER.md`), immutable,
+dibagi dengan embedding. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00` (USD/kWh)
+sudah dikonfirmasi owner; OCR tetap default mati dan validasi aktivasi
+fail-closed pada nilai kosong, nol, negatif, atau non-finite. Ledger biaya
+metadata-only `knowledge_ocr_cost_ledger` ditambahkan oleh migration `000018`
+(lihat `MIGRATION-000018-OCR-LEDGER.md`), immutable,
 tanpa cascade delete, retensi minimal 24 bulan, dan tidak dipurge saat
 reconciliation/uncertain masih terbuka.
 

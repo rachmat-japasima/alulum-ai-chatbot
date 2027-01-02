@@ -364,8 +364,8 @@ services:
       KNOWLEDGE_OCR_INPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_INPUT_USD_PER_MILLION:-0.15}
       KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION:-0.015}
       KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION:-0.60}
-      # Energy rate is required by the worker when OCR is enabled and has no
-      # owner-confirmed production value yet; blank blocks activation fail-closed.
+      # Owner-confirmed energy rate (USD/kWh) is required when OCR is enabled;
+      # no Compose fallback keeps activation fail-closed when omitted.
       KNOWLEDGE_OCR_ENERGY_USD_PER_KWH: ${KNOWLEDGE_OCR_ENERGY_USD_PER_KWH:-}
       KNOWLEDGE_OCR_FLEX_MULTIPLIER: ${KNOWLEDGE_OCR_FLEX_MULTIPLIER:-0.65}
       KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD: ${KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD:-10.00}

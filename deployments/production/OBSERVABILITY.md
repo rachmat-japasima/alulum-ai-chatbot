@@ -488,8 +488,9 @@ URL, model `deepseek-v4.1-flash-flex`, rate card, and caps stay worker-only.
 month (`[month_start_utc, next_month_start_utc)`); standard rates are input
 `$0.15`, cached input `$0.015`, output `$0.60` per 1M tokens, multiplied once by
 `KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`, per-page reservation floor `$0.01`, and
-cost alert threshold `$8.00`. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH` is an owner
-decision still required before activation; blank validation fails closed.
+cost alert threshold `$8.00`. The owner-confirmed energy rate is
+`KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00` USD/kWh; blank, zero, negative, or
+non-finite values fail validation closed.
 
 Metrics are metadata-only (no document/user/model/secret labels):
 `alulum_knowledge_ocr_tokens_total{direction="input|cached_input|output"}`,

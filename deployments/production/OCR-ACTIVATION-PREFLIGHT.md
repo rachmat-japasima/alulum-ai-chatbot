@@ -21,10 +21,10 @@ protected-host env presence checks only.
   `KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=10.00` UTC calendar month;
   `KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD=0.01`;
   `KNOWLEDGE_OCR_COST_ALERT_USD=8.00`; no provider-side per-key allowance.
-- [ ] **Blocking owner input:** supply positive finite
-  `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH` (USD/kWh). No production value is
-  inventoried in `.env.example`; blank causes activation validation to fail
-  closed. Do not invent or substitute a value.
+- [ ] Owner-confirmed energy rate recorded: positive finite
+  `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00` (USD/kWh). OCR stays disabled by
+  default; activation validation fails closed on blank, zero, negative, or
+  non-finite values. Do not substitute a value.
 - [ ] Retention/DPA/cross-border agreed; ledger metadata-only rows immutable,
   retained at least 24 months, no cascade delete, no purge while reconciliation
   or uncertain rows are open; nullable `job_id`/`version_id` orphans retained
@@ -81,9 +81,10 @@ protected-host env presence checks only.
   `KNOWLEDGE_OCR_BASE_URL`, model, rate-card, or caps; service networks remain
   `backend`+`egress` for the opt-in `ocr` profile only.
 - [ ] Run `validate-production.sh` at exact candidate; confirm provider/tier/
-  timeout parity, worker-only secret isolation, blank energy rate fail-closed
-  behavior, Compose shape, and `promtool`/`amtool`/blackbox validations all
-  pass. `OCR_WORKER_IMAGE` is digest-pinned from the release manifest.
+  timeout parity, worker-only secret isolation, owner-confirmed energy rate
+  (`10.00`) with blank/zero/negative fail-closed behavior, Compose shape, and
+  `promtool`/`amtool`/blackbox validations all pass. `OCR_WORKER_IMAGE` is
+  digest-pinned from the release manifest.
 
 ## 5. Observability and alerts
 
