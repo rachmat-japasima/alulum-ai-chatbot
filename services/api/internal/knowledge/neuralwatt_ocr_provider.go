@@ -465,6 +465,13 @@ func (p *NeuralwattOCRProvider) attempt(ctx context.Context, in OCRPageInput, bo
 	req.Header.Set("Accept", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
+		// Accepted residual edge case: a pre-submission socket failure while
+		// writing a large request body can observe written > 0 before the
+		// provider has received the full request. This path intentionally fails
+		// closed by holding a worst-case uncertain reservation for operator
+		// reconciliation until resolved rather than retrying; failed dials with
+		// written == 0 remain retryable below. Do not add risky transport
+		// instrumentation for this rare edge case.
 		written := counter.written.Load()
 		if written == 0 {
 			if ctx.Err() != nil || reqCtx.Err() != nil || isTimeoutError(err) {

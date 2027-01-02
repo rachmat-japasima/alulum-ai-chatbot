@@ -66,6 +66,17 @@ func (l *PostgresOCRLedger) ReserveAttempt(ctx context.Context, reserve OCRLedge
 		return OCRLedgerReservation{}, errors.New("ocr monthly cost cap invalid")
 	}
 	reservationValue := new(big.Rat).SetFrac(big.NewInt(reserve.ReservedCostUSD), big.NewInt(ocrCostScale))
+	at := ocrLedgerTime(reserve.At, l.now)
+	// The monthly cap covers the UTC calendar month containing the attempt
+	// timestamp (reserve.At when set, otherwise the ledger clock), using the
+	// half-open range [month_start_utc, next_month_start_utc) on created_at so
+	// the (created_at, state) index stays usable. Within that period finalized
+	// rows count estimated_cost_usd and reserved/uncertain rows count
+	// reserved_cost_usd in their original created_at month even if they are
+	// finalized in a later month. This UTC calendar-month boundary remains
+	// subject to owner/Rig confirmation before Gate 6 activation.
+	monthStart := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
+	nextMonthStart := monthStart.AddDate(0, 1, 0)
 	var attemptID uuid.UUID
 	err = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, ocrCostLedgerAdvisoryLock).Error; err != nil {
@@ -81,7 +92,9 @@ func (l *PostgresOCRLedger) ReserveAttempt(ctx context.Context, reserve OCRLedge
 					ELSE 0
 				END
 			), 0)::text
-			FROM knowledge_ocr_cost_ledger`).Scan(&usedText).Error; err != nil {
+			FROM knowledge_ocr_cost_ledger
+			WHERE created_at >= ? AND created_at < ?`,
+			monthStart, nextMonthStart).Scan(&usedText).Error; err != nil {
 			return fmt.Errorf("sum ocr cost ledger: %w", err)
 		}
 		usedValue, err := parseUSDUnitsRat(usedText)
@@ -93,7 +106,6 @@ func (l *PostgresOCRLedger) ReserveAttempt(ctx context.Context, reserve OCRLedge
 			return errors.New("ocr monthly cost cap exceeded")
 		}
 		attemptID = uuid.New()
-		at := ocrLedgerTime(reserve.At, l.now)
 		if err := tx.Exec(`
 			INSERT INTO knowledge_ocr_cost_ledger
 				(attempt_id, job_id, version_id, page_index, provider, model, service_tier,

@@ -371,6 +371,109 @@ func TestPostgresOCRLedgerMonthlyCapAccounting(t *testing.T) {
 	}
 }
 
+func TestPostgresOCRLedgerMonthlyCapScopesToUTCCalendarMonth(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	client := setupMediaMigrationSchema(t, databaseURL, 18)
+	ledger := NewPostgresOCRLedger(client.DB)
+	ctx := context.Background()
+	jobID, versionID := uuid.New(), uuid.New()
+	reserveAt := func(at time.Time, units int64) (OCRLedgerReservation, error) {
+		return ledger.ReserveAttempt(ctx, OCRLedgerReserve{
+			JobID: jobID, VersionID: versionID, PageIndex: 1,
+			Provider: OCRProviderNameNeuralwatt, Model: OCRModelDeepSeekV41FlashFlex,
+			ServiceTier: OCRServiceTierFlex35, ReservedCostUSD: units,
+			MonthlyCostCapUSD: "1.0000000000", At: at,
+		})
+	}
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	januaryBoundary := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	januaryLater := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	februaryLater := time.Date(2027, 2, 2, 8, 0, 0, 0, time.UTC)
+
+	// Consume the 1.0 USD cap in December; that row must not block January.
+	decemberReservation, err := reserveAt(december, 10_000_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The exact next-month boundary belongs to the new UTC calendar month.
+	januaryReservation, err := reserveAt(januaryBoundary, 6_000_000_000)
+	if err != nil {
+		t.Fatalf("previous-month cap blocked new month at boundary: %v", err)
+	}
+	// Same-month spend still enforces the cap: 0.6 + 0.5 > 1.0.
+	if _, err := reserveAt(januaryLater, 5_000_000_000); err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("same-month over-cap reservation err = %v", err)
+	}
+	// Finalizing the December row during January keeps its creation month and
+	// must not change January's remaining capacity.
+	if err := ledger.FinalizeAttempt(ctx, OCRLedgerFinalize{
+		AttemptID: decemberReservation.AttemptID, State: "finalized", Outcome: "success",
+		ReservedCostUSD: 10_000_000_000, EstimatedCostUSD: 9_000_000_000,
+		CostBasis: "token_ceiling", At: januaryLater.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// January has 0.4 left, so 0.4 fits exactly and even 1 unit more is blocked.
+	januarySecond, err := reserveAt(januaryLater.Add(2*time.Minute), 4_000_000_000)
+	if err != nil {
+		t.Fatalf("late December finalization reduced January capacity: %v", err)
+	}
+	if _, err := reserveAt(januaryLater.Add(3*time.Minute), 1); err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("January reservation above cap err = %v", err)
+	}
+	// Finalizing a January row during February must still count in January, not
+	// February. February starts empty and also exercises the ledger-now fallback.
+	ledger.now = func() time.Time { return februaryLater }
+	if err := ledger.FinalizeAttempt(ctx, OCRLedgerFinalize{
+		AttemptID: januaryReservation.AttemptID, State: "finalized", Outcome: "success",
+		ReservedCostUSD: 6_000_000_000, EstimatedCostUSD: 8_000_000_000,
+		CostBasis: "token_ceiling", At: februaryLater.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	februaryFirst, err := reserveAt(time.Time{}, 5_000_000_000)
+	if err != nil {
+		t.Fatalf("late January finalization reduced February capacity: %v", err)
+	}
+	februarySecond, err := reserveAt(time.Time{}, 5_000_000_000)
+	if err != nil {
+		t.Fatalf("February cap accounting rejected exact limit: %v", err)
+	}
+	if _, err := reserveAt(time.Time{}, 1); err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("February reservation above cap err = %v", err)
+	}
+
+	rows := readOCRLedgerRows(t, client)
+	if len(rows) != 5 {
+		t.Fatalf("rows = %d, want 5", len(rows))
+	}
+	if rows[0].AttemptID != decemberReservation.AttemptID || rows[0].State != "finalized" ||
+		!rows[0].CreatedAt.Equal(december) || rows[0].FinalizedAt == nil ||
+		!rows[0].FinalizedAt.Equal(januaryLater.Add(time.Minute)) {
+		t.Fatalf("december row = %+v", rows[0])
+	}
+	if rows[1].AttemptID != januaryReservation.AttemptID || rows[1].State != "finalized" ||
+		!rows[1].CreatedAt.Equal(januaryBoundary) || rows[1].FinalizedAt == nil ||
+		!rows[1].FinalizedAt.Equal(februaryLater.Add(time.Minute)) {
+		t.Fatalf("january finalized row = %+v", rows[1])
+	}
+	if rows[2].AttemptID != januarySecond.AttemptID || rows[2].State != "reserved" ||
+		!rows[2].CreatedAt.Equal(januaryLater.Add(2*time.Minute)) {
+		t.Fatalf("january reserved row = %+v", rows[2])
+	}
+	if rows[3].AttemptID != februaryFirst.AttemptID || rows[3].State != "reserved" ||
+		!rows[3].CreatedAt.Equal(februaryLater) {
+		t.Fatalf("february first row = %+v", rows[3])
+	}
+	if rows[4].AttemptID != februarySecond.AttemptID || rows[4].State != "reserved" ||
+		!rows[4].CreatedAt.Equal(februaryLater) {
+		t.Fatalf("february second row = %+v", rows[4])
+	}
+}
+
 func openClientWithSearchPath(t *testing.T, databaseURL, schema string) *database.Client {
 	t.Helper()
 	separator := "?"
