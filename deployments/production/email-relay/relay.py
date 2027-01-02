@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Production HTTPS-to-Gmail-API webhook relay for auth/security email.
+"""Production HTTPS Resend API webhook relay for auth/security email.
 
 Implements the web app AUTH_EMAIL_WEBHOOK_URL contract:
 POST /send with JSON {from,to,subject,text,category} and
 Authorization: Bearer <AUTH_EMAIL_WEBHOOK_SECRET>.
 
 The public endpoint is terminated by Caddy and routed only to /send. The relay
-uses OAuth 2.0 refresh tokens and Gmail API HTTPS send on port 443, validates
-the configured sender, accepts arbitrary valid recipient addresses (auth email
-is not limited to a fixed allowlist), and never logs or returns credentials,
-tokens, addresses, subjects, categories, or bodies.
+sends through the Resend HTTPS API on port 443 using a protected RESEND_API_KEY,
+validates the configured sender, accepts arbitrary valid recipient addresses
+(auth email is not limited to a fixed allowlist), and never logs or returns
+credentials, recipient addresses, subjects, categories, or bodies.
 """
 
 from __future__ import annotations
 
-import base64
 import hmac
 import json
 import os
@@ -22,23 +21,16 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from email.message import EmailMessage
-from email.policy import SMTP as SMTP_POLICY
-from email.utils import formatdate, make_msgid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping
 
-GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
-GMAIL_CLIENT_ID_SUFFIX = ".apps.googleusercontent.com"
-GMAIL_API_TIMEOUT_SECONDS = 15
-GMAIL_TOKEN_ATTEMPTS = 2
-GMAIL_TOKEN_RETRY_DELAY_SECONDS = 0.2
+RESEND_SEND_URL = "https://api.resend.com/emails"
+RESEND_API_TIMEOUT_SECONDS = 15
 MAX_API_RESPONSE_BYTES = 64 * 1024
-MAX_OAUTH_TOKEN_CHARS = 4096
+MAX_API_KEY_CHARS = 4096
+MAX_MESSAGE_ID_CHARS = 256
 MAX_BODY_BYTES = 1024 * 1024
 MAX_SUBJECT_CHARS = 200
 MAX_TEXT_CHARS = 500_000
@@ -51,24 +43,28 @@ DEFAULT_MAX_CONCURRENT_SENDERS = 2
 DEFAULT_MAX_CONNECTIONS = 64
 DEFAULT_CONNECTION_TIMEOUT_SECONDS = 10.0
 
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 @dataclass(frozen=True)
 class RelayConfig:
     secret: str
     from_addr: str
-    gmail_account: str
-    gmail_client_id: str
-    gmail_client_secret: str
-    gmail_refresh_token: str
+    resend_api_key: str
     listen_port: int
     rate_per_minute: float
     rate_burst: float
     max_concurrent_senders: int
     max_connections: int
     connection_timeout: float
-    token_url: str = GMAIL_TOKEN_URL
-    send_url: str = GMAIL_SEND_URL
-    api_timeout: float = GMAIL_API_TIMEOUT_SECONDS
-    token_retry_delay: float = GMAIL_TOKEN_RETRY_DELAY_SECONDS
+    send_url: str = RESEND_SEND_URL
+    api_timeout: float = RESEND_API_TIMEOUT_SECONDS
 
 
 def _valid_email(value: str, *, max_len: int = MAX_EMAIL_CHARS) -> bool:
@@ -124,10 +120,15 @@ def _positive_int(value: str, name: str, default: int) -> int:
     return parsed
 
 
-def _valid_single_line_token(value: str, *, max_len: int = MAX_OAUTH_TOKEN_CHARS) -> bool:
-    if not value or len(value) > max_len or value.startswith("__OWNER_"):
-        return False
-    return all(33 <= ord(ch) <= 126 for ch in value)
+def _valid_api_key(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and 16 <= len(value) <= MAX_API_KEY_CHARS
+        and value.startswith("re_")
+        and not value.startswith("__OWNER_")
+        and all(33 <= ord(ch) <= 126 for ch in value)
+    )
+
 
 def load_config(environment: Mapping[str, str]) -> RelayConfig:
     secret = environment.get("AUTH_EMAIL_WEBHOOK_SECRET", "")
@@ -136,21 +137,9 @@ def load_config(environment: Mapping[str, str]) -> RelayConfig:
     from_addr = environment.get("AUTH_EMAIL_FROM", "")
     if not _valid_email(from_addr):
         raise ValueError("AUTH_EMAIL_FROM must be a valid bare email address")
-    gmail_account = environment.get("GMAIL_API_ACCOUNT", "")
-    if not _valid_email(gmail_account) or gmail_account.casefold() != from_addr.casefold():
-        raise ValueError("GMAIL_API_ACCOUNT must be a valid bare email equal to AUTH_EMAIL_FROM")
-    gmail_client_id = environment.get("GMAIL_API_CLIENT_ID", "")
-    if (
-        not _valid_single_line_token(gmail_client_id, max_len=254)
-        or not gmail_client_id.endswith(GMAIL_CLIENT_ID_SUFFIX)
-    ):
-        raise ValueError("GMAIL_API_CLIENT_ID must be a single-line Google OAuth client ID")
-    gmail_client_secret = environment.get("GMAIL_API_CLIENT_SECRET", "")
-    if not _valid_single_line_token(gmail_client_secret):
-        raise ValueError("GMAIL_API_CLIENT_SECRET is required")
-    gmail_refresh_token = environment.get("GMAIL_API_REFRESH_TOKEN", "")
-    if not _valid_single_line_token(gmail_refresh_token):
-        raise ValueError("GMAIL_API_REFRESH_TOKEN is required")
+    resend_api_key = environment.get("RESEND_API_KEY", "")
+    if not _valid_api_key(resend_api_key):
+        raise ValueError("RESEND_API_KEY must be a configured single-line Resend API key")
     listen_port = _positive_int(
         environment.get("EMAIL_RELAY_PORT", ""), "EMAIL_RELAY_PORT", DEFAULT_LISTEN_PORT
     )
@@ -184,10 +173,7 @@ def load_config(environment: Mapping[str, str]) -> RelayConfig:
     return RelayConfig(
         secret=secret,
         from_addr=from_addr,
-        gmail_account=gmail_account,
-        gmail_client_id=gmail_client_id,
-        gmail_client_secret=gmail_client_secret,
-        gmail_refresh_token=gmail_refresh_token,
+        resend_api_key=resend_api_key,
         listen_port=listen_port,
         rate_per_minute=rate_per_minute,
         rate_burst=rate_burst,
@@ -216,19 +202,21 @@ class TokenBucket:
             self._tokens -= 1.0
             return True
 
+
 def _post_json(
     url: str,
     body: bytes,
-    content_type: str,
     timeout: float,
-    extra_headers: Mapping[str, str] | None = None,
+    headers: Mapping[str, str],
 ) -> tuple[int | None, dict | None]:
-    headers = {"Content-Type": content_type, "Accept": "application/json"}
-    if extra_headers:
-        headers.update(extra_headers)
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    request_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    request_headers.update(headers)
+    request = urllib.request.Request(url, data=body, headers=request_headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             status = getattr(response, "status", None) or response.getcode()
             raw = response.read(MAX_API_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
@@ -240,9 +228,9 @@ def _post_json(
         return status, None
     except Exception:
         return None, None
-    if status not in (200, 401, 429) and not (500 <= int(status or 0) <= 599):
+    if not isinstance(status, int) or status < 200 or status > 299:
         return status, None
-    if status != 200 or len(raw) > MAX_API_RESPONSE_BYTES:
+    if len(raw) > MAX_API_RESPONSE_BYTES:
         return status, None
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -250,43 +238,6 @@ def _post_json(
         return status, None
     return status, payload if isinstance(payload, dict) else None
 
-def _fetch_access_token(config: RelayConfig) -> tuple[str, float] | None:
-    form = urllib.parse.urlencode(
-        {
-            "client_id": config.gmail_client_id,
-            "client_secret": config.gmail_client_secret,
-            "refresh_token": config.gmail_refresh_token,
-            "grant_type": "refresh_token",
-        }
-    ).encode("utf-8")
-    for attempt in range(GMAIL_TOKEN_ATTEMPTS):
-        status, payload = _post_json(
-            config.token_url,
-            form,
-            "application/x-www-form-urlencoded",
-            config.api_timeout,
-        )
-        if status == 200 and isinstance(payload, dict):
-            token = payload.get("access_token")
-            expires_in = payload.get("expires_in")
-            token_type = payload.get("token_type")
-            if (
-                isinstance(token, str)
-                and _valid_single_line_token(token)
-                and isinstance(token_type, str)
-                and token_type.casefold() == "bearer"
-                and isinstance(expires_in, (int, float))
-                and not isinstance(expires_in, bool)
-                and expires_in > 0
-                and expires_in == expires_in
-            ):
-                return token, float(expires_in)
-            return None
-        transient = status is None or status == 429 or (status is not None and 500 <= status <= 599)
-        if not transient or attempt + 1 >= GMAIL_TOKEN_ATTEMPTS:
-            return None
-        time.sleep(config.token_retry_delay)
-    return None
 
 class EmailRelayServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -300,31 +251,7 @@ class EmailRelayServer(ThreadingHTTPServer):
         self.connection_slots = threading.BoundedSemaphore(config.max_connections)
         self._active_connections = 0
         self._active_lock = threading.Lock()
-        self._token_lock = threading.Lock()
-        self._access_token: str | None = None
-        self._access_token_expires_at = 0.0
         super().__init__(server_address, handler_class)
-
-    def invalidate_access_token(self) -> None:
-        with self._token_lock:
-            self._access_token = None
-            self._access_token_expires_at = 0.0
-
-    def get_access_token(self, *, force_refresh: bool = False) -> str | None:
-        now = time.monotonic()
-        if not force_refresh and self._access_token and now < self._access_token_expires_at:
-            return self._access_token
-        with self._token_lock:
-            now = time.monotonic()
-            if not force_refresh and self._access_token and now < self._access_token_expires_at:
-                return self._access_token
-            fetched = _fetch_access_token(self.config)
-            if fetched is None:
-                return None
-            token, expires_in = fetched
-            self._access_token = token
-            self._access_token_expires_at = time.monotonic() + max(0.0, expires_in - 30.0)
-            return token
 
     @property
     def active_connections(self) -> int:
@@ -548,42 +475,37 @@ class EmailRelayHandler(BaseHTTPRequestHandler):
             return None
         return from_addr, to_addr, subject, text
 
-    def _send_via_gmail(self, to_addr: str, subject: str, text: str, category: str) -> bool:
+    def _send_via_resend(self, to_addr: str, subject: str, text: str, category: str) -> bool:
         config = self._server().config
-        server = self._server()
+        payload: dict = {
+            "from": config.from_addr,
+            "to": [to_addr],
+            "subject": subject,
+            "text": text,
+        }
+        if category:
+            payload["headers"] = {"X-Alulum-Category": category}
         try:
-            message = EmailMessage()
-            message["From"] = config.from_addr
-            message["To"] = to_addr
-            message["Subject"] = subject
-            message["Date"] = formatdate(localtime=True)
-            message["Message-ID"] = make_msgid(domain="alulumterpadu.sch.id")
-            if category:
-                message["X-Alulum-Category"] = category
-            message.set_content(text)
-            raw_message = base64.urlsafe_b64encode(
-                message.as_bytes(policy=SMTP_POLICY)
-            ).decode("ascii")
-            body = json.dumps({"raw": raw_message}, separators=(",", ":")).encode("utf-8")
-            for attempt in range(2):
-                token = server.get_access_token(force_refresh=attempt == 1)
-                if not token:
-                    return False
-                status, payload = _post_json(
-                    config.send_url,
-                    body,
-                    "application/json",
-                    config.api_timeout,
-                    {"Authorization": f"Bearer {token}"},
-                )
-                if status == 401 and attempt == 0:
-                    server.invalidate_access_token()
-                    continue
-                return status == 200 and isinstance(payload, dict) and bool(payload.get("id"))
-            return False
+            body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            status, response = _post_json(
+                config.send_url,
+                body,
+                config.api_timeout,
+                {"Authorization": f"Bearer {config.resend_api_key}"},
+            )
         except Exception:
             # Suppress all transport exception details; they may contain identities or bodies.
             return False
+        if not isinstance(status, int) or status < 200 or status > 299:
+            return False
+        if not isinstance(response, dict):
+            return False
+        message_id = response.get("id")
+        return (
+            isinstance(message_id, str)
+            and bool(message_id)
+            and len(message_id) <= MAX_MESSAGE_ID_CHARS
+        )
 
     def do_POST(self) -> None:
         if self._path() != "/send":
@@ -608,7 +530,7 @@ class EmailRelayHandler(BaseHTTPRequestHandler):
             self._send_json(503, {"error": "busy"})
             return
         try:
-            ok = self._send_via_gmail(to_addr, subject, text, category)
+            ok = self._send_via_resend(to_addr, subject, text, category)
         finally:
             server.send_slots.release()
         if not ok:
