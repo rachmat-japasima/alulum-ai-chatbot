@@ -76,7 +76,7 @@ print the SMTP credentials, recipient address, or rendered config.
 | Input | Format / expectation (values absent) |
 |---|---|
 | `ALERT_ONCALL_NAME` | Simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`. Used in receiver/routing name `owner-email-<name>`. |
-| `ALERT_SMTP_HOST` | Must be `smtp.gmail.com` for Alertmanager native SMTP; validation rejects other hosts. The permanent auth email relay uses Gmail API OAuth separately (see `README.md`). |
+| `ALERT_SMTP_HOST` | Must be `smtp.gmail.com` for Alertmanager native SMTP; validation rejects other hosts. The permanent auth email relay uses the Resend HTTPS API separately (see `README.md`). |
 | `ALERT_SMTP_PORT` | Must be `587` (STARTTLS) for Alertmanager; validation rejects other ports (implicit TLS/465 is unsupported). |
 | `ALERT_SMTP_FROM` | Bare sender email address (`name@domain`, no display name). |
 | `ALERT_SMTP_TO` | Bare recipient email address for Rachmat/on-call inbox (`name@domain`). |
