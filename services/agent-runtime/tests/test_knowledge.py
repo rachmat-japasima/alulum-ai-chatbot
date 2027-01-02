@@ -12,7 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import jsonschema
 import pytest
+import yaml
 
 from tools import knowledge
 from tools.knowledge import KnowledgeClient, build_tools
@@ -93,8 +95,6 @@ def canonical_schema(name):
 
 
 def assert_schema(instance, name):
-    import jsonschema
-
     jsonschema.validate(instance, canonical_schema(name))
 
 
@@ -623,21 +623,19 @@ async def test_tool_rejects_blank_query():
 
 
 def openapi_document():
-    repository = Path(__file__).resolve().parents[3] / "packages" / "contracts" / "openapi" / "openapi.yaml"
+    repository = (
+        Path(__file__).resolve().parents[3] / "packages" / "contracts" / "openapi" / "openapi.yaml"
+    )
     vendored = (
         Path(__file__).resolve().parents[1] / "packages" / "contracts" / "openapi" / "openapi.yaml"
     )
     path = repository if repository.is_file() else vendored
     if not path.is_file():
         pytest.skip("canonical openapi contract is not present locally")
-    import yaml
-
     return yaml.safe_load(path.read_text())
 
 
 def assert_openapi_instance(instance, schema_name):
-    import jsonschema
-
     document = openapi_document()
     schema = document["components"]["schemas"][schema_name]
     jsonschema.Draft202012Validator(schema).validate(instance)
@@ -653,7 +651,7 @@ def test_openapi_failure_code_vocabulary_includes_neuralwatt_codes():
     assert codes[-2:] == ["OCR_TIER_MISMATCH", "OCR_COST_LIMIT"]
     for code in codes:
         assert_openapi_instance(code, "KnowledgeFailureCode")
-    with pytest.raises(Exception):
+    with pytest.raises(jsonschema.ValidationError):
         assert_openapi_instance("OCR_FUTURE_CODE", "KnowledgeFailureCode")
 
 
@@ -683,7 +681,7 @@ def test_openapi_extraction_ocr_accepts_deepseek_six_field_shape():
         ("energy_joules", 0),
         ("estimated_cost_usd", 0),
     ):
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             assert_openapi_instance({**deepseek, key: value}, "KnowledgeExtractionOCR")
 
 
@@ -705,9 +703,9 @@ def test_openapi_extraction_ocr_neuralwatt_required_optional_and_rejects():
     assert_openapi_instance({**neuralwatt, "service_tier": "flex-10"}, "KnowledgeExtractionOCR")
     for key in ("model", "service_tier", "cached_input_tokens", "estimated_cost_usd"):
         invalid = {k: v for k, v in neuralwatt.items() if k != key}
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             assert_openapi_instance(invalid, "KnowledgeExtractionOCR")
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             assert_openapi_instance({**neuralwatt, key: None}, "KnowledgeExtractionOCR")
     for patch in (
         {"provider": "future-v9"},
@@ -721,7 +719,7 @@ def test_openapi_extraction_ocr_neuralwatt_required_optional_and_rejects():
         {"energy_joules": -1},
         {"unknown_key": "rejected"},
     ):
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             assert_openapi_instance({**neuralwatt, **patch}, "KnowledgeExtractionOCR")
 
 
