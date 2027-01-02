@@ -21,6 +21,7 @@ import {
   downloadSource,
   getDocument,
   getExtraction,
+  getIntakePolicy,
   getVersion,
   hasKnowledgeUnitPermission,
   knowledgeExtractionEditable,
@@ -37,6 +38,7 @@ import {
   failureCopy,
   formatDateTime,
   formatValidity,
+  isNonReprocessableFailureCode,
   jobStateLabel,
   knowledgeErrorCopy,
   reviewDecisionLabel,
@@ -55,6 +57,7 @@ import {
 import {
   extractionMedia,
   extractionOcr,
+  normalizeIntakePolicy,
   versionIsImage,
   versionIsMedia,
   versionIsPdf,
@@ -91,6 +94,7 @@ export function VersionWorkspace({
   roles: KnowledgeRoleScope[];
   userId: string;
 }) {
+  const { state: policyState } = useAsync("intake-policy", getIntakePolicy);
   const { state, reload } = useAsync(
     `workspace:${documentId}:${versionId}`,
     async (): Promise<WorkspaceData> => {
@@ -155,6 +159,17 @@ export function VersionWorkspace({
   }
 
   const { doc, version, preview, previewError } = state.data;
+  const normalizedPolicy =
+    policyState.status === "ready"
+      ? normalizeIntakePolicy(policyState.data)
+      : null;
+  const ocrPageTimeoutMs = normalizedPolicy?.ocr_page_timeout_ms;
+  const ocrPageTimeoutSeconds =
+    typeof ocrPageTimeoutMs === "number" &&
+    Number.isInteger(ocrPageTimeoutMs) &&
+    ocrPageTimeoutMs >= 1000
+      ? Math.round(ocrPageTimeoutMs / 1000)
+      : undefined;
   const unitId = doc.education_unit_id;
   const canReview = hasKnowledgeUnitPermission(roles, "knowledge.review", unitId);
   const canPublish = hasKnowledgeUnitPermission(
@@ -175,7 +190,8 @@ export function VersionWorkspace({
     canReview && knowledgeExtractionEditable(version.status);
   const canReprocess =
     canCreate &&
-    ["failed", "pending_review", "approved"].includes(version.status);
+    ["failed", "pending_review", "approved"].includes(version.status) &&
+    !isNonReprocessableFailureCode(version.failure_code);
   const activeID = doc.published_version?.id;
   const warnings = version.extraction_metadata.warnings;
   const label = versionStatusLabel(version.status, version.last_review?.decision);
@@ -619,7 +635,7 @@ export function VersionWorkspace({
         {isProcessing ? (
           <ProcessingState
             phase={processingPhase}
-            ocrPageTimeoutSeconds={30}
+            ocrPageTimeoutSeconds={ocrPageTimeoutSeconds}
           />
         ) : isFailed ? (
           <FailureRecovery
@@ -667,7 +683,7 @@ export function VersionWorkspace({
                 <ExtractionProvenance
                   version={version}
                   warnings={warnings}
-                  ocrPageTimeoutSeconds={30}
+                  ocrPageTimeoutSeconds={ocrPageTimeoutSeconds}
                 />
               ) : null}
               {isPdfSource ? (

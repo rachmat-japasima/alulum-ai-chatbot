@@ -1442,7 +1442,7 @@ test("fallback intake policy is complete text-only and parser validates full pol
   }
 });
 
-test("failure codes accept all 24 known codes and normalize unknown tokens", () => {
+test("failure codes accept all 26 known codes and normalize unknown tokens", () => {
   const known: KnowledgeFailureCode[] = [
     "UNSUPPORTED_TYPE", "EXTRACT_CORRUPT", "EXTRACT_EMPTY", "EXTRACT_TOO_LARGE",
     "SOURCE_UNAVAILABLE", "INTERNAL",
@@ -1451,9 +1451,9 @@ test("failure codes accept all 24 known codes and normalize unknown tokens", () 
     "OCR_DISABLED", "OCR_TIMEOUT", "OCR_RATE_LIMITED", "OCR_UPSTREAM_UNAVAILABLE",
     "OCR_AUTH_FAILED", "OCR_CONTENT_BLOCKED", "OCR_REQUEST_REJECTED",
     "OCR_RESPONSE_INVALID", "OCR_RESPONSE_TOO_LARGE", "OCR_TEXT_TRUNCATED",
-    "OCR_JOB_TIMEOUT",
+    "OCR_JOB_TIMEOUT", "OCR_TIER_MISMATCH", "OCR_COST_LIMIT",
   ];
-  assert.equal(known.length, 24);
+  assert.equal(known.length, 26);
   for (const code of known) {
     assert.equal(parseFailureCode(code), code);
     const parsed = parseVersionPage({
@@ -1588,6 +1588,124 @@ test("extraction metadata parses media/OCR and normalizes unknown extractor", ()
         reviews: [],
         review_count: 0,
         previous_extraction_sha256: null,
+      }),
+    /Respons pengetahuan tidak valid/u,
+  );
+});
+
+test("NeuralWatt extraction OCR parses strictly and preserves optional metadata", () => {
+  const baseMetadata = {
+    extractor: "pdf-v1",
+    extractor_version: "1",
+    content_sha256: "a".repeat(64),
+    extraction_char_count: 10,
+    extraction_byte_count: 10,
+    warnings: [],
+    manual_edited_by: null,
+    manual_edited_at: null,
+    latest_extraction_transition_reason: null,
+    discarded_manual_edit: false,
+    media: {
+      kind: "pdf",
+      format: "pdf",
+      page_count: 3,
+      width: null,
+      height: null,
+      embedded_text_pages: 1,
+      ocr_pages: 2,
+      ocr_empty_pages: 0,
+    },
+  };
+  const neural = {
+    provider: "neuralwatt",
+    purpose: "text_recognition",
+    attempts: 3,
+    succeeded_pages: 2,
+    input_tokens: 1800,
+    output_tokens: 180,
+    cached_input_tokens: 200,
+    model: "deepseek-v4.1-flash-flex",
+    service_tier: "flex-35",
+    estimated_cost_usd: 0.000228,
+    energy_joules: 120,
+  };
+  const parse = (ocr: unknown) =>
+    parseVersionDetail({
+      ...version,
+      extraction_metadata: { ...baseMetadata, ocr },
+      last_review: null,
+      reviews: [],
+      review_count: 0,
+      previous_extraction_sha256: null,
+    });
+  const parsed = parse(neural);
+  assert.equal(parsed.extraction_metadata.ocr?.provider, "neuralwatt");
+  const parsedNeural = parsed.extraction_metadata.ocr;
+  assert.ok(parsedNeural && parsedNeural.provider === "neuralwatt");
+  assert.equal(parsedNeural.model, "deepseek-v4.1-flash-flex");
+  assert.equal(parsedNeural.service_tier, "flex-35");
+  assert.equal(parsedNeural.cached_input_tokens, 200);
+  assert.equal(parsedNeural.energy_joules, 120);
+  assert.equal(parsedNeural.estimated_cost_usd, 0.000228);
+  const withoutEnergyOcr = { ...neural } as Record<string, unknown>;
+  delete withoutEnergyOcr.energy_joules;
+  const withoutEnergy = parse(withoutEnergyOcr);
+  const withoutEnergyNeural = withoutEnergy.extraction_metadata.ocr;
+  assert.ok(withoutEnergyNeural && withoutEnergyNeural.provider === "neuralwatt");
+  assert.equal(withoutEnergyNeural.energy_joules, undefined);
+  assert.equal(withoutEnergyNeural.input_tokens, 1800);
+  assert.equal(withoutEnergyNeural.cached_input_tokens, 200);
+  assert.equal(withoutEnergyNeural.output_tokens, 180);
+  assert.equal(withoutEnergyNeural.estimated_cost_usd, 0.000228);
+
+  const deepseek = parse({
+    provider: "deepseek",
+    purpose: "text_recognition",
+    attempts: 1,
+    succeeded_pages: 1,
+    input_tokens: 980,
+    output_tokens: 210,
+  });
+  assert.equal(deepseek.extraction_metadata.ocr?.provider, "deepseek");
+
+  const withoutKey = (key: keyof typeof neural) => {
+    const copy = { ...neural } as Record<string, unknown>;
+    delete copy[key];
+    return copy;
+  };
+  for (const invalid of [
+    { ...neural, provider: "other" },
+    { ...neural, purpose: "rich_layout_recognition" },
+    { ...neural, model: "deepseek-v4.1-flash-speed" },
+    { ...neural, service_tier: "flex-50" },
+    withoutKey("cached_input_tokens"),
+    withoutKey("estimated_cost_usd"),
+    withoutKey("model"),
+    { ...neural, cached_input_tokens: 1801 },
+    { ...neural, energy_joules: null },
+    { ...neural, energy_joules: -1 },
+    { ...neural, estimated_cost_usd: null },
+    { ...neural, estimated_cost_usd: Number.NaN },
+    { ...neural, estimated_cost_usd: "0.1" },
+    { ...neural, attempts: 4, succeeded_pages: 1 },
+    { ...neural, attempts: 1, succeeded_pages: 2 },
+    { ...neural, input_tokens: 500_000_001 },
+    { ...neural, extra: true },
+    { ...neural, energy_joules: undefined, energy_extra: 1 },
+    { ...neural, provider: "deepseek", model: "deepseek-v4.1-flash-flex" },
+  ]) {
+    assert.throws(() => parse(invalid), /Respons pengetahuan tidak valid/u);
+  }
+  assert.throws(
+    () =>
+      parse({
+        provider: "deepseek",
+        purpose: "text_recognition",
+        attempts: 1,
+        succeeded_pages: 1,
+        input_tokens: 980,
+        output_tokens: 210,
+        extra: true,
       }),
     /Respons pengetahuan tidak valid/u,
   );

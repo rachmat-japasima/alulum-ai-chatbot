@@ -24,6 +24,7 @@ import {
 import {
   ageLabel,
   formatDateTime,
+  isNonReprocessableFailureCode,
   jobStateLabel,
   knowledgeErrorCopy,
   versionFileMeta,
@@ -300,6 +301,9 @@ export function QueueView({
                       ) &&
                       ["failed", "pending_review", "approved"].includes(
                         doc.latest_version.status,
+                      ) &&
+                      !isNonReprocessableFailureCode(
+                        doc.latest_version.failure_code,
                       )
                     }
                     canReview={
@@ -337,6 +341,9 @@ export function QueueView({
                     ) &&
                     ["failed", "pending_review", "approved"].includes(
                       doc.latest_version.status,
+                    ) &&
+                    !isNonReprocessableFailureCode(
+                      doc.latest_version.failure_code,
                     )
                   }
                   canReview={

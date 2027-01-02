@@ -459,7 +459,9 @@ export function MetaItem({
       <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
         {label}
       </dt>
-      <dd className="mt-1 break-words text-sm font-medium">{children}</dd>
+      <dd className="mt-1 text-sm font-medium break-words [overflow-wrap:anywhere]">
+        {children}
+      </dd>
     </div>
   );
 }

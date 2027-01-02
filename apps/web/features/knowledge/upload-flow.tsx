@@ -1266,7 +1266,13 @@ export function UploadFlow({
       {step === "processing" && processing ? (
         <ProcessingState
           phase={processing.phase}
-          ocrPageTimeoutSeconds={Math.round(policy.ocr_page_timeout_ms / 1000)}
+          ocrPageTimeoutSeconds={
+            policyState.status === "ready" &&
+            Number.isInteger(policy.ocr_page_timeout_ms) &&
+            policy.ocr_page_timeout_ms >= 1000
+              ? Math.round(policy.ocr_page_timeout_ms / 1000)
+              : undefined
+          }
         />
       ) : null}
 
