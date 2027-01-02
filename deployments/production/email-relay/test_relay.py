@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Deterministic unit tests for the production email relay (fake local Google only)."""
+"""Deterministic unit tests for the production email relay (fake local Resend only)."""
 
 from __future__ import annotations
 
-import base64
-import email
-import email.policy
+import contextlib
 import http.client
+import io
 import json
 import pathlib
 import socket
@@ -14,26 +13,18 @@ import sys
 import threading
 import time
 import unittest
-from email.utils import parseaddr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import relay  # noqa: E402
 
 
-class FakeGoogleState:
+class FakeResendState:
     def __init__(self):
-        self.Bearer = None
-        self.token_requests = []
-        self.send_requests = []
-        self.token_responses = [
-            (200, {"access_token": "fake-access-token", "expires_in": 3600, "token_type": "Bearer"})
-        ]
-        self.send_responses = [(200, {"id": "msg-1"})]
-        self.token_sleep = 0.0
-        self.send_sleep = 0.0
+        self.requests = []
+        self.responses = [(200, {"id": "email-id-1"})]
+        self.sleep = 0.0
 
     def response(self, responses):
         if len(responses) > 1:
@@ -41,7 +32,7 @@ class FakeGoogleState:
         return responses[0]
 
 
-class FakeGoogleHandler(BaseHTTPRequestHandler):
+class FakeResendHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format, *args):
@@ -65,40 +56,42 @@ class FakeGoogleHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length)
         state = self.server.state  # type: ignore[attr-defined]
-        if self.path == "/token":
-            state.token_requests.append(parse_qs(raw.decode("utf-8")))
-            if state.token_sleep:
-                time.sleep(state.token_sleep)
-            status, payload = state.response(state.token_responses)
-            self._write(status, payload)
-            return
-        if self.path == "/send":
-            try:
-                parsed = json.loads(raw.decode("utf-8"))
-            except Exception:
-                parsed = None
-            state.send_requests.append(
-                {"authorization": self.headers.get("Authorization"), "json": parsed}
-            )
-            if state.send_sleep:
-                time.sleep(state.send_sleep)
-            status, payload = state.response(state.send_responses)
-            self._write(status, payload)
-            return
-        self._write(404, {"error": "not_found"})
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception:
+            parsed = None
+        state.requests.append(
+            {
+                "method": "POST",
+                "path": self.path,
+                "authorization": self.headers.get("Authorization"),
+                "content_type": self.headers.get("Content-Type"),
+                "json": parsed,
+                "raw": raw,
+            }
+        )
+        if state.sleep:
+            time.sleep(state.sleep)
+        status, payload = state.response(state.responses)
+        self._write(status, payload)
+
+    def do_GET(self):
+        state = self.server.state  # type: ignore[attr-defined]
+        state.requests.append({"method": "GET", "path": self.path})
+        self._write(405, {"error": "method_not_allowed"})
 
 
-class FakeGoogleServer(ThreadingHTTPServer):
+class FakeResendServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
     def __init__(self, address=("127.0.0.1", 0)):
-        self.state = FakeGoogleState()
-        super().__init__(address, FakeGoogleHandler)
+        self.state = FakeResendState()
+        super().__init__(address, FakeResendHandler)
 
 
-def start_fake_google():
-    server = FakeGoogleServer()
+def start_fake_resend():
+    server = FakeResendServer()
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.05), daemon=True)
     thread.start()
     return server, thread
@@ -110,24 +103,19 @@ def stop_server(server, thread):
     thread.join(timeout=5)
 
 
-def make_config(google: FakeGoogleServer, **overrides):
+def make_config(resend: FakeResendServer, **overrides):
     values = {
         "secret": "relay-test-secret-" + ("x" * 32),
         "from_addr": "security@example.test",
-        "gmail_account": "security@example.test",
-        "gmail_client_id": "1234567890-dummy.apps.googleusercontent.com",
-        "gmail_client_secret": "gmail-client-secret-test-value",
-        "gmail_refresh_token": "gmail-refresh-token-test-value",
+        "resend_api_key": "re_test_resend_api_key_placeholder",
         "listen_port": 0,
         "rate_per_minute": 1000.0,
         "rate_burst": 100.0,
         "max_concurrent_senders": 2,
         "max_connections": 64,
         "connection_timeout": 10.0,
-        "token_url": f"http://127.0.0.1:{google.server_address[1]}/token",
-        "send_url": f"http://127.0.0.1:{google.server_address[1]}/send",
+        "send_url": f"http://127.0.0.1:{resend.server_address[1]}/emails",
         "api_timeout": 1.0,
-        "token_retry_delay": 0.0,
     }
     values.update(overrides)
     return relay.RelayConfig(**values)
@@ -135,8 +123,8 @@ def make_config(google: FakeGoogleServer, **overrides):
 
 class RelayServerTestCase(unittest.TestCase):
     def setUp(self):
-        self.google, self.google_thread = start_fake_google()
-        self.config = make_config(self.google)
+        self.resend, self.resend_thread = start_fake_resend()
+        self.config = make_config(self.resend)
         self.server = relay.make_server(self.config, host="127.0.0.1", port=0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(
@@ -146,7 +134,7 @@ class RelayServerTestCase(unittest.TestCase):
 
     def tearDown(self):
         stop_server(self.server, self.thread)
-        stop_server(self.google, self.google_thread)
+        stop_server(self.resend, self.resend_thread)
 
     def request(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -184,7 +172,7 @@ class RelayServerTestCase(unittest.TestCase):
 
     def restart_server(self, **overrides):
         stop_server(self.server, self.thread)
-        self.config = make_config(self.google, **overrides)
+        self.config = make_config(self.resend, **overrides)
         self.server = relay.make_server(self.config, host="127.0.0.1", port=0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(
@@ -195,12 +183,13 @@ class RelayServerTestCase(unittest.TestCase):
     def assert_no_secret_leak(self, raw: bytes):
         for secret in [
             self.config.secret,
-            self.config.gmail_client_secret,
-            self.config.gmail_refresh_token,
-            "fake-access-token",
+            self.config.resend_api_key,
             "staff+one@example.sch.id",
-            "secret smtp failure",
-            "raw google error detail",
+            "Reset kata sandi",
+            "auth.reset",
+            "Use the reset link.",
+            "raw provider error detail",
+            "email-id-1",
         ]:
             self.assertNotIn(secret.encode("utf-8"), raw)
 
@@ -224,37 +213,28 @@ class RelayServerTestCase(unittest.TestCase):
         self.assertEqual((status, response), (401, {"error": "unauthorized"}))
         status, response, _ = self.post(payload, secret="wrong-secret")
         self.assertEqual((status, response), (401, {"error": "unauthorized"}))
-        self.assertEqual(self.google.state.token_requests, [])
-        self.assertEqual(self.google.state.send_requests, [])
+        self.assertEqual(self.resend.state.requests, [])
 
-    def test_arbitrary_recipient_sends_via_gmail_api_https(self):
+    def test_arbitrary_recipient_sends_via_resend_https_api(self):
         status, response, raw = self.post(self.valid_payload())
         self.assertEqual((status, response), (200, {"status": "accepted"}))
         self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 1)
-        token_form = self.google.state.token_requests[0]
-        self.assertEqual(token_form["client_id"], [self.config.gmail_client_id])
-        self.assertEqual(token_form["client_secret"], [self.config.gmail_client_secret])
-        self.assertEqual(token_form["refresh_token"], [self.config.gmail_refresh_token])
-        self.assertEqual(token_form["grant_type"], ["refresh_token"])
-        self.assertEqual(len(self.google.state.send_requests), 1)
-        sent = self.google.state.send_requests[0]
-        self.assertEqual(sent["authorization"], "Bearer fake-access-token")
-        raw_message = sent["json"]["raw"]
-        padded = raw_message + ("=" * (-len(raw_message) % 4))
-        mime = base64.urlsafe_b64decode(padded.encode("ascii"))
-        message = email.message_from_bytes(mime, policy=email.policy.default)
-        self.assertEqual(message["From"], self.config.from_addr)
-        self.assertEqual(message["To"], "staff+one@example.sch.id")
-        self.assertEqual(message["Subject"], "Reset kata sandi")
-        self.assertEqual(message["X-Alulum-Category"], "auth.reset")
-        self.assertIn("Use the reset link.", message.get_content())
-
-    def test_access_token_is_cached_until_expiry(self):
-        self.assertEqual(self.post(self.valid_payload())[0], 200)
-        self.assertEqual(self.post(self.valid_payload())[0], 200)
-        self.assertEqual(len(self.google.state.token_requests), 1)
-        self.assertEqual(len(self.google.state.send_requests), 2)
+        self.assertEqual(len(self.resend.state.requests), 1)
+        sent = self.resend.state.requests[0]
+        self.assertEqual(sent["method"], "POST")
+        self.assertEqual(sent["path"], "/emails")
+        self.assertEqual(sent["authorization"], f"Bearer {self.config.resend_api_key}")
+        self.assertEqual(sent["content_type"], "application/json")
+        self.assertEqual(
+            sent["json"],
+            {
+                "from": self.config.from_addr,
+                "to": ["staff+one@example.sch.id"],
+                "subject": "Reset kata sandi",
+                "text": "Use the reset link.",
+                "headers": {"X-Alulum-Category": "auth.reset"},
+            },
+        )
 
     def test_sender_must_match_configured_from(self):
         bad_keys = self.valid_payload()
@@ -263,8 +243,7 @@ class RelayServerTestCase(unittest.TestCase):
         self.assertEqual((status, response), (400, {"error": "invalid_payload"}))
         status, response, _ = self.post(self.valid_payload(**{"from": "other@example.test"}))
         self.assertEqual((status, response), (403, {"error": "sender_not_allowed"}))
-        self.assertEqual(self.google.state.token_requests, [])
-        self.assertEqual(self.google.state.send_requests, [])
+        self.assertEqual(self.resend.state.requests, [])
 
     def test_invalid_recipient_and_header_injection_rejected(self):
         for bad_to in [
@@ -280,7 +259,7 @@ class RelayServerTestCase(unittest.TestCase):
         self.assertEqual((status, response), (400, {"error": "invalid_header_value"}))
         status, response, _ = self.post(self.valid_payload(category="auth\nX-Bad: yes"))
         self.assertEqual((status, response), (400, {"error": "invalid_header_value"}))
-        self.assertEqual(self.google.state.send_requests, [])
+        self.assertEqual(self.resend.state.requests, [])
 
     def test_invalid_json_and_oversized_body_rejected(self):
         headers = {
@@ -297,80 +276,72 @@ class RelayServerTestCase(unittest.TestCase):
         )
         self.assertEqual((status, response), (413, {"error": "payload_too_large"}))
 
-    def test_oauth_auth_failure_is_generic_and_does_not_retry_or_leak(self):
-        self.google.state.token_responses = [(400, {"error": "raw google error detail"})]
+    def test_provider_error_statuses_fail_generically_without_retry(self):
+        for provider_status in (400, 401, 403, 422, 429, 500, 503):
+            with self.subTest(provider_status=provider_status):
+                self.resend.state.requests.clear()
+                self.resend.state.responses = [
+                    (provider_status, {"error": "raw provider error detail", "id": "email-id-1"})
+                ]
+                logged = io.StringIO()
+                with contextlib.redirect_stderr(logged):
+                    status, response, raw = self.post(self.valid_payload())
+                self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
+                self.assert_no_secret_leak(raw)
+                self.assertEqual(logged.getvalue(), "")
+                self.assertEqual(len(self.resend.state.requests), 1)
+
+    def test_malformed_and_oversized_provider_response_fail_generically(self):
+        self.resend.state.responses = [(200, b"{bad")]
         status, response, raw = self.post(self.valid_payload())
         self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
         self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 1)
-        self.assertEqual(self.google.state.send_requests, [])
+        self.assertEqual(len(self.resend.state.requests), 1)
 
-    def test_oauth_rate_limit_retry_is_bounded(self):
-        self.google.state.token_responses = [(429, {"error": "rate"}), (200, {"access_token": "fake-access-token", "expires_in": 3600, "token_type": "Bearer"})]
-        self.assertEqual(self.post(self.valid_payload())[0], 200)
-        self.assertEqual(len(self.google.state.token_requests), 2)
-        self.assertEqual(len(self.google.state.send_requests), 1)
-
-    def test_oauth_retry_cap_fails_generically(self):
-        self.google.state.token_responses = [(429, {"error": "rate"}), (429, {"error": "rate"})]
+        self.resend.state.requests.clear()
+        oversized = b'{"id":"' + (b"x" * (relay.MAX_API_RESPONSE_BYTES + 16)) + b'"}'
+        self.resend.state.responses = [(200, oversized)]
         status, response, raw = self.post(self.valid_payload())
         self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
         self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 2)
-        self.assertEqual(self.google.state.send_requests, [])
+        self.assertEqual(len(self.resend.state.requests), 1)
 
-    def test_send_rate_limit_does_not_retry_or_duplicate(self):
-        self.google.state.send_responses = [(429, {"error": "raw google error detail"})]
-        status, response, raw = self.post(self.valid_payload())
-        self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
-        self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 1)
-        self.assertEqual(len(self.google.state.send_requests), 1)
-
-    def test_send_401_refreshes_token_once(self):
-        self.google.state.token_responses = [
-            (200, {"access_token": "fake-access-token-1", "expires_in": 3600, "token_type": "Bearer"}),
-            (200, {"access_token": "fake-access-token-2", "expires_in": 3600, "token_type": "Bearer"}),
-        ]
-        self.google.state.send_responses = [
-            (401, {"error": "raw google error detail"}),
-            (200, {"id": "msg-1"}),
-        ]
-        status, response, raw = self.post(self.valid_payload())
-        self.assertEqual((status, response), (200, {"status": "accepted"}))
-        self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 2)
-        self.assertEqual(len(self.google.state.send_requests), 2)
-        self.assertEqual(
-            [request["authorization"] for request in self.google.state.send_requests],
-            ["Bearer fake-access-token-1", "Bearer fake-access-token-2"],
-        )
-
-    def test_malformed_oauth_response_fails_generically(self):
-        self.google.state.token_responses = [(200, b'{"access_token":"x"')]
-        status, response, raw = self.post(self.valid_payload())
-        self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
-        self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.token_requests), 1)
-        self.assertEqual(self.google.state.send_requests, [])
-
-    def test_malformed_gmail_response_fails_generically(self):
-        self.google.state.send_responses = [(200, b"{bad")]
-        status, response, raw = self.post(self.valid_payload())
-        self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
-        self.assert_no_secret_leak(raw)
-        self.assertEqual(len(self.google.state.send_requests), 1)
-
-    def test_gmail_timeout_fails_generically_and_bounded(self):
+    def test_provider_timeout_is_bounded_and_never_retried(self):
         self.restart_server(api_timeout=0.15)
-        self.google.state.send_sleep = 0.4
+        self.resend.state.sleep = 0.4
         started = time.monotonic()
-        status, response, raw = self.post(self.valid_payload())
+        logged = io.StringIO()
+        with contextlib.redirect_stderr(logged):
+            status, response, raw = self.post(self.valid_payload())
         elapsed = time.monotonic() - started
         self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
         self.assert_no_secret_leak(raw)
+        self.assertEqual(logged.getvalue(), "")
         self.assertLess(elapsed, 1.5)
-        self.assertEqual(len(self.google.state.send_requests), 1)
+        self.assertEqual(len(self.resend.state.requests), 1)
+
+    def test_provider_success_requires_message_id(self):
+        self.resend.state.responses = [(200, {"status": "ok"})]
+        status, response, raw = self.post(self.valid_payload())
+        self.assertEqual((status, response), (502, {"error": "email_delivery_failed"}))
+        self.assert_no_secret_leak(raw)
+        self.assertEqual(len(self.resend.state.requests), 1)
+
+    def test_handler_error_log_is_generic_and_does_not_leak(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            self.server.handle_error(None, ("127.0.0.1", 0))
+        logged = buffer.getvalue()
+        self.assertEqual(logged, "email-relay request handler error\n")
+        for secret in [
+            self.config.secret,
+            self.config.resend_api_key,
+            "staff+one@example.sch.id",
+            "Reset kata sandi",
+            "auth.reset",
+            "Use the reset link.",
+        ]:
+            self.assertNotIn(secret, logged)
 
     def test_authenticated_rate_limit(self):
         self.restart_server(rate_burst=1.0, rate_per_minute=0.001)
@@ -447,17 +418,13 @@ class ConfigValidationTests(unittest.TestCase):
         return {
             "AUTH_EMAIL_WEBHOOK_SECRET": "s" * 40,
             "AUTH_EMAIL_FROM": "security@example.test",
-            "GMAIL_API_ACCOUNT": "security@example.test",
-            "GMAIL_API_CLIENT_ID": "1234567890-dummy.apps.googleusercontent.com",
-            "GMAIL_API_CLIENT_SECRET": "gmail-client-secret-test-value",
-            "GMAIL_API_REFRESH_TOKEN": "gmail-refresh-token-test-value",
+            "RESEND_API_KEY": "re_test_resend_api_key_placeholder",
         }
 
     def test_valid_config(self):
         config = relay.load_config(self.base_env())
-        self.assertEqual(config.gmail_account, "security@example.test")
-        self.assertEqual(config.token_url, relay.GMAIL_TOKEN_URL)
-        self.assertEqual(config.send_url, relay.GMAIL_SEND_URL)
+        self.assertEqual(config.resend_api_key, "re_test_resend_api_key_placeholder")
+        self.assertEqual(config.send_url, relay.RESEND_SEND_URL)
         self.assertEqual(config.listen_port, 8081)
         self.assertEqual(config.max_connections, 64)
         self.assertEqual(config.connection_timeout, 10.0)
@@ -475,18 +442,21 @@ class ConfigValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             relay.load_config(env)
 
+    def test_missing_resend_key_rejected(self):
+        env = self.base_env()
+        env.pop("RESEND_API_KEY")
+        with self.assertRaises(ValueError):
+            relay.load_config(env)
+
     def test_invalid_config_rejected(self):
         cases = [
             {"AUTH_EMAIL_WEBHOOK_SECRET": "short"},
             {"AUTH_EMAIL_FROM": "bad"},
-            {"GMAIL_API_ACCOUNT": ""},
-            {"GMAIL_API_ACCOUNT": "other@example.test"},
-            {"GMAIL_API_CLIENT_ID": "dummy-client-id"},
-            {"GMAIL_API_CLIENT_ID": "__OWNER_GMAIL_API_CLIENT_ID__"},
-            {"GMAIL_API_CLIENT_SECRET": ""},
-            {"GMAIL_API_CLIENT_SECRET": "has space"},
-            {"GMAIL_API_REFRESH_TOKEN": ""},
-            {"GMAIL_API_REFRESH_TOKEN": "line\nbreak"},
+            {"RESEND_API_KEY": ""},
+            {"RESEND_API_KEY": "__OWNER_RESEND_API_KEY__"},
+            {"RESEND_API_KEY": "not-a-resend-key"},
+            {"RESEND_API_KEY": "re_short"},
+            {"RESEND_API_KEY": "re_has space_placeholder"},
             {"EMAIL_RELAY_RATE_PER_MINUTE": "0"},
             {"EMAIL_RELAY_MAX_CONNECTIONS": "0"},
             {"EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS": "0"},
@@ -497,6 +467,14 @@ class ConfigValidationTests(unittest.TestCase):
             with self.subTest(override=override):
                 with self.assertRaises(ValueError):
                     relay.load_config(env)
+
+    def test_config_error_does_not_echo_secret_key(self):
+        env = self.base_env()
+        secretish = "re_secret_value_that_must_not_echo"
+        env["RESEND_API_KEY"] = secretish + " space"
+        with self.assertRaises(ValueError) as ctx:
+            relay.load_config(env)
+        self.assertNotIn(secretish, str(ctx.exception))
 
 
 if __name__ == "__main__":

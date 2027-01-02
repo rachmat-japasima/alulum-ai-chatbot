@@ -141,10 +141,7 @@ AUTH_JWT_AUDIENCE=dummy-audience
 AUTH_EMAIL_WEBHOOK_URL=https://app.dummy.invalid/_email/send
 AUTH_EMAIL_WEBHOOK_SECRET=dummy-auth-email-secret-1234567890
 AUTH_EMAIL_FROM=security@dummy.invalid
-GMAIL_API_ACCOUNT=security@dummy.invalid
-GMAIL_API_CLIENT_ID=1234567890-dummy.apps.googleusercontent.com
-GMAIL_API_CLIENT_SECRET=dummy-gmail-client-secret
-GMAIL_API_REFRESH_TOKEN=dummy-gmail-refresh-token
+RESEND_API_KEY=re_dummy-resend-api-key
 AGENT_RUNTIME_SERVICE_TOKEN=dummy-runtime-service
 AGENT_GO_INTERNAL_TOKEN=dummy-go-internal
 AGENT_LLM_API_KEY=dummy
@@ -170,7 +167,7 @@ EOF
 chmod 600 "$ENV_FILE"
 
 # Alertmanager still uses Gmail SMTP; reject non-Gmail host/port values there.
-# The permanent email relay uses Gmail API OAuth credentials instead.
+# The permanent email relay uses the Resend HTTPS API instead.
 BAD_ALERT_ENV="$TMP/bad-alert.env"
 grep -Ev '^ALERT_SMTP_HOST=' "$ENV_FILE" > "$BAD_ALERT_ENV"
 printf 'ALERT_SMTP_HOST=smtp.example.test\n' >> "$BAD_ALERT_ENV"
@@ -194,11 +191,11 @@ bad_email_case() {
     fail "email webhook config accepted: $description"
   fi
 }
-bad_email_case "GMAIL_API_ACCOUNT mismatch" "GMAIL_API_ACCOUNT=other@dummy.invalid"
-bad_email_case "non-Google GMAIL_API_CLIENT_ID" "GMAIL_API_CLIENT_ID=dummy-client-id"
-bad_email_case "placeholder GMAIL_API_CLIENT_SECRET" "GMAIL_API_CLIENT_SECRET=__OWNER_GMAIL_API_CLIENT_SECRET__"
-bad_email_case "missing GMAIL_API_REFRESH_TOKEN" "GMAIL_API_REFRESH_TOKEN="
-bad_email_case "whitespace in GMAIL_API_REFRESH_TOKEN" "GMAIL_API_REFRESH_TOKEN=bad token"
+bad_email_case "missing RESEND_API_KEY" "RESEND_API_KEY="
+bad_email_case "placeholder RESEND_API_KEY" "RESEND_API_KEY=__OWNER_RESEND_API_KEY__"
+bad_email_case "non-Resend RESEND_API_KEY" "RESEND_API_KEY=dummy-resend-api-key"
+bad_email_case "short RESEND_API_KEY" "RESEND_API_KEY=re_short"
+bad_email_case "whitespace in RESEND_API_KEY" "RESEND_API_KEY=re_bad token placeholder"
 rm -f "$BAD_EMAIL_ENV"
 
 R2_ENV_FILE="$TMP/dummy-r2.env"
@@ -445,7 +442,7 @@ required_names=(
   POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DATABASE_URL
   BETTER_AUTH_SECRET AUTH_INGRESS_SECRET AUTH_JWT_AUDIENCE
    AUTH_EMAIL_WEBHOOK_URL AUTH_EMAIL_WEBHOOK_SECRET AUTH_EMAIL_FROM \
-   GMAIL_API_ACCOUNT GMAIL_API_CLIENT_ID GMAIL_API_CLIENT_SECRET GMAIL_API_REFRESH_TOKEN
+   RESEND_API_KEY
    AGENT_RUNTIME_SERVICE_TOKEN AGENT_GO_INTERNAL_TOKEN
   AGENT_LLM_API_KEY AGENT_LLM_MODEL WAHA_API_KEY WAHA_WEBHOOK_SECRET WAHA_SESSION
   KNOWLEDGE_STORAGE_DRIVER KNOWLEDGE_R2_ENDPOINT KNOWLEDGE_R2_BUCKET \
@@ -461,8 +458,10 @@ required_names=(
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
 done
-grep -Fq 'GMAIL_API_REFRESH_TOKEN' "$ROOT/deployments/production/README.md" \
-  || fail "production README is missing Gmail API OAuth owner contract"
+grep -Fq 'RESEND_API_KEY' "$ROOT/deployments/production/README.md" \
+  || fail "production README is missing Resend API key owner contract"
+grep -Fq 'Resend-verified domain' "$ROOT/deployments/production/README.md" \
+  || fail "production README is missing Resend verified sender domain contract"
 for doc in "$ROOT/deployments/production/README.md" \
   "$ROOT/deployments/production/RELEASE-ACCEPTANCE.md"; do
   grep -Fq 'WAHA_LEGACY_HOSTNAME' "$doc" \
@@ -640,8 +639,24 @@ SIGV4_OUT="$(python3 "$ROOT/scripts/backup/test-r2-s3-signature.py" 2>&1)" \
   || { printf '%s\n' "$SIGV4_OUT" >&2; fail "R2 SigV4 known-answer test failed"; }
 
 if grep -Fq 'smtp.gmail.com' "$ROOT/deployments/production/email-relay/relay.py"; then
-  fail "email relay must use Gmail API HTTPS, not Gmail SMTP"
+  fail "email relay must use Resend HTTPS API, not SMTP"
 fi
+grep -Fq 'https://api.resend.com/emails' "$ROOT/deployments/production/email-relay/relay.py" \
+  || fail "email relay is missing the Resend HTTPS API endpoint"
+if grep -Eq 'gmail\.googleapis\.com|oauth2\.googleapis\.com|GMAIL_API_' "$ROOT/deployments/production/email-relay/relay.py"; then
+  fail "email relay still references removed Gmail OAuth transport"
+fi
+for active_file in \
+  deployments/production/docker-compose.yml \
+  deployments/production/.env.example \
+  deployments/production/README.md \
+  deployments/production/RELEASE-ACCEPTANCE.md \
+  deployments/production/OBSERVABILITY.md \
+  docs/16-monitoring.md; do
+  if grep -Fq 'GMAIL_API_' "$ROOT/$active_file"; then
+    fail "$active_file still references removed GMAIL_API_* configuration"
+  fi
+done
 EMAIL_RELAY_TEST_OUT="$TMP/email-relay-test.out"
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/deployments/production/email-relay/test_relay.py" >"$EMAIL_RELAY_TEST_OUT" 2>&1; then
   printf '%s\n' "$EMAIL_RELAY_TEST_OUT" >&2
@@ -853,15 +868,13 @@ compose_shape_jq() {
   (.services["email-relay"].security_opt == ["no-new-privileges:true"]) and
   (.services["email-relay"].environment.AUTH_EMAIL_WEBHOOK_SECRET == "dummy-auth-email-secret-1234567890") and
   (.services["email-relay"].environment.AUTH_EMAIL_FROM == "security@dummy.invalid") and
-  (.services["email-relay"].environment.GMAIL_API_ACCOUNT == "security@dummy.invalid") and
-  (.services["email-relay"].environment.GMAIL_API_CLIENT_ID == "1234567890-dummy.apps.googleusercontent.com") and
-  (.services["email-relay"].environment.GMAIL_API_CLIENT_SECRET == "dummy-gmail-client-secret") and
-  (.services["email-relay"].environment.GMAIL_API_REFRESH_TOKEN == "dummy-gmail-refresh-token") and
+  (.services["email-relay"].environment.RESEND_API_KEY == "re_dummy-resend-api-key") and
   (.services["email-relay"].environment | has("SMTP_HOST") | not) and
   (.services["email-relay"].environment | has("SMTP_PASSWORD") | not) and
   (.services["email-relay"].environment | has("ALERT_SMTP_PASSWORD") | not) and
+  ([.services[].environment // {} | keys[] | select(test("^GMAIL_API_"))] | length) == 0 and
   ([.services | to_entries[] | select(.key != "email-relay") |
-    (.value.environment // {}) | keys[] | select(test("^GMAIL_API_"))] | length) == 0 and
+    (.value.environment // {}) | keys[] | select(test("^(RESEND_API_KEY|GMAIL_API_)"))] | length) == 0 and
   (.services["email-relay"].environment.EMAIL_RELAY_MAX_CONNECTIONS == "64") and
   (.services["email-relay"].environment.EMAIL_RELAY_CONNECTION_TIMEOUT_SECONDS == "10") and
   ((.services["email-relay"].healthcheck.test | tostring) | contains("/healthz")) and
@@ -1538,7 +1551,7 @@ done
  echo "PASS: backup scheduling contract validated (runbook unit schedules backup-with-metrics.sh with Compose-mounted OBSERVABILITY_TEXTFILE_DIR and WS5 failure hook; direct backup.sh ExecStart forbidden)"
  echo "PASS: R2 knowledge/backup bucket separation and static Object Read & Write permission contract validated"
  echo "PASS: R2 SigV4 known-answer signatures validated against published AWS and independent path-style vectors"
- echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Gmail API HTTPS/443 OAuth, sender/auth checks, rate/send bounds, unit tests)"
+ echo "PASS: permanent email relay contract validated (Caddy /_email/send route, no public port, Resend HTTPS API/443, sender/auth checks, rate/send bounds, unit tests)"
  echo "PASS: api, knowledge-worker, and knowledge-embedding-worker join backend+egress; egress members are exactly alertmanager/blackbox-exporter/api/knowledge-embedding-worker/knowledge-worker; negative network cases rejected"
   echo "PASS: host ingress cutover contract validated (nginx stopped+disabled before proxy, nginx restored on failure, never started while 80/443 are bound; 50 fake-docker/curl/trap/rollback/no-nginx/detach-failure/reserved-IP/legacy-WAHA-wiring/cutover cases)"
  echo "PASS: legacy WAHA preservation validated (Caddy WAHA hostname/TLS/64MB/unique legacy-waha upstream, no dashboard bypass or new port, proxy-only env, fail-closed preflight + reversible non-persistent edge attach)"

@@ -195,16 +195,17 @@ repeat intervals `4h` (`1h` critical), and critical→warning inhibition for
 paired rules carrying matching `inhibit_group` and `instance` labels. The
 receiver has no public port and uses the dedicated `egress` bridge for outbound
 SMTP to Gmail; the `backend` network remains internal. The separate auth email
-relay uses Gmail API over HTTPS 443 (see `deployments/production/README.md`) and
-does not share `ALERT_SMTP_*` credentials.
+relay uses the Resend HTTPS API on port 443 (see
+`deployments/production/README.md`) and does not share `ALERT_SMTP_*`
+credentials.
 
 Exact owner-supplied inputs (values absent; root-only runtime env, placeholders
 in `.env.example`; never commit, print, or log them):
 
 - `ALERT_ONCALL_NAME`: simple `[A-Za-z0-9._-]` slug; owner on-call is `Rachmat`.
 - `ALERT_SMTP_HOST`: must be `smtp.gmail.com` for Alertmanager native SMTP;
-  validation rejects other hosts. The permanent auth email relay uses Gmail API
-  OAuth separately (see `deployments/production/README.md`).
+  validation rejects other hosts. The permanent auth email relay uses the
+  Resend HTTPS API separately (see `deployments/production/README.md`).
 - `ALERT_SMTP_PORT`: must be `587` (STARTTLS) for Alertmanager; validation
   rejects other ports; implicit-TLS/SMTPS (for example port `465`) is not
   supported.

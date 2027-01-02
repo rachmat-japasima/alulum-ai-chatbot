@@ -161,7 +161,7 @@ written waiver under section 7.
 
 Required before Gate 6 can claim live email delivery:
 
-- HTTPS email webhook URL, webhook secret, and sender identity configured in the root-only runtime env (never in git; names only in `.env.example` per [`README.md`](README.md)).
+- HTTPS email webhook URL, webhook secret, `RESEND_API_KEY`, and sender identity configured in the root-only runtime env (never in git; names only in `.env.example` per [`README.md`](README.md)). `AUTH_EMAIL_FROM` must be a sender on a Resend-verified domain; no Gmail OAuth credentials are used.
 - Delivery to an owner-approved allowlisted test recipient validated (matrix E1), plus synchronous non-2xx failure surfaced safely (matrix E2a/E3a): `sendSecurityEmail` performs one synchronous HTTPS POST per trigger and throws a generic HTTP status error on non-2xx; there is no automatic retry/backoff. Recovery notification outbox resume only by rerunning the same `AUTH_RECOVERY_OPERATION_ID` operation (documented at-least-once, operator-controlled, not automatic backoff). Sanitized evidence only, per `docs/delivery/GATE6-WS7-LIVE-SMOKE-MATRIX.md` section 4 (pending merge).
 - Automatic retry/backoff (matrix E2c) and provider-side post-2xx bounce/complaint handling (matrix E3b) are **BLOCKED by default**: the HTTPS webhook transport has no bounce callback or post-2xx provider status intake. They require either an owner-approved provider status/report method and safe recipient scenario, or a written waiver under section 7 (W-03) recording the residual risk and excluding any bounce/retry claim from Gate 6.
 - Owner-approved production admin bootstrap/recovery procedure (no local seed, no test capture), named recovery operator, and named fallback operator.

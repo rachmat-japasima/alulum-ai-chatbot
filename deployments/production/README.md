@@ -28,11 +28,11 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   key/dashboard Basic-auth protection (no Caddy bypass, no new public dashboard
   or published port).
 - `email-relay/` — permanent auth/security email HTTPS webhook relay
-  (`relay.py`), deterministic no-network unit tests with fake local OAuth/Gmail
-  servers (`test_relay.py`), and digest-pinned Python image definition
+  (`relay.py`), deterministic no-network unit tests with a fake local Resend
+  server (`test_relay.py`), and digest-pinned Python image definition
   (`Dockerfile`). It implements the app `AUTH_EMAIL_WEBHOOK_URL` contract over
-  the Gmail API HTTPS 443 using owner-supplied OAuth credentials; it has no
-  dry-run/backdoor flag and never logs request data.
+  the Resend HTTPS API on port 443 using the owner-supplied `RESEND_API_KEY`; it
+  has no dry-run/backdoor flag and never logs request data.
 - `.env.example` — placeholder-only owner input contract. No real hostnames,
   credentials, digests, or generated secrets belong in this repository.
 - `scripts/deploy/validate-production.sh` — static validation using explicit
@@ -110,19 +110,20 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
    `Authorization: Bearer <AUTH_EMAIL_WEBHOOK_SECRET>` check, rejects wrong
    methods/invalid JSON/oversized bodies/invalid recipients, requires
    `from == AUTH_EMAIL_FROM`, and allows any valid staff/user recipient (no
-   fixed allowlist). It sends through the Gmail API over HTTPS 443 with a cached
-   OAuth access token obtained from the owner-supplied refresh token, enforces
-   an authenticated token-bucket limit (30/minute, burst 10) and bounded
-   concurrent sends, bounds pre-auth connections (64 connections) and enforces
-   a 10s total header deadline plus per-read socket timeout before
-   authentication, exposes no host port, and has no production
-   dry-run/backdoor switch. `GMAIL_API_ACCOUNT` must equal `AUTH_EMAIL_FROM`;
-   OAuth token and send calls use fixed Google HTTPS endpoints with bounded
-   timeouts, bounded token retry (one retry for 429/5xx/network), and no send
-   retry once a message request is sent (avoids duplicates). Alertmanager still
-   uses its separate `ALERT_SMTP_*` contract (`smtp.gmail.com:587`). The relay
-   health endpoint is internal only; logs/responses contain no secrets, tokens,
-   addresses, subjects, or bodies.
+   fixed allowlist). It sends through the Resend HTTPS API at
+   `https://api.resend.com/emails` on port 443 using the owner-supplied
+   `RESEND_API_KEY`, enforces an authenticated token-bucket limit (30/minute,
+   burst 10) and bounded concurrent sends, bounds pre-auth connections (64
+   connections) and enforces a 10s total header deadline plus per-read socket
+   timeout before authentication, exposes no host port, and has no production
+   dry-run/backdoor switch. `AUTH_EMAIL_FROM` must be a sender on a
+   Resend-verified domain and match the configured relay sender. Each accepted
+   request performs one provider POST with a bounded timeout; non-2xx,
+   malformed/oversized responses, timeouts, and ambiguous submissions return a
+   generic 502 and are never automatically retried or duplicated. Alertmanager
+   still uses its separate `ALERT_SMTP_*` contract (`smtp.gmail.com:587`). The
+   relay health endpoint is internal only; logs/responses contain no secrets,
+   API keys, addresses, subjects, categories, or bodies.
 - **No test-only production path:** the manifest has no local seed service, no
   `waha-harness`/`embedding-harness`/`ocr-harness`, no `AUTH_E2E_*`, no email
   test capture path, no `WAHA_CONTROL_TOKEN`, and no embedding evaluation/
@@ -164,7 +165,7 @@ in GitHub repository/environment configuration:
 | TLS/proxy | `CADDY_IMAGE`, `CADDY_TRUSTED_PROXIES`, `AUTH_TRUSTED_PROXIES` | Caddy image digest; Cloudflare published CIDR list (space-separated) for `trusted_proxies static` when the hostname is Cloudflare-proxied; Next.js trusted proxy list `172.30.0.2/32` identifying only the pinned Caddy container. If Caddy is directly public, owner selects loopback-only trusted proxies; add real upstream proxy CIDRs only when another edge proxy fronts Caddy. |
 | Base images | `POSTGRES_IMAGE`, `REDIS_IMAGE` | Owner-pinned immutable digests; never use mutable tags in production. The retired Compose WAHA service/volume pin is no longer part of the image contract; the canonical WAHA is the host-managed legacy container. |
 | Database | `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` | Database credentials and matching URL for the production PostgreSQL service. |
-| Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, `GMAIL_API_ACCOUNT`, `GMAIL_API_CLIENT_ID`, `GMAIL_API_CLIENT_SECRET`, `GMAIL_API_REFRESH_TOKEN`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); `AUTH_EMAIL_WEBHOOK_URL=https://<PRODUCTION_HOSTNAME>/_email/send`; `AUTH_EMAIL_WEBHOOK_SECRET` shared with the relay bearer check; `AUTH_EMAIL_FROM` must match the configured relay sender and `GMAIL_API_ACCOUNT`; OAuth client/refresh values are root-only and sent only to `email-relay`. The Google owner setup is a fresh Cloud project in **Personal mode** (single-account personal use), Gmail API enabled, OAuth client + one-time `gmail.send` consent, then place the client ID/secret and refresh token in the root-only env. `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
+| Auth/ingress/email | `BETTER_AUTH_SECRET`, optional `BETTER_AUTH_SECRETS`, `AUTH_INGRESS_SECRET`, `AUTH_JWT_AUDIENCE`, `AUTH_EMAIL_WEBHOOK_URL`, `AUTH_EMAIL_WEBHOOK_SECRET`, `AUTH_EMAIL_FROM`, `RESEND_API_KEY`, optional `AUTH_TRUSTED_ORIGINS` | Independently generated secrets (>=32 characters where applicable); `AUTH_EMAIL_WEBHOOK_URL=https://<PRODUCTION_HOSTNAME>/_email/send`; `AUTH_EMAIL_WEBHOOK_SECRET` shared with the relay bearer check; `AUTH_EMAIL_FROM` must be a sender on a Resend-verified domain and match the configured relay sender; `RESEND_API_KEY` is root-only and sent only to `email-relay`; no Gmail OAuth credentials are required. `AUTH_JWT_AUDIENCE` must match web and Go (use the existing contract value unless owner changes it). |
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | Embedding/hybrid | `KNOWLEDGE_EMBEDDING_ENABLED`, `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, `NEURALWATT_API_BASE_URL` | Default `false` (FTS-only); set `true` only for the owner-approved activation. Explicit `true` requires both provider keys and both HTTPS base URLs (loopback HTTP only for local tests). Provider credentials/base URLs are server-only and injected only into `api` and `knowledge-embedding-worker`, which uses `backend`+`egress` for provider calls. `KNOWLEDGE_EMBEDDING_EVAL_LIVE` remains `false`; `KNOWLEDGE_VERIFIER_ENABLED` is absent. Never commit or print provider values. |
@@ -179,26 +180,17 @@ in GitHub repository/environment configuration:
 | Bootstrap profile | `AUTH_BOOTSTRAP_TOKEN_EXPECTED`, `AUTH_BOOTSTRAP_TOKEN_SUPPLIED`, `AUTH_BOOTSTRAP_OPERATION_ID`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, optional `AUTH_BOOTSTRAP_NAME` | One-time production bootstrap only; set in root-only env for the approved run, then remove/rotate. No local seed is used. |
 | Recovery profile | `AUTH_RECOVERY_TOKEN_SUPPLIED`, `AUTH_RECOVERY_TOKEN_EXPECTED`, `AUTH_RECOVERY_CONFIRM=RESET_SUPER_ADMIN_MFA`, `AUTH_RECOVERY_EMAIL`, `AUTH_RECOVERY_OPERATION_ID`, optional `AUTH_RECOVERY_REASON` | Offline owner-approved break-glass MFA recovery only; persist/reuse the same operation UUID only for retry. Never expose this as a public endpoint. |
 
-### Gmail API OAuth setup for a consumer Gmail mailbox
+### Resend API setup for application email
 
-The auth email relay uses the Gmail API over HTTPS 443, so the owner provides
-`GMAIL_API_ACCOUNT` equal to `AUTH_EMAIL_FROM`, plus `GMAIL_API_CLIENT_ID`,
-`GMAIL_API_CLIENT_SECRET`, and `GMAIL_API_REFRESH_TOKEN` only in the root-only
-production env. Create a **fresh** Google Cloud project for this application and
-select **Personal mode** (single-account personal use); Personal mode is a
-one-time project choice and cannot be applied to an existing External/Internal
-project. Enable the Gmail API, configure the OAuth consent/app for the consumer
-mailbox owner, create an OAuth 2.0 client (Desktop app loopback flow is enough
-for the one-time owner consent), and grant only
-`https://www.googleapis.com/auth/gmail.send` with offline access. Exchange the
-one-time authorization code for a refresh token outside production and place the
-token only in the root-only env; never log, commit, or paste it into chat.
-Personal mode avoids OAuth app verification and the External+Testing 7-day
-test-user token expiry; External/Testing is not acceptable for unattended
-production. A service account cannot impersonate a consumer Gmail mailbox;
-domain-wide delegation requires Google Workspace. Before Gate 6, owner confirms
-the client/refresh values are present and the relay starts cleanly without
-sending mail; live send verification remains a separate approved smoke step.
+The auth email relay uses the Resend HTTPS API at `https://api.resend.com/emails`
+on port 443, so the owner provides `RESEND_API_KEY` and sets `AUTH_EMAIL_FROM`
+to a sender on a Resend-verified domain. Verify the sending domain (DNS records)
+in Resend, create a sending-scoped API key, and place both values only in the
+root-only production env. Never log, commit, or paste the API key into chat. No
+Gmail account, OAuth client, client secret, or refresh token is required.
+Before Gate 6, owner confirms `RESEND_API_KEY` and the verified sender are
+present and the relay starts cleanly without sending mail; live send
+verification remains a separate approved smoke step.
 
 ## Owner activation prerequisites (all must be satisfied before deploy)
 
@@ -281,8 +273,8 @@ bash scripts/deploy/validate-production.sh
  `knowledge-embedding-worker` (default `false`, explicit `true` render,
  `KNOWLEDGE_EMBEDDING_EVAL_LIVE=false`, verifier absent, provider validation
  fail-closed), and asserts `knowledgedata` is absent in `r2` config. It also runs the email-relay
- deterministic unit tests (auth/method/body/sender/recipient/rate/OAuth/Gmail
- API failure/timeout/malformed response; local fake servers only) and asserts
+ deterministic unit tests (auth/method/URL/body/sender/recipient/rate/Resend
+ API success/error/timeout/malformed response; local fake server only) and asserts
  the `/_email/send` Caddy route, relay hardening, and
  no public relay port. Negative knowledge R2 config
  cases (missing fields, invalid driver, non-loopback HTTP, path endpoint,
@@ -612,8 +604,8 @@ action=pull_target_manifest_images_failed`; the operator must restore registry
 access or the image, then retry, with no schema change or file restore applied.
 It archives the rolled-back manifest as `releases/rolled-back-<UTC>.env`, moves
 the prior manifest to `current.env`, and removes `previous.env`. Restoring the
-previous files is required for bundle compatibility (for example the
-pre-Gmail SMTP `email-relay` image and Compose env). It uses the same
+ previous files is required for bundle compatibility (for example the
+pre-Resend SMTP `email-relay` image and Compose env). It uses the same
 two-phase cutover/legacy-WAHA preflight as deploy: over an already-cut-over
 Caddy ingress it keeps the existing `legacy-waha` alias and leaves host nginx
 untouched; if a rollback cutover fails and restores host nginx, the alias it

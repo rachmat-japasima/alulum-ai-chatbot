@@ -109,10 +109,7 @@ services:
   email-relay:
     image: ${EMAIL_RELAY_IMAGE}
     environment:
-      GMAIL_API_ACCOUNT: security@dummy.invalid
-      GMAIL_API_CLIENT_ID: dummy.apps.googleusercontent.com
-      GMAIL_API_CLIENT_SECRET: dummy-secret
-      GMAIL_API_REFRESH_TOKEN: dummy-refresh
+      RESEND_API_KEY: re_dummy-resend-api-key
   migrate:
     image: ${API_IMAGE}
 YAML
@@ -247,8 +244,8 @@ printf 'candidate-added\n' > "$DEPLOY/observability/candidate-extra.yml"
 restore_deployment_files "$DEPLOY" "$OLD_SHA" > "$TMP/restore.out"
 expect_contains "$TMP/restore.out" "deployment_files_restore=ok source_sha=$OLD_SHA"
 expect_contains "$DEPLOY/docker-compose.yml" "SMTP_HOST: smtp.gmail.com"
-if grep -Fq 'GMAIL_API_' "$DEPLOY/docker-compose.yml"; then
-  echo "FAIL: restored Compose still has candidate Gmail env" >&2; exit 1
+if grep -Fq 'RESEND_API_KEY' "$DEPLOY/docker-compose.yml"; then
+  echo "FAIL: restored Compose still has candidate Resend env" >&2; exit 1
 fi
 [ "$(sha256sum "$DEPLOY/docker-compose.yml" | awk '{print $1}')" = "$OLD_COMPOSE_HASH" ] \
   || { echo "FAIL: restored Compose hash mismatch" >&2; exit 1; }
@@ -270,7 +267,7 @@ set -e
 [ "$rc" -ne 0 ] || { echo "FAIL: tampered snapshot restore succeeded" >&2; exit 1; }
 expect_contains "$TMP/tamper.out" "deployment_snapshot_verify=failed reason=hash_mismatch"
 expect_contains "$TMP/tamper.out" "deployment_files_restore=failed reason=snapshot_invalid"
-expect_contains "$DEPLOY/docker-compose.yml" "GMAIL_API_"
+expect_contains "$DEPLOY/docker-compose.yml" "RESEND_API_KEY"
 echo "PASS: snapshot hash mismatch fails closed before modifying active files"
 
 # 3. Schema 17 -> 16 rollback with no OCR jobs succeeds; query guard, down,
@@ -320,7 +317,7 @@ rc="$(run_rollback_case ocr-jobs)"
 [ "$rc" != "0" ] || { echo "FAIL: rollback accepted OCR jobs" >&2; exit 1; }
 expect_contains "$TMP/out-ocr-jobs" "rollback_schema_guard=ocr_jobs_present version=17 count=2"
 expect_contains "$TMP/out-ocr-jobs" "rollback_failed=schema_guard_or_down"
-expect_contains "$DEPLOY/docker-compose.yml" "GMAIL_API_"
+expect_contains "$DEPLOY/docker-compose.yml" "RESEND_API_KEY"
 if grep -Fq -- '-direction down' "$COMPOSE_LOG"; then echo "FAIL: down migration ran with OCR jobs" >&2; exit 1; fi
 [ ! -s "$APPLY_LOG" ] || { echo "FAIL: previous release applied despite OCR guard" >&2; exit 1; }
 echo "PASS: OCR-job guard refuses schema 17 down migration without restoring/applying"
@@ -339,7 +336,7 @@ rc="$(run_rollback_case down-fail)"
 [ "$rc" != "0" ] || { echo "FAIL: failed migration down accepted" >&2; exit 1; }
 expect_contains "$TMP/out-down-fail" "rollback_schema_down=failed"
 expect_contains "$TMP/out-down-fail" "rollback_failed=schema_guard_or_down"
-expect_contains "$DEPLOY/docker-compose.yml" "GMAIL_API_"
+expect_contains "$DEPLOY/docker-compose.yml" "RESEND_API_KEY"
 [ ! -s "$APPLY_LOG" ] || { echo "FAIL: previous release applied after failed down migration" >&2; exit 1; }
 echo "PASS: dirty schema, unproven query, and failed down migration fail closed with bounded diagnostics"
 
@@ -437,7 +434,7 @@ set -e
 expect_contains "$TMP/out-auto-ocr" "deploy_failed_candidate_sha=$NEW_SHA"
 expect_contains "$TMP/out-auto-ocr" "rollback_schema_guard=ocr_jobs_present"
 expect_contains "$TMP/out-auto-ocr" "automatic_rollback_failed_candidate_sha=$OLD_SHA"
-expect_contains "$DEPLOY/docker-compose.yml" "GMAIL_API_"
+expect_contains "$DEPLOY/docker-compose.yml" "RESEND_API_KEY"
 [ ! -s "$APPLY_LOG" ] || { echo "FAIL: automatic rollback applied despite OCR guard" >&2; exit 1; }
 echo "PASS: automatic rollback restores previous files after schema down; OCR refusal preserves original failure"
 
