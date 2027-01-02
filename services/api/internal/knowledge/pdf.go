@@ -245,12 +245,22 @@ type PDFExtractionResult struct {
 }
 
 type pageOCRResult struct {
-	page      int
-	text      string
-	attempts  int
-	tokensIn  int64
-	tokensOut int64
-	empty     bool
+	page           int
+	text           string
+	attempts       int
+	tokensIn       int64
+	tokensOut      int64
+	cachedIn       int64
+	energyJoules   *float64
+	energyMeasured bool
+	costUnits      int64
+	costBasis      string
+	provider       string
+	model          string
+	serviceTier    string
+	resolvedModel  string
+	tierMismatch   bool
+	empty          bool
 }
 
 // ExtractPDF runs the text-first PDF pipeline: validate with Poppler, use
@@ -321,6 +331,9 @@ func ExtractPDF(ctx context.Context, data []byte, tools PDFTools, provider OCRPr
 	var firstErr error
 	var wg sync.WaitGroup
 	workers := concurrency
+	if maxOCR := policy.MaxOCRPagesPerVersion; maxOCR > 0 && len(fallbackPages) > maxOCR {
+		return PDFExtractionResult{}, mediaFailure(FailurePDFPageLimit, nil)
+	}
 	if len(fallbackPages) < workers {
 		workers = len(fallbackPages)
 	}
@@ -368,8 +381,8 @@ func ExtractPDF(ctx context.Context, data []byte, tools PDFTools, provider OCRPr
 		return PDFExtractionResult{}, mediaFailure(FailureOCRJobTimeout, err)
 	}
 
-	ocrPages, ocrEmpty, totalAttempts, succeededPages := 0, 0, 0, 0
-	var tokensIn, tokensOut int64
+	ocrPages, ocrEmpty := 0, 0
+	var aggregate ocrPageAggregate
 	var warnings []ExtractionWarning
 	for page := 1; page <= info.Pages; page++ {
 		if pageTexts[page-1] != "" {
@@ -380,10 +393,9 @@ func ExtractPDF(ctx context.Context, data []byte, tools PDFTools, provider OCRPr
 			return PDFExtractionResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
 		}
 		ocrPages++
-		totalAttempts += result.attempts
-		tokensIn += result.tokensIn
-		tokensOut += result.tokensOut
-		succeededPages++
+		if err := aggregate.add(result); err != nil {
+			return PDFExtractionResult{}, err
+		}
 		if result.empty {
 			ocrEmpty++
 			warnings = append(warnings, ExtractionWarning{Code: "OCR_EMPTY_PAGE", Message: fmt.Sprintf("No text was recognized on page %d.", page)})
@@ -421,12 +433,9 @@ func ExtractPDF(ctx context.Context, data []byte, tools PDFTools, provider OCRPr
 		Kind: "pdf", Format: "pdf", PageCount: info.Pages,
 		EmbeddedTextPages: embeddedPages, OCRPages: ocrPages, OCREmptyPages: ocrEmpty,
 	}
-	var ocr *ExtractionOCR
-	if succeededPages > 0 {
-		ocr = &ExtractionOCR{
-			Provider: "deepseek", Purpose: "text_recognition", Attempts: totalAttempts,
-			SucceededPages: succeededPages, InputTokens: tokensIn, OutputTokens: tokensOut,
-		}
+	ocr, err := aggregate.build(provider, ocrPages)
+	if err != nil {
+		return PDFExtractionResult{}, err
 	}
 	return PDFExtractionResult{Text: text, Media: media, OCR: ocr, Warnings: warnings}, nil
 }
@@ -440,7 +449,7 @@ func extractPDFFallbackPage(ctx context.Context, pdfPath string, page int, dir s
 		return pageOCRResult{}, err
 	}
 	return recognizePage(ctx, provider, OCRPageInput{
-		Data: rendered, Format: "pdfpage-png", Filename: fmt.Sprintf("page-%03d.png", page),
+		Data: rendered, Format: "pdfpage-png", Filename: fmt.Sprintf("page-%03d.png", page), PageIndex: page,
 	}, policy, page)
 }
 
@@ -474,12 +483,154 @@ func recognizePage(ctx context.Context, provider OCRProvider, input OCRPageInput
 	if attempts < 1 {
 		attempts = 1
 	}
+	// NeuralWatt output has already passed the provider's cleanup pipeline
+	// before this normalization point; DeepSeek output remains normalized as
+	// before with no NeuralWatt cleanup applied.
 	text := normalizeExtractedText(result.Text)
+	identity := providerIdentity(provider)
+	providerName, model, tier := OCRProviderDeepSeek, "", ""
+	if identity != nil {
+		providerName = identity.ProviderName()
+		model = identity.ModelName()
+		tier = identity.ServiceTierName()
+	}
+	if result.Provider != "" && result.Provider != providerName {
+		return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+	}
+	if providerName == OCRProviderNameNeuralwatt {
+		switch {
+		case model == "":
+			model = result.Model
+		case result.Model != "" && result.Model != model:
+			return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+		switch {
+		case tier == "":
+			tier = result.ServiceTier
+		case result.ServiceTier != "" && result.ServiceTier != tier:
+			return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+		if result.CachedInputTokens < 0 || result.CachedInputTokens > result.InputTokens {
+			return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+		if result.EstimatedCostUSDScaled < 0 {
+			return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+		if result.EnergyJoules != nil && (!validateFiniteNumber(*result.EnergyJoules) || *result.EnergyJoules < 0 || *result.EnergyJoules > NeuralwattOCRMaxEnergyJoules) {
+			return pageOCRResult{}, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+	}
 	return pageOCRResult{
 		page: page, text: text, attempts: attempts,
 		tokensIn: result.InputTokens, tokensOut: result.OutputTokens,
+		cachedIn:     result.CachedInputTokens,
+		energyJoules: result.EnergyJoules, energyMeasured: result.EnergyMeasured,
+		costUnits: result.EstimatedCostUSDScaled, costBasis: result.CostBasis,
+		provider: providerName, model: model, serviceTier: tier,
+		resolvedModel: result.ResolvedModel, tierMismatch: result.TierMismatch,
 		empty: text == "",
 	}, nil
+}
+
+// ocrPageAggregate accumulates successful OCR pages into the provider-specific
+// extraction metadata shape. Only the final successful attempt for each page
+// contributes tokens/energy/cost; attempts include all page attempts/retries.
+type ocrPageAggregate struct {
+	provider       string
+	model          string
+	serviceTier    string
+	attempts       int
+	succeededPages int
+	inputTokens    int64
+	outputTokens   int64
+	cachedTokens   int64
+	energyJoules   float64
+	allEnergy      bool
+	costUnits      int64
+	pagesSeen      bool
+}
+
+func (a *ocrPageAggregate) add(result pageOCRResult) error {
+	if result.provider == "" {
+		result.provider = OCRProviderDeepSeek
+	}
+	if !a.pagesSeen {
+		a.provider = result.provider
+		a.model = result.model
+		a.serviceTier = result.serviceTier
+		a.allEnergy = true
+		a.pagesSeen = true
+	} else if result.provider != a.provider || result.model != a.model || result.serviceTier != a.serviceTier {
+		return mediaFailure(FailureOCRResponseInvalid, nil)
+	}
+	if result.attempts < 1 {
+		return mediaFailure(FailureOCRResponseInvalid, nil)
+	}
+	a.attempts += result.attempts
+	a.succeededPages++
+	a.inputTokens += result.tokensIn
+	a.outputTokens += result.tokensOut
+	if a.provider == OCRProviderNameNeuralwatt {
+		if !a.allEnergy {
+			// remains false
+		} else if result.energyMeasured && result.energyJoules != nil {
+			a.energyJoules += *result.energyJoules
+		} else {
+			a.allEnergy = false
+		}
+		a.cachedTokens += result.cachedIn
+		a.costUnits += result.costUnits
+	}
+	return nil
+}
+
+func (a *ocrPageAggregate) build(provider OCRProvider, ocrPages int) (*ExtractionOCR, error) {
+	if ocrPages == 0 || !a.pagesSeen || a.succeededPages == 0 {
+		return nil, nil
+	}
+	if a.succeededPages != ocrPages {
+		return nil, mediaFailure(FailureOCRResponseInvalid, nil)
+	}
+	ocr := &ExtractionOCR{
+		Provider: a.provider, Purpose: OCRProviderPurpose, Attempts: a.attempts,
+		SucceededPages: a.succeededPages, InputTokens: a.inputTokens, OutputTokens: a.outputTokens,
+	}
+	if a.provider == OCRProviderNameNeuralwatt {
+		identity := providerIdentity(provider)
+		model, tier := a.model, a.serviceTier
+		if identity != nil {
+			if identity.ProviderName() != OCRProviderNameNeuralwatt {
+				return nil, mediaFailure(FailureOCRResponseInvalid, nil)
+			}
+			if model == "" {
+				model = identity.ModelName()
+			} else if model != identity.ModelName() {
+				return nil, mediaFailure(FailureOCRResponseInvalid, nil)
+			}
+			if tier == "" {
+				tier = identity.ServiceTierName()
+			} else if tier != identity.ServiceTierName() {
+				return nil, mediaFailure(FailureOCRResponseInvalid, nil)
+			}
+		}
+		if model != NeuralwattOCRModelAlias || (tier != OCRServiceTierFlex10 && tier != OCRServiceTierFlex35) {
+			return nil, mediaFailure(FailureOCRResponseInvalid, nil)
+		}
+		cached := a.cachedTokens
+		cost := ocrCostFloat64FromUnits(a.costUnits)
+		ocr.Model = model
+		ocr.ServiceTier = tier
+		ocr.CachedInputTokens = &cached
+		ocr.EstimatedCostUSD = &cost
+		if a.allEnergy {
+			energy := a.energyJoules
+			ocr.EnergyJoules = &energy
+		}
+	}
+	if err := ValidateExtractionOCR(ocr); err != nil {
+		return nil, mediaFailure(FailureOCRResponseInvalid, err)
+	}
+	return ocr, nil
 }
 
 func validateOCRPageResult(result OCRPageResult) error {
@@ -516,7 +667,7 @@ func ExtractImage(ctx context.Context, data []byte, info SourceInfo, provider OC
 		return PDFExtractionResult{}, mediaFailure(FailureImageDecodeError, nil)
 	}
 	filename := "source." + string(format)
-	result, err := recognizePage(ctx, provider, OCRPageInput{Data: data, Format: string(format), Filename: filename}, policy, 1)
+	result, err := recognizePage(ctx, provider, OCRPageInput{Data: data, Format: string(format), Filename: filename, PageIndex: 1}, policy, 1)
 	if err != nil {
 		return PDFExtractionResult{}, err
 	}
@@ -531,15 +682,20 @@ func ExtractImage(ctx context.Context, data []byte, info SourceInfo, provider OC
 	}
 	w := width
 	h := height
+	var aggregate ocrPageAggregate
+	if err := aggregate.add(result); err != nil {
+		return PDFExtractionResult{}, err
+	}
+	ocr, err := aggregate.build(provider, 1)
+	if err != nil {
+		return PDFExtractionResult{}, err
+	}
 	return PDFExtractionResult{
 		Text: result.text,
 		Media: &ExtractionMedia{
 			Kind: "image", Format: string(format), PageCount: 1, Width: &w, Height: &h,
 			OCRPages: 1, OCREmptyPages: 0,
 		},
-		OCR: &ExtractionOCR{
-			Provider: "deepseek", Purpose: "text_recognition", Attempts: result.attempts,
-			SucceededPages: 1, InputTokens: result.tokensIn, OutputTokens: result.tokensOut,
-		},
+		OCR: ocr,
 	}, nil
 }

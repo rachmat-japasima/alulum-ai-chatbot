@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/lib/pq"
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/config"
@@ -89,5 +90,46 @@ func TestPrepareObjectStoreFSUnchangedAndR2CancelledFailsClosed(t *testing.T) {
 	_, err := prepareObjectStore(ctx, r2ConfigForTest("https://example.r2.cloudflarestorage.com"))
 	if code, ok := knowledge.ErrorCodeOf(err); !ok || code != knowledge.CodeStorageUnavailable {
 		t.Fatalf("expected cancelled r2 startup to fail closed, got %v", err)
+	}
+}
+
+func TestIntakePolicyExposesConfiguredOCRPolicyTimeouts(t *testing.T) {
+	cases := []struct {
+		name        string
+		provider    string
+		tier        string
+		pageTimeout time.Duration
+		jobTimeout  time.Duration
+		wantPageMS  int64
+		wantJobMS   int64
+	}{
+		{"neuralwatt flex-35", config.OCRProviderNameNeuralwatt, config.OCRServiceTierFlex35, 6 * time.Minute, 60 * time.Minute, 360_000, 3_600_000},
+		{"neuralwatt flex-10", config.OCRProviderNameNeuralwatt, config.OCRServiceTierFlex10, 2 * time.Minute, 60 * time.Minute, 120_000, 3_600_000},
+		{"deepseek", config.OCRProviderNameDeepSeek, config.OCRServiceTierFlex35, 30 * time.Second, 10 * time.Minute, 30_000, 600_000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{
+				KnowledgeMaxFileBytes:   knowledge.DefaultMaxFileBytes,
+				KnowledgeOCREnabled:     false,
+				KnowledgeOCRProvider:    tc.provider,
+				KnowledgeOCRServiceTier: tc.tier,
+				KnowledgeOCRPageTimeout: tc.pageTimeout,
+				KnowledgeOCRJobTimeout:  tc.jobTimeout,
+			}
+			internalPolicy := intakePolicy(cfg)
+			if internalPolicy.OCREnabled ||
+				internalPolicy.OCRPageTimeout != tc.pageTimeout ||
+				internalPolicy.OCRJobTimeout != tc.jobTimeout {
+				t.Fatalf("intakePolicy = %+v", internalPolicy)
+			}
+			view := knowledge.NewIntakeService(nil, nil, internalPolicy).Policy()
+			if view.OCREnabled || view.OCRPageTimeoutMS != tc.wantPageMS || view.OCRJobTimeoutMS != tc.wantJobMS {
+				t.Fatalf("policy view = %+v, want page=%d job=%d", view, tc.wantPageMS, tc.wantJobMS)
+			}
+			if len(view.SupportedFormats) != 4 {
+				t.Fatalf("disabled formats = %v", view.SupportedFormats)
+			}
+		})
 	}
 }

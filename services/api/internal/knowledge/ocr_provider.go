@@ -33,19 +33,32 @@ const (
 )
 
 type OCRPageInput struct {
-	Data     []byte
-	Format   string
-	Filename string
+	Data      []byte
+	Format    string
+	Filename  string
+	PageIndex int
 }
 
 type OCRPageResult struct {
-	Text         string
-	PageCount    int
-	FinishReason string
-	InputTokens  int64
-	OutputTokens int64
-	TotalTokens  int64
-	Attempts     int
+	Text                   string
+	PageCount              int
+	FinishReason           string
+	InputTokens            int64
+	OutputTokens           int64
+	TotalTokens            int64
+	Attempts               int
+	Provider               string
+	Model                  string
+	ServiceTier            string
+	CachedInputTokens      int64
+	EnergyJoules           *float64
+	EnergyMeasured         bool
+	EstimatedCostUSD       *float64
+	EstimatedCostUSDScaled int64
+	CostBasis              string
+	TierMismatch           bool
+	ResolvedModel          string
+	PromptVersion          string
 }
 
 type OCRProvider interface {

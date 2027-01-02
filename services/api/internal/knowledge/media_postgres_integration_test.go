@@ -112,7 +112,12 @@ type mediaDBFixture struct {
 
 func newMediaDBFixture(t *testing.T, databaseURL string) *mediaDBFixture {
 	t.Helper()
-	client := setupMediaMigrationSchema(t, databaseURL, 17)
+	return newMediaDBFixtureAt(t, databaseURL, 17)
+}
+
+func newMediaDBFixtureAt(t *testing.T, databaseURL string, upTo int64) *mediaDBFixture {
+	t.Helper()
+	client := setupMediaMigrationSchema(t, databaseURL, upTo)
 	ctx := context.Background()
 	userID, unitID := uuid.New(), uuid.New()
 	if err := client.DB.Exec(`INSERT INTO users (id,email,display_name) VALUES (?, ?, 'Media Uploader')`, userID, userID.String()+"@test").Error; err != nil {
@@ -396,5 +401,151 @@ func TestKnowledgeMediaOCRJobsMetadataLeasesReprocessAndArchive(t *testing.T) {
 		if lease.VersionID == third.Version.ID {
 			t.Fatalf("archived OCR job was claimed: %+v", lease)
 		}
+	}
+}
+
+func TestKnowledgeOCRDisabledStoredResultsReadableAndUploadRejected(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	f := newMediaDBFixtureAt(t, databaseURL, 18)
+	pngData := makeTestPNG(t, 2, 2)
+	cached := int64(20)
+	energy := 120.0
+	cost := 0.000068
+
+	seeds := []struct {
+		name string
+		ocr  *ExtractionOCR
+	}{
+		{
+			name: "deepseek",
+			ocr: &ExtractionOCR{
+				Provider: OCRProviderDeepSeek, Purpose: OCRProviderPurpose, Attempts: 1,
+				SucceededPages: 1, InputTokens: 100, OutputTokens: 30,
+			},
+		},
+		{
+			name: "neuralwatt",
+			ocr: &ExtractionOCR{
+				Provider: OCRProviderNameNeuralwatt, Purpose: OCRProviderPurpose, Attempts: 1,
+				SucceededPages: 1, InputTokens: 100, OutputTokens: 30,
+				Model: OCRModelDeepSeekV41FlashFlex, ServiceTier: OCRServiceTierFlex35,
+				CachedInputTokens: &cached, EnergyJoules: &energy, EstimatedCostUSD: &cost,
+			},
+		},
+	}
+	disabled := NewIntakeService(f.store, nil, mediaPolicy(false))
+	disabledPolicy := disabled.Policy()
+	if disabledPolicy.OCREnabled {
+		t.Fatalf("disabled policy enabled: %+v", disabledPolicy)
+	}
+	for _, seed := range seeds {
+		t.Run(seed.name, func(t *testing.T) {
+			if err := ValidateExtractionOCR(seed.ocr); err != nil {
+				t.Fatalf("seed metadata invalid: %v", err)
+			}
+			created := f.createMediaDocument(t, "stored-"+seed.name, seed.name+".png", "image/png", pngData)
+			leases, err := f.service.ClaimJobs(f.ctx, ClaimJobsInput{
+				LeaseOwner: "ocr-worker-" + seed.name, Kind: JobKindOCR, Limit: 10,
+				LeaseFor: time.Minute, Now: time.Now().UTC(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lease *JobLease
+			for index := range leases {
+				if leases[index].VersionID == created.Version.ID {
+					lease = &leases[index]
+				}
+			}
+			if lease == nil {
+				t.Fatalf("missing OCR lease: %+v", leases)
+			}
+			width, height := 2, 2
+			ocrCopy := *seed.ocr
+			if _, err := f.service.CompleteExtraction(f.ctx, ExtractSuccessInput{
+				JobID: lease.JobID, LeaseOwner: lease.LeaseOwner, FencingGeneration: lease.FencingGeneration,
+				Text: "Teks hasil pindai sintetis " + seed.name, Extractor: "png-v1", ExtractorVersion: "1",
+				Metadata: ExtractionMetadata{
+					Media: &ExtractionMedia{
+						Kind: "image", Format: "png", PageCount: 1, Width: &width, Height: &height,
+						OCRPages: 1, OCREmptyPages: 0,
+					},
+					OCR: &ocrCopy,
+				},
+			}); err != nil {
+				t.Fatalf("complete %s extraction: %v", seed.name, err)
+			}
+
+			// Stored result remains readable with OCR disabled.
+			detail, err := disabled.GetVersion(f.ctx, f.actor, created.Document.ID, created.Version.ID)
+			if err != nil {
+				t.Fatalf("disabled GetVersion %s: %v", seed.name, err)
+			}
+			if detail.ExtractionMetadata.OCR == nil || detail.ExtractionMetadata.Media == nil {
+				t.Fatalf("disabled metadata = %+v", detail.ExtractionMetadata)
+			}
+			got := detail.ExtractionMetadata.OCR
+			if got.Provider != seed.ocr.Provider || got.Purpose != OCRProviderPurpose ||
+				got.Attempts != 1 || got.SucceededPages != 1 || got.InputTokens != 100 || got.OutputTokens != 30 {
+				t.Fatalf("disabled OCR metadata = %+v", got)
+			}
+			if seed.name == "neuralwatt" {
+				if got.Model != OCRModelDeepSeekV41FlashFlex || got.ServiceTier != OCRServiceTierFlex35 ||
+					got.CachedInputTokens == nil || *got.CachedInputTokens != cached ||
+					got.EnergyJoules == nil || *got.EnergyJoules != energy ||
+					got.EstimatedCostUSD == nil || *got.EstimatedCostUSD != cost {
+					t.Fatalf("disabled NeuralWatt metadata = %+v", got)
+				}
+				if err := ValidateExtractionOCR(got); err != nil {
+					t.Fatalf("disabled NeuralWatt metadata invalid: %v", err)
+				}
+			} else if got.Model != "" || got.ServiceTier != "" || got.CachedInputTokens != nil ||
+				got.EnergyJoules != nil || got.EstimatedCostUSD != nil {
+				t.Fatalf("disabled DeepSeek metadata gained fields: %+v", got)
+			}
+			if _, err := disabled.GetDocument(f.ctx, f.actor, created.Document.ID); err != nil {
+				t.Fatalf("disabled GetDocument %s: %v", seed.name, err)
+			}
+		})
+	}
+
+	// With OCR disabled, API upload admission still rejects media with
+	// UNSUPPORTED_FILE_TYPE and creates no document or job.
+	var docsBefore, jobsBefore int64
+	if err := f.client.DB.Raw(`SELECT count(*) FROM knowledge_documents`).Scan(&docsBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.client.DB.Raw(`SELECT count(*) FROM knowledge_ingestion_jobs`).Scan(&jobsBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	rejectedInputs := []struct {
+		filename, mime string
+		data           []byte
+	}{
+		{"disabled.png", "image/png", pngData},
+		{"disabled.pdf", "application/pdf", []byte("%PDF-1.7\nsynthetic\n")},
+	}
+	for _, input := range rejectedInputs {
+		_, err := disabled.CreateDocument(f.ctx, CreateDocumentInput{
+			Actor: f.actor, Request: RequestMeta{RequestID: "req-disabled-" + input.filename, TraceID: "trace-disabled"},
+			IdempotencyKey: "disabled-upload-" + input.filename, UploadAttempt: 1,
+			Title: "Disabled " + input.filename, EducationUnitID: f.unitID, Category: "general", Language: "id",
+			Filename: input.filename, DeclaredContentType: input.mime, Size: int64(len(input.data)),
+			Source: bytes.NewReader(input.data),
+		})
+		assertDomainCode(t, err, string(CodeUnsupportedFileType))
+	}
+	var docsAfter, jobsAfter int64
+	if err := f.client.DB.Raw(`SELECT count(*) FROM knowledge_documents`).Scan(&docsAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.client.DB.Raw(`SELECT count(*) FROM knowledge_ingestion_jobs`).Scan(&jobsAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if docsAfter != docsBefore || jobsAfter != jobsBefore {
+		t.Fatalf("disabled upload created records: docs %d->%d jobs %d->%d", docsBefore, docsAfter, jobsBefore, jobsAfter)
 	}
 }

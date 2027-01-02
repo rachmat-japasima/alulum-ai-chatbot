@@ -69,6 +69,10 @@ type Config struct {
 	KnowledgeJobAttentionAfter         time.Duration
 	KnowledgeIdempotencyInProgressTTL  time.Duration
 	KnowledgeOCREnabled                bool
+	KnowledgeOCRProvider               string
+	KnowledgeOCRServiceTier            string
+	KnowledgeOCRPageTimeout            time.Duration
+	KnowledgeOCRJobTimeout             time.Duration
 	KnowledgeEmbeddingEnabled          bool
 	KnowledgeEmbeddingEvalLive         bool
 	KnowledgeEmbeddingVectorBudget     time.Duration
@@ -229,6 +233,14 @@ func Load() (Config, error) {
 	if cfg.KnowledgeOCREnabled, err = boolEnv("KNOWLEDGE_OCR_ENABLED", false); err != nil {
 		return Config{}, err
 	}
+	ocrPolicy, err := LoadOCRProviderPolicy(cfg.Environment, os.Getenv)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.KnowledgeOCRProvider = ocrPolicy.Provider
+	cfg.KnowledgeOCRServiceTier = ocrPolicy.ServiceTier
+	cfg.KnowledgeOCRPageTimeout = ocrPolicy.PageTimeout
+	cfg.KnowledgeOCRJobTimeout = ocrPolicy.JobTimeout
 	if cfg.KnowledgeEmbeddingEnabled, err = boolEnv("KNOWLEDGE_EMBEDDING_ENABLED", false); err != nil {
 		return Config{}, err
 	}

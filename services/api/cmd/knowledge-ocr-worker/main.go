@@ -96,15 +96,44 @@ func run() error {
 			return fmt.Errorf("knowledge_storage_unavailable")
 		}
 	}
-	baseURL, err := knowledge.ValidateOCRBaseURL(cfg.OCRBaseURL, cfg.Environment)
+	baseURL, err := knowledge.ValidateOCRBaseURLForProvider(cfg.OCRBaseURL, cfg.OCRProvider, cfg.Environment)
 	if err != nil {
 		logger.Error("knowledge_ocr_configuration_invalid")
 		return fmt.Errorf("knowledge_ocr_configuration_invalid")
 	}
-	provider, err := knowledge.NewDeepSeekOCRProvider(knowledge.OCRProviderConfig{
-		BaseURL: baseURL, APIKey: cfg.OCRAPIKey, Environment: cfg.Environment,
-		PageTimeout: cfg.OCRPageTimeout, MaxResponseBytes: cfg.OCRMaxResponseBytes,
-	})
+	var provider knowledge.OCRProvider
+	if !cfg.OCREnabled {
+		provider = knowledge.NewDisabledOCRProvider(cfg.OCRProvider, cfg.OCRModel, cfg.OCRServiceTier, cfg.OCRPageTimeout)
+	} else {
+		switch cfg.OCRProvider {
+		case knowledge.OCRProviderNameDeepSeek:
+			provider, err = knowledge.NewDeepSeekOCRProvider(knowledge.OCRProviderConfig{
+				BaseURL: baseURL, APIKey: cfg.OCRAPIKey, Environment: cfg.Environment,
+				PageTimeout: cfg.OCRPageTimeout, MaxResponseBytes: cfg.OCRMaxResponseBytes,
+			})
+		case knowledge.OCRProviderNameNeuralwatt:
+			provider, err = knowledge.NewNeuralwattOCRProvider(knowledge.NeuralwattOCRProviderConfig{
+				BaseURL: baseURL, APIKey: cfg.OCRAPIKey, Environment: cfg.Environment,
+				Model: cfg.OCRModel, ServiceTier: cfg.OCRServiceTier,
+				PageTimeout: cfg.OCRPageTimeout, MaxResponseBytes: cfg.OCRMaxResponseBytes,
+				MaxOutputTokens: cfg.OCRMaxOutputTokens, InlineImageMaxBytes: cfg.OCRInlineImageMaxBytes,
+				RateCard: knowledge.OCRRateCard{
+					InputUSDPerMillion:       cfg.OCRInputUSDPerMillion,
+					CachedInputUSDPerMillion: cfg.OCRCachedInputUSDPerMillion,
+					OutputUSDPerMillion:      cfg.OCROutputUSDPerMillion,
+					EnergyUSDPerKWh:          cfg.OCREnergyUSDPerKWh,
+					FlexMultiplier:           cfg.OCRFlexMultiplier,
+					MonthlyCostCapUSD:        cfg.OCRMonthlyCostCapUSD,
+					PageCostReservationUSD:   cfg.OCRPageCostReservationUSD,
+					CostAlertUSD:             cfg.OCRCostAlertUSD,
+				},
+				Ledger:  knowledge.NewPostgresOCRLedger(client.DB),
+				Metrics: ocrMetrics,
+			})
+		default:
+			err = fmt.Errorf("unsupported ocr provider")
+		}
+	}
 	if err != nil {
 		logger.Error("knowledge_ocr_configuration_invalid")
 		return fmt.Errorf("knowledge_ocr_configuration_invalid")

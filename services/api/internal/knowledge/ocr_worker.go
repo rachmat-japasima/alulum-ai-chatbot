@@ -73,8 +73,13 @@ func NewOCRWorker(queue JobQueue, objects ObjectStore, provider OCRProvider, too
 	if options.ShutdownTimeout <= 0 {
 		options.ShutdownTimeout = DefaultOCRWorkerShutdownTimeout
 	}
+	identity := providerIdentity(provider)
+	defaultConcurrency := DefaultOCRWorkerConcurrency
+	if identity != nil && identity.ProviderName() == OCRProviderNameNeuralwatt {
+		defaultConcurrency = DefaultOCRNeuralwattConcurrency
+	}
 	if options.Concurrency <= 0 {
-		options.Concurrency = DefaultOCRWorkerConcurrency
+		options.Concurrency = defaultConcurrency
 	}
 	if options.Concurrency > DefaultOCRWorkerConcurrency {
 		return nil, errors.New("ocr worker concurrency must not exceed 4")
@@ -86,10 +91,18 @@ func NewOCRWorker(queue JobQueue, objects ObjectStore, provider OCRProvider, too
 		policy = DefaultIntakePolicy()
 	}
 	if policy.OCRPageTimeout <= 0 {
-		policy.OCRPageTimeout = DefaultOCRPageTimeout
+		if identity != nil && identity.ProviderName() == OCRProviderNameNeuralwatt && identity.PageTimeoutValue() > 0 {
+			policy.OCRPageTimeout = identity.PageTimeoutValue()
+		} else {
+			policy.OCRPageTimeout = DefaultOCRPageTimeout
+		}
 	}
 	if policy.OCRJobTimeout <= 0 {
-		policy.OCRJobTimeout = DefaultOCRJobTimeout
+		if identity != nil && identity.ProviderName() == OCRProviderNameNeuralwatt {
+			policy.OCRJobTimeout = DefaultOCRNeuralwattJob
+		} else {
+			policy.OCRJobTimeout = DefaultOCRJobTimeout
+		}
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -164,6 +177,7 @@ func (w *OCRWorker) processLease(parent context.Context, lease JobLease) {
 	}
 	jobCtx, cancel := context.WithTimeout(parent, jobTimeout)
 	defer cancel()
+	jobCtx = withOCRJobScope(jobCtx, lease.JobID, lease.VersionID)
 	var leaseLostAtomic atomic.Bool
 	heartbeatDone := make(chan struct{})
 	if renewer, ok := w.queue.(LeaseRenewer); ok && w.options.HeartbeatInterval > 0 {
@@ -211,12 +225,15 @@ func (w *OCRWorker) processLease(parent context.Context, lease JobLease) {
 			return
 		}
 		code, retryable := ocrWorkerFailure(err, lease.Filename)
-		w.logger.Warn("knowledge_ocr_worker_extraction_failed",
+		logArgs := []any{
 			"job_id", lease.JobID, "version_id", lease.VersionID, "document_id", lease.DocumentID,
 			"attempts", lease.Attempts, "max_attempts", lease.MaxAttempts,
-			"fencing_generation", lease.FencingGeneration, "provider", OCRProviderDeepSeek,
-			"operation", "tools_ocr_text_recognition", "failure_code", code,
+			"fencing_generation", lease.FencingGeneration,
+		}
+		logArgs = append(logArgs, w.providerLogFields()...)
+		logArgs = append(logArgs, "failure_code", code,
 			"retryable", retryable, "duration_ms", time.Since(started).Milliseconds())
+		w.logger.Warn("knowledge_ocr_worker_extraction_failed", logArgs...)
 		w.failLease(parent, lease, code, retryable)
 		return
 	}
@@ -248,15 +265,26 @@ func (w *OCRWorker) processLease(parent context.Context, lease JobLease) {
 	if result.OCR != nil {
 		inputTokens, outputTokens = result.OCR.InputTokens, result.OCR.OutputTokens
 	}
-	w.logger.Info("knowledge_ocr_worker_extraction_succeeded",
+	logArgs := []any{
 		"job_id", lease.JobID, "version_id", lease.VersionID, "document_id", lease.DocumentID,
 		"attempts", lease.Attempts, "fencing_generation", lease.FencingGeneration,
-		"extractor", extractorName(info.Format), "provider", OCRProviderDeepSeek,
-		"operation", "tools_ocr_text_recognition", "page_count", pageCount,
+		"extractor", extractorName(info.Format),
+	}
+	logArgs = append(logArgs, w.providerLogFields()...)
+	logArgs = append(logArgs, "page_count", pageCount,
 		"embedded_pages", embedded, "ocr_pages", ocrPages,
 		"duration_ms", time.Since(started).Milliseconds(),
 		"input_tokens", inputTokens, "output_tokens", outputTokens,
 		"char_count", summary.ExtractionCharCount)
+	if result.OCR != nil && result.OCR.Provider == OCRProviderNameNeuralwatt {
+		logArgs = append(logArgs,
+			"cached_input_tokens", derefInt64(result.OCR.CachedInputTokens),
+			"estimated_cost_usd", derefFloat64(result.OCR.EstimatedCostUSD))
+		if result.OCR.EnergyJoules != nil {
+			logArgs = append(logArgs, "energy_joules", *result.OCR.EnergyJoules)
+		}
+	}
+	w.logger.Info("knowledge_ocr_worker_extraction_succeeded", logArgs...)
 }
 
 func (w *OCRWorker) failLease(ctx context.Context, lease JobLease, code string, retryable bool) {
@@ -332,7 +360,7 @@ func (w *OCRWorker) releaseOnShutdown(lease JobLease) {
 	w.logger.Info("knowledge_ocr_worker_shutdown_released", "job_id", lease.JobID, "version_id", lease.VersionID)
 }
 
-// ocrWorkerFailure maps every failure path to one of the 24 stable codes.
+// ocrWorkerFailure maps every failure path to one of the 26 stable codes.
 // PDF and provider failures are terminal at the job level; only storage/before
 // provider work errors retry within the existing three-attempt budget.
 func ocrWorkerFailure(err error, filename string) (string, bool) {
@@ -439,7 +467,40 @@ func ocrRequestResult(err error) string {
 		return "blocked"
 	case FailureOCRAuthFailed:
 		return "auth"
+	case FailureOCRTierMismatch:
+		return "tier_mismatch"
+	case FailureOCRCostLimit:
+		return "cost_limit"
 	default:
 		return "invalid"
 	}
+}
+
+func (w *OCRWorker) providerLogFields() []any {
+	providerName := OCRProviderDeepSeek
+	operation := OCRProviderOperationDeepSeek
+	identity := providerIdentity(w.provider)
+	if identity != nil {
+		providerName = identity.ProviderName()
+		operation = identity.OperationName()
+	}
+	fields := []any{"provider", providerName, "operation", operation}
+	if providerName == OCRProviderNameNeuralwatt && identity != nil {
+		fields = append(fields, "model", identity.ModelName(), "service_tier", identity.ServiceTierName())
+	}
+	return fields
+}
+
+func derefInt64(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func derefFloat64(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }

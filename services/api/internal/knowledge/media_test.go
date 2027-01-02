@@ -19,17 +19,17 @@ import (
 	"github.com/rachmat-japasima/alulum-ai-chatbot/services/api/internal/access"
 )
 
-func TestFailureCodeVocabularyIsExactly24StableCodes(t *testing.T) {
+func TestFailureCodeVocabularyIsExactly26StableCodes(t *testing.T) {
 	expected := []string{
 		"UNSUPPORTED_TYPE", "EXTRACT_CORRUPT", "EXTRACT_EMPTY", "EXTRACT_TOO_LARGE", "SOURCE_UNAVAILABLE", "INTERNAL",
 		"PDF_ENCRYPTED", "PDF_CORRUPT", "PDF_PAGE_LIMIT", "PDF_TOOL_FAILED", "PDF_RENDER_FAILED",
 		"IMAGE_PIXEL_LIMIT", "IMAGE_DECODE_ERROR",
 		"OCR_DISABLED", "OCR_TIMEOUT", "OCR_RATE_LIMITED", "OCR_UPSTREAM_UNAVAILABLE", "OCR_AUTH_FAILED",
 		"OCR_CONTENT_BLOCKED", "OCR_REQUEST_REJECTED", "OCR_RESPONSE_INVALID", "OCR_RESPONSE_TOO_LARGE",
-		"OCR_TEXT_TRUNCATED", "OCR_JOB_TIMEOUT",
+		"OCR_TEXT_TRUNCATED", "OCR_JOB_TIMEOUT", "OCR_TIER_MISMATCH", "OCR_COST_LIMIT",
 	}
-	if len(expected) != 24 || len(FailureCodes) != 24 {
-		t.Fatalf("failure code count = %d/%d, want 24", len(expected), len(FailureCodes))
+	if len(expected) != 26 || len(FailureCodes) != 26 {
+		t.Fatalf("failure code count = %d/%d, want 26", len(expected), len(FailureCodes))
 	}
 	seen := map[string]bool{}
 	for _, code := range FailureCodes {
@@ -60,7 +60,7 @@ func TestFailureCodeMappingForEveryMediaPath(t *testing.T) {
 		FailureImagePixelLimit, FailureImageDecodeError, FailureOCRDisabled, FailureOCRTimeout,
 		FailureOCRRateLimited, FailureOCRUpstream, FailureOCRAuthFailed, FailureOCRContentBlocked,
 		FailureOCRRequestRejected, FailureOCRResponseInvalid, FailureOCRResponseTooLarge,
-		FailureOCRTextTruncated, FailureOCRJobTimeout,
+		FailureOCRTextTruncated, FailureOCRJobTimeout, FailureOCRTierMismatch, FailureOCRCostLimit,
 	}
 	for _, code := range direct {
 		got, retryable := ocrWorkerFailure(mediaFailure(code, nil), "source.pdf")
