@@ -217,7 +217,7 @@ groups:
           description: "One or more OCR jobs finished failed. Inspect safe failure codes/counts only; never extract document content or provider bodies into alerts/logs."
 
       - alert: AlulumKnowledgeOcrProviderErrors
-        expr: increase(alulum_knowledge_ocr_requests_total{result=~"timeout|rate_limited|auth|upstream|invalid|blocked"}[15m]) > 0
+        expr: increase(alulum_knowledge_ocr_requests_total{result=~"timeout|rate_limited|auth|upstream|invalid|blocked|tier_mismatch|cost_limit"}[15m]) > 0
         for: 5m
         labels:
           severity: warning
@@ -225,7 +225,51 @@ groups:
           runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-queue-and-provider-alerts
         annotations:
           summary: OCR provider requests are failing
-          description: "OCR provider request failures by result={{ $labels.result }} increased. Check provider availability, rate limits, credentials, and queue depth; metadata-only labels."
+          description: "OCR provider request failures by result={{ $labels.result }} increased. Check provider availability, rate limits, credentials, tier/cost state, and queue depth; metadata-only labels."
+
+      - alert: AlulumKnowledgeOcrTierMismatch
+        expr: increase(alulum_knowledge_ocr_tier_mismatch_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+        annotations:
+          summary: OCR provider tier or model mismatch detected
+          description: "One or more OCR pages failed closed with OCR_TIER_MISMATCH (standard/wrong Flex tier or model response) in the last 15m. No extracted text was stored; reconcile the standard-rate worst-case ledger row with provider usage before reprocessing. Metadata-only labels."
+
+      - alert: AlulumKnowledgeOcrCostCapReached
+        expr: (sum(increase(alulum_knowledge_ocr_requests_total{result="cost_limit"}[15m])) > 0) or (sum(alulum_knowledge_ocr_cost_cap_exceeded) == 1)
+        for: 1m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+        annotations:
+          summary: OCR monthly cost cap reached or fail-closed cost limit triggered
+          description: "Neuralwatt OCR is failing closed with OCR_COST_LIMIT or reports its monthly cap exceeded. No provider request is sent while blocked; raise the cap only with owner approval or wait for the next UTC calendar month, and reconcile the ledger."
+
+      - alert: AlulumKnowledgeOcrEstimatedCostHigh
+        expr: max(alulum_knowledge_ocr_estimated_cost_usd_total) > 8.00
+        for: 5m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+        annotations:
+          summary: OCR estimated cost exceeds owner alert threshold
+          description: "Estimated Neuralwatt OCR cost since worker start exceeds the owner alert threshold $8.00 (of the $10.00 monthly cap; process-lifetime counter). Reconcile the immutable UTC-month ledger and provider dashboard; this is an estimate, not a bill."
+
+      - alert: AlulumKnowledgeOcrUncertainBilling
+        expr: (max(alulum_knowledge_ocr_uncertain_cost_usd) > 0) or (sum(increase(alulum_knowledge_ocr_uncertain_requests_total[15m])) > 0)
+        for: 1m
+        labels:
+          severity: warning
+          service: knowledge
+          runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+        annotations:
+          summary: OCR uncertain reservations require reconciliation
+          description: "One or more OCR reservations are uncertain (ambiguous timeout/disconnect/unparseable response/tier mismatch) and hold cap headroom. Do not auto-retry or submit a duplicate; reconcile against provider usage and the ledger before manual reprocess."
 
   - name: alulum-gate6-queues
     rules:

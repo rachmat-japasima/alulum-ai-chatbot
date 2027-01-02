@@ -405,27 +405,61 @@ validate_ocr_secret() {
 }
 
 validate_ocr_base_url() {
-  local value="$1"
+  local value="$1" provider="$2"
   [ -z "$value" ] && return 0
-  [[ "$value" == "https://api.deepseek.com" ]] \
-    || fail "KNOWLEDGE_OCR_BASE_URL must be https://api.deepseek.com without path, query, credentials, or port"
+  case "$provider" in
+    deepseek)
+      [ "$value" = "https://api.deepseek.com" ] \
+        || fail "KNOWLEDGE_OCR_BASE_URL for deepseek must be https://api.deepseek.com without path, query, credentials, or port"
+      ;;
+    neuralwatt)
+      [ "$value" = "https://api.neuralwatt.com" ] \
+        || fail "KNOWLEDGE_OCR_BASE_URL for neuralwatt must be https://api.neuralwatt.com without path, query, credentials, or port"
+      ;;
+    *)
+      fail "KNOWLEDGE_OCR_PROVIDER must be deepseek or neuralwatt"
+      ;;
+  esac
 }
 
-validate_ocr_duration() {
-  local name="$1" value="$2" default="$3" unit="$4" max="$5" number
-  [ -z "$value" ] && value="$default"
-  if [ "$unit" = "s" ]; then
-    [[ "$value" =~ ^([1-9][0-9]{0,2})s$ ]] || fail "$name must be a bounded whole-second duration (for example 30s)"
-    number="${BASH_REMATCH[1]}"
-  else
-    [[ "$value" =~ ^([1-9][0-9]{0,2})m$ ]] || fail "$name must be a bounded whole-minute duration (for example 10m)"
-    number="${BASH_REMATCH[1]}"
+validate_ocr_decimal() {
+  local name="$1" value="$2" max_one="${3:-0}"
+  [[ "$value" =~ ^([0-9]+(\.[0-9]+)?|\.[0-9]+)$ ]] \
+    || fail "$name must be a positive finite decimal without exponent"
+  if awk -v v="$value" 'BEGIN { exit !(v > 0) }'; then :; else
+    fail "$name must be positive"
   fi
-  [ "$number" -le "$max" ] || fail "$name exceeds the approved bound"
+  if [ "$max_one" = "1" ]; then
+    if awk -v v="$value" 'BEGIN { exit !(v <= 1) }'; then :; else
+      fail "$name must be between 0 and 1"
+    fi
+  fi
+}
+
+# Parse a bounded Go-style duration (h/m/s components) into seconds.
+validate_ocr_duration_seconds() {
+  local name="$1" value="$2" total=0
+  [[ -n "$value" ]] || fail "$name must be a positive duration"
+  [[ "$value" =~ ^([0-9]+h)?([0-9]+m)?([0-9]+s)?$ ]] \
+    || fail "$name must be a positive duration (for example 30s, 6m, or 60m)"
+  if [[ -n "${BASH_REMATCH[1]}" ]]; then
+    total=$((total + 10#${BASH_REMATCH[1]%h} * 3600))
+  fi
+  if [[ -n "${BASH_REMATCH[2]}" ]]; then
+    total=$((total + 10#${BASH_REMATCH[2]%m} * 60))
+  fi
+  if [[ -n "${BASH_REMATCH[3]}" ]]; then
+    total=$((total + 10#${BASH_REMATCH[3]%s}))
+  fi
+  [ "$total" -gt 0 ] || fail "$name must be a positive duration"
+  OCR_DURATION_SECONDS="$total"
 }
 
 validate_ocr_env() {
-  local file="$1" enabled provider base_url key page_timeout job_timeout concurrency max_response
+  local file="$1" enabled provider tier base_url key nw_key model
+  local page_timeout job_timeout page_seconds job_seconds
+  local concurrency max_response max_output inline_max
+  local input_rate cached_rate output_rate energy_rate flex_multiplier monthly_cap page_reservation cost_alert
   enabled="$(env_value "$file" KNOWLEDGE_OCR_ENABLED)"
   [ -n "$enabled" ] || enabled=false
   case "$enabled" in
@@ -433,26 +467,119 @@ validate_ocr_env() {
     *) fail "KNOWLEDGE_OCR_ENABLED must be true or false" ;;
   esac
   provider="$(env_value "$file" KNOWLEDGE_OCR_PROVIDER)"
-  [ -n "$provider" ] || provider=deepseek
-  [ "$provider" = "deepseek" ] || fail "KNOWLEDGE_OCR_PROVIDER must be deepseek"
+  [ -n "$provider" ] || provider=neuralwatt
+  case "$provider" in
+    deepseek|neuralwatt) ;;
+    *) fail "KNOWLEDGE_OCR_PROVIDER must be deepseek or neuralwatt" ;;
+  esac
+  tier="$(env_value "$file" KNOWLEDGE_OCR_SERVICE_TIER)"
+  [ -n "$tier" ] || tier=flex-35
+  if [ "$provider" = "neuralwatt" ]; then
+    case "$tier" in
+      flex-10|flex-35) ;;
+      *) fail "KNOWLEDGE_OCR_SERVICE_TIER must be flex-10 or flex-35 for neuralwatt" ;;
+    esac
+  fi
   base_url="$(env_value "$file" KNOWLEDGE_OCR_BASE_URL)"
-  validate_ocr_base_url "$base_url"
+  validate_ocr_base_url "$base_url" "$provider"
   key="$(env_value "$file" KNOWLEDGE_OCR_API_KEY)"
   validate_ocr_secret KNOWLEDGE_OCR_API_KEY "$key"
   if [ "$enabled" = "true" ]; then
     [ -n "$key" ] || fail "KNOWLEDGE_OCR_API_KEY must be configured when KNOWLEDGE_OCR_ENABLED=true"
   fi
+
   page_timeout="$(env_value "$file" KNOWLEDGE_OCR_PAGE_TIMEOUT)"
   job_timeout="$(env_value "$file" KNOWLEDGE_OCR_JOB_TIMEOUT)"
+  if [ -z "$page_timeout" ]; then
+    if [ "$provider" = "neuralwatt" ]; then
+      if [ "$tier" = "flex-10" ]; then page_timeout=2m; else page_timeout=6m; fi
+    else
+      page_timeout=30s
+    fi
+  fi
+  if [ -z "$job_timeout" ]; then
+    if [ "$provider" = "neuralwatt" ]; then job_timeout=60m; else job_timeout=10m; fi
+  fi
+  validate_ocr_duration_seconds KNOWLEDGE_OCR_PAGE_TIMEOUT "$page_timeout"
+  page_seconds="$OCR_DURATION_SECONDS"
+  validate_ocr_duration_seconds KNOWLEDGE_OCR_JOB_TIMEOUT "$job_timeout"
+  job_seconds="$OCR_DURATION_SECONDS"
+  if [ "$provider" = "neuralwatt" ]; then
+    if [ "$tier" = "flex-10" ]; then
+      [ "$page_seconds" -ge 90 ] && [ "$page_seconds" -le 180 ] \
+        || fail "KNOWLEDGE_OCR_PAGE_TIMEOUT for neuralwatt flex-10 must be between 1m30s and 3m"
+    else
+      [ "$page_seconds" -ge 330 ] && [ "$page_seconds" -le 600 ] \
+        || fail "KNOWLEDGE_OCR_PAGE_TIMEOUT for neuralwatt flex-35 must be between 5m30s and 10m"
+    fi
+    [ "$job_seconds" -le 7200 ] || fail "KNOWLEDGE_OCR_JOB_TIMEOUT for neuralwatt must not exceed 120m"
+    [ "$job_seconds" -ge "$page_seconds" ] || fail "KNOWLEDGE_OCR_JOB_TIMEOUT must be at least KNOWLEDGE_OCR_PAGE_TIMEOUT"
+  else
+    [ "$page_seconds" -le 30 ] || fail "KNOWLEDGE_OCR_PAGE_TIMEOUT must not exceed 30s for deepseek"
+    [ "$job_seconds" -le 600 ] || fail "KNOWLEDGE_OCR_JOB_TIMEOUT must not exceed 10m for deepseek"
+  fi
+
   concurrency="$(env_value "$file" KNOWLEDGE_OCR_CONCURRENCY)"
+  if [ -z "$concurrency" ]; then
+    if [ "$provider" = "neuralwatt" ]; then concurrency=2; else concurrency=4; fi
+  fi
+  [[ "$concurrency" =~ ^[1-4]$ ]] || fail "KNOWLEDGE_OCR_CONCURRENCY must be an integer between 1 and 4"
   max_response="$(env_value "$file" KNOWLEDGE_OCR_MAX_RESPONSE_BYTES)"
-  validate_ocr_duration KNOWLEDGE_OCR_PAGE_TIMEOUT "$page_timeout" 30s s 30
-  validate_ocr_duration KNOWLEDGE_OCR_JOB_TIMEOUT "$job_timeout" 10m m 30
-  [ -n "$concurrency" ] || concurrency=4
-  [[ "$concurrency" =~ ^[1-8]$ ]] || fail "KNOWLEDGE_OCR_CONCURRENCY must be an integer between 1 and 8"
   [ -n "$max_response" ] || max_response=8388608
   [[ "$max_response" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$max_response" -le 8388608 ] \
     || fail "KNOWLEDGE_OCR_MAX_RESPONSE_BYTES must be an integer between 1 and 8388608"
+  max_output="$(env_value "$file" KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS)"
+  [ -n "$max_output" ] || max_output=4096
+  [[ "$max_output" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$max_output" -le 8192 ] \
+    || fail "KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS must be an integer between 1 and 8192"
+  inline_max="$(env_value "$file" KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES)"
+  [ -n "$inline_max" ] || inline_max=20971520
+  [[ "$inline_max" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$inline_max" -le 20971520 ] \
+    || fail "KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES must be an integer between 1 and 20971520"
+
+  if [ "$provider" = "neuralwatt" ]; then
+    model="$(env_value "$file" KNOWLEDGE_OCR_MODEL)"
+    [ -n "$model" ] || model=deepseek-v4.1-flash-flex
+    [ "$model" = "deepseek-v4.1-flash-flex" ] \
+      || fail "KNOWLEDGE_OCR_MODEL must be deepseek-v4.1-flash-flex for neuralwatt"
+    input_rate="$(env_value "$file" KNOWLEDGE_OCR_INPUT_USD_PER_MILLION)"
+    cached_rate="$(env_value "$file" KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION)"
+    output_rate="$(env_value "$file" KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION)"
+    energy_rate="$(env_value "$file" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH)"
+    flex_multiplier="$(env_value "$file" KNOWLEDGE_OCR_FLEX_MULTIPLIER)"
+    monthly_cap="$(env_value "$file" KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD)"
+    page_reservation="$(env_value "$file" KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD)"
+    cost_alert="$(env_value "$file" KNOWLEDGE_OCR_COST_ALERT_USD)"
+
+    validate_optional_ocr_decimal() {
+      local name="$1" value="$2" max_one="${3:-0}"
+      [ -z "$value" ] || validate_ocr_decimal "$name" "$value" "$max_one"
+    }
+    validate_required_ocr_decimal() {
+      local name="$1" value="$2" max_one="${3:-0}"
+      if [ -z "$value" ]; then
+        [ "$enabled" = "true" ] && fail "$name is required when Neuralwatt OCR is enabled"
+        return 0
+      fi
+      validate_ocr_decimal "$name" "$value" "$max_one"
+    }
+    validate_required_ocr_decimal KNOWLEDGE_OCR_INPUT_USD_PER_MILLION "$input_rate"
+    validate_required_ocr_decimal KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION "$cached_rate"
+    validate_required_ocr_decimal KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION "$output_rate"
+    validate_required_ocr_decimal KNOWLEDGE_OCR_ENERGY_USD_PER_KWH "$energy_rate"
+    validate_required_ocr_decimal KNOWLEDGE_OCR_FLEX_MULTIPLIER "$flex_multiplier" 1
+    validate_required_ocr_decimal KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD "$monthly_cap"
+    validate_required_ocr_decimal KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD "$page_reservation"
+    validate_optional_ocr_decimal KNOWLEDGE_OCR_COST_ALERT_USD "$cost_alert"
+
+    if [ "$enabled" = "true" ]; then
+      nw_key="$(env_value "$file" NEURALWATT_API_KEY)"
+      validate_ocr_secret NEURALWATT_API_KEY "$nw_key"
+      [ -n "$nw_key" ] || fail "NEURALWATT_API_KEY must be configured as the shared Neuralwatt OCR key when KNOWLEDGE_OCR_ENABLED=true"
+      [ "$key" = "$nw_key" ] \
+        || fail "KNOWLEDGE_OCR_API_KEY must match the shared NEURALWATT_API_KEY value when Neuralwatt OCR is enabled"
+    fi
+  fi
 }
 
 validate_base_env() {
@@ -2477,9 +2604,16 @@ query_rollback_schema_state() {
     >"$out" 2>"$err"
 }
 
+query_rollback_ledger_rows() {
+  local deploy_dir="$1" env_file="$2" out="$3" err="$4"
+  compose_in_dir "$deploy_dir" "$env_file" exec -T postgres sh -eu -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM knowledge_ocr_cost_ledger"' \
+    >"$out" 2>"$err"
+}
+
 prepare_rollback_schema() {
   local deploy_dir="$1" current_env="$2" scratch="$3"
-  local out err line_count state version dirty ocr
+  local out err line_count state version dirty ocr ledger ledger_out ledger_err steps
   install -d -m 700 "$scratch" || {
     echo "rollback_schema_guard=unproven reason=scratch_unavailable" >&2
     return 1
@@ -2516,17 +2650,40 @@ prepare_rollback_schema() {
     echo "rollback_schema_guard=ok version=16" >&2
     return 0
   fi
-  if [ "$version" != "17" ]; then
-    echo "rollback_schema_guard=unsupported_schema_version version=$version" >&2
-    return 1
-  fi
+  case "$version" in
+    17|18) ;;
+    *)
+      echo "rollback_schema_guard=unsupported_schema_version version=$version" >&2
+      return 1
+      ;;
+  esac
   if [ "$ocr" != "0" ]; then
-    echo "rollback_schema_guard=ocr_jobs_present version=17 count=$ocr" >&2
+    echo "rollback_schema_guard=ocr_jobs_present version=$version count=$ocr" >&2
     return 1
   fi
-  echo "rollback_schema_down=starting from=17 to=16" >&2
+  steps=1
+  if [ "$version" = "18" ]; then
+    ledger_out="$scratch/ledger-count.out"
+    ledger_err="$scratch/ledger-count.err"
+    if ! query_rollback_ledger_rows "$deploy_dir" "$current_env" "$ledger_out" "$ledger_err"; then
+      echo "rollback_schema_guard=unproven reason=ledger_query_failed" >&2
+      emit_rollback_command_diagnostics "$current_env" "$ledger_out" "$ledger_err" "$scratch"
+      return 1
+    fi
+    ledger="$(tr -d '\r' < "$ledger_out")"
+    [[ "$ledger" =~ ^[0-9]+$ ]] || {
+      echo "rollback_schema_guard=unproven reason=ledger_count_unparseable" >&2
+      return 1
+    }
+    if [ "$ledger" != "0" ]; then
+      echo "rollback_schema_guard=ledger_rows_present version=18 count=$ledger" >&2
+      return 1
+    fi
+    steps=2
+  fi
+  echo "rollback_schema_down=starting from=$version to=16" >&2
   if ! compose_in_dir "$deploy_dir" "$current_env" run --rm -T --no-deps \
-    --entrypoint /app/migrate migrate -direction down -steps 1 >"$out" 2>"$err"; then
+    --entrypoint /app/migrate migrate -direction down -steps "$steps" >"$out" 2>"$err"; then
     echo "rollback_schema_down=failed" >&2
     emit_rollback_command_diagnostics "$current_env" "$out" "$err" "$scratch"
     return 1

@@ -301,12 +301,20 @@ Knowledge OCR/PDF metadata-only metrics (no document, user, extracted-text, or
 provider-body labels): `alulum_knowledge_ocr_jobs_total{result}`,
 `alulum_knowledge_ocr_job_duration_seconds`,
 `alulum_knowledge_ocr_pages_total{result}`,
-`alulum_knowledge_ocr_requests_total{result}`,
-`alulum_knowledge_ocr_request_duration_seconds`,
+`alulum_knowledge_ocr_requests_total{result}` (results include `tier_mismatch`
+and `cost_limit`), `alulum_knowledge_ocr_request_duration_seconds`,
 `alulum_knowledge_ocr_billed_pages_total`,
 `alulum_knowledge_ocr_inflight_requests`,
-`alulum_knowledge_ocr_queue_age_seconds`, and
-`alulum_knowledge_ocr_queue_depth`. The `knowledge_ocr_worker_metrics` scrape is
+`alulum_knowledge_ocr_queue_age_seconds`,
+`alulum_knowledge_ocr_queue_depth`,
+`alulum_knowledge_ocr_tokens_total{direction="input|cached_input|output"}`,
+`alulum_knowledge_ocr_energy_joules_total`,
+`alulum_knowledge_ocr_estimated_cost_usd_total`,
+`alulum_knowledge_ocr_cost_cap_usd`,
+`alulum_knowledge_ocr_cost_cap_exceeded`,
+`alulum_knowledge_ocr_uncertain_cost_usd`,
+`alulum_knowledge_ocr_uncertain_requests_total`, and
+`alulum_knowledge_ocr_tier_mismatch_total`. The `knowledge_ocr_worker_metrics` scrape is
 unauthenticated on backend only; the worker starts only with the opt-in `ocr`
 profile after Gate 6 activation, so its target is absent while
 `KNOWLEDGE_OCR_ENABLED=false`. `AlulumKnowledgeOcrWorkerTargetDown` joins that
@@ -336,7 +344,7 @@ defaults unless stated. `for` durations reduce transient noise.
 | Redis degraded (D11) | `AlulumRedisUnavailableDegraded` | `alulum_monitoring_up == 1` and `alulum_redis_up == 0` for `5m` (a missing monitoring snapshot fires `AlulumApiMonitoringUnavailable` instead); API/web readiness must stay 200 | warning (never readiness failure) |
 | Scrape targets | `AlulumScrapeTargetDown`, `AlulumApiOrAdkScrapeDown`, `AlulumWorkerTargetDown` | target `up == 0` for `2m`/`5m`; OCR enabled guardrail + `knowledge_ocr_worker_metrics` target down for `5m` (`AlulumKnowledgeOcrWorkerTargetDown`) | warning / critical / warning |
 | Worker loop stalled / errors | `AlulumWorkerLoopStalled`, `AlulumWorkerErrorsIncreasing` | no success timestamp progress `>600s` while enabled for `5m`; errors rate `>0` over `15m` for `10m` | critical / warning |
-| Knowledge OCR | `AlulumKnowledgeOcrWorkerTargetDown`, `AlulumKnowledgeOcrWorkerLoopStalled`, `AlulumKnowledgeOcrQueueAgeHigh`, `AlulumKnowledgeOcrJobFailures`, `AlulumKnowledgeOcrProviderErrors` | API guardrail `alulum_knowledge_ocr_enabled == 1` and OCR scrape target down for `5m`; OCR worker last success `>300s` when enabled; queue age `>600s`; failed jobs/provider errors in `15m` | warning / critical / warning; metadata-only labels |
+| Knowledge OCR | `AlulumKnowledgeOcrWorkerTargetDown`, `AlulumKnowledgeOcrWorkerLoopStalled`, `AlulumKnowledgeOcrQueueAgeHigh`, `AlulumKnowledgeOcrJobFailures`, `AlulumKnowledgeOcrProviderErrors`, `AlulumKnowledgeOcrTierMismatch`, `AlulumKnowledgeOcrCostCapReached`, `AlulumKnowledgeOcrEstimatedCostHigh`, `AlulumKnowledgeOcrUncertainBilling` | API guardrail `alulum_knowledge_ocr_enabled == 1` and OCR scrape target down for `5m`; OCR worker last success `>300s` when enabled; queue age `>600s`; failed jobs/provider errors (including `tier_mismatch`/`cost_limit`) in `15m`; tier mismatch/uncertain billing after `1m`; cost cap reached; owner cost alert threshold `$8.00` after `5m` | warning / critical / warning; metadata-only labels |
 | Dead letters / leases / queue age | `AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`, `AlulumInboundDeadLetters24h`, `AlulumOutboxDeadLetters24h`, `AlulumInboundDeadLetterAgeHigh`, `AlulumOutboxDeadLetterAgeHigh`, `AlulumInboundExpiredLeases`, `AlulumOutboxExpiredLeases`, `AlulumInboundQueueAgeHigh`, `AlulumOutboxPendingAgeHigh`, `AlulumAgentRunActiveAgeHigh` | current unresolved dead-letter count `>0` for `5m` (primary; does not expire after 24h); 24h-window unresolved dead-letter count (rows updated within last 24h) `>0` for `5m` (secondary warning; requeue removes row immediately); oldest dead-letter age `>3600s` (1h) for `5m`; expired leases `>0` for `5m`; oldest inbound/outbox pending age `>300s` for `5m`; active agent run `>900s` for `5m` | critical / critical / warning / warning / warning / warning / critical / critical / warning / warning / warning |
 | Agent/knowledge health | `AlulumAgentRunsFailed24h`, `AlulumKnowledgeAttentionItems` | unresolved failures/timeouts `>0` for `10m`; attention count `>0` for `15m` | warning / warning |
 | Backup failure / RPO | `AlulumBackupFailed`, `AlulumBackupSuccessStale`, `AlulumBackupSuccessMetricMissing` | `alulum_backup_failed == 1` for `1m`; last success older than `28h` (`100800s`, RPO target `<=24h`) for `5m`; metric absent for `10m` | critical each |
@@ -465,9 +473,95 @@ last success is older than 5m; neither rule fires while
 `alulum_knowledge_ocr_queue_age_seconds > 600`. `AlulumKnowledgeOcrJobFailures`
 and `AlulumKnowledgeOcrProviderErrors` count safe result labels only
 (`succeeded|failed|cancelled`, `success|timeout|rate_limited|auth|upstream|
-invalid|blocked`) — never document bytes, extracted text, prompts, provider
-responses, or per-user labels. Inspect safe failure codes and queue counts;
-never paste document content into incident notes.
+invalid|blocked|tier_mismatch|cost_limit`) — never document bytes, extracted
+text, prompts, provider responses, or per-user labels. Inspect safe failure
+codes and queue counts; never paste document content into incident notes.
+
+### Knowledge OCR cost, tier, and operator recovery
+
+Neuralwatt OCR uses a shared non-secret policy (`KNOWLEDGE_OCR_PROVIDER=neuralwatt`,
+`KNOWLEDGE_OCR_SERVICE_TIER=flex-35`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=6m`,
+`KNOWLEDGE_OCR_JOB_TIMEOUT=60m`) on API + `knowledge-ocr-worker`; the provider
+key (same protected-host value as `NEURALWATT_API_KEY` when activated), base
+URL, model `deepseek-v4.1-flash-flex`, rate card, and caps stay worker-only.
+`KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=10.00` is enforced over a UTC calendar
+month (`[month_start_utc, next_month_start_utc)`); standard rates are input
+`$0.15`, cached input `$0.015`, output `$0.60` per 1M tokens, multiplied once by
+`KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`, per-page reservation floor `$0.01`, and
+cost alert threshold `$8.00`. The owner-confirmed energy rate is
+`KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00` USD/kWh; blank, zero, negative, or
+non-finite values fail validation closed.
+
+Metrics are metadata-only (no document/user/model/secret labels):
+`alulum_knowledge_ocr_tokens_total{direction="input|cached_input|output"}`,
+`alulum_knowledge_ocr_energy_joules_total`,
+`alulum_knowledge_ocr_estimated_cost_usd_total`,
+`alulum_knowledge_ocr_cost_cap_usd`, `alulum_knowledge_ocr_cost_cap_exceeded`,
+`alulum_knowledge_ocr_uncertain_cost_usd`,
+`alulum_knowledge_ocr_uncertain_requests_total`, and
+`alulum_knowledge_ocr_tier_mismatch_total`. The estimated-cost counter is
+process-lifetime and is an estimate, not a bill; the immutable ledger and
+provider dashboard remain billing/reconciliation truth. Dashboard queries
+(metadata only):
+
+```promql
+sum(alulum_knowledge_ocr_estimated_cost_usd_total)
+max(alulum_knowledge_ocr_cost_cap_exceeded)
+max(alulum_knowledge_ocr_uncertain_cost_usd)
+increase(alulum_knowledge_ocr_tier_mismatch_total[15m])
+sum(increase(alulum_knowledge_ocr_requests_total{result=~"tier_mismatch|cost_limit|timeout|rate_limited|auth|upstream|invalid|blocked"}[15m]))
+```
+
+Alerts:
+- `AlulumKnowledgeOcrTierMismatch` fires for any tier/model mismatch in the
+  last 15m; responses fail closed with `OCR_TIER_MISMATCH`, no text is stored,
+  and the standard-rate worst-case ledger reservation is reconciled against
+  provider usage.
+- `AlulumKnowledgeOcrCostCapReached` fires when `cost_limit` requests or
+  `cost_cap_exceeded == 1`; no provider request is sent while blocked. Raise
+  `KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD` only with owner approval, or wait for the
+  next UTC calendar month.
+- `AlulumKnowledgeOcrEstimatedCostHigh` fires when the process-lifetime
+  estimated counter exceeds the owner alert threshold `$8.00` (of the `$10.00`
+  monthly cap). Reconcile the UTC-month ledger sum and provider dashboard; it
+  is not proof of billed spend.
+- `AlulumKnowledgeOcrUncertainBilling` fires when uncertain cost/requests are
+  present. Ambiguous timeout/disconnect/unparseable/tier-mismatch reservations
+  hold cap headroom; do not auto-retry or submit a duplicate. Reconcile
+  against provider usage before manual reprocess.
+
+Operator recovery for hidden-CTA failures (m5): user-facing `Proses ulang` stays
+hidden for `OCR_TIER_MISMATCH` and `OCR_COST_LIMIT` across all UI triggers; use
+the existing authenticated `POST
+/api/v1/knowledge/documents/{id}/versions/{version_id}/reprocess` with JSON
+`{"expected_revision": <current>}` and the existing `knowledge.create`
+permission for the version's education unit (operator/staff session; no service
+token bypass or direct DB mutation). Before reprocess: for `OCR_TIER_MISMATCH`
+repair worker-only tier/model/provider/rate config and restart the opt-in OCR
+worker, verify the mismatch cleared, and reconcile the standard-rate reservation;
+for `OCR_COST_LIMIT` identify whether the UTC monthly cap was reached, fix
+rate-card/reservation config, restore/verify migration `000018` and ledger
+availability/readability, or reconcile uncertain reservations per owner/Rig.
+Reprocess records audit `knowledge.version.reprocess`, enqueues a new job and
+new attempt IDs, and retains prior failed job/ledger history immutable; if the
+block remains, it fails closed with zero provider calls. Never edit/delete old
+ledger rows. Ledger rows are metadata-only, immutable, retained at least 24
+months, no cascade delete, and are not purged while reconciliation/uncertain
+rows are open; nullable `job_id`/`version_id` may remain as orphans until
+retention expiry.
+
+Rollback drill for OCR activation: set `KNOWLEDGE_OCR_ENABLED=false`, stop/remove
+the opt-in `ocr` profile, keep Neuralwatt-aware API/web/BFF builds live while
+stored Neuralwatt rows exist, and leave ledger rows for reconciliation. Uploads
+then fail with `UNSUPPORTED_FILE_TYPE`/HTTP 415 and any queued OCR job fails
+`OCR_DISABLED` without deleting data. Full release rollback from schema 18 to 16
+requires clean schema, zero OCR jobs, and zero ledger rows (see
+`MIGRATION-000018-OCR-LEDGER.md`); migrate down refuses non-empty ledger rows.
+Do not roll back to pre-Neuralwatt consumers while Neuralwatt metadata may be
+read. Provider spelling/labels: `Neuralwatt`; extractor label
+`OCR · Neuralwatt (DeepSeek V4.1 Flash)`; metadata display
+`DeepSeek V4.1 Flash Flex (deepseek-v4.1-flash-flex)`; UI cost label
+`Estimasi biaya (bukan tagihan)` (estimate, not billed truth).
 
 ### Dead-letter triage
 

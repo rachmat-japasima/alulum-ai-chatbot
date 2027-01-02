@@ -135,18 +135,28 @@ any live WAHA/provider/email smoke call. Owner activation is a separate step.
   `knowledge-embedding-worker`. `KNOWLEDGE_VERIFIER_ENABLED` is absent.
   Activation is a separate owner-approved operation.
 
-  Media/PDF OCR wiring is also dark by default:
-  `KNOWLEDGE_OCR_ENABLED=false`; `API` receives only that flag, while
+  Media/PDF OCR wiring is also dark by default: `KNOWLEDGE_OCR_ENABLED=false`.
+  Shared non-secret policy (`KNOWLEDGE_OCR_PROVIDER=neuralwatt`,
+  `KNOWLEDGE_OCR_SERVICE_TIER=flex-35`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=6m`,
+  `KNOWLEDGE_OCR_JOB_TIMEOUT=60m`) is injected into both `api` and the opt-in
   `knowledge-ocr-worker` (separate Poppler image built from
-  `services/api/Dockerfile.ocr` as `OCR_WORKER_IMAGE`) receives
-  `KNOWLEDGE_OCR_PROVIDER=deepseek`, `KNOWLEDGE_OCR_BASE_URL`, and the
-  server-only `KNOWLEDGE_OCR_API_KEY`. The worker joins `backend`+`egress`
-  under the opt-in `ocr` Compose profile, with read-only root filesystem, all
-  capabilities dropped, no host port, and a 128 MiB `noexec,nosuid,nodev`
-  `/tmp` tmpfs. It is not started while the flag is off; activation is a
-  separate owner-approved Gate 6 after DeepSeek terms/retention/privacy and
-  budget acceptance. `bootstrap` and `recovery` are one-shot profiles that run
-  the production Better Auth scripts only when explicitly invoked.
+  `services/api/Dockerfile.ocr` as `OCR_WORKER_IMAGE`). Worker-only values
+  (`KNOWLEDGE_OCR_BASE_URL=https://api.neuralwatt.com`,
+  `KNOWLEDGE_OCR_API_KEY` — the shared Neuralwatt key with the same value as
+  `NEURALWATT_API_KEY` when activated — `KNOWLEDGE_OCR_MODEL=deepseek-v4.1-flash-flex`,
+  concurrency/response/output/inline-image limits, standard rate card,
+  `KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`, monthly cap/reservation/alert, and
+  `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH`) never reach API/web/general workers. The
+  worker joins `backend`+`egress` under the opt-in `ocr` Compose profile, with
+  read-only root filesystem, all capabilities dropped, no host port, and a
+  128 MiB `noexec,nosuid,nodev` `/tmp` tmpfs. It is not started while the flag
+  is off; activation is a separate owner-approved Gate 6 after Neuralwatt
+  terms/retention/privacy, budget, and the owner-confirmed energy rate
+  (`KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00`) are recorded
+  (`OCR-ACTIVATION-PREFLIGHT.md`). Migration `000018` and its deploy /
+  rollback rules are in `MIGRATION-000018-OCR-LEDGER.md`. `bootstrap` and
+  `recovery` are one-shot profiles that run the production Better Auth scripts
+  only when explicitly invoked.
 - **Secrets:** owner copies `.env.example` to a root-owned runtime file outside
   the repository (recommended mode `0600`), fills values, and never commits it.
   All images in rendered config are checked for `@sha256:<64 hex>` references;
@@ -169,7 +179,7 @@ in GitHub repository/environment configuration:
 | Internal service credentials | `AGENT_RUNTIME_SERVICE_TOKEN`, `AGENT_GO_INTERNAL_TOKEN` | Independent random service tokens shared only by the intended Go/Python components; Prometheus receives both only to authenticate its internal API/ADK metrics scrapes. |
 | Agent/LLM | `AGENT_LLM_API_KEY`, `AGENT_LLM_MODEL`, optional `AGENT_LLM_API_BASE` | Owner-supplied production provider credentials/model; never test harness values. |
 | Embedding/hybrid | `KNOWLEDGE_EMBEDDING_ENABLED`, `VOYAGE_API_KEY`, `VOYAGE_API_BASE_URL`, `NEURALWATT_API_KEY`, `NEURALWATT_API_BASE_URL` | Default `false` (FTS-only); set `true` only for the owner-approved activation. Explicit `true` requires both provider keys and both HTTPS base URLs (loopback HTTP only for local tests). Provider credentials/base URLs are server-only and injected only into `api` and `knowledge-embedding-worker`, which uses `backend`+`egress` for provider calls. `KNOWLEDGE_EMBEDDING_EVAL_LIVE` remains `false`; `KNOWLEDGE_VERIFIER_ENABLED` is absent. Never commit or print provider values. |
-| Knowledge OCR/PDF | `OCR_WORKER_IMAGE`, `KNOWLEDGE_OCR_ENABLED=false`, `KNOWLEDGE_OCR_PROVIDER=deepseek`, `KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com`, `KNOWLEDGE_OCR_API_KEY`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=30s`, `KNOWLEDGE_OCR_JOB_TIMEOUT=10m`, `KNOWLEDGE_OCR_CONCURRENCY=4`, `KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608` | Default `false`; API receives only the enabled flag, OCR worker receives provider/key/tunables and runs only with the opt-in `ocr` profile once enabled. `OCR_WORKER_IMAGE` is the release workflow's separate Poppler image (digest-pinned, `knowledge-ocr-worker`); `KNOWLEDGE_OCR_API_KEY` is required only when enabled and is never sent to API/general workers/web. Activation remains closed pending Gate 6 DeepSeek terms/retention/privacy/budget approval; never commit or print the key. |
+| Knowledge OCR/PDF | `OCR_WORKER_IMAGE`, `KNOWLEDGE_OCR_ENABLED=false`, `KNOWLEDGE_OCR_PROVIDER=neuralwatt`, `KNOWLEDGE_OCR_SERVICE_TIER=flex-35`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=6m`, `KNOWLEDGE_OCR_JOB_TIMEOUT=60m`, `KNOWLEDGE_OCR_BASE_URL=https://api.neuralwatt.com`, `KNOWLEDGE_OCR_API_KEY`, `KNOWLEDGE_OCR_MODEL=deepseek-v4.1-flash-flex`, `KNOWLEDGE_OCR_CONCURRENCY=2`, `KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608`, `KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS=4096`, `KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES=20971520`, `KNOWLEDGE_OCR_INPUT_USD_PER_MILLION=0.15`, `KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION=0.015`, `KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION=0.60`, `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00`, `KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`, `KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=10.00`, `KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD=0.01`, `KNOWLEDGE_OCR_COST_ALERT_USD=8.00` | Default `false`; shared provider/tier/timeout policy goes to API + OCR worker only; worker receives provider key/base/model/rate card/caps only and runs with the opt-in `ocr` profile once enabled. `OCR_WORKER_IMAGE` is the digest-pinned Poppler image built by the release workflow. `KNOWLEDGE_OCR_API_KEY` is the shared Neuralwatt key (same protected-host value as `NEURALWATT_API_KEY`, required only when enabled; never sent to API/general workers/web). `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=10.00` is the owner-confirmed positive USD/kWh rate; activation validation fails closed on blank, zero, negative, or non-finite values. Monthly cap is UTC calendar month; ledger is metadata-only, immutable, retained at least 24 months, no cascade delete, and migration `000018` down refuses while ledger/OCR rows exist. Activation remains closed pending separate Gate 6 approval and `OCR-ACTIVATION-PREFLIGHT.md`. |
 | WhatsApp | `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET`, `WAHA_SESSION` | Required and placeholder-refused. `WAHA_API_KEY` must be the preserved legacy host WAHA container's API key; `WAHA_SESSION` must be its WORKING session name (no `default` fallback; for this deployment `Al-Ulum-Bot`); `WAHA_WEBHOOK_SECRET` (>=32 chars) is also written as the legacy session webhook HMAC key by `cutover-legacy-waha.sh`. No live pairing or provider call occurs until owner approval. |
 | Legacy WAHA app wiring | `WAHA_SESSION`, `WAHA_API_KEY`, `WAHA_WEBHOOK_SECRET` | `whatsapp-worker` sends over `http://legacy-waha-internal:3000` (internal backend alias, distinct from the edge `legacy-waha` alias, no published port); `api` receives HMAC-signed `message`, `message.ack`, `session.status` webhooks at `http://api:8080/webhooks/whatsapp`. Deploy/rollback preflight fails closed unless the legacy session is `WORKING`, the key authenticates, the session's only webhook is that app endpoint with the matching HMAC (verified by hash, never printed), and both internal probes pass. `scripts/deploy/cutover-legacy-waha.sh` snapshots and rewrites the obsolete n8n webhook targets. |
 | Knowledge storage | `KNOWLEDGE_STORAGE_DRIVER=r2`, `KNOWLEDGE_R2_ENDPOINT`, `KNOWLEDGE_R2_BUCKET`, `KNOWLEDGE_R2_PREFIX`, `KNOWLEDGE_R2_REGION=auto`, `KNOWLEDGE_R2_ACCESS_KEY_ID`, `KNOWLEDGE_R2_SECRET_ACCESS_KEY` | Selected R2 profile (owner e5889): private knowledge bucket/prefix, `https://` endpoint with no path/query/fragment, static R2 API token with permission `Object Read & Write` scoped only to the private knowledge bucket (includes Read/Write/List/DeleteObject; no account-wide access and no access to the backup bucket). - Root-only credential is injected only into `api`, `knowledge-worker`, and `knowledge-ocr-worker` (the latter only when its opt-in `ocr` profile runs); runtime code does not call Delete, and explicit admin/cleanup tooling is separate. Compensating controls: no public access, immutable keys with conditional PUT, separate private backup bucket/token, usage/errors/quota monitoring, token rotation. Temporary action-scoped credentials with narrower permissions are not implemented and remain a future option only. With `r2`, `knowledgedata` must not exist in the rendered config. `fs` is only the fallback shape when the R2 overlay is not selected. |
@@ -611,14 +621,17 @@ Caddy ingress it keeps the existing `legacy-waha` alias and leaves host nginx
 untouched; if a rollback cutover fails and restores host nginx, the alias it
 attached is detached and the host nginx state is restored.
 
-Schema migration 000017 is handled deterministically: the rollback queries the
-running `postgres` service with `docker compose exec -T postgres sh -eu -c`
-and `PGPASSWORD`/`POSTGRES_USER`/`POSTGRES_DB` from the container environment
-(`psql -X -A -t -F "|" -v ON_ERROR_STOP=1`), reading `schema_migrations` and
-counting `knowledge_ingestion_jobs` with `job_kind='ocr'`; it never starts a
-serverless one-off postgres container. A clean schema 17 with zero OCR jobs
-runs the candidate image's `/app/migrate -direction down -steps 1`, then
-rechecks schema 16 and no OCR jobs. A dirty schema, any OCR job, an
+Schema migrations 000017 and 000018 are handled deterministically: the rollback
+queries the running `postgres` service with `docker compose exec -T postgres
+sh -eu -c` and `PGPASSWORD`/`POSTGRES_USER`/`POSTGRES_DB` from the container
+environment (`psql -X -A -t -F "|" -v ON_ERROR_STOP=1`), reading
+`schema_migrations` and counting `knowledge_ingestion_jobs` with
+`job_kind='ocr'`; it never starts a serverless one-off postgres container. For
+schema 18 it separately reads `SELECT count(*) FROM knowledge_ocr_cost_ledger`
+using the running service. A clean schema 17 with zero OCR jobs runs the
+candidate image's `/app/migrate -direction down -steps 1`; a clean schema 18
+with zero OCR jobs and zero ledger rows runs `-steps 2`; both recheck schema 16
+and no OCR jobs. A dirty schema, any OCR job, any ledger row at schema 18, an
 unproven/unsupported schema state, or a failed down migration fails closed
 before restoring files or applying the previous release, emits fixed markers
 plus bounded redacted diagnostics, and never deletes data. A clean schema 16
@@ -626,8 +639,10 @@ release skips down migration (ordinary release rollback). It never removes
 volumes and never changes production data automatically. Follow WS3/D3 policy:
 if migration 000016 has run and takeover/application data exists, prefer
 forward-fix or verified backup restore; do not blindly run destructive
-migration-down or volume deletion. A failed automatic rollback during deploy
-exits non-zero and requires owner/operator review (restore procedure WS2/WS3).
+migration-down or volume deletion. Migration 000018 deploy/retention/rollback
+preconditions are in `MIGRATION-000018-OCR-LEDGER.md`. A failed automatic
+rollback during deploy exits non-zero and requires owner/operator review
+(restore procedure WS2/WS3).
 
 ## Known cross-bot dependencies before first production activation
 

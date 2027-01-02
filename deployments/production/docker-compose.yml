@@ -217,6 +217,12 @@ services:
       KNOWLEDGE_EMBEDDING_ENABLED: ${KNOWLEDGE_EMBEDDING_ENABLED:-false}
       KNOWLEDGE_EMBEDDING_EVAL_LIVE: "false"
       KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
+      # Shared non-secret OCR provider/timeout policy for API intake policy and
+      # the opt-in OCR worker. Worker-only config/secrets are never mapped here.
+      KNOWLEDGE_OCR_PROVIDER: ${KNOWLEDGE_OCR_PROVIDER:-neuralwatt}
+      KNOWLEDGE_OCR_SERVICE_TIER: ${KNOWLEDGE_OCR_SERVICE_TIER:-flex-35}
+      KNOWLEDGE_OCR_PAGE_TIMEOUT: ${KNOWLEDGE_OCR_PAGE_TIMEOUT:-6m}
+      KNOWLEDGE_OCR_JOB_TIMEOUT: ${KNOWLEDGE_OCR_JOB_TIMEOUT:-60m}
       KNOWLEDGE_EMBEDDING_VECTOR_BUDGET: 2s
       KNOWLEDGE_EMBEDDING_PROVIDER_TIMEOUT: 10s
       KNOWLEDGE_EMBEDDING_PROVIDER_MAX_ATTEMPTS: "3"
@@ -326,7 +332,8 @@ services:
   # OCR/PDF extraction worker image (Poppler runtime, separate from API/general
   # worker). Opt-in via the `ocr` profile so flag-off/rollback releases do not
   # require or start it; the deploy script enables the profile only when
-  # KNOWLEDGE_OCR_ENABLED=true. Provider calls leave through egress.
+  # KNOWLEDGE_OCR_ENABLED=true. Neuralwatt vision-chat provider calls leave
+  # through egress; provider key/model/rate-card/caps stay worker-only.
   knowledge-ocr-worker:
     image: ${OCR_WORKER_IMAGE:-${API_IMAGE:?set API_IMAGE}}
     profiles: ["ocr"]
@@ -340,13 +347,30 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       KNOWLEDGE_OCR_ENABLED: ${KNOWLEDGE_OCR_ENABLED:-false}
-      KNOWLEDGE_OCR_PROVIDER: ${KNOWLEDGE_OCR_PROVIDER:-deepseek}
-      KNOWLEDGE_OCR_BASE_URL: ${KNOWLEDGE_OCR_BASE_URL:-https://api.deepseek.com}
+      # Shared non-secret policy values must match the API service exactly.
+      KNOWLEDGE_OCR_PROVIDER: ${KNOWLEDGE_OCR_PROVIDER:-neuralwatt}
+      KNOWLEDGE_OCR_SERVICE_TIER: ${KNOWLEDGE_OCR_SERVICE_TIER:-flex-35}
+      KNOWLEDGE_OCR_PAGE_TIMEOUT: ${KNOWLEDGE_OCR_PAGE_TIMEOUT:-6m}
+      KNOWLEDGE_OCR_JOB_TIMEOUT: ${KNOWLEDGE_OCR_JOB_TIMEOUT:-60m}
+      # Worker-only provider config and secrets.
+      KNOWLEDGE_OCR_BASE_URL: ${KNOWLEDGE_OCR_BASE_URL:-https://api.neuralwatt.com}
       KNOWLEDGE_OCR_API_KEY: ${KNOWLEDGE_OCR_API_KEY:-}
-      KNOWLEDGE_OCR_PAGE_TIMEOUT: ${KNOWLEDGE_OCR_PAGE_TIMEOUT:-30s}
-      KNOWLEDGE_OCR_JOB_TIMEOUT: ${KNOWLEDGE_OCR_JOB_TIMEOUT:-10m}
-      KNOWLEDGE_OCR_CONCURRENCY: ${KNOWLEDGE_OCR_CONCURRENCY:-4}
+      KNOWLEDGE_OCR_MODEL: ${KNOWLEDGE_OCR_MODEL:-deepseek-v4.1-flash-flex}
+      KNOWLEDGE_OCR_CONCURRENCY: ${KNOWLEDGE_OCR_CONCURRENCY:-2}
       KNOWLEDGE_OCR_MAX_RESPONSE_BYTES: ${KNOWLEDGE_OCR_MAX_RESPONSE_BYTES:-8388608}
+      KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS: ${KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS:-4096}
+      KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES: ${KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES:-20971520}
+      # Owner-approved non-secret standard rate card, caps, and alert threshold.
+      KNOWLEDGE_OCR_INPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_INPUT_USD_PER_MILLION:-0.15}
+      KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION:-0.015}
+      KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION: ${KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION:-0.60}
+      # Owner-confirmed energy rate (USD/kWh) is required when OCR is enabled;
+      # no Compose fallback keeps activation fail-closed when omitted.
+      KNOWLEDGE_OCR_ENERGY_USD_PER_KWH: ${KNOWLEDGE_OCR_ENERGY_USD_PER_KWH:-}
+      KNOWLEDGE_OCR_FLEX_MULTIPLIER: ${KNOWLEDGE_OCR_FLEX_MULTIPLIER:-0.65}
+      KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD: ${KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD:-10.00}
+      KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD: ${KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD:-0.01}
+      KNOWLEDGE_OCR_COST_ALERT_USD: ${KNOWLEDGE_OCR_COST_ALERT_USD:-8.00}
       KNOWLEDGE_WORKER_OWNER: production-knowledge-ocr-worker
       KNOWLEDGE_WORKER_LEASE: 60s
       KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT: 40s
@@ -370,7 +394,7 @@ services:
     stop_grace_period: 40s
     logging: *prod-logging
     # backend serves postgres/migrate; egress provides the non-internal route
-    # to the approved DeepSeek OCR API when OCR is explicitly enabled.
+    # to the approved Neuralwatt OCR API when OCR is explicitly enabled.
     networks: [backend, egress]
 
   whatsapp-worker:
