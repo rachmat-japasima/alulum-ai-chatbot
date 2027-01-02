@@ -177,26 +177,46 @@ Jangan memasukkan secret, credential, atau informasi internal yang tidak diperlu
 ## 12. Media/PDF OCR infrastructure (Gate 3A/3; production off)
 
 Kontrak Gate 3A/3 untuk unggahan PNG/JPG/WebP dan PDF sudah disetujui owner,
-dengan ekstraksi teks OCR (`POST https://api.deepseek.com/v1/tools/ocr`,
-`purpose=text_recognition`) dan fallback PDF berbasis **Poppler**
-(`pdfinfo`/`pdftotext`/`pdftoppm`) dijalankan pada worker terpisah
+dengan ekstraksi teks OCR memakai **Neuralwatt vision-chat** (`POST
+https://api.neuralwatt.com/v1/chat/completions`, model
+`deepseek-v4.1-flash-flex`, `service_tier=flex-35`) dan fallback PDF berbasis
+**Poppler** (`pdfinfo`/`pdftotext`/`pdftoppm`) dijalankan pada worker terpisah
 `knowledge-ocr-worker` dari image Poppler sendiri (`OCR_WORKER_IMAGE`,
 `services/api/Dockerfile.ocr`). API dan `knowledge-worker` umum tetap tanpa
 Poppler dan tanpa `KNOWLEDGE_OCR_API_KEY`.
 
-Wiring produksi bersifat gelap: `KNOWLEDGE_OCR_ENABLED=false` sebagai default;
-API hanya menerima flag itu, sedangkan `knowledge-ocr-worker` (profil Compose
-`ocr`, jaringan `backend`+`egress`) menerima `KNOWLEDGE_OCR_PROVIDER=deepseek`,
-`KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com`, `KNOWLEDGE_OCR_API_KEY`,
-batas timeout/konkurensi/ukuran respons, serta konfigurasi storage knowledge.
-Worker hanya dijalankan bila flag diaktifkan; `knowledge-worker` tetap hanya
-mengklaim job `extract`. Provider key wajib saat flag `true` dan tidak pernah
-dikirim ke browser/API/worker umum. CI dan local stack hanya memakai fake
-provider (`scripts/local/fake-ocr.mjs`, profil lokal `ocr`), tanpa panggilan
-provider nyata.
+Wiring produksi bersifat gelap: `KNOWLEDGE_OCR_ENABLED=false` sebagai default.
+Kebijakan non-secret `KNOWLEDGE_OCR_PROVIDER=neuralwatt`,
+`KNOWLEDGE_OCR_SERVICE_TIER=flex-35`, `KNOWLEDGE_OCR_PAGE_TIMEOUT=6m`, dan
+`KNOWLEDGE_OCR_JOB_TIMEOUT=60m` dibagikan ke API dan `knowledge-ocr-worker`
+(profil Compose `ocr`, jaringan `backend`+`egress`). Hanya worker yang menerima
+`KNOWLEDGE_OCR_BASE_URL=https://api.neuralwatt.com`, `KNOWLEDGE_OCR_API_KEY`
+(shared Neuralwatt key yang sama dengan `NEURALWATT_API_KEY`, wajib saat
+aktivasi), model, konkurensi, batas ukuran respons/output, inline-image cap,
+rate card, flex multiplier, monthly cap, page reservation, alert threshold, dan
+energy rate. Worker hanya dijalankan bila flag diaktifkan; `knowledge-worker`
+tetap hanya mengklaim job `extract`. Provider key tidak pernah dikirim ke
+browser/API/worker umum. CI dan local stack hanya memakai fake provider
+(`scripts/local/fake-ocr.mjs`, profil lokal `ocr`), tanpa panggilan provider
+nyata.
 
-Aktivasi produksi tetap **Gate 6** terpisah: owner harus menerima persetujuan
-DeepSeek atas retensi/training/opt-out, transfer lintas negara, pemberitahuan
-pengguna, batas budget, serta `OCR_WORKER_IMAGE` yang ter-pin. Selama gate itu
-belum disetujui, `KNOWLEDGE_OCR_ENABLED=false`, unggahan media tetap ditolak
-dengan `UNSUPPORTED_FILE_TYPE`, dan tidak ada panggilan provider OCR.
+Keputusan owner untuk biaya: rate card standar input `$0.15` / cached input
+`$0.015` / output `$0.60` per 1M token, `KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65`,
+monthly cap `$10.00` per UTC calendar month, page reservation floor `$0.01`,
+dan cost alert `$8.00`; tidak ada provider-side per-key allowance karena key
+dibagi dengan embedding. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH` wajib diisi owner
+sebelum aktivasi; nilai produksi belum disediakan sehingga aktivasi tetap
+fail-closed. Ledger biaya metadata-only `knowledge_ocr_cost_ledger` ditambahkan
+oleh migration `000018` (lihat `MIGRATION-000018-OCR-LEDGER.md`), immutable,
+tanpa cascade delete, retensi minimal 24 bulan, dan tidak dipurge saat
+reconciliation/uncertain masih terbuka.
+
+Aktivasi produksi tetap **Gate 6** terpisah: owner harus menyetujui retensi/DPA/
+cross-border Neuralwatt, batas biaya, `OCR_WORKER_IMAGE` yang ter-pin, shared
+key di protected host env, dan bounded live smoke. Checklist preflight ada di
+`deployments/production/OCR-ACTIVATION-PREFLIGHT.md`. Selama gate itu belum
+disetujui, `KNOWLEDGE_OCR_ENABLED=false`, unggahan media tetap ditolak dengan
+`UNSUPPORTED_FILE_TYPE`, dan tidak ada panggilan provider OCR. Rollback
+aktivasi: matikan flag, hentikan profil `ocr`, pertahankan consumer
+Neuralwatt-aware dan ledger; rollback release ke schema 16 hanya bila schema
+bersih dan ledger/OCR job kosong.

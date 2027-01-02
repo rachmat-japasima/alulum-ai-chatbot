@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Deterministic rollback compatibility tests: deployment-file snapshot/restore,
 # automatic/manual rollback ordering, email-relay env/image restoration,
-# schema 17->16 guard/down, and fail-closed paths. Uses fake docker/compose
-# stubs only; never contacts a host, registry, database, or provider.
+# schema 17->16 and 18->16 guard/down (including ledger rows), and fail-closed
+# paths. Uses fake docker/compose stubs only; never contacts a host, registry,
+# database, or provider.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=production-common.sh
@@ -50,7 +51,9 @@ PULL_LOG="$TMP/pull.log"
 FAKE_SCHEMA=16
 FAKE_DIRTY=false
 FAKE_OCR=0
+FAKE_LEDGER=0
 FAKE_QUERY_EXIT=0
+FAKE_LEDGER_EXIT=0
 FAKE_DOWN_EXIT=0
 FAKE_VERIFY_EXIT=0
 export COMPOSE_LOG APPLY_LOG PULL_LOG
@@ -162,6 +165,19 @@ compose_in_dir() {
     local script="${1:-}"
     shift || true
     [ "$#" -eq 0 ] || { echo "fake compose: unexpected postgres exec args" >&2; return 1; }
+    if grep -Fq -- 'SELECT count(*) FROM knowledge_ocr_cost_ledger' <<<"$script"; then
+      for required in \
+        'PGPASSWORD="$POSTGRES_PASSWORD"' \
+        'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -v ON_ERROR_STOP=1' \
+        'SELECT count(*) FROM knowledge_ocr_cost_ledger'; do
+        grep -Fq -- "$required" <<<"$script" \
+          || { echo "fake compose: ledger query missing psql env/args: $required" >&2; return 1; }
+      done
+      printf 'exec service=postgres mode=running_container args=sh -eu -c psql-ledger\n' >> "$COMPOSE_LOG"
+      [ "$FAKE_LEDGER_EXIT" = "0" ] || return "$FAKE_LEDGER_EXIT"
+      printf '%s\n' "$FAKE_LEDGER"
+      return 0
+    fi
     for required in \
       'PGPASSWORD="$POSTGRES_PASSWORD"' \
       'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -A -t -F "|" -v ON_ERROR_STOP=1' \
@@ -196,8 +212,9 @@ compose_in_dir() {
     migrate)
       case " ${args[*]-} " in
         *" -direction down "*)
-          [ "$FAKE_DOWN_EXIT" = "0" ] || { echo "migration 000017 down failed" >&2; return "$FAKE_DOWN_EXIT"; }
+          [ "$FAKE_DOWN_EXIT" = "0" ] || { echo "migration down failed" >&2; return "$FAKE_DOWN_EXIT"; }
           [ "$FAKE_OCR" = "0" ] || { echo "cannot roll back 000017: ocr jobs exist" >&2; return 1; }
+          [ "$FAKE_LEDGER" = "0" ] || { echo "cannot roll back 000018: knowledge_ocr_cost_ledger rows exist" >&2; return 1; }
           FAKE_SCHEMA=16
           FAKE_DIRTY=false
           echo "database migration complete: version=16 dirty=false"
@@ -287,7 +304,7 @@ run_rollback_case() {
   printf '%s' "$rc"
 }
 
-FAKE_SCHEMA=17; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_QUERY_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
+FAKE_SCHEMA=17; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_LEDGER=0; FAKE_QUERY_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
 rc="$(run_rollback_case after-migration)"
 [ "$rc" = "0" ] || { cat "$TMP/out-after-migration" >&2; echo "FAIL: schema 17 rollback failed" >&2; exit 1; }
 expect_contains "$TMP/out-after-migration" "rollback_schema_down=ok version=16"
@@ -301,9 +318,34 @@ grep -Fq -- '-direction down' "$COMPOSE_LOG" || { echo "FAIL: migration down not
 grep -Fq -- '-direction verify' "$COMPOSE_LOG" || { echo "FAIL: previous API schema verify not invoked" >&2; exit 1; }
 echo "PASS: schema 17->16 rollback guards/down-verifies, restores files, verifies prior API, applies previous release"
 
+# 3b. Schema 18 -> 16 rollback with zero OCR jobs and zero ledger rows succeeds.
+FAKE_SCHEMA=18; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_LEDGER=0; FAKE_QUERY_EXIT=0; FAKE_LEDGER_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
+rc="$(run_rollback_case after-migration-18)"
+[ "$rc" = "0" ] || { cat "$TMP/out-after-migration-18" >&2; echo "FAIL: schema 18 rollback failed" >&2; exit 1; }
+expect_contains "$TMP/out-after-migration-18" "rollback_schema_down=starting from=18 to=16"
+expect_contains "$TMP/out-after-migration-18" "rollback_schema_down=ok version=16"
+expect_contains "$TMP/out-after-migration-18" "deployment_files_restore=ok source_sha=$OLD_SHA"
+expect_contains "$TMP/out-after-migration-18" "rollback_schema_ready=ok version=16"
+expect_contains "$DEPLOY/docker-compose.yml" "SMTP_HOST: smtp.gmail.com"
+grep -Fq -- 'exec service=postgres mode=running_container args=sh -eu -c psql-ledger' "$COMPOSE_LOG" || { echo "FAIL: ledger row guard query not executed" >&2; exit 1; }
+grep -Fq -- '-direction down -steps 2' "$COMPOSE_LOG" || { echo "FAIL: two-step down migration not invoked" >&2; exit 1; }
+grep -Fq 'apply_release aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$APPLY_LOG" || { echo "FAIL: previous release not applied after schema 18 down" >&2; exit 1; }
+echo "PASS: schema 18->16 rollback guards ledger/OCR emptiness, down-verifies, restores files, applies previous release"
+
+# 3c. Schema 18 with ledger rows refuses rollback before any down/restore/apply.
+FAKE_SCHEMA=18; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_LEDGER=3; FAKE_QUERY_EXIT=0; FAKE_LEDGER_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
+rc="$(run_rollback_case ledger-rows)"
+[ "$rc" != "0" ] || { echo "FAIL: rollback accepted schema 18 ledger rows" >&2; exit 1; }
+expect_contains "$TMP/out-ledger-rows" "rollback_schema_guard=ledger_rows_present version=18 count=3"
+expect_contains "$TMP/out-ledger-rows" "rollback_failed=schema_guard_or_down"
+expect_contains "$DEPLOY/docker-compose.yml" "RESEND_API_KEY"
+if grep -Fq -- '-direction down' "$COMPOSE_LOG"; then echo "FAIL: down migration ran with ledger rows" >&2; exit 1; fi
+[ ! -s "$APPLY_LOG" ] || { echo "FAIL: previous release applied despite ledger guard" >&2; exit 1; }
+echo "PASS: schema 18 ledger-row guard refuses rollback without down/restore/apply"
+
 # 4. Failure before migration: schema stays 16, no down migration, restore/apply.
 for f in "$TMP/work-before-migration" "$TMP/out-before-migration"; do rm -rf "$f"; done
-FAKE_SCHEMA=16; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_QUERY_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
+FAKE_SCHEMA=16; FAKE_DIRTY=false; FAKE_OCR=0; FAKE_LEDGER=0; FAKE_QUERY_EXIT=0; FAKE_LEDGER_EXIT=0; FAKE_DOWN_EXIT=0; FAKE_VERIFY_EXIT=0
 rc="$(run_rollback_case before-migration)"
 [ "$rc" = "0" ] || { cat "$TMP/out-before-migration" >&2; echo "FAIL: pre-migration rollback failed" >&2; exit 1; }
 if grep -Fq -- '-direction down' "$COMPOSE_LOG"; then echo "FAIL: down migration ran on schema 16" >&2; exit 1; fi

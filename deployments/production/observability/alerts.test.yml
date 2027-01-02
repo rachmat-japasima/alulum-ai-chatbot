@@ -60,3 +60,76 @@ tests:
       - eval_time: 7m
         alertname: AlulumKnowledgeOcrWorkerTargetDown
         exp_alerts: []
+
+  # Neuralwatt tier/model mismatch fires after the 1m hold.
+  - interval: 1m
+    input_series:
+      - series: 'alulum_knowledge_ocr_tier_mismatch_total{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0 0 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlulumKnowledgeOcrTierMismatch
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: knowledge
+              runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+              job: knowledge_ocr_worker_metrics
+              instance: knowledge-ocr-worker:9090
+            exp_annotations:
+              summary: OCR provider tier or model mismatch detected
+              description: "One or more OCR pages failed closed with OCR_TIER_MISMATCH (standard/wrong Flex tier or model response) in the last 15m. No extracted text was stored; reconcile the standard-rate worst-case ledger row with provider usage before reprocessing. Metadata-only labels."
+
+  # Monthly cost cap exceeded fires; zero/absent stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'alulum_knowledge_ocr_cost_cap_exceeded{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AlulumKnowledgeOcrCostCapReached
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: knowledge
+              runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+            exp_annotations:
+              summary: OCR monthly cost cap reached or fail-closed cost limit triggered
+              description: "Neuralwatt OCR is failing closed with OCR_COST_LIMIT or reports its monthly cap exceeded. No provider request is sent while blocked; raise the cap only with owner approval or wait for the next UTC calendar month, and reconcile the ledger."
+      - eval_time: 3m
+        alertname: AlulumKnowledgeOcrTierMismatch
+        exp_alerts: []
+
+  # Owner cost threshold $8.00 fires after the 5m hold.
+  - interval: 1m
+    input_series:
+      - series: 'alulum_knowledge_ocr_estimated_cost_usd_total{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '8.01x8'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AlulumKnowledgeOcrEstimatedCostHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: knowledge
+              runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+            exp_annotations:
+              summary: OCR estimated cost exceeds owner alert threshold
+              description: "Estimated Neuralwatt OCR cost since worker start exceeds the owner alert threshold $8.00 (of the $10.00 monthly cap; process-lifetime counter). Reconcile the immutable UTC-month ledger and provider dashboard; this is an estimate, not a bill."
+
+  # Uncertain reservation cost fires and requires reconciliation.
+  - interval: 1m
+    input_series:
+      - series: 'alulum_knowledge_ocr_uncertain_cost_usd{job="knowledge_ocr_worker_metrics",instance="knowledge-ocr-worker:9090"}'
+        values: '0 0.05x8'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlulumKnowledgeOcrUncertainBilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: knowledge
+              runbook: deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery
+            exp_annotations:
+              summary: OCR uncertain reservations require reconciliation
+              description: "One or more OCR reservations are uncertain (ambiguous timeout/disconnect/unparseable response/tier mismatch) and hold cap headroom. Do not auto-retry or submit a duplicate; reconcile against provider usage and the ledger before manual reprocess."

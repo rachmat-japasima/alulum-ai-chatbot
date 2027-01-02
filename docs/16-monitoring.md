@@ -150,11 +150,19 @@ sink or trace export is configured.
 - **Knowledge OCR metadata metrics (dark/opt-in):** worker loop metrics under
   `worker="knowledge-ocr-worker"`, plus `alulum_knowledge_ocr_jobs_total{result}`,
   `alulum_knowledge_ocr_pages_total{result}`,
-  `alulum_knowledge_ocr_requests_total{result}`,
-  `alulum_knowledge_ocr_billed_pages_total`,
+  `alulum_knowledge_ocr_requests_total{result}` (including `tier_mismatch` and
+  `cost_limit`), `alulum_knowledge_ocr_billed_pages_total`,
   `alulum_knowledge_ocr_inflight_requests`,
-  `alulum_knowledge_ocr_queue_age_seconds`, and
-  `alulum_knowledge_ocr_queue_depth`; no content/document/user labels.
+  `alulum_knowledge_ocr_queue_age_seconds`,
+  `alulum_knowledge_ocr_queue_depth`,
+  `alulum_knowledge_ocr_tokens_total{direction="input|cached_input|output"}`,
+  `alulum_knowledge_ocr_energy_joules_total`,
+  `alulum_knowledge_ocr_estimated_cost_usd_total`,
+  `alulum_knowledge_ocr_cost_cap_usd`,
+  `alulum_knowledge_ocr_cost_cap_exceeded`,
+  `alulum_knowledge_ocr_uncertain_cost_usd`,
+  `alulum_knowledge_ocr_uncertain_requests_total`, and
+  `alulum_knowledge_ocr_tier_mismatch_total`; no content/document/user labels.
   Scraped by `knowledge_ocr_worker_metrics`; absent while the profile is off.
   The API `alulum_knowledge_ocr_enabled` guardrail gates
   `AlulumKnowledgeOcrWorkerTargetDown` so an enabled but unscrapable worker
@@ -249,9 +257,15 @@ Accepted threshold baseline:
   (warning, gated by API `alulum_knowledge_ocr_enabled == 1` via
   `AlulumKnowledgeOcrWorkerTargetDown`), enabled OCR worker last success >300s
   for 5m (critical), OCR queue age >600s for 5m (warning),
-  `AlulumKnowledgeOcrJobFailures` on failed jobs in 15m, and
+  `AlulumKnowledgeOcrJobFailures` on failed jobs in 15m,
   `AlulumKnowledgeOcrProviderErrors` on timeout/rate-limit/auth/upstream/
-  invalid/blocked result counters; no document content or user labels.
+  invalid/blocked/tier_mismatch/cost_limit result counters,
+  `AlulumKnowledgeOcrTierMismatch` (15m mismatch counter),
+  `AlulumKnowledgeOcrCostCapReached` (cost_limit/cap-exceeded),
+  `AlulumKnowledgeOcrEstimatedCostHigh` (owner `$8.00` threshold on
+  `alulum_knowledge_ocr_estimated_cost_usd_total`), and
+  `AlulumKnowledgeOcrUncertainBilling` (uncertain cost/requests); no document
+  content or user labels.
 - Inbound/outbox current unresolved dead-letter count >0 for 5m, critical
   (`AlulumInboundDeadLetters`, `AlulumOutboxDeadLetters`); does not stop firing
   for rows older than 24h.
@@ -315,7 +329,16 @@ approval gates live in `deployments/production/OBSERVABILITY.md`:
   counters only; for `AlulumKnowledgeOcrWorkerTargetDown`, check the API
   `alulum_knowledge_ocr_enabled` guardrail, `up{job="knowledge_ocr_worker_metrics"}`,
   and worker container health before restart; never log document bytes or
-  extracted text.
+  extracted text. For `AlulumKnowledgeOcrTierMismatch` /
+  `AlulumKnowledgeOcrCostCapReached` / `AlulumKnowledgeOcrUncertainBilling`,
+  follow `deployments/production/OBSERVABILITY.md#knowledge-ocr-cost-tier-and-operator-recovery`:
+  reconcile immutable ledger/provider usage, never auto-retry an ambiguous
+  request, fix worker-only tier/model/rate/cap/ledger or UTC-month state, and
+  use only the existing authenticated reprocess API with `knowledge.create`
+  and `expected_revision` for operator recovery; keep UI `Proses ulang` hidden
+  for `OCR_TIER_MISMATCH`/`OCR_COST_LIMIT`. `KNOWLEDGE_OCR_ENERGY_USD_PER_KWH`
+  remains owner-input required before activation; migration `000018` is
+  additive and down refuses non-empty ledger rows.
 - Dead-letter triage: use the `/app/dead-letter` operator CLI in the API image
   (DB-only, no message send) via `docker compose ... exec -T api /app/dead-letter`:
   `list` -> `inspect` (top-level `item`, `policy_context`, `requeue_policy`) ->

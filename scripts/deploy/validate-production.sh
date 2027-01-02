@@ -154,13 +154,25 @@ VOYAGE_API_BASE_URL=https://voyage.dummy.invalid/v1
 NEURALWATT_API_KEY=dummy-neuralwatt-key
 NEURALWATT_API_BASE_URL=https://neuralwatt.dummy.invalid/v1
 KNOWLEDGE_OCR_ENABLED=false
-KNOWLEDGE_OCR_PROVIDER=deepseek
-KNOWLEDGE_OCR_BASE_URL=https://api.deepseek.com
+KNOWLEDGE_OCR_PROVIDER=neuralwatt
+KNOWLEDGE_OCR_SERVICE_TIER=flex-35
+KNOWLEDGE_OCR_PAGE_TIMEOUT=6m
+KNOWLEDGE_OCR_JOB_TIMEOUT=60m
+KNOWLEDGE_OCR_BASE_URL=https://api.neuralwatt.com
 KNOWLEDGE_OCR_API_KEY=
-KNOWLEDGE_OCR_PAGE_TIMEOUT=30s
-KNOWLEDGE_OCR_JOB_TIMEOUT=10m
-KNOWLEDGE_OCR_CONCURRENCY=4
+KNOWLEDGE_OCR_MODEL=deepseek-v4.1-flash-flex
+KNOWLEDGE_OCR_CONCURRENCY=2
 KNOWLEDGE_OCR_MAX_RESPONSE_BYTES=8388608
+KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS=4096
+KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES=20971520
+KNOWLEDGE_OCR_INPUT_USD_PER_MILLION=0.15
+KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION=0.015
+KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION=0.60
+KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=
+KNOWLEDGE_OCR_FLEX_MULTIPLIER=0.65
+KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=10.00
+KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD=0.01
+KNOWLEDGE_OCR_COST_ALERT_USD=8.00
 KNOWLEDGE_STORAGE_DRIVER=fs
 LOG_LEVEL=info
 EOF
@@ -291,21 +303,24 @@ if ( validate_embedding_env "$EMBEDDING_BLANK_ENABLED" ) >/dev/null 2>&1; then
 fi
  rm -f "$EMBEDDING_BLANK_ENABLED"
 
-# Gate 3A OCR env contract: default false accepts omitted/blank key and default
-# base URL; activation requires a non-placeholder key, only approved provider/
-# base host, and bounded tunables. No provider value is printed on failure.
+# Neuralwatt OCR env contract: default false accepts omitted/blank key, blank
+# energy rate, and blank worker rate/caps; activation requires a non-placeholder
+# shared key, approved provider/tier/base host, bounded tunables, and every
+# worker rate/cap including owner-confirmed energy rate. No value is printed on
+# failure.
 OCR_ENABLED_ENV="$TMP/ocr-enabled.env"
-grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_API_KEY)=' "$ENV_FILE" > "$OCR_ENABLED_ENV"
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_ENERGY_USD_PER_KWH)=' "$ENV_FILE" > "$OCR_ENABLED_ENV"
 cat >> "$OCR_ENABLED_ENV" <<'EOF'
 KNOWLEDGE_OCR_ENABLED=true
-KNOWLEDGE_OCR_API_KEY=dummy-deepseek-key
+KNOWLEDGE_OCR_API_KEY=dummy-neuralwatt-key
+KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=0.12
 EOF
 chmod 600 "$OCR_ENABLED_ENV"
 ( validate_base_env "$OCR_ENABLED_ENV" ) >/dev/null \
   || fail "explicit OCR activation env was rejected"
 
 OCR_DEFAULT_ENV="$TMP/ocr-default.env"
-grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_PROVIDER|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_PAGE_TIMEOUT|KNOWLEDGE_OCR_JOB_TIMEOUT|KNOWLEDGE_OCR_CONCURRENCY|KNOWLEDGE_OCR_MAX_RESPONSE_BYTES)=' \
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_PROVIDER|KNOWLEDGE_OCR_SERVICE_TIER|KNOWLEDGE_OCR_PAGE_TIMEOUT|KNOWLEDGE_OCR_JOB_TIMEOUT|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_MODEL|KNOWLEDGE_OCR_CONCURRENCY|KNOWLEDGE_OCR_MAX_RESPONSE_BYTES|KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS|KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES|KNOWLEDGE_OCR_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION|KNOWLEDGE_OCR_ENERGY_USD_PER_KWH|KNOWLEDGE_OCR_FLEX_MULTIPLIER|KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD|KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD|KNOWLEDGE_OCR_COST_ALERT_USD)=' \
   "$ENV_FILE" > "$OCR_DEFAULT_ENV"
 chmod 600 "$OCR_DEFAULT_ENV"
 ( validate_base_env "$OCR_DEFAULT_ENV" ) >/dev/null \
@@ -326,35 +341,58 @@ check_bad_ocr_env() {
   if [ "$bad_status" -eq 0 ]; then
     fail "invalid OCR configuration accepted: $name"
   fi
-  if grep -Eq 'dummy-deepseek|secret|__OWNER_' "$bad_out"; then
+  if grep -Eq 'dummy-neuralwatt|dummy-other|secret|__OWNER_' "$bad_out"; then
     fail "OCR validation output leaked provider values: $name"
   fi
 }
 check_bad_ocr_env invalid_flag "$ENV_FILE" KNOWLEDGE_OCR_ENABLED sometimes
 check_bad_ocr_env missing_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY ""
 check_bad_ocr_env placeholder_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY __OWNER_KNOWLEDGE_OCR_API_KEY__
-check_bad_ocr_env quoted_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY '"dummy-deepseek-key"'
+check_bad_ocr_env quoted_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY '"dummy-neuralwatt-key"'
 check_bad_ocr_env whitespace_key "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY 'bad key'
+check_bad_ocr_env shared_key_mismatch "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_API_KEY dummy-other-key
 check_bad_ocr_env bad_provider "$ENV_FILE" KNOWLEDGE_OCR_PROVIDER openai
-check_bad_ocr_env http_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL http://api.deepseek.com
+check_bad_ocr_env bad_tier "$ENV_FILE" KNOWLEDGE_OCR_SERVICE_TIER flex-50
+check_bad_ocr_env http_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL http://api.neuralwatt.com
+check_bad_ocr_env old_provider_host "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.deepseek.com
 check_bad_ocr_env other_host "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.example.test
-check_bad_ocr_env path_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.deepseek.com/v1
-check_bad_ocr_env query_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL 'https://api.deepseek.com?x=1'
-check_bad_ocr_env credentials_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://user:pass@api.deepseek.com
-check_bad_ocr_env page_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_PAGE_TIMEOUT 60s
-check_bad_ocr_env job_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_JOB_TIMEOUT 60m
-check_bad_ocr_env concurrency_high "$ENV_FILE" KNOWLEDGE_OCR_CONCURRENCY 9
+check_bad_ocr_env path_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://api.neuralwatt.com/v1
+check_bad_ocr_env query_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL 'https://api.neuralwatt.com?x=1'
+check_bad_ocr_env credentials_base "$ENV_FILE" KNOWLEDGE_OCR_BASE_URL https://user:pass@api.neuralwatt.com
+check_bad_ocr_env page_timeout_low "$ENV_FILE" KNOWLEDGE_OCR_PAGE_TIMEOUT 300s
+check_bad_ocr_env page_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_PAGE_TIMEOUT 11m
+check_bad_ocr_env job_timeout_high "$ENV_FILE" KNOWLEDGE_OCR_JOB_TIMEOUT 121m
+check_bad_ocr_env concurrency_high "$ENV_FILE" KNOWLEDGE_OCR_CONCURRENCY 5
+check_bad_ocr_env concurrency_low "$ENV_FILE" KNOWLEDGE_OCR_CONCURRENCY 0
 check_bad_ocr_env response_bytes_high "$ENV_FILE" KNOWLEDGE_OCR_MAX_RESPONSE_BYTES 9000000
+check_bad_ocr_env max_output_high "$ENV_FILE" KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS 8193
+check_bad_ocr_env inline_high "$ENV_FILE" KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES 20971521
+check_bad_ocr_env bad_model "$ENV_FILE" KNOWLEDGE_OCR_MODEL deepseek-v4.1-flash-flex-speed
+check_bad_ocr_env missing_input_rate "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_INPUT_USD_PER_MILLION ""
+check_bad_ocr_env flex_multiplier_high "$ENV_FILE" KNOWLEDGE_OCR_FLEX_MULTIPLIER 1.01
+check_bad_ocr_env monthly_cap_zero "$ENV_FILE" KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD 0
+check_bad_ocr_env reservation_zero "$ENV_FILE" KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD 0
+check_bad_ocr_env alert_negative "$ENV_FILE" KNOWLEDGE_OCR_COST_ALERT_USD -1
+check_bad_ocr_env missing_energy "$OCR_ENABLED_ENV" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH ""
+check_bad_ocr_env invalid_energy_disabled "$ENV_FILE" KNOWLEDGE_OCR_ENERGY_USD_PER_KWH -1
 OCR_BLANK_ENV="$TMP/ocr-blank.env"
-grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY)=' "$ENV_FILE" > "$OCR_BLANK_ENV"
+grep -Ev '^(KNOWLEDGE_OCR_ENABLED|KNOWLEDGE_OCR_BASE_URL|KNOWLEDGE_OCR_API_KEY|KNOWLEDGE_OCR_ENERGY_USD_PER_KWH|KNOWLEDGE_OCR_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION|KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION|KNOWLEDGE_OCR_FLEX_MULTIPLIER|KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD|KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD|KNOWLEDGE_OCR_COST_ALERT_USD)=' "$ENV_FILE" > "$OCR_BLANK_ENV"
 cat >> "$OCR_BLANK_ENV" <<'EOF'
 KNOWLEDGE_OCR_ENABLED=false
 KNOWLEDGE_OCR_BASE_URL=
 KNOWLEDGE_OCR_API_KEY=
+KNOWLEDGE_OCR_ENERGY_USD_PER_KWH=
+KNOWLEDGE_OCR_INPUT_USD_PER_MILLION=
+KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION=
+KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION=
+KNOWLEDGE_OCR_FLEX_MULTIPLIER=
+KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD=
+KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD=
+KNOWLEDGE_OCR_COST_ALERT_USD=
 EOF
 chmod 600 "$OCR_BLANK_ENV"
 ( validate_base_env "$OCR_BLANK_ENV" ) >/dev/null \
-  || fail "OCR-disabled explicit blank key/base values were rejected"
+  || fail "OCR-disabled explicit blank key/base/rate values were rejected"
 
 # Legacy WAHA preservation contract: required non-secret hostname distinct from
 # PRODUCTION_HOSTNAME, plus a non-secret container name with default `waha`.
@@ -415,18 +453,32 @@ rm -f "$DEFAULT_LEGACY_ENV"
 
  # OCR production wiring docs and metadata-only observability documentation.
 for doc in "$ROOT/deployments/production/README.md" "$ROOT/deployments/production/RELEASE-ACCEPTANCE.md"; do
-  for required in 'Poppler' 'OCR_WORKER_IMAGE' 'knowledge-ocr-worker' 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY'; do
+  for required in 'Poppler' 'OCR_WORKER_IMAGE' 'knowledge-ocr-worker' 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY' 'Neuralwatt' 'KNOWLEDGE_OCR_SERVICE_TIER' 'KNOWLEDGE_OCR_PROVIDER' 'KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD' 'KNOWLEDGE_OCR_ENERGY_USD_PER_KWH' '000018'; do
     grep -Fq -- "$required" "$doc" || fail "$doc is missing OCR production wiring contract: $required"
   done
 done
 for doc in "$ROOT/deployments/production/OBSERVABILITY.md" "$ROOT/docs/16-monitoring.md"; do
-  for required in 'knowledge_ocr_worker_metrics' 'alulum_knowledge_ocr_queue_age_seconds' 'AlulumKnowledgeOcrJobFailures' 'AlulumKnowledgeOcrProviderErrors' 'alulum_knowledge_ocr_enabled' 'AlulumKnowledgeOcrWorkerTargetDown'; do
+  for required in 'knowledge_ocr_worker_metrics' 'alulum_knowledge_ocr_queue_age_seconds' 'AlulumKnowledgeOcrJobFailures' 'AlulumKnowledgeOcrProviderErrors' 'alulum_knowledge_ocr_enabled' 'AlulumKnowledgeOcrWorkerTargetDown' 'AlulumKnowledgeOcrTierMismatch' 'AlulumKnowledgeOcrCostCapReached' 'AlulumKnowledgeOcrEstimatedCostHigh' 'AlulumKnowledgeOcrUncertainBilling' 'alulum_knowledge_ocr_estimated_cost_usd_total' 'alulum_knowledge_ocr_uncertain_cost_usd' 'alulum_knowledge_ocr_tier_mismatch_total'; do
     grep -Fq -- "$required" "$doc" || fail "$doc is missing OCR metadata-only observability contract: $required"
   done
 done
-for required in 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY' 'knowledge-ocr-worker' 'Poppler' 'Gate 6'; do
+for required in 'KNOWLEDGE_OCR_ENABLED=false' 'KNOWLEDGE_OCR_API_KEY' 'knowledge-ocr-worker' 'Poppler' 'Gate 6' 'Neuralwatt' 'KNOWLEDGE_OCR_SERVICE_TIER' 'deepseek-v4.1-flash-flex' 'MIGRATION-000018-OCR-LEDGER'; do
   grep -Fq -- "$required" "$ROOT/docs/06-knowledge-rag.md" \
     || fail "docs/06-knowledge-rag.md is missing OCR infrastructure contract: $required"
+done
+for migration_file in \
+  "$ROOT/services/api/migrations/000018_knowledge_ocr_cost_ledger.up.sql" \
+  "$ROOT/services/api/migrations/000018_knowledge_ocr_cost_ledger.down.sql" \
+  "$ROOT/deployments/production/MIGRATION-000018-OCR-LEDGER.md"; do
+  [ -f "$migration_file" ] || fail "missing OCR migration 000018 contract/docs: $migration_file"
+done
+grep -Fq 'CREATE TABLE knowledge_ocr_cost_ledger' "$ROOT/services/api/migrations/000018_knowledge_ocr_cost_ledger.up.sql" \
+  || fail "migration 000018 up is missing knowledge_ocr_cost_ledger"
+grep -Fq 'cannot roll back 000018' "$ROOT/services/api/migrations/000018_knowledge_ocr_cost_ledger.down.sql" \
+  || fail "migration 000018 down must refuse when ledger rows exist"
+for required in '000018' 'UTC calendar month' '24 months' 'rollback' 'uncertain' 'no cascade'; do
+  grep -Fq -- "$required" "$ROOT/deployments/production/MIGRATION-000018-OCR-LEDGER.md" \
+    || fail "MIGRATION-000018-OCR-LEDGER.md missing contract: $required"
 done
 
 # Every required placeholder must remain documented in the example file.
@@ -451,9 +503,15 @@ required_names=(
    KNOWLEDGE_EMBEDDING_ENABLED VOYAGE_API_KEY VOYAGE_API_BASE_URL \
   NEURALWATT_API_KEY NEURALWATT_API_BASE_URL \
   OCR_WORKER_IMAGE KNOWLEDGE_OCR_ENABLED KNOWLEDGE_OCR_PROVIDER \
-  KNOWLEDGE_OCR_BASE_URL KNOWLEDGE_OCR_API_KEY KNOWLEDGE_OCR_PAGE_TIMEOUT \
-  KNOWLEDGE_OCR_JOB_TIMEOUT KNOWLEDGE_OCR_CONCURRENCY \
-  KNOWLEDGE_OCR_MAX_RESPONSE_BYTES
+  KNOWLEDGE_OCR_SERVICE_TIER KNOWLEDGE_OCR_PAGE_TIMEOUT \
+  KNOWLEDGE_OCR_JOB_TIMEOUT KNOWLEDGE_OCR_BASE_URL KNOWLEDGE_OCR_API_KEY \
+  KNOWLEDGE_OCR_MODEL KNOWLEDGE_OCR_CONCURRENCY \
+  KNOWLEDGE_OCR_MAX_RESPONSE_BYTES KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS \
+  KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES KNOWLEDGE_OCR_INPUT_USD_PER_MILLION \
+  KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION \
+  KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION KNOWLEDGE_OCR_ENERGY_USD_PER_KWH \
+  KNOWLEDGE_OCR_FLEX_MULTIPLIER KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD \
+  KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD KNOWLEDGE_OCR_COST_ALERT_USD
 )
 for name in "${required_names[@]}"; do
   grep -Eq "^${name}=" "$ENV_EXAMPLE" || fail ".env.example is missing $name"
@@ -800,13 +858,25 @@ ocr_profile_jq() {
     ((.services["knowledge-ocr-worker"].tmpfs | join(" ")) | contains("noexec") and contains("nosuid") and contains("nodev")) and
     (.services["knowledge-ocr-worker"].environment.APP_ENV == "production") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "false") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PROVIDER == "deepseek") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.deepseek.com") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PROVIDER == "neuralwatt") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_SERVICE_TIER == "flex-35") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "6m") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.neuralwatt.com") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "30s") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "10m") and
-    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_CONCURRENCY == "4") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MODEL == "deepseek-v4.1-flash-flex") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_CONCURRENCY == "2") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MAX_RESPONSE_BYTES == "8388608") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS == "4096") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES == "20971520") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_INPUT_USD_PER_MILLION == "0.15") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION == "0.015") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION == "0.60") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_FLEX_MULTIPLIER == "0.65") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD == "10.00") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD == "0.01") and
+    (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_COST_ALERT_USD == "8.00") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_OWNER == "production-knowledge-ocr-worker") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_LEASE == "60s") and
     (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT == "40s") and
@@ -825,12 +895,16 @@ ocr_profile_jq() {
       (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_R2_ENDPOINT == "https://r2.dummy.invalid")
      end) and
     (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
-    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY")) | .key] | sort) == ["knowledge-ocr-worker"] and
-    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_BASE_URL")) | .key] | sort) == ["knowledge-ocr-worker"] and
-    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_PROVIDER")) | .key] | sort) == ["knowledge-ocr-worker"] and
-    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED")) | .key] | sort) == ["api","knowledge-ocr-worker"] and
+    (.services.api.environment.KNOWLEDGE_OCR_PROVIDER == "neuralwatt") and
+    (.services.api.environment.KNOWLEDGE_OCR_SERVICE_TIER == "flex-35") and
+    (.services.api.environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "6m") and
+    (.services.api.environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED") or has("KNOWLEDGE_OCR_PROVIDER") or has("KNOWLEDGE_OCR_SERVICE_TIER") or has("KNOWLEDGE_OCR_PAGE_TIMEOUT") or has("KNOWLEDGE_OCR_JOB_TIMEOUT")) | .key] | sort) == ["api","knowledge-ocr-worker"] and
+    ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY") or has("KNOWLEDGE_OCR_BASE_URL") or has("KNOWLEDGE_OCR_MODEL") or has("KNOWLEDGE_OCR_CONCURRENCY") or has("KNOWLEDGE_OCR_MAX_RESPONSE_BYTES") or has("KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS") or has("KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES") or has("KNOWLEDGE_OCR_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_ENERGY_USD_PER_KWH") or has("KNOWLEDGE_OCR_FLEX_MULTIPLIER") or has("KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD") or has("KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD") or has("KNOWLEDGE_OCR_COST_ALERT_USD")) | .key] | sort) == ["knowledge-ocr-worker"] and
     (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
-    (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not)
+    (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
+    (.services.api.environment | has("KNOWLEDGE_OCR_MODEL") | not) and
+    (.services.api.environment | has("KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD") | not)
   ' "$rendered" >/dev/null
 }
 
@@ -914,11 +988,12 @@ compose_shape_jq() {
   (.services.api.environment.NEURALWATT_API_BASE_URL == "https://neuralwatt.dummy.invalid/v1") and
   (.services.api.environment | has("KNOWLEDGE_VERIFIER_ENABLED") | not) and
   (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "false") and
-  (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
-  (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
-  (.services.api.environment | has("KNOWLEDGE_OCR_PROVIDER") | not) and
-  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY") or has("KNOWLEDGE_OCR_BASE_URL") or has("KNOWLEDGE_OCR_PROVIDER")) | .key] | length) == 0 and
-  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED")) | .key] | sort) == ["api"] and
+  (.services.api.environment.KNOWLEDGE_OCR_PROVIDER == "neuralwatt") and
+  (.services.api.environment.KNOWLEDGE_OCR_SERVICE_TIER == "flex-35") and
+  (.services.api.environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "6m") and
+  (.services.api.environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY") or has("KNOWLEDGE_OCR_BASE_URL") or has("KNOWLEDGE_OCR_MODEL") or has("KNOWLEDGE_OCR_CONCURRENCY") or has("KNOWLEDGE_OCR_MAX_RESPONSE_BYTES") or has("KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS") or has("KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES") or has("KNOWLEDGE_OCR_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_ENERGY_USD_PER_KWH") or has("KNOWLEDGE_OCR_FLEX_MULTIPLIER") or has("KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD") or has("KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD") or has("KNOWLEDGE_OCR_COST_ALERT_USD")) | .key] | length) == 0 and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED") or has("KNOWLEDGE_OCR_PROVIDER") or has("KNOWLEDGE_OCR_SERVICE_TIER") or has("KNOWLEDGE_OCR_PAGE_TIMEOUT") or has("KNOWLEDGE_OCR_JOB_TIMEOUT")) | .key] | sort) == ["api"] and
   (.services.api.environment | has("WAHA_API_KEY") | not) and
   (.services.api.environment | has("WAHA_CONTROL_TOKEN") | not) and
   (.services.api.environment | has("AUTH_DEV_BEARER_TOKEN") | not) and
@@ -1081,13 +1156,26 @@ ocr_profile_jq "$RENDERED_OCR_R2" r2 || fail "rendered OCR profile (R2) shape as
 
 jq -e '
   (.services.api.environment.KNOWLEDGE_OCR_ENABLED == "true") and
+  (.services.api.environment.KNOWLEDGE_OCR_PROVIDER == "neuralwatt") and
+  (.services.api.environment.KNOWLEDGE_OCR_SERVICE_TIER == "flex-35") and
+  (.services.api.environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "6m") and
+  (.services.api.environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
   (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED == "true") and
-  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "dummy-deepseek-key") and
-  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.deepseek.com") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PROVIDER == "neuralwatt") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_SERVICE_TIER == "flex-35") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_PAGE_TIMEOUT == "6m") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_JOB_TIMEOUT == "60m") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_API_KEY == "dummy-neuralwatt-key") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_BASE_URL == "https://api.neuralwatt.com") and
+  (.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH == "0.12") and
   (.services.api.environment | has("KNOWLEDGE_OCR_API_KEY") | not) and
-  (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not)
+  (.services.api.environment | has("KNOWLEDGE_OCR_BASE_URL") | not) and
+  (.services.api.environment | has("KNOWLEDGE_OCR_MODEL") | not) and
+  (.services.api.environment | has("KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD") | not) and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_ENABLED") or has("KNOWLEDGE_OCR_PROVIDER") or has("KNOWLEDGE_OCR_SERVICE_TIER") or has("KNOWLEDGE_OCR_PAGE_TIMEOUT") or has("KNOWLEDGE_OCR_JOB_TIMEOUT")) | .key] | sort) == ["api","knowledge-ocr-worker"] and
+  ([.services | to_entries[] | select((.value.environment // {}) | has("KNOWLEDGE_OCR_API_KEY") or has("KNOWLEDGE_OCR_BASE_URL") or has("KNOWLEDGE_OCR_MODEL") or has("KNOWLEDGE_OCR_CONCURRENCY") or has("KNOWLEDGE_OCR_MAX_RESPONSE_BYTES") or has("KNOWLEDGE_OCR_MAX_OUTPUT_TOKENS") or has("KNOWLEDGE_OCR_INLINE_IMAGE_MAX_BYTES") or has("KNOWLEDGE_OCR_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_CACHED_INPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_OUTPUT_USD_PER_MILLION") or has("KNOWLEDGE_OCR_ENERGY_USD_PER_KWH") or has("KNOWLEDGE_OCR_FLEX_MULTIPLIER") or has("KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD") or has("KNOWLEDGE_OCR_PAGE_COST_RESERVATION_USD") or has("KNOWLEDGE_OCR_COST_ALERT_USD")) | .key] | sort) == ["knowledge-ocr-worker"]
 ' "$RENDERED_OCR_ENABLED" >/dev/null \
-  || fail "explicit OCR activation render did not map flag to API/OCR worker and key/base to OCR worker only"
+  || fail "explicit OCR activation render did not map shared policy to API/OCR worker and worker-only config/secrets to OCR worker only"
 
 check_bad_ocr_profile_case() {
   local name="$1" expr="$2" bad="$TMP/bad-ocr-profile-${name}.json"
@@ -1103,8 +1191,14 @@ check_bad_ocr_profile_case "cap_drop missing" 'del(.services["knowledge-ocr-work
 check_bad_ocr_profile_case "security_opt missing" '.services["knowledge-ocr-worker"].security_opt = []'
 check_bad_ocr_profile_case "tmpfs options weakened" '.services["knowledge-ocr-worker"].tmpfs = []'
 check_bad_ocr_profile_case "flag default true" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENABLED = "true"'
-check_bad_ocr_profile_case "key leaked to API" '.services.api.environment.KNOWLEDGE_OCR_API_KEY = "dummy-deepseek-key"'
-check_bad_ocr_profile_case "base URL leaked to web" '.services.web.environment.KNOWLEDGE_OCR_BASE_URL = "https://api.deepseek.com"'
+check_bad_ocr_profile_case "key leaked to API" '.services.api.environment.KNOWLEDGE_OCR_API_KEY = "dummy-neuralwatt-key"'
+check_bad_ocr_profile_case "base URL leaked to web" '.services.web.environment.KNOWLEDGE_OCR_BASE_URL = "https://api.neuralwatt.com"'
+check_bad_ocr_profile_case "model leaked to API" '.services.api.environment.KNOWLEDGE_OCR_MODEL = "deepseek-v4.1-flash-flex"'
+check_bad_ocr_profile_case "cost cap leaked to API" '.services.api.environment.KNOWLEDGE_OCR_MONTHLY_COST_CAP_USD = "10.00"'
+check_bad_ocr_profile_case "energy rate invented in default" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_OCR_ENERGY_USD_PER_KWH = "10.00"'
+check_bad_ocr_profile_case "API provider policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_PROVIDER = "deepseek"'
+check_bad_ocr_profile_case "API tier policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_SERVICE_TIER = "flex-10"'
+check_bad_ocr_profile_case "API page timeout policy mismatch" '.services.api.environment.KNOWLEDGE_OCR_PAGE_TIMEOUT = "30s"'
 check_bad_ocr_profile_case "egress removed" 'del(.services["knowledge-ocr-worker"].networks.egress)'
 check_bad_ocr_profile_case "backend removed" 'del(.services["knowledge-ocr-worker"].networks.backend)'
 check_bad_ocr_profile_case "shutdown timeout weakened" '.services["knowledge-ocr-worker"].environment.KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT = "10s"'
@@ -1276,7 +1370,10 @@ done
    'rollback_release_with_files' \
    'knowledge_ingestion_jobs' \
    'ocr_jobs_present' \
-   '-direction down -steps 1' \
+   'query_rollback_ledger_rows' \
+   'knowledge_ocr_cost_ledger' \
+   'ledger_rows_present' \
+   '-direction down -steps "$steps"' \
    '-direction verify' \
    'exec -T postgres sh -eu -c' \
    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql' \
@@ -1417,7 +1514,15 @@ for required in \
   'alert: AlulumKnowledgeOcrJobFailures' \
   'alulum_knowledge_ocr_jobs_total{result="failed"}' \
   'alert: AlulumKnowledgeOcrProviderErrors' \
-  'alulum_knowledge_ocr_requests_total' \
+  'alulum_knowledge_ocr_requests_total{result=~"timeout|rate_limited|auth|upstream|invalid|blocked|tier_mismatch|cost_limit"}' \
+  'alert: AlulumKnowledgeOcrTierMismatch' \
+  'alulum_knowledge_ocr_tier_mismatch_total' \
+  'alert: AlulumKnowledgeOcrCostCapReached' \
+  'alulum_knowledge_ocr_cost_cap_exceeded' \
+  'alert: AlulumKnowledgeOcrEstimatedCostHigh' \
+  'alulum_knowledge_ocr_estimated_cost_usd_total' \
+  'alert: AlulumKnowledgeOcrUncertainBilling' \
+  'alulum_knowledge_ocr_uncertain_cost_usd' \
   'metadata-only'; do
   grep -Fq -- "$required" "$OBS_DIR/alerts.yml" \
     || fail "OCR metadata-only alert/observability contract missing: $required"
